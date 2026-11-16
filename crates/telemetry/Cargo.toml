@@ -1,0 +1,48 @@
+[package]
+name = "tron-zero-telemetry"
+version = "1.0.0"
+edition = "2024"
+description = "Telemetry plumbing shared by the server and the client: resource attributes, privacy scrub, OTLP export."
+
+[features]
+# The native OTLP/HTTP export (metrics recorder, log layer, exporter threads).
+# Off for a build that only needs the attributes and the scrub (the future
+# wasm client path, see AGENTS.md).
+otlp = [
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry-appender-tracing",
+    "dep:metrics-opentelemetry",
+    "dep:metrics",
+    "dep:reqwest",
+    "dep:tracing-subscriber",
+]
+
+[dependencies]
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "logs"] }
+rand.workspace = true
+tracing.workspace = true
+
+# --- `otlp` -------------------------------------------------------------------
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "logs"], optional = true }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = [
+    "http-proto",
+    "metrics",
+    "logs",
+    "reqwest-blocking-client",
+], optional = true }
+opentelemetry-appender-tracing = { version = "0.33", default-features = false, optional = true }
+# `metrics` facade -> OpenTelemetry instruments. Versioned 0.<metrics><otel>.x:
+# 0.24033 is metrics 0.24 (the version Lightyear uses) on opentelemetry 0.33.
+metrics-opentelemetry = { version = "0.24033", optional = true }
+metrics = { version = "0.24", optional = true }
+# Only to turn on TLS in the exporter's reqwest client (an https endpoint).
+reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
+# Same version as bevy_log, so the log layer fits `LogPlugin::custom_layer`.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"], optional = true }
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "testing"] }
+
+[lints]
+workspace = true
