@@ -16,6 +16,7 @@ use crate::budget::{LinkBudget, Meter};
 use crate::look::LinkLook;
 use crate::ranked::{AccountId, RankedMode, RankedState, TicketClaims, now_ms, verify_ticket};
 use crate::session::SessionLease;
+use crate::stats::{label, metric};
 use crate::systems::{Human, spawn_human};
 
 /// Human capacity, from `server.max_players` in the config file. Bots do not count against it: they
@@ -45,6 +46,39 @@ pub struct AwaitingHello {
     waited_secs: f64,
     /// The newest ticket received so far; it is read when the hello arrives.
     ticket: Option<SessionTicket>,
+}
+
+/// Distinct client protocol ids reported as `client_protocol` labels; any
+/// further one is `other`. The id comes from an unauthenticated peer, and
+/// every label value is a series kept for the life of the process.
+const MAX_PROTOCOL_LABELS: usize = 8;
+
+/// Count one admission outcome (`metric::ADMISSION_TOTAL`).
+pub(crate) fn count_admission(result: &'static str) {
+    metrics::counter!(metric::ADMISSION_TOTAL, label::RESULT => result).increment(1);
+}
+
+/// The `result` label of a refusal.
+fn rejection_label(reason: &JoinRejection) -> &'static str {
+    match reason {
+        JoinRejection::VersionMismatch { .. } => "protocol_mismatch",
+        JoinRejection::ServerFull { .. } => "server_full",
+        JoinRejection::TicketRequired => "ticket_required",
+        JoinRejection::InvalidTicket => "invalid_ticket",
+        JoinRejection::AlreadyConnected => "already_connected",
+    }
+}
+
+/// `protocol` as a label value: 8 hex digits for the first
+/// [`MAX_PROTOCOL_LABELS`] distinct ids seen, `other` past them.
+fn protocol_label(seen: &mut Vec<u32>, protocol: u32) -> String {
+    if !seen.contains(&protocol) {
+        if seen.len() >= MAX_PROTOCOL_LABELS {
+            return "other".to_owned();
+        }
+        seen.push(protocol);
+    }
+    format!("{protocol:08x}")
 }
 
 /// A join that passed every check.
@@ -186,6 +220,7 @@ pub(crate) fn handle_hello(
     accounts: Query<&AccountId>,
     ranked: Option<Res<RankedMode>>,
     mut nonces: Local<HashMap<String, u64>>,
+    mut protocols: Local<Vec<u32>>,
     mut commands: Commands,
 ) {
     let mut human_count = humans.iter().count();
@@ -215,6 +250,7 @@ pub(crate) fn handle_hello(
         let sent: Vec<_> = tickets.receive().collect();
         if !budget.spend(Meter::Handshake, (hellos.len() + sent.len()) as u32, now) {
             warn!(?link, "Handshake message flood; closing the link");
+            count_admission("flood");
             lease.close();
             continue;
         }
@@ -224,6 +260,7 @@ pub(crate) fn handle_hello(
         let Some(hello) = hellos.into_iter().next() else {
             if waiting.waited_secs >= SESSION_TIMEOUT_SECS {
                 warn!(?link, "Client never sent a hello; closing");
+                count_admission("no_hello");
                 lease.close();
             }
             continue;
@@ -240,6 +277,7 @@ pub(crate) fn handle_hello(
         match admit(&hello, *max, human_count, &taken, verify) {
             Ok(Admitted { name, account }) => {
                 info!(?link, %name, ranked = account.is_some(), "Client admitted");
+                count_admission("accepted");
                 // Only an admitted link is replicated to; before this, nothing
                 // but the handshake flows to it.
                 commands
@@ -264,6 +302,18 @@ pub(crate) fn handle_hello(
             }
             Err(reason) => {
                 warn!(?link, protocol = hello.protocol, %reason, "Client rejected");
+                let result = rejection_label(&reason);
+                if matches!(reason, JoinRejection::VersionMismatch { .. }) {
+                    let client = protocol_label(&mut protocols, hello.protocol);
+                    metrics::counter!(
+                        metric::ADMISSION_TOTAL,
+                        label::RESULT => result,
+                        label::CLIENT_PROTOCOL => client
+                    )
+                    .increment(1);
+                } else {
+                    count_admission(result);
+                }
                 sender.send::<SessionChannel>(HelloReply::Rejected(reason));
                 // Keep the link open so a lost rejection is retransmitted.
                 lease.close_after_rejection();
@@ -319,6 +369,17 @@ mod tests {
         Some(SessionTicket {
             ticket: ticket_for(account, nonce, SERVER, now, now + 60_000),
         })
+    }
+
+    #[test]
+    fn protocol_labels_are_capped() {
+        let mut seen = Vec::new();
+        for id in 0..MAX_PROTOCOL_LABELS as u32 {
+            assert_eq!(protocol_label(&mut seen, id), format!("{id:08x}"));
+        }
+        assert_eq!(protocol_label(&mut seen, 0xFFFF), "other");
+        // A known id keeps its label.
+        assert_eq!(protocol_label(&mut seen, 0), "00000000");
     }
 
     #[test]

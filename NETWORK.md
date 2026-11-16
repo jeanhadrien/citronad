@@ -82,17 +82,22 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
 - [ ] Diagnostics: structured tracing correlating session, command, intended
   tick, applied/rejected and rollback range (the server `TurnLog` and harness
   traces exist; client side and rollback ranges do not); RTT/jitter/loss,
-  correction and bandwidth metrics. The client now computes RTT, jitter,
-  uplink loss, rollback rate/depth, late turns and frame p99/hitches and shows
-  them in the F3 overlay (`crates/client/src/stats.rs`, `docs/guides/dev.md`);
-  still open: exporting them (`plans/telemetry.md`), bandwidth, server-side
-  figures and the structured tracing above.
+  correction and bandwidth metrics. The client computes RTT, jitter, uplink
+  loss, rollback rate/depth, late turns and frame p99/hitches and shows them
+  in the F3 overlay (`crates/client/src/stats.rs`, `docs/guides/dev.md`). The
+  server exports over OTLP (`plans/telemetry.md` P2,
+  `crates/server/src/stats.rs`): per-link RTT and jitter histograms, turn
+  fates by outcome, Lightyear's bytes and packet counters (`transport/*`,
+  `packets/lost` vs `packets/send`). Still open: exporting the client figures,
+  per-link loss on the server and the structured tracing above.
 - [ ] Presentation and capacity: render smoothing exists (see
   `docs/specs/netcode-design.md`), but its feel under real jitter and loss is
   unmeasured and opponent trail tails still step at snapshot rate. Still to do:
   rollback cost and brute-force collision
-  scans at the intended player count; server tick-time percentiles against the
-  8.33 ms budget; declared player cap, bandwidth and correction targets.
+  scans at the intended player count; declared player cap, bandwidth and
+  correction targets. Server tick-time percentiles against the 8.33 ms budget
+  exist (`ServerStats`, `server.tick.duration`, `server.tick.overrun.total`);
+  real-player numbers do not yet.
 
 ## Open: UI, deployment and operations
 

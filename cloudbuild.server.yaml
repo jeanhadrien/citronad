@@ -11,6 +11,9 @@ steps:
       - Dockerfile.server
       - -t
       - ${_IMAGE}:${_TAG}
+      # Telemetry's `tron.git_sha` (the docs pass the short sha as _TAG).
+      - --build-arg
+      - GIT_SHA=${_TAG}
       - .
 images:
   - ${_IMAGE}:${_TAG}

@@ -137,6 +137,48 @@ reorders). When active the client logs a `NETWORK SIMULATION ACTIVE` warning
 and the in-game badge (top right) shows an amber `sim 20ms` next to the
 measured `ping`.
 
+## Telemetry (local SigNoz)
+
+The server exports metrics and its WARN/ERROR logs over OTLP/HTTP when
+`OTEL_EXPORTER_OTLP_ENDPOINT` is set, and does nothing at all (no recorder,
+no thread) when it is not. Plan, signals and privacy rules:
+`plans/telemetry.md`; code: `crates/telemetry` and `crates/server/src/stats.rs`.
+
+`just play` and `just dev-cloud` start the server through
+`scripts/with-otel.ps1` (`.sh` elsewhere), which picks the endpoint:
+
+1. `OTEL_EXPORTER_OTLP_ENDPOINT` already set: used as is.
+2. A collector already answers on `localhost:4318`: reused.
+3. `kubectl` (current context) reaches `svc/signoz-otel-collector` in
+   namespace `signoz`: it runs `kubectl -n signoz port-forward
+   svc/signoz-otel-collector 4318:4318` for the life of the server and stops
+   it with it (closing the server window ends it too). When something else
+   holds local port 4318 (on Rancher Desktop a `wslrelay` listener can sit
+   there without answering), it forwards `14318:4318` instead.
+4. Otherwise the server runs with telemetry off; one line says so.
+
+The local backend is SigNoz in the Rancher Desktop cluster (context
+`rancher-desktop`). Its UI: `kubectl -n signoz port-forward svc/signoz
+8080:8080`, then <http://localhost:8080> (Metrics explorer, Logs; filter on
+`service.name = tron-zero-server`). A bare `cargo run -p tron-zero-server`
+exports only when you set the variable yourself.
+
+| Variable | Effect |
+|----------|--------|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL (`http://localhost:4318`); `/v1/metrics` and `/v1/logs` are appended. Unset: telemetry off. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,...` sent with every export (the production collector's bearer token). Never logged. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric exports (60000 by default; 10000 is handy locally). |
+| `OTEL_RESOURCE_ATTRIBUTES` | Extra resource attributes, e.g. `cloud.region=europe-west1`. |
+
+What is sent: resource attributes `service.name`, `service.version`,
+`service.instance.id` (random per launch, never saved), `os.type`,
+`tron.protocol_id`, `tron.git_sha`, `tron.target`, `tron.ranked`,
+`tron.official`; the `server.*` metrics of `stats::metric` and Lightyear's
+`transport/*`, `channel/*`, `packets/*`; WARN/ERROR events of our own crates,
+scrubbed (`telemetry::scrub`: addresses, home paths, user and host names; a
+record whose fields hold one is dropped). Never a player name, account,
+ticket, chat or address, and no per-player label.
+
 ## Settings file
 
 The client persists the player name, turn key bindings, rider look (color,

@@ -335,10 +335,15 @@ pub fn exit_after_uptime(
     probe: Res<PlayerCountProbe>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
+    mut requested: Local<bool>,
 ) {
     let uptime = time.elapsed();
     let idle = probe.0.humans.load(std::sync::atomic::Ordering::Relaxed) == 0;
     if (uptime >= policy.soft && idle) || uptime >= policy.hard {
+        if !*requested {
+            *requested = true;
+            metrics::counter!(crate::stats::metric::CERT_RESTART_TOTAL).increment(1);
+        }
         info!(
             ?uptime,
             idle, "Self-signed certificate rotation; exiting for a restart"

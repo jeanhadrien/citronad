@@ -19,6 +19,8 @@ COPY --from=planner /app/recipe.json recipe.json
 COPY vendor vendor
 RUN cargo chef cook --release -p tron-zero-server --bin tron-zero-server --recipe-path recipe.json
 COPY . .
+# The context has no .git: the commit reported as `tron.git_sha` comes from here.
+ARG GIT_SHA=unknown
 RUN cargo build --release -p tron-zero-server --bin tron-zero-server \
     && strip target/release/tron-zero-server
 

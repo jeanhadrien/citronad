@@ -2,14 +2,79 @@
 
 use bevy::prelude::*;
 use std::sync::Arc;
-use tron_zero_server::{add_game, add_web, announce, bot, config, new_app, ranked, web};
+use telemetry::{KeyValue, Telemetry};
+use tron_zero_server::{add_game, add_web, announce, bot, config, new_app, ranked, stats, web};
+
+/// Crates whose WARN/ERROR events are exported as logs. Libraries are left
+/// out: the exporter's own HTTP stack would feed itself, and network crates
+/// log peer addresses.
+const LOG_TARGETS: &[&str] = &[
+    "tron_zero_server",
+    "tron_zero_shared",
+    "tron_zero_bots",
+    "tron_zero_scene",
+];
+
+/// Env vars whose presence makes the server ranked (read properly, with
+/// validation, by `announce`). Only presence is used here, for one resource
+/// attribute that has to exist before the log subscriber.
+const RANKED_ENV: [&str; 2] = ["RANKED_KEY", "RANKED_IDENTITY"];
+
+/// The export's log layer, waiting for `LogPlugin` to pick it up.
+#[derive(Resource)]
+struct PendingLogLayer(telemetry::LogLayer);
+
+fn take_log_layer(app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    let layer = app.world_mut().remove_resource::<PendingLogLayer>()?;
+    Some(layer.0)
+}
+
+/// OTLP export when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, else `Ok(None)`.
+/// Runs before logging (its layer joins the subscriber), so the resource
+/// attributes come from env vars only, never from the config file.
+fn install_telemetry() -> Result<Option<Telemetry>, telemetry::InstallError> {
+    let service = telemetry::Service {
+        name: telemetry::service::SERVER,
+        version: env!("CARGO_PKG_VERSION"),
+        protocol_id: shared::protocol::PROTOCOL_ID,
+    };
+    let set = |var: &str| std::env::var(var).is_ok_and(|v| !v.trim().is_empty());
+    let extra = [
+        KeyValue::new(telemetry::attr::RANKED, RANKED_ENV.iter().any(|v| set(v))),
+        KeyValue::new(telemetry::attr::OFFICIAL, !set(config::CONFIG_ENV)),
+    ];
+    Telemetry::install(&service, extra, &stats::histogram_bounds(), LOG_TARGETS)
+}
 
 fn main() {
     let mut app = new_app();
 
-    // Logging goes in first: it installs the global subscriber, and every
-    // config warning below would otherwise be dropped silently.
-    app.add_plugins(bevy::log::LogPlugin::default());
+    // Telemetry first (deployment setting, env only; unset: nothing at all),
+    // then logging: it installs the global subscriber, and every config
+    // warning below would otherwise be dropped silently.
+    let telemetry = install_telemetry();
+    if let Ok(Some(telemetry)) = &telemetry {
+        app.insert_resource(PendingLogLayer(telemetry.log_layer()));
+    }
+    app.add_plugins(bevy::log::LogPlugin {
+        custom_layer: take_log_layer,
+        ..default()
+    });
+    let telemetry = match telemetry {
+        Ok(Some(telemetry)) => {
+            tracing::info!(
+                endpoint = telemetry.endpoint(),
+                "Telemetry: exporting over OTLP/HTTP"
+            );
+            stats::describe();
+            Some(telemetry)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            tracing::error!("Telemetry disabled: {e}");
+            None
+        }
+    };
 
     // Game settings from the config file (SERVER_CONFIG, else the official
     // one); deployment settings from env vars. A bad file stops the server.
@@ -45,8 +110,13 @@ fn main() {
     {
         let cfg = announce_cfg.clone();
         let handle = Arc::clone(&announce_handle);
+        let telemetry = telemetry.clone();
         let _ = ctrlc::set_handler(move || {
             handle.shutdown(&cfg);
+            // `exit` runs no destructor: push the last metrics and logs now.
+            if let Some(telemetry) = &telemetry {
+                telemetry.shutdown();
+            }
             std::process::exit(0);
         });
     }
@@ -94,9 +164,15 @@ fn main() {
     // Human/bot counts published for the announcer heartbeat.
     app.insert_resource(announce::PlayerCountProbe(counts));
     app.add_systems(Update, announce::publish_player_count);
+    if telemetry.is_some() {
+        stats::add_publish(&mut app);
+    }
 
     app.run();
 
     // Reached on a requested exit (max uptime): leave the lobby cleanly.
     announce_handle.shutdown(&announce_cfg);
+    if let Some(telemetry) = &telemetry {
+        telemetry.shutdown();
+    }
 }

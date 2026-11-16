@@ -120,6 +120,7 @@ jobs:
           file: Dockerfile.server
           push: true
           tags: ${{ env.IMAGE_REPO }}:${{ steps.ref.outputs.sha }}
+          build-args: GIT_SHA=${{ steps.ref.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

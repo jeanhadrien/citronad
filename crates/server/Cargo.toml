@@ -10,7 +10,13 @@ scene = { path = "../scene", package = "tron-zero-scene" }
 bevy = { workspace = true, features = ["bevy_log", "bevy_state"] }
 # Direct dep only to refresh a late-admitted link's `ClientVisibility` (`admission.rs`); version matches lightyear_replication.
 bevy_replicon = "0.41"
-lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "webtransport"] }
+# `metrics`: Lightyear's own transport/channel/packet counters through the
+# `metrics` facade (no-op without a recorder; only `main.rs` installs one).
+lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "webtransport", "metrics"] }
+# The facade the figures are written to (`stats.rs`); the version Lightyear uses.
+metrics = "0.24"
+# OTLP export, installed by `main.rs` only (never by the hosted server).
+telemetry = { path = "../telemetry", package = "tron-zero-telemetry", features = ["otlp"] }
 # Direct deps only for the WebTransport listener (`web.rs`); versions match lightyear_webtransport.
 aeronet_io = "0.21"
 aeronet_webtransport = { version = "0.21", features = ["server"] }

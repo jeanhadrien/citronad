@@ -17,6 +17,7 @@ mod look;
 pub mod probe;
 pub mod ranked;
 pub mod session;
+pub mod stats;
 pub mod systems;
 pub mod turns;
 pub mod tutorial;
@@ -187,6 +188,10 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
             systems::publish_round_trips,
         ),
     );
+
+    // Tick timings, counts and link figures (`ServerStats`); exported only
+    // where `main.rs` adds `stats::add_publish`.
+    stats::add(app);
 
     // Spawn the arena once on startup (replicated to all clients).
     app.add_systems(Startup, systems::spawn_server_arena_and_start);
