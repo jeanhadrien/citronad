@@ -61,15 +61,7 @@ impl WorldSnapshot {
     /// matches.
     pub fn obstacles(&self) -> &[Segment] {
         self.obstacles.get_or_init(|| {
-            let mut segments = Vec::new();
-            for w in self.walls.iter() {
-                segments.push(Segment {
-                    a: Vec2::new(w[0], w[1]),
-                    b: Vec2::new(w[2], w[3]),
-                    owner: None,
-                    from_head: 0,
-                });
-            }
+            let mut segments: Vec<Segment> = Segment::walls(&self.walls).collect();
             let mut points = Vec::new();
             for (i, rider) in self.riders.iter().enumerate() {
                 if rider.alive {

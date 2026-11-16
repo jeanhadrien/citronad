@@ -1,6 +1,6 @@
 # Fog of war
 
-Status: implemented 2026-11 (config, replicated `FogRules`, `shared::visibility`, client fog in `crates/client/src/render/fog.rs`). A room option, off by default. v1
+Status: implemented 2026-11 (config, replicated `FogRules`, `shared::visibility`, client fog in `crates/client/src/render/fog.rs`). A room option, off unless the config has a `[fog]` table; on in `official.toml` and `local.toml`. v1
 is a client-side experiment to find out whether fog is fun: the server only
 says whether fog is on, and each client hides what its rider cannot see.
 
@@ -60,7 +60,8 @@ The cone and the proximity circle are not optional. The server replicates
 these settings as a `FogRules` component on the match status entity (absent
 when fog is off). The client reads them and never decides on its own. The
 other radii are named consts, not config keys. Fog applies in every match
-phase. `local.toml` (`just play`) turns fog on, for testing.
+phase. `official.toml` and `local.toml` (`just play`, "Host a server") turn
+fog on.
 
 ## Design
 

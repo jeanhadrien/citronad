@@ -26,7 +26,7 @@ same code. Lib + bin: logic stays in the lib so `nettest` can run the real app.
 
 ## Rules
 
-- Fog on means the world is drawn by a second camera and the main camera (the one with egui) draws the fog and the walls on top (`render/fog.rs` header). Anything new that must show through fog goes on `FOG_LAYER`; anything that must be hidden by it stays on the default layer. Draw order is also why `draw_arena` switches gizmo group.
+- Fog on means the world is drawn by a second camera and the main camera (the one with egui) draws the fog and the walls on top (`render/fog.rs` header). Anything new that must show through fog draws with `Gizmos<FogGizmos>` (layers 0 and `FOG_LAYER`, so it shows with or without fog: walls, ghosts, bot debug); anything that must be hidden by it stays on the default layer.
 
 - Own rider is `Predicted`; opponents and bots are step-interpolated. Do not add client-side guesses about other riders without a netcode decision (`NETWORK.md`).
 - A one-shot player action is a message on a channel, never a `PlayerInput`.

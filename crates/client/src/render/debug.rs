@@ -17,6 +17,7 @@ use shared::{
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
 
+use super::fog::FogGizmos;
 use super::smooth::Rendered;
 
 /// Env var gating the overlay (mirrors the server writer).
@@ -149,7 +150,7 @@ pub fn draw_bot_debug(
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
     camera: Query<&Transform, With<Camera2d>>,
-    mut gizmos: Gizmos,
+    mut gizmos: Gizmos<FogGizmos>,
 ) {
     if !overlay.enabled {
         return;
@@ -197,7 +198,7 @@ fn debug_anchor(
 }
 
 /// Eight clearance rays, faded by how open each direction is.
-fn draw_rays(gizmos: &mut Gizmos, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
+fn draw_rays(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
     let directions = ray_directions(dir);
     for (i, ray_dir) in directions.iter().enumerate() {
         let raw = dbg.rays[i];
@@ -213,7 +214,7 @@ fn draw_rays(gizmos: &mut Gizmos, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
 }
 
 /// Line from the bot to its foe plus the foe's heading extension.
-fn draw_enemy_link(gizmos: &mut Gizmos, pos: Vec2, dbg: &BotDebug) {
+fn draw_enemy_link(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug) {
     if dbg.target == Vec2::ZERO {
         return;
     }
@@ -228,7 +229,7 @@ fn draw_enemy_link(gizmos: &mut Gizmos, pos: Vec2, dbg: &BotDebug) {
 }
 
 /// Threat ring (alpha by threat) plus the faint duel-range ring.
-fn draw_rings(gizmos: &mut Gizmos, pos: Vec2, dbg: &BotDebug) {
+fn draw_rings(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug) {
     gizmos
         .circle_2d(
             pos,
@@ -242,7 +243,7 @@ fn draw_rings(gizmos: &mut Gizmos, pos: Vec2, dbg: &BotDebug) {
 }
 
 /// One-step fork markers: circles for Hold/Left/Right, a red X on the worst.
-fn draw_forks(gizmos: &mut Gizmos, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
+fn draw_forks(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
     let forks = fork_positions(pos, dir);
     let mut worst = 0;
     for i in 1..3 {
@@ -271,7 +272,7 @@ fn draw_forks(gizmos: &mut Gizmos, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
 
 /// Bot cell (cyan) and target cell (yellow). Ray-pierced cells are drawn by
 /// `draw_ray_cells`, which also needs the bot heading.
-fn draw_cells(gizmos: &mut Gizmos, pos: Vec2, dbg: &BotDebug) {
+fn draw_cells(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug) {
     let size = ARENA_WIDTH / DEBUG_GRID_N as f32;
     gizmos.rect_2d(
         cell_center_of(cell_of(pos)),
@@ -291,7 +292,7 @@ fn cell_center_of(cell: (usize, usize)) -> Vec2 {
 }
 
 /// Draw pierced cells for finite rays given the bot heading.
-pub fn draw_ray_cells(gizmos: &mut Gizmos, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
+pub fn draw_ray_cells(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
     let cell = ARENA_WIDTH / DEBUG_GRID_N as f32;
     let directions = ray_directions(dir);
     let mut seen = [false; DEBUG_GRID_N * DEBUG_GRID_N];

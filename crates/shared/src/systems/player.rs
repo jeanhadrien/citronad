@@ -99,12 +99,7 @@ pub fn simulate_players(
     let tick = timeline.map(|t| t.tick() - 1);
     let mut obstacles = Vec::new();
     for walls in &arena {
-        obstacles.extend(walls.0.iter().map(|w| Segment {
-            a: Vec2::new(w[0], w[1]),
-            b: Vec2::new(w[2], w[3]),
-            owner: None,
-            from_head: 0,
-        }));
+        obstacles.extend(Segment::walls(&walls.0));
     }
     let mut points = Vec::new();
     for player in &players.p0() {

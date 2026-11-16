@@ -12,7 +12,7 @@ use bevy::gizmos::config::{DefaultGizmoConfigGroup, GizmoConfigStore, GizmoLineJ
 use bevy::prelude::*;
 use shared::{ARENA_HEIGHT, ARENA_WIDTH, Arena, WallSegments};
 
-use super::fog::{FogGizmos, FogScene};
+use super::fog::FogGizmos;
 use super::layers::Z_GRID;
 use crate::theme::Theme;
 
@@ -79,25 +79,17 @@ pub fn apply_world_theme(
     gizmo_config.config_mut::<FogGizmos>().0.line = line;
 }
 
-/// Draw the boundary walls when replicated state is present. Under fog they
-/// go to the gizmo group the fog camera draws, above the fog.
+/// Draw the boundary walls when replicated state is present, above any fog.
 pub fn draw_arena(
     walls: Query<&WallSegments, With<Arena>>,
     theme: Res<Theme>,
-    fog: Option<Res<FogScene>>,
-    mut gizmos: Gizmos,
-    mut above_fog: Gizmos<FogGizmos>,
+    mut gizmos: Gizmos<FogGizmos>,
 ) {
     let Ok(segments) = walls.single() else {
         return;
     };
     let color = theme.wall.bevy();
     for seg in &segments.0 {
-        let (a, b) = (Vec2::new(seg[0], seg[1]), Vec2::new(seg[2], seg[3]));
-        if fog.is_some() {
-            above_fog.line_2d(a, b, color);
-        } else {
-            gizmos.line_2d(a, b, color);
-        }
+        gizmos.line_2d(Vec2::new(seg[0], seg[1]), Vec2::new(seg[2], seg[3]), color);
     }
 }
