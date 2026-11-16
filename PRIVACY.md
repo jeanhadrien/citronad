@@ -1,0 +1,104 @@
+# Privacy: what the game sends
+
+Tron Zero sends anonymous performance and reliability figures, so we can see
+how the game runs for real players (frame rate, ping, connection failures,
+crashes) and fix what breaks. This page lists every field sent, from the code
+as it is (`crates/client/src/telemetry.rs`, `crates/telemetry/`). If this page
+and the code ever disagree, the code is wrong.
+
+## Turning it off
+
+- **Settings > "Send anonymous performance data"**: unticked, nothing is
+  recorded or sent from that moment on, and anything waiting to be sent is
+  dropped. The choice is saved with your other settings.
+- `TRON_TELEMETRY=off` in the environment turns it off for one launch,
+  whatever the setting says.
+- Development builds send nothing unless a developer points them at a
+  collector (`OTEL_EXPORTER_OTLP_ENDPOINT`). The browser version on a local
+  page (`localhost`) sends nothing either.
+
+Release builds send to `https://telemetry.tronzero.dev` (an OpenTelemetry
+collector we run). If it cannot be reached, the game retries less and less
+often (at most once every 15 minutes) and never shows an error.
+
+## No identity
+
+- No account id, no install id, nothing saved to link two launches. Each
+  launch draws a random 128-bit **instance id**, kept in memory only. Its
+  first 8 characters are the **session id** shown in the performance overlay
+  (F3, "Network" or "Full"): quote it in a bug report so we can find that
+  launch's records.
+- We can count launches, sessions per day, versions and crashes. We cannot
+  count unique or returning players.
+
+## Sent with every record (resource attributes)
+
+| Field | Value |
+|-------|-------|
+| `service.name` | `tron-zero-client` |
+| `service.version` | the game's version, e.g. `1.0.0` |
+| `service.instance.id` | the random per-launch id above |
+| `os.type` | `windows`, `linux`, `darwin`, ... (`unknown` in a browser) |
+| `tron.target` | `native` or `wasm` (browser) |
+| `tron.protocol_id` | the network protocol version, 8 hex digits |
+| `tron.git_sha` | the commit the game was built from |
+
+Nothing else can be attached: the list is enforced in code
+(`telemetry::attr::ALLOWED`), and environment variables such as
+`OTEL_RESOURCE_ATTRIBUTES` are ignored by the game.
+
+## Metrics
+
+Sent every 30 seconds (the first after 10 seconds), and once more when you
+quit the game or hide the browser tab. Names and label values are fixed in
+the code; no label ever holds a player, an address or free text.
+
+| Metric | Kind | Labels | What |
+|--------|------|--------|------|
+| `client.frame.time` | histogram (ms) | | time of every frame |
+| `client.frame.hitch.total` | counter | | frames over 50 ms |
+| `client.fps` | gauge | | frames per second |
+| `client.rtt` | histogram (ms) | | ping, once a second while connected |
+| `client.jitter` | histogram (ms) | | ping variation, same |
+| `client.loss` | histogram (0..1) | | packet loss, same |
+| `client.rollback.total` | counter | | prediction corrections |
+| `client.rollback.depth` | histogram (ticks) | | size of those corrections |
+| `client.turns.total` | counter | `outcome`: `on_time`, `applied_late`, `rejected_late`, `rejected_other` | how your turns were judged by the server |
+| `client.connect.total` | counter | `result`: `admitted`, `rejected`, `failed`, `timed_out`, `cancelled` | how each connection attempt ended |
+| `client.connect.admit_time` | histogram (s) | | time to join a server |
+| `client.session.duration` | histogram (s) | | how long you stayed on a server |
+| `client.disconnect.total` | counter | `reason`: `left`, `failed`, `timed_out` | how a session ended |
+| `client.screen` | gauge (0 or 1) | `state`: `menu`, `playing`, `spectating` | what the game is showing |
+| `client.display` | gauge (1) | `backend`: `vulkan`, `dx12`, `metal`, `gl`, `webgpu`, `noop`, `unknown`; `resolution`: `below_720p`, `720p`, `1080p`, `1440p`, `2160p_and_up`, `unknown` | graphics API and window height bucket |
+
+Each data point also carries its start and end times. The meter is named
+`tron-zero`.
+
+## Log records
+
+- **Warnings and errors of the game itself** (not of the libraries it uses,
+  not of a server you host): time, severity (`WARN`/`ERROR`), the module it
+  comes from (e.g. `tron_zero_client::connection`) and the message. The
+  message is **scrubbed** first: IP addresses, e-mail addresses, the user-name
+  part of home folders (`C:\Users\<user>`), this computer's user and host
+  names, your player name and the lobby's host name are replaced by
+  placeholders. The message's fields are sent as written; a record whose
+  fields would need scrubbing is dropped whole. At most 32 records wait
+  between two sends (the oldest go first), each cut to 1 KiB.
+- **A crash** (Rust panic): one `FATAL` record, `panicked at <source file>:<line>:<column>: <message>`,
+  scrubbed the same way, sent at once.
+
+## Never sent
+
+Your player name, account id, credentials, join tickets, chat, rating, key
+bindings, rider look, the list of servers, any IP address (yours or a
+server's), a server address you typed, your computer's host name or user
+name, file paths containing your user name, and anything from a server you
+host (its own figures stay inside it).
+
+## What the network sees
+
+Like any web request, a send reveals your IP address and HTTP client (the
+browser's user agent, or the game's HTTP library natively) to the collector.
+The collector is to be configured not to store them (its rules are part of
+its deployment, which is not done yet: `plans/telemetry.md`, phase P5).

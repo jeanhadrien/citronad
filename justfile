@@ -20,7 +20,8 @@ default:
 
 # --- play ------------------------------------------------------------------
 
-# The server exports telemetry to local SigNoz when it is there (scripts/with-otel.*).
+# Server and client export telemetry to local SigNoz when it is there (scripts/with-otel.*;
+# the client reuses the server's forward).
 # Server + bots + a client that joins by itself with a simulated 20 ms RTT; profile: dev | release
 [env("TRON_AUTOCONNECT", "127.0.0.1:5000")]
 [env("TRON_SIM_LATENCY_MS", sim_latency)]
@@ -29,10 +30,11 @@ default:
 [windows]
 play profile="dev":
     @Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-server'; ./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p tron-zero-server"; \
-    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-client'; cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client"; \
+    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-client'; `$env:TRON_OTEL_REUSE = '1'; ./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client"; \
     Write-Host 'Server and client launched (simulated RTT {{ sim_latency }} ms). Close both windows to stop.'
 
-# The server exports telemetry to local SigNoz when it is there (scripts/with-otel.*).
+# Server and client export telemetry to local SigNoz when it is there (scripts/with-otel.*;
+# the client reuses the server's forward).
 # Server + bots + a client that joins by itself with a simulated 20 ms RTT; profile: dev | release
 [env("TRON_AUTOCONNECT", "127.0.0.1:5000")]
 [env("TRON_SIM_LATENCY_MS", sim_latency)]
@@ -47,7 +49,7 @@ play profile="dev":
     trap 'kill "$server_pid" 2>/dev/null || true' EXIT INT TERM
     echo "Server and client launching (simulated RTT {{ sim_latency }} ms). Close the client to stop."
     # The client keeps retrying until the server is up, so no sleep is needed.
-    cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client
+    TRON_OTEL_REUSE=1 scripts/with-otel.sh cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client
 
 # Local server on the PUBLIC prod lobby (advertises 127.0.0.1) + a client on it
 [env("ADVERTISED_HOST", "127.0.0.1")]

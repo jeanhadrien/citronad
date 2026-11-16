@@ -50,9 +50,16 @@ cannot repoint the lobby or auto-join a foreign server:
 | `MANAGER_URL` | Lobby base URL |
 | `TRON_CERT_DIGEST` | Certificate hash of a local dev server, enables the pinned "Localhost" row (the server logs it at startup) |
 | `TRON_AUTOCONNECT=ip:webport` | Join straight away (with `TRON_CERT_DIGEST`) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Telemetry collector base URL. Without it a local page exports nothing; the deployed page exports to `https://telemetry.tronzero.dev`. The collector must allow the page's origin (CORS). |
+| `TRON_TELEMETRY=off` | No telemetry for this load |
 
 The room list shows only rooms that announce a `webPort`. A room is joinable
 from a browser when it also announces a `certHash` and an IP host.
+
+Telemetry (`PRIVACY.md`, linked from the page corner and from Settings) is
+sent with `fetch` every 30 s and, when the tab is hidden or closed, with a
+keep-alive `fetch` (`visibilitychange`/`pagehide`): a hidden tab stops
+running frames. A body over 60 KiB is not sent then.
 
 ## Browser notes
 

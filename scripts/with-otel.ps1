@@ -1,19 +1,26 @@
-# Run a command (the dev server) with OTLP export to the local SigNoz when it
-# is there (docs/guides/dev.md, Telemetry). Used by `just play` and `just dev-cloud`.
+# Run a command (the dev server or client) with OTLP export to the local
+# SigNoz when it is there (docs/guides/dev.md, Telemetry). Used by `just play`
+# (server and client) and `just dev-cloud`.
 #
 #   scripts\with-otel.ps1 cargo run -p tron-zero-server
 #
 # 1. OTEL_EXPORTER_OTLP_ENDPOINT already set: used as is.
-# 2. A collector already answers on localhost:4318 (an earlier forward): reused.
+# 2. A collector already answers on localhost:4318 or 14318 (an earlier
+#    forward, e.g. the server's): reused.
 # 3. kubectl reaches svc/signoz-otel-collector in namespace signoz: forwarded
 #    to localhost:4318 (14318 when something else holds 4318) for the life of
 #    the command, then stopped.
-# 4. Otherwise the command runs with telemetry off (one line says so).
+# 4. Otherwise the command runs with telemetry off (one line says so), and
+#    TRON_TELEMETRY=off keeps a release client off the public endpoint.
+#
+# TRON_OTEL_REUSE=1 (the client of `just play`): never forward; wait up to
+# $ReuseWaitSecs for step 2 instead (the server's wrapper starts the forward).
 # No param block: every argument, dashes included, is the command (`$args`).
 $Command = @($args)
 if ($Command.Count -eq 0) { throw 'usage: with-otel.ps1 <command> [args...]' }
 
 $Ports = 4318, 14318
+$ReuseWaitSecs = 15
 $Namespace = 'signoz'
 $Service = 'svc/signoz-otel-collector'
 
@@ -33,11 +40,25 @@ function Test-Collector($port) {
     } catch { $false }
 }
 
+# The first port where a collector answers, or $null.
+function Find-Collector {
+    $Ports | Where-Object { Test-Collector $_ } | Select-Object -First 1
+}
+
+$reuseOnly = $env:TRON_OTEL_REUSE -eq '1'
 $forward = $null
 if (-not $env:OTEL_EXPORTER_OTLP_ENDPOINT) {
-    if (Test-Collector $Ports[0]) {
-        $env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:$($Ports[0])"
-    } elseif (Get-Command kubectl -ErrorAction SilentlyContinue) {
+    $found = Find-Collector
+    if (-not $found -and $reuseOnly) {
+        foreach ($i in 1..($ReuseWaitSecs * 2)) {
+            Start-Sleep -Milliseconds 500
+            $found = Find-Collector
+            if ($found) { break }
+        }
+    }
+    if ($found) {
+        $env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:$found"
+    } elseif (-not $reuseOnly -and (Get-Command kubectl -ErrorAction SilentlyContinue)) {
         kubectl -n $Namespace get $Service --request-timeout=2s *> $null
         $reachable = $LASTEXITCODE -eq 0
         $port = $Ports | Where-Object { -not (Test-Listening $_) } | Select-Object -First 1
@@ -55,6 +76,7 @@ if (-not $env:OTEL_EXPORTER_OTLP_ENDPOINT) {
 if ($env:OTEL_EXPORTER_OTLP_ENDPOINT) {
     Write-Host "Telemetry: exporting to $env:OTEL_EXPORTER_OTLP_ENDPOINT"
 } else {
+    $env:TRON_TELEMETRY = 'off'
     Write-Host 'Telemetry: off (no OTEL_EXPORTER_OTLP_ENDPOINT, no local SigNoz)'
 }
 

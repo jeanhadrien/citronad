@@ -144,24 +144,31 @@ The server exports metrics and its WARN/ERROR logs over OTLP/HTTP when
 no thread) when it is not. Plan, signals and privacy rules:
 `plans/telemetry.md`; code: `crates/telemetry` and `crates/server/src/stats.rs`.
 
-`just play` and `just dev-cloud` start the server through
-`scripts/with-otel.ps1` (`.sh` elsewhere), which picks the endpoint:
+`just play` and `just dev-cloud` start the server (and `just play` its
+client too) through `scripts/with-otel.ps1` (`.sh` elsewhere), which picks
+the endpoint:
 
 1. `OTEL_EXPORTER_OTLP_ENDPOINT` already set: used as is.
-2. A collector already answers on `localhost:4318`: reused.
+2. A collector already answers on `localhost:4318` or `14318`: reused.
 3. `kubectl` (current context) reaches `svc/signoz-otel-collector` in
    namespace `signoz`: it runs `kubectl -n signoz port-forward
    svc/signoz-otel-collector 4318:4318` for the life of the server and stops
    it with it (closing the server window ends it too). When something else
    holds local port 4318 (on Rancher Desktop a `wslrelay` listener can sit
    there without answering), it forwards `14318:4318` instead.
-4. Otherwise the server runs with telemetry off; one line says so.
+4. Otherwise the command runs with telemetry off; one line says so, and
+   `TRON_TELEMETRY=off` keeps a release client off the public endpoint.
+
+The client of `just play` runs the wrapper with `TRON_OTEL_REUSE=1`: it never
+forwards itself, it waits up to 15 s for step 2 (the server's forward), so
+both export to the same collector.
 
 The local backend is SigNoz in the Rancher Desktop cluster (context
 `rancher-desktop`). Its UI: `kubectl -n signoz port-forward svc/signoz
 8080:8080`, then <http://localhost:8080> (Metrics explorer, Logs; filter on
-`service.name = tron-zero-server`). A bare `cargo run -p tron-zero-server`
-exports only when you set the variable yourself.
+`service.name = tron-zero-server` or `tron-zero-client`). A bare `cargo run`
+of the server or a debug client exports only when you set the variable
+yourself.
 
 | Variable | Effect |
 |----------|--------|
@@ -179,10 +186,52 @@ scrubbed (`telemetry::scrub`: addresses, home paths, user and host names; a
 record whose fields hold one is dropped). Never a player name, account,
 ticket, chat or address, and no per-player label.
 
+### Client export
+
+The client (native and browser) exports through `telemetry::pull`: the same
+`metrics` recorder and SDK as the server, but on a manual reader that a Bevy
+system flushes (first export after 10 s, then every 30 s, plus a last one on
+quit, page hide or panic) as OTLP/JSON POSTs with `ehttp`. Every field sent:
+`PRIVACY.md`. Code: `crates/client/src/telemetry.rs` (decision, toggle,
+publish systems, metric names) and `crates/telemetry/src/pull.rs`.
+
+Whether a launch exports (`telemetry::decide`, first match wins):
+
+| Build | `TRON_TELEMETRY=off` | `OTEL_EXPORTER_OTLP_ENDPOINT` | Result |
+|-------|----------------------|-------------------------------|--------|
+| any | set | any | off |
+| any | unset | set | that endpoint |
+| debug (native) | unset | unset | off |
+| release, browser on a local page | unset | unset | off |
+| release (native, or the deployed page) | unset | unset | `https://telemetry.tronzero.dev` |
+
+In the browser both variables are URL query parameters, read only on a local
+dev host (`?OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318`; the
+collector must then allow the page's origin, CORS). On top, the Settings
+toggle "Send anonymous performance data" (saved in `client.json`, on by
+default) turns recording and sending off at once. Failures are silent
+(`debug!` only) with a backoff doubling up to 15 minutes. The F3 overlay
+(`net`, `full`) shows the short session id: the first 8 hex digits of
+`service.instance.id`.
+
+Check the client path headless (no window), end to end:
+
+```
+kubectl -n signoz port-forward svc/signoz-otel-collector 14318:4318
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318 cargo run -p tron-zero-client --example export_smoke
+```
+
+It records made-up figures, a scrubbed warning and a caught panic, exports
+through both the periodic and the final path, and prints its session id; in
+ClickHouse (`kubectl -n signoz exec chi-signoz-clickhouse-cluster-0-0-0 -c
+clickhouse -- clickhouse-client -q ...`) look in
+`signoz_metrics.time_series_v4` and `signoz_logs.logs_v2` for that
+`service.instance.id`.
+
 ## Settings file
 
 The client persists the player name, turn key bindings, rider look (color,
-shape), theme, effects toggle, performance overlay level (F3), saved accounts
+shape), theme, effects toggle, performance overlay level (F3), telemetry toggle, saved accounts
 and an optional `manager_url`
 to `client.json` in the platform config dir under `tron-zero\`
 (`%APPDATA%\tron-zero\client.json` on Windows; `TRON_CONFIG_FILE` overrides).
@@ -778,5 +827,5 @@ the client subscribes when it reaches `full` on a live session (or connects at
 `stats::sync_figures_subscription`); the latest figures are kept in
 `RemoteServerStats`. The server's loss is the share of packets *the server
 sent* on this link that were never acked, so it is the downlink twin of the
-client's own loss line. The session id line of `plans/telemetry.md` is not
-shown yet: the client has no session id until client telemetry (P4).
+client's own loss line. From `net` up the last line is the session id (see
+§ Telemetry, client export), for bug reports.

@@ -53,8 +53,12 @@ The official config plays five 90-second last-standing rounds. Other files there
 Client (`tron-zero-client`): `MANAGER_URL` (runtime) / `TRONZERO_MANAGER_URL`
 (build time; the release workflow bakes in the production lobby),
 `TRON_CONFIG_FILE`, `TRON_TUTORIAL`, `TRON_AUTOCONNECT=host:port`, `TRON_SIM_LATENCY_MS`,
-`TRON_SIM_JITTER_MS`, `TRON_SIM_LOSS_PCT`, `TRON_BOT_DEBUG`. Semantics are in
-`docs/guides/dev.md`. Settings live in `client.json` under the platform config dir.
+`TRON_SIM_JITTER_MS`, `TRON_SIM_LOSS_PCT`, `TRON_BOT_DEBUG`, `TRON_TELEMETRY=off`
+(no telemetry for this launch) and `OTEL_EXPORTER_OTLP_ENDPOINT` (where the
+client exports; unset, release builds use `https://telemetry.tronzero.dev`
+and debug builds export nothing; in the browser both are query parameters on
+a local dev host only). Semantics are in
+`docs/guides/dev.md`; the fields sent are in `PRIVACY.md`. Settings live in `client.json` under the platform config dir.
 
 Manager (`server-manager/`): `PORT` (3001; `MANAGER_PORT` fallback), `HOST`,
 `LOG_LEVEL`, `TRUST_PROXY`, `REGISTER_LIMIT_PER_MIN` and the ranked/store
