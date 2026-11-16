@@ -60,7 +60,7 @@ pub const MAX_BODY_BYTES: usize = 1024;
 /// How long a regular export may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the last export (quit, panic) may hold the process.
-const FINAL_TIMEOUT: Duration = Duration::from_secs(2);
+const FINAL_TIMEOUT: Duration = Duration::from_secs(1);
 /// Scope (`otel.scope.name`) of the panic record.
 pub const PANIC_SCOPE: &str = "panic";
 /// What the browser lets a keep-alive request carry (64 KiB, all of them
@@ -270,9 +270,10 @@ impl ClientExport {
     }
 
     /// The last export, on quit (native, blocking a short while) or when the
-    /// page is hidden (browser, keep-alive `fetch`). Nothing when disabled.
+    /// page is hidden (browser, keep-alive `fetch`). Nothing when disabled,
+    /// nor while the collector is failing (see [`Self::may_send_now`]).
     pub fn flush_final(&self) {
-        if !self.is_enabled() {
+        if !self.may_send_now() {
             return;
         }
         let metrics = self.metrics_json();
@@ -311,8 +312,15 @@ impl ClientExport {
         web::on_page_hide(move || export.flush_final());
     }
 
+    /// Whether a send that holds the process (quit, panic) is worth it:
+    /// enabled, and the last export did not fail. A collector known to be
+    /// down (not deployed, offline) must not delay quitting.
+    fn may_send_now(&self) -> bool {
+        self.is_enabled() && self.0.failures.load(Ordering::Acquire) == 0
+    }
+
     fn report_panic(&self, info: &std::panic::PanicHookInfo<'_>) {
-        if !self.is_enabled() {
+        if !self.may_send_now() {
             return;
         }
         let message = info.payload_as_str().unwrap_or("non-string panic payload");

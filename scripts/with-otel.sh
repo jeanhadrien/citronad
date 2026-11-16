@@ -50,7 +50,9 @@ find_collector() {
 reuse_only=${TRON_OTEL_REUSE:-}
 if [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ]; then
     found=$(find_collector || true)
-    if [ -z "$found" ] && [ "$reuse_only" = 1 ]; then
+    # Wait only when there is a cluster to forward from (else start at once).
+    if [ -z "$found" ] && [ "$reuse_only" = 1 ] && command -v kubectl >/dev/null 2>&1 \
+        && kubectl -n "$namespace" get "$service" --request-timeout=2s >/dev/null 2>&1; then
         for _ in $(seq $((reuse_wait_secs * 2))); do
             sleep 0.5
             found=$(find_collector || true)

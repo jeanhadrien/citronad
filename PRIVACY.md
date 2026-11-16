@@ -10,7 +10,9 @@ and the code ever disagree, the code is wrong.
 
 - **Settings > "Send anonymous performance data"**: unticked, nothing is
   recorded or sent from that moment on, and anything waiting to be sent is
-  dropped. The choice is saved with your other settings.
+  dropped. The choice is saved with your other settings. If you tick it
+  again in the same launch, three running totals (hitches, rollbacks, turn
+  verdicts) resume from the game's own counts, which kept running meanwhile.
 - `TRON_TELEMETRY=off` in the environment turns it off for one launch,
   whatever the setting says.
 - Development builds send nothing unless a developer points them at a
@@ -19,7 +21,8 @@ and the code ever disagree, the code is wrong.
 
 Release builds send to `https://telemetry.tronzero.dev` (an OpenTelemetry
 collector we run). If it cannot be reached, the game retries less and less
-often (at most once every 15 minutes) and never shows an error.
+often (at most once every 15 minutes), never shows an error, and does not
+try to send on quit or crash while it is failing.
 
 ## No identity
 

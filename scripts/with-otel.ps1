@@ -49,7 +49,13 @@ $reuseOnly = $env:TRON_OTEL_REUSE -eq '1'
 $forward = $null
 if (-not $env:OTEL_EXPORTER_OTLP_ENDPOINT) {
     $found = Find-Collector
-    if (-not $found -and $reuseOnly) {
+    # Wait only when there is a cluster to forward from (else start at once).
+    $clusterUp = $false
+    if (-not $found -and $reuseOnly -and (Get-Command kubectl -ErrorAction SilentlyContinue)) {
+        kubectl -n $Namespace get $Service --request-timeout=2s *> $null
+        $clusterUp = $LASTEXITCODE -eq 0
+    }
+    if (-not $found -and $clusterUp) {
         foreach ($i in 1..($ReuseWaitSecs * 2)) {
             Start-Sleep -Milliseconds 500
             $found = Find-Collector
