@@ -44,8 +44,10 @@ says who is sending (resource attributes), scrubs free text, and (feature
 
 ## P4 (client export), where it plugs in
 
-Without `otlp` the crate is attributes and scrub only, which build for
-wasm32. The client path adds a module beside `otlp.rs`: the same recorder on
+Without `otlp` the crate is attributes and scrub only. Alone it does not
+yet build for `wasm32-unknown-unknown`: `rand` needs getrandom's `wasm_js`
+backend, which the client's dependencies select (check it in the P4 spike).
+The client path adds a module beside `otlp.rs`: the same recorder on
 an SDK `ManualReader`, collected by a Bevy system and POSTed with `ehttp`
 (native and wasm), the panic hook calling `scrub`. A process that hosts a
 server and exports itself sees the hosted server's `server.*` and Lightyear

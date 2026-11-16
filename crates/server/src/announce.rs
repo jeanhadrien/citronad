@@ -411,12 +411,15 @@ fn do_register(agent: &ureq::Agent, cfg: &AnnounceConfig, web_open: bool) -> Opt
             }
         },
         Err(ureq::Error::StatusCode(409)) => {
+            // The address goes in the message, not a field: the telemetry
+            // scrub rewrites a message but drops a record with an address
+            // field, and this is the error operators most need to see.
             tracing::error!(
-                host = %cfg.advertised_host,
-                port = cfg.advertised_port,
-                "Manager register refused (409): another room already holds this host:port. \
+                "Manager register refused (409): another room already holds {}:{}. \
                  Either a previous run of this server has not expired yet (up to 40s), or two \
-                 servers share ADVERTISED_HOST/ADVERTISED_PORT"
+                 servers share ADVERTISED_HOST/ADVERTISED_PORT",
+                cfg.advertised_host,
+                cfg.advertised_port
             );
             None
         }
