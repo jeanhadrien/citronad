@@ -43,7 +43,7 @@ pub struct FrameStats {
 }
 
 /// Network figures of the current connection (zero while offline, except
-/// the counters, which run since launch).
+/// the rollback counters, which run since launch).
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct NetStats {
     /// A connected link exists; the link figures below are meaningful.
@@ -62,7 +62,8 @@ pub struct NetStats {
     /// Mean ticks re-simulated per rollback over [`ROLLBACK_WINDOW_SECS`];
     /// `None` without a rollback in the window.
     pub rollback_depth: Option<f32>,
-    /// Turn verdicts by outcome since launch (a sample, see [`TurnTally`]).
+    /// Turn verdicts by outcome on this connection (a sample, see
+    /// [`TurnTally`]; reset with the session).
     pub turns: TurnTally,
 }
 

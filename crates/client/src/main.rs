@@ -97,7 +97,11 @@ fn main() {
     stats::add_stats(&mut app);
     app.add_systems(
         PreUpdate,
-        render::cycle_overlay.after(bevy::input::InputSystems),
+        // Before the rebind capture: F3 pressed while capturing is bound,
+        // and must not also cycle once the capture has closed.
+        render::cycle_overlay
+            .after(bevy::input::InputSystems)
+            .before(input::buffer_keyboard_input),
     );
     app.init_resource::<render::ScoreboardShown>();
     // egui overlays share one pass; order keeps the menu above HUD/death on

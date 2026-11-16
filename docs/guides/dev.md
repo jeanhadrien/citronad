@@ -711,7 +711,7 @@ above. Unit tests and nettest cover the logic, not the windowed UI.
 (one number) and `net` (fps; frame time, its p99 over the last 300 frames and
 hitches over 50 ms since launch; ping, jitter and packet loss; rollbacks per
 second, mean depth in ticks over 5 s and total; late turns out of all turn
-verdicts seen). Settings > "Performance overlay" sets the same level, and it is
+verdicts seen on this connection). Settings > "Performance overlay" sets the same level, and it is
 saved in `client.json` (`overlay`). F3 is ignored while a key binding is being
 captured or the chat box is open. It shows in menus too.
 

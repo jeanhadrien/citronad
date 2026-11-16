@@ -75,7 +75,7 @@ pub struct TurnAckState {
     pub last_outcome: Option<TurnOutcome>,
     /// Commands below this seq are known to be decided by the server.
     pub received_below: u64,
-    /// Verdicts seen so far, by outcome.
+    /// Verdicts seen on this connection, by outcome.
     pub tally: TurnTally,
     /// `(seq, stamp)` of decided commands still waiting for their verdict,
     /// oldest first, so an `Applied` verdict can be compared with its stamp.
