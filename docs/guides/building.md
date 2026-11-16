@@ -44,6 +44,11 @@ The official config plays five 90-second last-standing rounds. Other files there
 | `ALLOW_LOOPBACK_ANNOUNCE` | unset | `1`/`true` (dev only) turns the loopback refusal into a warning. |
 | `TRON_BOT_DEBUG` | unset | Truthy: replicate bot decision snapshots for the client debug overlay (extra bandwidth; not for public servers). |
 | `RUST_LOG` | `info` | Standard Bevy/tracing filter. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL for metrics and WARN/ERROR logs (production: `https://telemetry.tronzero.dev`, once deployed). Unset: telemetry fully off. See `docs/guides/dev.md` § Telemetry. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Headers for the collector, e.g. `authorization=Bearer <token>`. A secret: env only, never logged. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports. |
+| `OTEL_RESOURCE_ATTRIBUTES` | unset | Extra resource attributes, e.g. `cloud.region=europe-west1`. |
+| `GIT_SHA` (build time) | `git rev-parse` | Commit reported as `tron.git_sha`; container builds have no `.git` and pass it as a build arg (`Dockerfile.server`). |
 
 Client (`tron-zero-client`): `MANAGER_URL` (runtime) / `TRONZERO_MANAGER_URL`
 (build time; the release workflow bakes in the production lobby),

@@ -15,7 +15,7 @@ manually (Space). Enter opens the player chat.
 - **Networking:** Lightyear 0.28 — server-authoritative, tick-based, client prediction + rollback, state replication. One server entity carries two transports: **raw UDP** for the desktop client (default `0.0.0.0:5000`, env `PORT`; unauthenticated, unencrypted) and **WebTransport** for browsers (UDP `WEB_PORT`, default 5001; self-signed ECDSA cert pinned by the `certHash` the server announces). Lightyear netcode connect tokens for the UDP path are planned, not wired.
 - **Client UI:** `bevy_egui` (menu, settings, server browser via `ehttp`, HUD, death overlay). Rendering is Bevy 2D.
 - **Lobby:** the server announces itself over HTTP to `server-manager/` (Bun + Express, in this repo): register, heartbeat, unregister, with a per-room bearer token.
-- **Other:** `serde` + `postcard` (wire), `tracing` (never `println!` in `crates/` non-test code; a clippy lint enforces it), `rand` (bot spawns, the client's network simulator and its random first-launch rider look only, never in the sim).
+- **Other:** `serde` + `postcard` (wire), `tracing` (never `println!` in `crates/` non-test code; a clippy lint enforces it), `rand` (bot spawns, the client's network simulator, its random first-launch rider look and the telemetry instance id only, never in the sim), `metrics` facade + OpenTelemetry OTLP/HTTP (`crates/telemetry`).
 
 ## Workspace layout
 
@@ -26,6 +26,7 @@ one for the area you are about to work in, and keep it current in the same chang
 - **`crates/bots/`** — the bot brain: one planner, difficulty = budget knobs, personality = weight vector, rosters.
 - **`crates/scene/`** — scenes: walls and riders (poses, trails, scripts, bot builds) set up on the arena, read from TOML. The lab's scenarios wrap one; so does each tutorial step (`scene::step`, with the shared `Judge`).
 - **`crates/server/`** — headless authoritative server: admission, turns, the match runner, bot seats, lobby announce.
+- **`crates/telemetry/`** — leaf crate (knows no game crate): resource attributes, privacy scrub, OTLP/HTTP export of metrics and WARN/ERROR logs. Installed only by a binary's `main` (the server's today), off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - **`crates/client/`** — desktop (UDP) and browser (wasm32, WebTransport) client: connection, input, render, UI.
 - **`crates/lab/`** — headless deterministic runner: scenarios, goldens, bot tournaments, tune, ladder. How an agent "plays" the game.
 - **`crates/nettest/`** — real server and clients over loopback UDP; the end-to-end netcode tests.
@@ -37,7 +38,7 @@ Lib + bin pairs keep logic in the lib so `nettest` can run the real apps.
 
 Code style is enforced by `cargo fmt -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` (workspace lints in `Cargo.toml`, test exemptions in `clippy.toml`, CI on PRs to `main` in `.github/workflows/lint.yml`); run both before committing.
 
-- **Dependency direction:** `shared` <- `bots` <- `scene` <- (`server`, `lab`); `client` knows `shared`, and on desktop only `server::embedded` (the hosted server, `host.rs`; never in the wasm build). `shared/` knows nobody (no mention of a runner, even in comments). `server/` and `lab/` are two runners of the same game and never know each other. The test for each piece: is it a rule of the game that holds whoever runs it (rider reset, spawn search, match flow)? Then it lives in `shared/` (or `bots/` for bot logic) and the runners call it. Does it describe how one runner drives or observes the game (env vars, replication, sessions, ranked reports; traces, metrics, seeds, TOML files)? Then it stays in that runner. Never mirror one runner's logic in the other: move it down.
+- **Dependency direction:** `shared` <- `bots` <- `scene` <- (`server`, `lab`); `telemetry` is a leaf used by `server` (and later `client`), never by `shared`, `bots`, `scene` or `lab`, which only write to the `metrics` facade if anything; `client` knows `shared`, and on desktop only `server::embedded` (the hosted server, `host.rs`; never in the wasm build). `shared/` knows nobody (no mention of a runner, even in comments). `server/` and `lab/` are two runners of the same game and never know each other. The test for each piece: is it a rule of the game that holds whoever runs it (rider reset, spawn search, match flow)? Then it lives in `shared/` (or `bots/` for bot logic) and the runners call it. Does it describe how one runner drives or observes the game (env vars, replication, sessions, ranked reports; traces, metrics, seeds, TOML files)? Then it stays in that runner. Never mirror one runner's logic in the other: move it down.
 - **Determinism:** the sim and the bots use no `rand`, no wall clock, no unsorted `HashMap` iteration. Randomness stays server-side outside the predicted state, or is seeded.
 - **Constants:** gameplay and tuning numbers are named consts, never inlined at call sites.
 - **Logging:** `tracing` only (never `println!` in `crates/` library code). `warn!` = denied/degraded, `info!` = lifecycle, `debug!` = per-tick noise.
@@ -51,7 +52,7 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `just test-sim` (`cargo nextest run -p tron-zero-shared`) — sim core (unit, property, rollback); fast.
 - `just test-lab` (`cargo nextest run -p tron-zero-lab`) — mechanics + golden traces; bless intended changes with `just bless` (`LAB_BLESS=1`).
 - `just test-net` (`cargo nextest run -p tron-zero-nettest`) — netcode over real UDP (about 1-2 min; serialized by `.config/nextest.toml`).
-- `just play [release]` — server + bots + auto-joining client with simulated 20 ms RTT (`TRON_SIM_*`, `TRON_AUTOCONNECT`).
+- `just play [release]` — server + bots + auto-joining client with simulated 20 ms RTT (`TRON_SIM_*`, `TRON_AUTOCONNECT`); the server exports telemetry to the local SigNoz when it is reachable (`scripts/with-otel.*`).
 - `just profile server|client|lab` (`scripts\profile.ps1`) — samply CPU profile on the `profiling` cargo profile, saved under `target/profiles/`; text reading with `profiler-cli` (`docs/guides/dev.md` § Profiling).
 - `bacon` (`bacon.toml`) — clippy watch loop by default; `bacon server` / `bacon client` restart on save.
 - `just dev-cloud [config]` — local server (room from `crates/server/config/dev-cloud.toml` by default) announcing to the Cloud Run manager (`ALLOW_LOOPBACK_ANNOUNCE=1`, so it advertises 127.0.0.1 on a public list).
@@ -76,7 +77,7 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `crates/server/config/official.toml` — the official server config (room, match rules: five 90-second last-standing rounds, bots), embedded in the server; `SERVER_CONFIG=path` loads another one. Game settings live in config files, deployment settings and secrets in env vars.
 - `EXPLORATION.md` (Armagetron ideas), `BOT-AI-EXPLORATION.md` (bot research) — not committed work.
 - `TODO.md` — things to do later, per scope (bot ideas, audio, spectator mode).
-- `plans/telemetry.md` — observability plan (OTLP from servers and clients; draft, not implemented).
+- `plans/telemetry.md` — observability plan (OTLP from servers and clients). P2 done: `crates/telemetry`, server figures in `server::stats`, `just play` exports to the local SigNoz (`docs/guides/dev.md` § Telemetry).
 
 # Agent (you)
 

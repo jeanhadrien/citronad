@@ -81,14 +81,20 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
   diffs) would bound that worst case.
 - [ ] Diagnostics: structured tracing correlating session, command, intended
   tick, applied/rejected and rollback range (the server `TurnLog` and harness
-  traces exist; client side and rollback ranges do not); RTT/jitter/loss,
-  correction and bandwidth metrics.
+  traces exist; client side and rollback ranges do not); client-side
+  RTT/jitter/loss and correction metrics. Server side exported over OTLP
+  (`plans/telemetry.md` P2, `crates/server/src/stats.rs`): per-link RTT and
+  jitter histograms, turn fates by outcome, Lightyear's bytes and packet
+  counters (`transport/*`, `packets/lost` vs `packets/send`; per-link loss
+  is private to Lightyear).
 - [ ] Presentation and capacity: render smoothing exists (see
   `docs/specs/netcode-design.md`), but its feel under real jitter and loss is
   unmeasured and opponent trail tails still step at snapshot rate. Still to do:
   rollback cost and brute-force collision
-  scans at the intended player count; server tick-time percentiles against the
-  8.33 ms budget; declared player cap, bandwidth and correction targets.
+  scans at the intended player count; declared player cap, bandwidth and
+  correction targets. Server tick-time percentiles against the 8.33 ms budget
+  exist (`ServerStats`, `server.tick.duration`, `server.tick.overrun.total`);
+  real-player numbers do not yet.
 
 ## Open: UI, deployment and operations
 

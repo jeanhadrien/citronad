@@ -20,6 +20,7 @@ default:
 
 # --- play ------------------------------------------------------------------
 
+# The server exports telemetry to local SigNoz when it is there (scripts/with-otel.*).
 # Server + bots + a client that joins by itself with a simulated 20 ms RTT; profile: dev | release
 [env("TRON_AUTOCONNECT", "127.0.0.1:5000")]
 [env("TRON_SIM_LATENCY_MS", sim_latency)]
@@ -27,10 +28,11 @@ default:
 [group('play')]
 [windows]
 play profile="dev":
-    @Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-server'; cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p tron-zero-server"; \
+    @Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-server'; ./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p tron-zero-server"; \
     Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-client'; cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client"; \
     Write-Host 'Server and client launched (simulated RTT {{ sim_latency }} ms). Close both windows to stop.'
 
+# The server exports telemetry to local SigNoz when it is there (scripts/with-otel.*).
 # Server + bots + a client that joins by itself with a simulated 20 ms RTT; profile: dev | release
 [env("TRON_AUTOCONNECT", "127.0.0.1:5000")]
 [env("TRON_SIM_LATENCY_MS", sim_latency)]
@@ -40,7 +42,7 @@ play profile="dev":
 play profile="dev":
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p tron-zero-server &
+    scripts/with-otel.sh cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p tron-zero-server &
     server_pid=$!
     trap 'kill "$server_pid" 2>/dev/null || true' EXIT INT TERM
     echo "Server and client launching (simulated RTT {{ sim_latency }} ms). Close the client to stop."
@@ -56,7 +58,7 @@ play profile="dev":
 [windows]
 dev-cloud $SERVER_CONFIG="crates/server/config/dev-cloud.toml":
     @Write-Host 'Starting server from {{ SERVER_CONFIG }} against {{ prod_manager }}'; \
-    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-server (cloud)'; cargo run -p tron-zero-server"; \
+    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-server (cloud)'; ./scripts/with-otel.ps1 cargo run -p tron-zero-server"; \
     Write-Host 'Waiting for registration...'; Start-Sleep 8; \
     Write-Host 'Current rooms:'; curl.exe -s '{{ prod_manager }}api/rooms'; Write-Host ''; \
     Write-Host 'Starting client against the same manager. Server browser, Refresh, Connect.'; \
@@ -74,7 +76,7 @@ dev-cloud $SERVER_CONFIG="crates/server/config/dev-cloud.toml":
     #!/usr/bin/env bash
     set -euo pipefail
     echo "Starting server from {{ SERVER_CONFIG }} against {{ prod_manager }}"
-    cargo run -p tron-zero-server &
+    scripts/with-otel.sh cargo run -p tron-zero-server &
     server_pid=$!
     trap 'kill "$server_pid" 2>/dev/null || true' EXIT INT TERM
     echo "Waiting for registration..."; sleep 8
