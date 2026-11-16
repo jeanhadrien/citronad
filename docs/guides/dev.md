@@ -753,7 +753,11 @@ above. Unit tests and nettest cover the logic, not the windowed UI.
 (one number) and `net` (fps; frame time, its p99 over the last 300 frames and
 hitches over 50 ms since launch; ping, jitter and packet loss; rollbacks per
 second, mean depth in ticks over 5 s and total; late turns out of all turn
-verdicts seen on this connection). Settings > "Performance overlay" sets the same level, and it is
+verdicts seen on this connection) and `full` (everything `net` shows, a graph
+of the last 240 frame times and pings, and the server's figures: tick p50/p99
+and overruns, riders and bots, this link's loss as the server sees it, and the
+link's bytes/s in and out as the server counts them; "no data" while offline or
+before the first figures arrive). Settings > "Performance overlay" sets the same level, and it is
 saved in `client.json` (`overlay`). F3 is ignored while a key binding is being
 captured or the chat box is open. It shows in menus too.
 
@@ -766,3 +770,13 @@ vendored accessor); rollbacks from Lightyear's `PredictionMetrics`. A turn is
 late when the server executed it after the tick the client predicted (it costs
 a rollback) or rejected it as `TooLate`. The server reports only the newest
 verdict per ack on an unreliable channel, so the turn counts are a sample.
+
+The server figures come from the server's own `ServerStats` (the same values
+it exports over OTLP), sent once a second only while the client is at `full`:
+the client subscribes when it reaches `full` on a live session (or connects at
+`full`) and unsubscribes when it leaves it (`FiguresSubscription`,
+`stats::sync_figures_subscription`); the latest figures are kept in
+`RemoteServerStats`. The server's loss is the share of packets *the server
+sent* on this link that were never acked, so it is the downlink twin of the
+client's own loss line. The session id line of `plans/telemetry.md` is not
+shown yet: the client has no session id until client telemetry (P4).

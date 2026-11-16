@@ -480,6 +480,28 @@ impl TestClient {
         }
     }
 
+    /// Set the performance overlay level, as F3 or Settings do (`Full`
+    /// subscribes to the server's figures).
+    pub fn set_overlay(&mut self, level: tc::render::OverlayLevel) {
+        self.app.world_mut().insert_resource(level);
+    }
+
+    /// The server figures the overlay would show, if any.
+    pub fn server_figures(&self) -> Option<shared::protocol::ServerFigures> {
+        self.app
+            .world()
+            .resource::<tc::stats::RemoteServerStats>()
+            .latest
+    }
+
+    /// `ServerFigures` messages that reached this client so far, shown or not.
+    pub fn figure_arrivals(&self) -> u32 {
+        self.app
+            .world()
+            .resource::<tc::stats::RemoteServerStats>()
+            .arrivals
+    }
+
     /// Open or close the in-game menu (which swallows turn keys).
     pub fn set_menu_open(&mut self, open: bool) {
         self.app.world_mut().resource_mut::<MenuState>().open = open;

@@ -143,6 +143,15 @@ impl TestServer {
             .count()
     }
 
+    /// Number of client links subscribed to the server figures.
+    pub fn figure_subscribers(&mut self) -> usize {
+        let world = self.app.world_mut();
+        world
+            .query_filtered::<(), With<ts::figures::FiguresSubscriber>>()
+            .iter(world)
+            .count()
+    }
+
     /// Number of client links the server replicates the world to.
     pub fn replicating_link_count(&mut self) -> usize {
         let world = self.app.world_mut();

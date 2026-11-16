@@ -602,6 +602,7 @@ pub fn add_lifecycle_systems(app: &mut App) {
     // `Look` keeps a value inserted earlier (the configured one).
     app.init_resource::<crate::look::Look>();
     app.init_resource::<crate::look::LookSync>();
+    crate::stats::add_server_figures(app);
     // Frame start: raw input is read, the monitor then sees this frame's
     // network messages and replicated entities.
     app.add_systems(
@@ -610,9 +611,10 @@ pub fn add_lifecycle_systems(app: &mut App) {
             crate::menu::begin_input_frame,
             crate::attach_local_input,
             monitor_connection,
-            // Right after the hello is queued: SetLook follows it on the same
-            // ordered channel.
+            // Right after the hello is queued: SetLook and the figures
+            // subscription follow it on the same ordered channel.
             crate::look::send_look,
+            crate::stats::sync_figures_subscription,
         )
             .chain()
             .after(bevy::input::InputSystems)

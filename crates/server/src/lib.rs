@@ -12,6 +12,7 @@ pub mod chat;
 pub mod config;
 pub mod elimination;
 pub mod embedded;
+pub mod figures;
 pub mod game;
 mod look;
 pub mod probe;
@@ -192,6 +193,8 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     // Tick timings, counts and link figures (`ServerStats`); exported only
     // where `main.rs` adds `stats::add_publish`.
     stats::add(app);
+    // Those figures, once per period, to the links that subscribed.
+    figures::add(app);
 
     // Spawn the arena once on startup (replicated to all clients).
     app.add_systems(Startup, systems::spawn_server_arena_and_start);

@@ -71,8 +71,18 @@ zero-width), exotic whitespace is normalized, and de-duplication compares a
 case- and space-folded `name_key`.
 Each link also has a `LinkBudget` (`budget.rs`) counting messages that a
 well-behaved client sends rarely: turn batches, rejected turns, session and
-respawn requests, chat messages, look changes, in one-second windows. A link over its
-allowance is closed.
+respawn requests, chat messages, look changes, figure subscriptions, in
+one-second windows. A link over its allowance is closed.
+Server figures (`server/figures.rs`): a client whose performance overlay is at
+`Full` sends `FiguresSubscription { on }` on `SessionChannel` (after its hello,
+again on a reconnect, `on: false` when it leaves the level). The server marks
+the link (`FiguresSubscriber`) and, once per stats period (1 s), sends each
+subscribed admitted link a `ServerFigures` on the sequenced-unreliable
+`FiguresChannel`: tick p50/p99 (µs), overruns, humans and bots, that link's
+loss as the server sees it (basis points) and its payload bytes/s in and out.
+All of it is read from `ServerStats`; only subscribed links have their bytes
+counted or get a message, so an unsubscribed link costs nothing. Both messages
+are registered last (protocol version 15).
 Chat (`server/chat.rs`) uses an ordered-reliable `ChatChannel`: the client sends
 `ChatSend { text }`, the server sanitizes it (`sanitize_chat`: no control or
 invisible format characters, collapsed whitespace, 160 chars), labels it with

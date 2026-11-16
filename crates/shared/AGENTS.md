@@ -56,7 +56,10 @@ reconciliation only. A trail is one `Trail(Vec<Vec2>)` of corners, sent on
 turns. Turns are sequenced `TurnCommand`s resent in each tick's `TurnBatch`
 (<= 16 commands, 48 ticks), decided once by the server within a 12-tick late
 window. The first message of a link is `SessionHello`; nothing replicates
-before admission.
+before admission. A link may subscribe to `ServerFigures` (`FiguresSubscription`
+on `SessionChannel`); the figures then come about once a second on the
+sequenced-unreliable `FiguresChannel`. New messages and channels are appended
+at the end of `register_protocol`, so the hello ids stay stable.
 
 ## Test
 

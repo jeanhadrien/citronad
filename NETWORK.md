@@ -88,8 +88,11 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
   server exports over OTLP (`plans/telemetry.md` P2,
   `crates/server/src/stats.rs`): per-link RTT and jitter histograms, turn
   fates by outcome, Lightyear's bytes and packet counters (`transport/*`,
-  `packets/lost` vs `packets/send`). Still open: exporting the client figures,
-  per-link loss on the server and the structured tracing above.
+  `packets/lost` vs `packets/send`), per-link loss (`server.link.loss`). The
+  `full` overlay level also shows the server's tick percentiles, overruns,
+  rider counts and the link's loss and bytes/s as the server sees them
+  (`ServerFigures`, `crates/server/src/figures.rs`). Still open: exporting the
+  client figures and the structured tracing above.
 - [ ] Presentation and capacity: render smoothing exists (see
   `docs/specs/netcode-design.md`), but its feel under real jitter and loss is
   unmeasured and opponent trail tails still step at snapshot rate. Still to do:

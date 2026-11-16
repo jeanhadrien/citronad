@@ -1,9 +1,13 @@
 //! Performance overlay (F3): frame and network figures in the bottom-right
 //! corner. Separate from the bot debug view (`debug.rs`).
 //!
-//! It computes nothing: every figure is read from [`FrameStats`] and
-//! [`NetStats`] (`crate::stats`). The level is a player preference, saved
-//! with the others and set in Settings.
+//! It computes nothing: every figure is read from [`FrameStats`],
+//! [`NetStats`], [`GraphHistory`] and [`RemoteServerStats`] (`crate::stats`).
+//! The level is a player preference, saved with the others and set in
+//! Settings. At [`OverlayLevel::Full`] the client subscribes to the server's
+//! figures (`stats::sync_figures_subscription`).
+
+use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
@@ -11,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::ChatState;
 use crate::settings::RebindState;
-use crate::stats::{FrameStats, NetStats};
+use crate::stats::{FrameStats, GRAPH_SAMPLES, GraphHistory, NetStats, RemoteServerStats};
 use crate::theme::Theme;
 
 /// Key that cycles the overlay level.
@@ -22,6 +26,15 @@ const TEXT_SIZE: f32 = 12.0;
 const CORNER_MARGIN: f32 = 16.0;
 /// Overlay text opacity, like the HUD.
 const OVERLAY_ALPHA: f32 = 0.8;
+/// Size of one graph (points).
+const GRAPH_SIZE: [f32; 2] = [220.0, 36.0];
+/// Lowest top of the frame-time graph (ms): one 60 Hz frame, so a smooth
+/// run sits low instead of filling the box.
+const FRAME_GRAPH_FLOOR_MS: f32 = 1000.0 / 60.0;
+/// Lowest top of the ping graph (ms).
+const PING_GRAPH_FLOOR_MS: f32 = 50.0;
+/// Opacity of the graph backdrop (out of 255).
+const GRAPH_FILL_ALPHA: u8 = 48;
 
 /// How much the overlay shows. Ordered from least to most; F3 walks
 /// [`Self::ALL`] in order. A richer level goes at the end of `ALL`.
@@ -33,10 +46,12 @@ pub enum OverlayLevel {
     Fps,
     /// Frame and network figures.
     Net,
+    /// `Net`, plus the server's figures and a frame-time and ping graph.
+    Full,
 }
 
 impl OverlayLevel {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Fps, Self::Net];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Fps, Self::Net, Self::Full];
 
     /// The next level, wrapping back to `Off`.
     pub fn next(self) -> Self {
@@ -52,6 +67,7 @@ impl OverlayLevel {
             Self::Off => "Off",
             Self::Fps => "FPS",
             Self::Net => "Network",
+            Self::Full => "Full",
         }
     }
 }
@@ -70,11 +86,21 @@ pub fn cycle_overlay(
 }
 
 /// The overlay's lines for `level`; empty when off. Pure so tests skip egui.
-pub fn overlay_lines(level: OverlayLevel, frame: &FrameStats, net: &NetStats) -> Vec<String> {
+pub fn overlay_lines(
+    level: OverlayLevel,
+    frame: &FrameStats,
+    net: &NetStats,
+    server: &RemoteServerStats,
+) -> Vec<String> {
     let fps = format!("{:.0} fps", frame.fps);
     match level {
         OverlayLevel::Off => Vec::new(),
         OverlayLevel::Fps => vec![fps],
+        OverlayLevel::Full => {
+            let mut lines = overlay_lines(OverlayLevel::Net, frame, net, server);
+            lines.extend(server_lines(net, server));
+            lines
+        }
         OverlayLevel::Net => {
             let mut lines = vec![
                 fps,
@@ -111,14 +137,79 @@ pub fn overlay_lines(level: OverlayLevel, frame: &FrameStats, net: &NetStats) ->
     }
 }
 
+/// The server's lines of the `Full` level: its figures, or why there are none.
+fn server_lines(net: &NetStats, server: &RemoteServerStats) -> Vec<String> {
+    if !net.connected {
+        return vec!["server: no data (offline)".to_owned()];
+    }
+    let Some(figures) = server.latest else {
+        return vec!["server: no data yet".to_owned()];
+    };
+    vec![
+        format!(
+            "server tick p50 {:.2} ms  p99 {:.2} ms  overruns {}",
+            figures.tick_p50_ms(),
+            figures.tick_p99_ms(),
+            figures.overruns
+        ),
+        format!(
+            "server riders {} + {} bots  loss {:.1}%",
+            figures.humans,
+            figures.bots,
+            figures.loss() * 100.0
+        ),
+        format!(
+            "server link in {:.1} kB/s  out {:.1} kB/s",
+            f64::from(figures.bytes_in_per_sec) / 1000.0,
+            f64::from(figures.bytes_out_per_sec) / 1000.0
+        ),
+    ]
+}
+
+/// A line graph of `values` (oldest first) in a fixed box, scaled to their
+/// maximum but never below `floor`, with its caption above.
+fn graph(ui: &mut egui::Ui, caption: &str, values: &VecDeque<f32>, floor: f32, theme: &Theme) {
+    let max = values.iter().copied().fold(0.0_f32, f32::max);
+    ui.label(
+        egui::RichText::new(format!("{caption}  max {max:.1} ms"))
+            .size(TEXT_SIZE)
+            .family(egui::FontFamily::Monospace)
+            .color(theme.body.egui().gamma_multiply(OVERLAY_ALPHA)),
+    );
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::from(GRAPH_SIZE), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, theme.track.egui_alpha(GRAPH_FILL_ALPHA));
+    if values.len() < 2 {
+        return;
+    }
+    let top = max.max(floor);
+    let step = rect.width() / (GRAPH_SAMPLES - 1) as f32;
+    // Newest at the right edge, so a short history grows from the right.
+    let start = rect.right() - step * (values.len() - 1) as f32;
+    let points: Vec<egui::Pos2> = values
+        .iter()
+        .enumerate()
+        .map(|(i, &value)| {
+            let y = rect.bottom() - rect.height() * (value / top).clamp(0.0, 1.0);
+            egui::pos2(start + step * i as f32, y)
+        })
+        .collect();
+    painter.add(egui::Shape::line(
+        points,
+        egui::Stroke::new(1.0, theme.accent.egui().gamma_multiply(OVERLAY_ALPHA)),
+    ));
+}
+
 pub fn perf_overlay_ui(
     mut contexts: EguiContexts,
     level: Res<OverlayLevel>,
     frame: Res<FrameStats>,
     net: Res<NetStats>,
+    server: Res<RemoteServerStats>,
+    history: Res<GraphHistory>,
     theme: Res<Theme>,
 ) {
-    let lines = overlay_lines(*level, &frame, &net);
+    let lines = overlay_lines(*level, &frame, &net, &server);
     if lines.is_empty() {
         return;
     }
@@ -131,6 +222,10 @@ pub fn perf_overlay_ui(
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ctx, |ui| {
+            if *level == OverlayLevel::Full {
+                graph(ui, "frame", &history.frame_ms, FRAME_GRAPH_FLOOR_MS, &theme);
+                graph(ui, "ping", &history.ping_ms, PING_GRAPH_FLOOR_MS, &theme);
+            }
             for line in lines {
                 ui.label(
                     egui::RichText::new(line)
@@ -159,7 +254,12 @@ mod tests {
         }
         assert_eq!(
             seen,
-            vec![OverlayLevel::Fps, OverlayLevel::Net, OverlayLevel::Off]
+            vec![
+                OverlayLevel::Fps,
+                OverlayLevel::Net,
+                OverlayLevel::Full,
+                OverlayLevel::Off
+            ]
         );
     }
 
@@ -222,12 +322,13 @@ mod tests {
         };
         net.turns.on_time = 9;
         net.turns.applied_late = 1;
-        assert!(overlay_lines(OverlayLevel::Off, &frame, &net).is_empty());
+        let server = RemoteServerStats::default();
+        assert!(overlay_lines(OverlayLevel::Off, &frame, &net, &server).is_empty());
         assert_eq!(
-            overlay_lines(OverlayLevel::Fps, &frame, &net),
+            overlay_lines(OverlayLevel::Fps, &frame, &net, &server),
             vec!["144 fps"]
         );
-        let lines = overlay_lines(OverlayLevel::Net, &frame, &net);
+        let lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server);
         assert_eq!(
             lines,
             vec![
@@ -240,8 +341,45 @@ mod tests {
         );
         net.connected = false;
         net.rollback_depth = None;
-        let lines = overlay_lines(OverlayLevel::Net, &frame, &net);
+        let lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server);
         assert_eq!(lines[2], "offline");
         assert!(lines[3].contains("depth -"));
+    }
+
+    #[test]
+    fn full_adds_the_server_figures_or_says_why_there_are_none() {
+        let frame = FrameStats::default();
+        let mut net = NetStats::default();
+        let mut server = RemoteServerStats::default();
+        let net_lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server);
+        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server);
+        assert_eq!(
+            full[..net_lines.len()],
+            net_lines[..],
+            "everything Net shows"
+        );
+        assert_eq!(full[net_lines.len()..], ["server: no data (offline)"]);
+        net.connected = true;
+        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server);
+        assert_eq!(full.last().unwrap(), "server: no data yet");
+        server.latest = Some(shared::protocol::ServerFigures {
+            tick_p50_us: 420,
+            tick_p99_us: 1_250,
+            overruns: 3,
+            humans: 2,
+            bots: 5,
+            loss_bp: 150,
+            bytes_in_per_sec: 1_800,
+            bytes_out_per_sec: 14_000,
+        });
+        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server);
+        assert_eq!(
+            full[full.len() - 3..],
+            [
+                "server tick p50 0.42 ms  p99 1.25 ms  overruns 3",
+                "server riders 2 + 5 bots  loss 1.5%",
+                "server link in 1.8 kB/s  out 14.0 kB/s",
+            ]
+        );
     }
 }

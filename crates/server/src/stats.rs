@@ -1,7 +1,7 @@
 //! Server figures: computed once, by a system, into [`ServerStats`], which
 //! both sinks read: [`publish`] writes them to the `metrics` facade (only
-//! the server binary adds it), and the client overlay will receive them (P3
-//! of `plans/telemetry.md`). Counters of discrete events (admissions, turns,
+//! the server binary adds it), and `figures` sends them to the links that
+//! subscribed (the client's `Full` performance overlay). Counters of discrete events (admissions, turns,
 //! budget refusals, deaths...) are `metrics` macros at their hook, named by
 //! the consts of [`metric`].
 //!
@@ -16,6 +16,7 @@ use lightyear::prelude::server::ClientOf;
 use lightyear::prelude::*;
 
 use crate::admission::AwaitingHello;
+use crate::figures::FiguresSubscriber;
 use crate::systems::Human;
 
 /// Every metric name the server emits (Lightyear's own `transport/*`,
@@ -43,6 +44,9 @@ pub mod metric {
     /// Histogram (ms): each human link's RTT and jitter, sampled per period.
     pub const LINK_RTT: &str = "server.link.rtt";
     pub const LINK_JITTER: &str = "server.link.jitter";
+    /// Histogram (%): each admitted link's loss (packets the server sent
+    /// that were never acked), sampled per period.
+    pub const LINK_LOSS: &str = "server.link.loss";
     /// Counter: turn command fates by `outcome` (`queued`, `applied`, or the
     /// rejection reason).
     pub const TURNS_TOTAL: &str = "server.turns.total";
@@ -102,17 +106,21 @@ pub const RTT_BOUNDS_MS: &[f64] = &[
 ];
 pub const JITTER_BOUNDS_MS: &[f64] =
     &[1.0, 2.0, 3.0, 5.0, 7.5, 10.0, 15.0, 20.0, 30.0, 50.0, 100.0];
+pub const LOSS_BOUNDS_PCT: &[f64] = &[
+    0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.5, 10.0, 15.0, 20.0, 30.0, 50.0, 100.0,
+];
 pub const ROUND_BOUNDS_SECS: &[f64] = &[
     5.0, 10.0, 20.0, 30.0, 45.0, 60.0, 75.0, 90.0, 120.0, 180.0, 300.0, 600.0,
 ];
 
 /// The bucket bounds of every histogram, for the recorder.
-pub fn histogram_bounds() -> [(&'static str, &'static [f64]); 5] {
+pub fn histogram_bounds() -> [(&'static str, &'static [f64]); 6] {
     [
         (metric::TICK_DURATION, TICK_BOUNDS_MS),
         (metric::BOT_PLAN_DURATION, BOT_PLAN_BOUNDS_MS),
         (metric::LINK_RTT, RTT_BOUNDS_MS),
         (metric::LINK_JITTER, JITTER_BOUNDS_MS),
+        (metric::LINK_LOSS, LOSS_BOUNDS_PCT),
         (metric::ROUND_DURATION, ROUND_BOUNDS_SECS),
     ]
 }
@@ -156,6 +164,11 @@ pub fn describe() {
         "Round-trip time per link"
     );
     describe_histogram!(metric::LINK_JITTER, Unit::Milliseconds, "Jitter per link");
+    describe_histogram!(
+        metric::LINK_LOSS,
+        Unit::Percent,
+        "Packet loss per link, server to client"
+    );
     describe_counter!(metric::TURNS_TOTAL, Unit::Count, "Turn commands by outcome");
     describe_counter!(
         metric::BUDGET_DENIED_TOTAL,
@@ -194,7 +207,7 @@ pub fn describe() {
 
 /// The server's figures as of the last stats period ([`STATS_PERIOD_SECS`]).
 /// Updated by [`update_stats`] on every server (hosted ones included); read
-/// by [`publish`] and, later, by the overlay's subscription.
+/// by [`publish`] and by `figures::send_figures`.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct ServerStats {
     pub uptime_secs: f64,
@@ -214,8 +227,33 @@ pub struct ServerStats {
     pub rtt_max_ms: f32,
     pub jitter_p50_ms: f32,
     pub bot_plan_p99_ms: f32,
+    /// Each admitted link, sorted by entity.
+    pub per_link: Vec<LinkFigures>,
     /// The period's raw samples, for histograms.
     pub period: PeriodSamples,
+}
+
+impl ServerStats {
+    /// The figures of `link`, if it was admitted at the end of the period.
+    pub fn link(&self, link: Entity) -> Option<&LinkFigures> {
+        self.per_link
+            .binary_search_by_key(&link, |figures| figures.link)
+            .ok()
+            .map(|index| &self.per_link[index])
+    }
+}
+
+/// One admitted link as of the end of a stats period.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LinkFigures {
+    pub link: Entity,
+    /// Fraction (0..=1) of the packets the server sent on this link that
+    /// were never acked, over the transport's rolling window (5 s).
+    pub loss: f32,
+    /// Payload bytes per second over the period; only counted while the
+    /// link is subscribed to figures (`figures::FiguresSubscriber`), else 0.
+    pub bytes_in_per_sec: u32,
+    pub bytes_out_per_sec: u32,
 }
 
 /// Samples of one stats period.
@@ -225,6 +263,8 @@ pub struct PeriodSamples {
     pub bot_plan_ms: Vec<f32>,
     pub rtt_ms: Vec<f32>,
     pub jitter_ms: Vec<f32>,
+    /// Loss per admitted link, in percent.
+    pub loss_pct: Vec<f32>,
 }
 
 /// Raw timings collected between two stats periods.
@@ -310,7 +350,16 @@ pub fn update_stats(
     mut stats: ResMut<ServerStats>,
     humans: Query<&ControlledBy, (With<Human>, With<shared::Player>)>,
     bots: Query<(), (With<crate::bot::BotBrain>, With<shared::Player>)>,
-    links: Query<(&Link, Has<AwaitingHello>), (With<ClientOf>, With<Connected>)>,
+    mut links: Query<
+        (
+            Entity,
+            &Link,
+            Option<&Transport>,
+            Option<&mut FiguresSubscriber>,
+            Has<AwaitingHello>,
+        ),
+        (With<ClientOf>, With<Connected>),
+    >,
 ) {
     let now = time.elapsed_secs_f64();
     if now < *next {
@@ -322,19 +371,39 @@ pub fn update_stats(
     let bot_plan_ms = std::mem::take(&mut samples.bot_plan_ms);
     let ticks = sorted(&tick_ms);
     let plans = sorted(&bot_plan_ms);
-    let human_links: Vec<&Link> = humans
+    let (rtt_ms, jitter_ms): (Vec<f32>, Vec<f32>) = humans
         .iter()
-        .filter_map(|controlled| links.get(controlled.owner).ok().map(|(link, _)| link))
-        .collect();
-    let rtt_ms: Vec<f32> = human_links
-        .iter()
-        .map(|link| link.stats.rtt.as_secs_f32() * 1000.0)
-        .collect();
-    let jitter_ms: Vec<f32> = human_links
-        .iter()
-        .map(|link| link.stats.jitter.as_secs_f32() * 1000.0)
-        .collect();
+        .filter_map(|controlled| links.get(controlled.owner).ok())
+        .map(|(_, link, ..)| {
+            (
+                link.stats.rtt.as_secs_f32() * 1000.0,
+                link.stats.jitter.as_secs_f32() * 1000.0,
+            )
+        })
+        .unzip();
     let rtts = sorted(&rtt_ms);
+    let mut per_link = Vec::new();
+    let (mut link_count, mut unadmitted) = (0, 0);
+    for (entity, _, transport, subscriber, waiting) in &mut links {
+        link_count += 1;
+        if waiting {
+            unadmitted += 1;
+            continue;
+        }
+        let (bytes_in_per_sec, bytes_out_per_sec) =
+            subscriber.map_or((0, 0), |mut subscriber| subscriber.take_rates(now));
+        per_link.push(LinkFigures {
+            link: entity,
+            loss: transport.map_or(0.0, Transport::packet_loss),
+            bytes_in_per_sec,
+            bytes_out_per_sec,
+        });
+    }
+    per_link.sort_by_key(|figures| figures.link);
+    let loss_pct = per_link
+        .iter()
+        .map(|figures| figures.loss * 100.0)
+        .collect();
 
     *stats = ServerStats {
         uptime_secs: now,
@@ -345,17 +414,19 @@ pub fn update_stats(
         overruns: samples.overruns,
         humans: humans.iter().count() as u32,
         bots: bots.iter().count() as u32,
-        links: links.iter().count() as u32,
-        unadmitted: links.iter().filter(|(_, waiting)| *waiting).count() as u32,
+        links: link_count,
+        unadmitted,
         rtt_p50_ms: percentile(&rtts, 0.5),
         rtt_max_ms: rtts.last().copied().unwrap_or(0.0),
         jitter_p50_ms: percentile(&sorted(&jitter_ms), 0.5),
         bot_plan_p99_ms: percentile(&plans, 0.99),
+        per_link,
         period: PeriodSamples {
             tick_ms,
             bot_plan_ms,
             rtt_ms,
             jitter_ms,
+            loss_pct,
         },
     };
 }
@@ -381,6 +452,7 @@ pub fn publish(stats: Res<ServerStats>) {
     record(metric::BOT_PLAN_DURATION, &stats.period.bot_plan_ms);
     record(metric::LINK_RTT, &stats.period.rtt_ms);
     record(metric::LINK_JITTER, &stats.period.jitter_ms);
+    record(metric::LINK_LOSS, &stats.period.loss_pct);
 }
 
 #[cfg(test)]
@@ -427,5 +499,63 @@ mod tests {
         assert_eq!(stats.tick_max_ms, 20.0);
         assert_eq!(stats.overruns, 1);
         assert_eq!(stats.period.bot_plan_ms, [0.5]);
+    }
+
+    #[test]
+    fn admitted_links_get_figures_and_subscribers_their_byte_rates() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Samples>();
+        app.init_resource::<ServerStats>();
+        app.add_systems(Update, update_stats);
+        let waiting = app
+            .world_mut()
+            .spawn((
+                ClientOf,
+                RemoteId(PeerId::Local(1)),
+                Connected,
+                Link::default(),
+                AwaitingHello::default(),
+            ))
+            .id();
+        let plain = app
+            .world_mut()
+            .spawn((
+                ClientOf,
+                RemoteId(PeerId::Local(2)),
+                Connected,
+                Link::default(),
+            ))
+            .id();
+        app.update();
+        let subscribed = app
+            .world_mut()
+            .spawn((
+                ClientOf,
+                RemoteId(PeerId::Local(3)),
+                Connected,
+                Link::default(),
+                FiguresSubscriber {
+                    received: 1_000,
+                    sent: 9_000,
+                    since: 0.0,
+                },
+            ))
+            .id();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        app.update();
+        let stats = app.world().resource::<ServerStats>();
+        assert_eq!((stats.links, stats.unadmitted), (3, 1));
+        assert!(stats.link(waiting).is_none(), "not admitted");
+        let plain = stats.link(plain).unwrap();
+        assert_eq!((plain.bytes_in_per_sec, plain.bytes_out_per_sec), (0, 0));
+        assert_eq!(plain.loss, 0.0, "no transport");
+        let rates = stats.link(subscribed).unwrap();
+        assert!(rates.bytes_in_per_sec > 0 && rates.bytes_in_per_sec <= 1_000);
+        let (sent, received) = (rates.bytes_out_per_sec, rates.bytes_in_per_sec);
+        assert!(sent.abs_diff(9 * received) <= 9, "{sent} vs 9 x {received}");
+        assert_eq!(stats.period.loss_pct, [0.0, 0.0]);
+        let counted = app.world().get::<FiguresSubscriber>(subscribed).unwrap();
+        assert_eq!((counted.received, counted.sent), (0, 0), "count restarted");
     }
 }

@@ -30,10 +30,13 @@ pub enum Meter {
     /// `SetLook` messages. A client coalesces color-picker drags to at most a
     /// handful per second; this leaves room for bursts and reconnect resends.
     LookChanges,
+    /// `FiguresSubscription` messages: one per overlay level change or
+    /// reconnect, so a few per second at most even when F3 is mashed.
+    FigureSubscriptions,
 }
 
 impl Meter {
-    const COUNT: usize = 7;
+    const COUNT: usize = 8;
 
     /// The `kind` label of a refusal (`metric::BUDGET_DENIED_TOTAL`).
     fn label(self) -> &'static str {
@@ -45,6 +48,7 @@ impl Meter {
             Self::Handshake => "handshake",
             Self::ChatMessages => "chat_messages",
             Self::LookChanges => "look_changes",
+            Self::FigureSubscriptions => "figure_subscriptions",
         }
     }
 
@@ -52,7 +56,10 @@ impl Meter {
         match self {
             Self::TurnBatches => 5 * TICK_HZ as u32,
             Self::TurnRejections => 60,
-            Self::SessionRequests | Self::RespawnRequests | Self::Handshake => 10,
+            Self::SessionRequests
+            | Self::RespawnRequests
+            | Self::Handshake
+            | Self::FigureSubscriptions => 10,
             Self::ChatMessages | Self::LookChanges => 20,
         }
     }
@@ -147,6 +154,17 @@ mod tests {
         assert!(!budget.spend(Meter::LookChanges, 1, 5.5));
         assert!(budget.spend(Meter::ChatMessages, 1, 5.5));
         assert!(budget.spend(Meter::LookChanges, 1, 6.0));
+    }
+
+    #[test]
+    fn figure_subscriptions_have_their_own_meter() {
+        let mut budget = LinkBudget::default();
+        for _ in 0..Meter::FigureSubscriptions.allowance_per_sec() {
+            assert!(budget.spend(Meter::FigureSubscriptions, 1, 3.0));
+        }
+        assert!(!budget.spend(Meter::FigureSubscriptions, 1, 3.5));
+        assert!(budget.spend(Meter::LookChanges, 1, 3.5));
+        assert!(budget.spend(Meter::FigureSubscriptions, 1, 4.0));
     }
 
     #[test]

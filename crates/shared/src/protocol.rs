@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -298,6 +298,57 @@ pub struct SetLook {
 /// Ordered-reliable channel for [`ChatSend`] and [`ChatLine`].
 pub struct ChatChannel;
 
+/// Client -> server: start (`on`) or stop receiving [`ServerFigures`] on this
+/// link. Sent on [`SessionChannel`] (ordered), so the newest one wins and a
+/// subscription sent right behind the hello is read after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FiguresSubscription {
+    pub on: bool,
+}
+
+/// Server -> each subscribed link, about once a second, on the unreliable
+/// [`FiguresChannel`] (only the newest one matters): how the server is doing,
+/// and how this link looks from its side. Integers only, so each field is a
+/// short varint on the wire.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerFigures {
+    /// Work of one fixed tick over the last period, median and 99th
+    /// percentile, in microseconds.
+    pub tick_p50_us: u32,
+    pub tick_p99_us: u32,
+    /// Ticks over the tick budget since the server started (saturating).
+    pub overruns: u32,
+    pub humans: u16,
+    pub bots: u16,
+    /// Packets the server sent on this link that were never acked, in basis
+    /// points (1/100 of a percent) over the transport's rolling window.
+    pub loss_bp: u16,
+    /// Payload bytes per second on this link, as the server counts them.
+    pub bytes_in_per_sec: u32,
+    pub bytes_out_per_sec: u32,
+}
+
+impl ServerFigures {
+    /// Basis points in a whole (`loss_bp` of 10 000 is every packet).
+    pub const BASIS_POINTS: u16 = 10_000;
+
+    pub fn tick_p50_ms(&self) -> f32 {
+        self.tick_p50_us as f32 / 1000.0
+    }
+
+    pub fn tick_p99_ms(&self) -> f32 {
+        self.tick_p99_us as f32 / 1000.0
+    }
+
+    /// Loss as a fraction (0..=1).
+    pub fn loss(&self) -> f32 {
+        f32::from(self.loss_bp) / f32::from(Self::BASIS_POINTS)
+    }
+}
+
+/// Sequenced-unreliable server -> client channel for [`ServerFigures`].
+pub struct FiguresChannel;
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct RespawnRequest {
     pub generation: u128,
@@ -512,6 +563,18 @@ pub fn register_protocol(app: &mut App) {
     // Registered last on purpose, like the ticket: appending keeps earlier ids stable.
     app.register_message::<SetLook>()
         .add_direction(NetworkDirection::ClientToServer);
+    // Appended for the same reason. Figures are a periodic snapshot: a lost
+    // one is replaced by the next, so neither reliability nor order is needed
+    // beyond dropping an older one that arrives late.
+    app.add_channel::<FiguresChannel>(ChannelSettings {
+        mode: ChannelMode::SequencedUnreliable,
+        ..Default::default()
+    })
+    .add_direction(NetworkDirection::ServerToClient);
+    app.register_message::<FiguresSubscription>()
+        .add_direction(NetworkDirection::ClientToServer);
+    app.register_message::<ServerFigures>()
+        .add_direction(NetworkDirection::ServerToClient);
     // --- Input ---
     app.add_plugins(InputPlugin::<PlayerInput>::default());
 
@@ -624,6 +687,35 @@ mod tests {
             let bytes = postcard::to_slice(&look, &mut buffer).unwrap();
             assert_eq!(postcard::from_bytes::<SetLook>(bytes).unwrap(), look);
         }
+    }
+
+    #[test]
+    fn server_figures_round_trip_and_stay_small() {
+        let figures = ServerFigures {
+            tick_p50_us: 420,
+            tick_p99_us: 1_250,
+            overruns: 3,
+            humans: 2,
+            bots: 5,
+            loss_bp: 150,
+            bytes_in_per_sec: 1_800,
+            bytes_out_per_sec: 14_000,
+        };
+        let mut buffer = [0u8; 64];
+        let bytes = postcard::to_slice(&figures, &mut buffer).unwrap();
+        assert!(bytes.len() <= 16, "{} bytes", bytes.len());
+        assert_eq!(
+            postcard::from_bytes::<ServerFigures>(bytes).unwrap(),
+            figures
+        );
+        assert_eq!(figures.tick_p99_ms(), 1.25);
+        assert_eq!(figures.loss(), 0.015);
+        let on = FiguresSubscription { on: true };
+        let bytes = postcard::to_slice(&on, &mut buffer).unwrap();
+        assert_eq!(
+            postcard::from_bytes::<FiguresSubscription>(bytes).unwrap(),
+            on
+        );
     }
 
     #[test]

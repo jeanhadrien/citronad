@@ -7,7 +7,13 @@
 //!
 //! FPS and frame time come from Bevy's `FrameTimeDiagnosticsPlugin`; ping and
 //! jitter from the Lightyear `Link`; loss from the `Transport`; rollbacks from
-//! `PredictionMetrics`; turn verdicts from [`TurnAckState`].
+//! `PredictionMetrics`; turn verdicts from [`TurnAckState`]. [`GraphHistory`]
+//! keeps the last few seconds of frame time and ping for the overlay's graph.
+//!
+//! The server's own figures ([`RemoteServerStats`]) arrive as `ServerFigures`
+//! messages while this client is subscribed, which it is exactly while the
+//! overlay is at [`OverlayLevel::Full`] on a live session
+//! ([`sync_figures_subscription`]).
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -15,9 +21,14 @@ use std::time::Duration;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use lightyear::prelude::{Client, Connected, Link, PredictionMetrics, Transport};
+use lightyear::prelude::{
+    Client, Connected, Link, MessageReceiver, MessageSender, PredictionMetrics, Transport,
+};
+use shared::protocol::{FiguresSubscription, ServerFigures, SessionChannel};
 
+use crate::connection::Session;
 use crate::input::{TurnAckState, TurnTally};
+use crate::render::OverlayLevel;
 
 /// Frames `FrameTimeDiagnosticsPlugin` keeps: the window of the frame p99
 /// (about 5 s at 60 fps).
@@ -67,6 +78,77 @@ pub struct NetStats {
     pub turns: TurnTally,
 }
 
+/// Samples kept per graph series: one per frame, so a few seconds.
+pub const GRAPH_SAMPLES: usize = 240;
+
+/// The last [`GRAPH_SAMPLES`] frame times and pings (ms), oldest first.
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
+pub struct GraphHistory {
+    pub frame_ms: VecDeque<f32>,
+    /// Only while connected; cleared offline.
+    pub ping_ms: VecDeque<f32>,
+}
+
+impl GraphHistory {
+    fn push(series: &mut VecDeque<f32>, value: f32) {
+        if series.len() == GRAPH_SAMPLES {
+            series.pop_front();
+        }
+        series.push_back(value);
+    }
+}
+
+/// The server's figures as last received (see [`sync_figures_subscription`]).
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
+pub struct RemoteServerStats {
+    /// The newest figures of the current subscription; `None` before the
+    /// first one arrives, and whenever this client is not subscribed.
+    pub latest: Option<ServerFigures>,
+    /// When `latest` arrived (seconds of real time).
+    pub received_at: f64,
+    /// `ServerFigures` messages that arrived since launch, shown or not (one
+    /// still in flight after an unsubscribe is counted, then dropped).
+    pub arrivals: u32,
+}
+
+/// The link this client last subscribed on, if the subscription still holds.
+#[derive(Resource, Debug, Default)]
+pub struct FiguresSync {
+    link: Option<Entity>,
+}
+
+/// What [`sync_figures_subscription`] does this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubscriptionStep {
+    Nothing,
+    Subscribe(Entity),
+    Unsubscribe(Entity),
+    /// The subscribed link is gone: nothing to tell, just forget it.
+    Forget,
+}
+
+/// Subscribed on `subscribed`; the session's live link is `link`; the
+/// overlay wants figures if `want`. A new link (a reconnect) subscribes
+/// again; a dead one is forgotten, since the server drops it anyway.
+pub fn subscription_step(
+    subscribed: Option<Entity>,
+    link: Option<Entity>,
+    want: bool,
+) -> SubscriptionStep {
+    match (subscribed, link) {
+        (Some(old), Some(live)) if old == live => {
+            if want {
+                SubscriptionStep::Nothing
+            } else {
+                SubscriptionStep::Unsubscribe(live)
+            }
+        }
+        (_, Some(live)) if want => SubscriptionStep::Subscribe(live),
+        (Some(_), _) => SubscriptionStep::Forget,
+        (None, _) => SubscriptionStep::Nothing,
+    }
+}
+
 /// Register the frame-time diagnostic and the systems that fill the figures.
 pub fn add_stats(app: &mut App) {
     if !app.is_plugin_added::<FrameTimeDiagnosticsPlugin>() {
@@ -74,8 +156,97 @@ pub fn add_stats(app: &mut App) {
     }
     app.init_resource::<FrameStats>();
     app.init_resource::<NetStats>();
+    app.init_resource::<GraphHistory>();
     // PostUpdate: after this frame's measurement (Update) is in the store.
-    app.add_systems(PostUpdate, (update_frame_stats, update_net_stats));
+    app.add_systems(
+        PostUpdate,
+        ((update_frame_stats, update_net_stats), update_graph_history).chain(),
+    );
+}
+
+/// The server-figures subscription and its receiver. Part of the connection
+/// lifecycle (`connection::add_lifecycle_systems`), which orders
+/// [`sync_figures_subscription`] right after the hello and the look; the real
+/// client and the nettest client both get it.
+pub fn add_server_figures(app: &mut App) {
+    // Keeps a value inserted earlier (the saved preference).
+    app.init_resource::<OverlayLevel>();
+    app.init_resource::<RemoteServerStats>();
+    app.init_resource::<FiguresSync>();
+    app.add_systems(
+        PreUpdate,
+        receive_server_figures.after(lightyear::prelude::MessageSystems::Receive),
+    );
+}
+
+/// Subscribe while the overlay is at `Full` on a live session, unsubscribe
+/// when it leaves `Full`. Sent on the hello's ordered channel, so it never
+/// overtakes the hello. Leaving `Full` or changing link drops the figures
+/// shown, so a stale value never outlives its subscription.
+pub fn sync_figures_subscription(
+    session: Res<Session>,
+    level: Res<OverlayLevel>,
+    mut sync: ResMut<FiguresSync>,
+    mut remote: ResMut<RemoteServerStats>,
+    mut senders: Query<&mut MessageSender<FiguresSubscription>, With<Client>>,
+) {
+    let step = subscription_step(
+        sync.link,
+        session.hello_link(),
+        *level == OverlayLevel::Full,
+    );
+    let (link, on) = match step {
+        SubscriptionStep::Nothing => return,
+        SubscriptionStep::Forget => {
+            sync.link = None;
+            remote.latest = None;
+            return;
+        }
+        SubscriptionStep::Subscribe(link) => (link, true),
+        SubscriptionStep::Unsubscribe(link) => (link, false),
+    };
+    let Ok(mut sender) = senders.get_mut(link) else {
+        return;
+    };
+    sender.send::<SessionChannel>(FiguresSubscription { on });
+    sync.link = on.then_some(link);
+    remote.latest = None;
+}
+
+/// Keep the newest `ServerFigures` of the current subscription.
+fn receive_server_figures(
+    time: Res<Time<Real>>,
+    sync: Res<FiguresSync>,
+    mut links: Query<(Entity, &mut MessageReceiver<ServerFigures>), With<Client>>,
+    mut remote: ResMut<RemoteServerStats>,
+) {
+    for (link, mut receiver) in &mut links {
+        for figures in receiver.receive() {
+            remote.arrivals = remote.arrivals.saturating_add(1);
+            if sync.link == Some(link) {
+                remote.latest = Some(figures);
+                remote.received_at = time.elapsed_secs_f64();
+            }
+        }
+    }
+}
+
+fn update_graph_history(
+    store: Res<DiagnosticsStore>,
+    net: Res<NetStats>,
+    mut history: ResMut<GraphHistory>,
+) {
+    if let Some(ms) = store
+        .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+        .and_then(|frame| frame.value())
+    {
+        GraphHistory::push(&mut history.frame_ms, ms as f32);
+    }
+    if net.connected {
+        GraphHistory::push(&mut history.ping_ms, net.rtt.as_secs_f32() * 1000.0);
+    } else if !history.ping_ms.is_empty() {
+        history.ping_ms.clear();
+    }
 }
 
 /// Nearest-rank percentile (`q` in 0..=1) of `values`; `None` when empty.
@@ -263,6 +434,65 @@ mod tests {
         // A counter reset never shows as a burst.
         let (rate, depth) = window.sample(10.0, 0, 0);
         assert_eq!((rate, depth), (0.0, None));
+    }
+
+    fn entity(n: u32) -> Entity {
+        Entity::from_raw_u32(n).unwrap()
+    }
+
+    #[test]
+    fn the_subscription_follows_the_level_and_the_link() {
+        use SubscriptionStep::*;
+        let (a, b) = (entity(1), entity(2));
+        // Offline: nothing to do, whatever the level.
+        assert_eq!(subscription_step(None, None, true), Nothing);
+        assert_eq!(subscription_step(None, None, false), Nothing);
+        // Full on a live link (on connect, or on reaching Full): subscribe.
+        assert_eq!(subscription_step(None, Some(a), true), Subscribe(a));
+        assert_eq!(subscription_step(Some(a), Some(a), true), Nothing);
+        // Not Full and not subscribed: nothing is ever sent.
+        assert_eq!(subscription_step(None, Some(a), false), Nothing);
+        // Leaving Full: unsubscribe on the same link.
+        assert_eq!(subscription_step(Some(a), Some(a), false), Unsubscribe(a));
+        // The link went away, or was replaced while not at Full: forget.
+        assert_eq!(subscription_step(Some(a), None, true), Forget);
+        assert_eq!(subscription_step(Some(a), Some(b), false), Forget);
+        // A reconnect at Full subscribes on the new link.
+        assert_eq!(subscription_step(Some(a), Some(b), true), Subscribe(b));
+    }
+
+    #[test]
+    fn graph_history_keeps_the_newest_samples() {
+        let mut history = GraphHistory::default();
+        for value in 0..GRAPH_SAMPLES + 10 {
+            GraphHistory::push(&mut history.frame_ms, value as f32);
+        }
+        assert_eq!(history.frame_ms.len(), GRAPH_SAMPLES);
+        assert_eq!(history.frame_ms.front(), Some(&10.0));
+        assert_eq!(history.frame_ms.back(), Some(&(GRAPH_SAMPLES as f32 + 9.0)));
+    }
+
+    #[test]
+    fn ping_history_is_cleared_offline() {
+        let mut world = World::new();
+        world.init_resource::<DiagnosticsStore>();
+        world.init_resource::<GraphHistory>();
+        world.insert_resource(NetStats {
+            connected: true,
+            rtt: Duration::from_millis(30),
+            ..Default::default()
+        });
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_graph_history);
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(
+            world.resource::<GraphHistory>().ping_ms,
+            VecDeque::from([30.0, 30.0])
+        );
+        world.resource_mut::<NetStats>().connected = false;
+        schedule.run(&mut world);
+        assert!(world.resource::<GraphHistory>().ping_ms.is_empty());
     }
 
     #[test]

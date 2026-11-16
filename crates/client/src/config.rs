@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn an_overlay_level_from_a_newer_build_reads_as_off() {
-        let text = r#"{ "player_name": "Neo", "overlay": "Full", "effects": false }"#;
+        let text = r#"{ "player_name": "Neo", "overlay": "Everything", "effects": false }"#;
         let config: SavedConfig = serde_json::from_str(text).unwrap();
         assert_eq!(config.overlay, None);
         assert_eq!(config.overlay(), OverlayLevel::Off);
