@@ -41,13 +41,13 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{
     Client, Connected, ControlledBy, InputTimeline, IsSynced, LocalTimeline, MessageReceiver,
-    MessageSender, Rollback,
+    MessageSender, Rollback, Tick,
 };
 use shared::ActionState;
 use shared::PlayerInput;
 use shared::protocol::{
-    RespawnChannel, RespawnOutcome, RespawnReply, RespawnRequest, TurnAck, TurnCommand,
-    TurnDirection, TurnOutcome,
+    RespawnChannel, RespawnOutcome, RespawnReply, RespawnRequest, TURN_BATCH_MAX, TurnAck,
+    TurnCommand, TurnDirection, TurnOutcome, TurnRejectReason,
 };
 
 use super::outbox::TurnOutbox;
@@ -75,6 +75,61 @@ pub struct TurnAckState {
     pub last_outcome: Option<TurnOutcome>,
     /// Commands below this seq are known to be decided by the server.
     pub received_below: u64,
+    /// Verdicts seen so far, by outcome.
+    pub tally: TurnTally,
+    /// `(seq, stamp)` of decided commands still waiting for their verdict,
+    /// oldest first, so an `Applied` verdict can be compared with its stamp.
+    stamps: VecDeque<(u64, u32)>,
+}
+
+/// Most decided commands remembered while waiting for their verdict. Older
+/// ones are forgotten (their verdict was skipped, or the server is silent).
+const STAMP_MEMORY: usize = 2 * TURN_BATCH_MAX;
+
+/// Turn verdicts by outcome, for the performance overlay. A sample: the
+/// server reports only the newest verdict per ack and acks are unreliable,
+/// so some verdicts are never seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TurnTally {
+    /// Executed on the tick the client predicted (or no stamp to compare).
+    pub on_time: u64,
+    /// Executed after the predicted tick: the client corrects by rollback.
+    pub applied_late: u64,
+    /// Rejected as too late (`TooLate`): the turn never happened.
+    pub rejected_late: u64,
+    /// Rejected for any other reason.
+    pub rejected_other: u64,
+}
+
+impl TurnTally {
+    /// Turns that missed their predicted tick, applied or not.
+    pub fn late(&self) -> u64 {
+        self.applied_late + self.rejected_late
+    }
+
+    pub fn total(&self) -> u64 {
+        self.on_time + self.late() + self.rejected_other
+    }
+}
+
+impl TurnAckState {
+    /// Keep the stamps of commands an ack is about to decide.
+    fn remember(&mut self, decided: impl Iterator<Item = (u64, u32)>) {
+        for (seq, stamp) in decided {
+            if self.stamps.iter().any(|&(known, _)| known == seq) {
+                continue;
+            }
+            if self.stamps.len() >= STAMP_MEMORY {
+                self.stamps.pop_front();
+            }
+            self.stamps.push_back((seq, stamp));
+        }
+    }
+
+    fn take_stamp(&mut self, seq: u64) -> Option<u32> {
+        let index = self.stamps.iter().position(|&(known, _)| known == seq)?;
+        self.stamps.remove(index).map(|(_, stamp)| stamp)
+    }
 }
 
 /// The local rider the queue was last filled for: its entity and life. A
@@ -250,6 +305,9 @@ pub fn receive_turn_acks(
 ) {
     for mut receiver in &mut clients {
         for ack in receiver.receive() {
+            // The verdict may come with (or after) the ack that drops the
+            // command from the outbox: keep its stamp first.
+            acks.remember(outbox.decided(ack.received_below));
             outbox.acknowledge(ack.received_below);
             apply_turn_ack(&mut acks, ack);
         }
@@ -266,12 +324,24 @@ fn apply_turn_ack(acks: &mut TurnAckState, ack: TurnAck) {
     };
     acks.last_seq = Some(verdict.seq);
     acks.last_outcome = Some(verdict.outcome);
+    let stamp = acks.take_stamp(verdict.seq);
     match verdict.outcome {
         TurnOutcome::Applied { server_tick } => {
             debug!(seq = verdict.seq, server_tick, "Server applied turn");
+            let late = stamp.is_some_and(|stamp| Tick(server_tick) - Tick(stamp) > 0);
+            if late {
+                acks.tally.applied_late += 1;
+            } else {
+                acks.tally.on_time += 1;
+            }
         }
         TurnOutcome::Rejected { reason } => {
             debug!(seq = verdict.seq, ?reason, "Server rejected turn");
+            if reason == TurnRejectReason::TooLate {
+                acks.tally.rejected_late += 1;
+            } else {
+                acks.tally.rejected_other += 1;
+            }
         }
     }
 }
@@ -998,5 +1068,92 @@ mod tests {
             world.get::<ActionState<PlayerInput>>(player).unwrap().0,
             PlayerInput::None
         );
+    }
+
+    fn verdict(received_below: u64, seq: u64, outcome: TurnOutcome) -> TurnAck {
+        TurnAck {
+            received_below,
+            newest: Some(TurnVerdict { seq, outcome }),
+        }
+    }
+
+    #[test]
+    fn verdicts_are_tallied_by_outcome_against_the_stamp_sent() {
+        let mut acks = TurnAckState::default();
+        // Commands 0..3 stamped at ticks 100, 110, 120, 130, all decided by
+        // the first ack (queued); their verdicts come later.
+        acks.remember([(0, 100), (1, 110), (2, 120), (3, 130)].into_iter());
+        let applied = |server_tick| TurnOutcome::Applied { server_tick };
+        apply_turn_ack(&mut acks, verdict(4, 0, applied(100)));
+        apply_turn_ack(&mut acks, verdict(4, 1, applied(113)));
+        apply_turn_ack(
+            &mut acks,
+            verdict(
+                4,
+                2,
+                TurnOutcome::Rejected {
+                    reason: TurnRejectReason::TooLate,
+                },
+            ),
+        );
+        apply_turn_ack(
+            &mut acks,
+            verdict(
+                4,
+                3,
+                TurnOutcome::Rejected {
+                    reason: TurnRejectReason::NotAlive,
+                },
+            ),
+        );
+        // No verdict: nothing counted.
+        apply_turn_ack(
+            &mut acks,
+            TurnAck {
+                received_below: 4,
+                newest: None,
+            },
+        );
+        // A verdict whose stamp was never seen counts as on time.
+        apply_turn_ack(&mut acks, verdict(5, 4, applied(999)));
+        assert_eq!(
+            acks.tally,
+            TurnTally {
+                on_time: 2,
+                applied_late: 1,
+                rejected_late: 1,
+                rejected_other: 1,
+            }
+        );
+        assert_eq!(acks.tally.late(), 2);
+        assert_eq!(acks.tally.total(), 5);
+        assert!(acks.stamps.is_empty(), "every stamp was consumed");
+    }
+
+    #[test]
+    fn stamp_memory_is_bounded_and_ignores_repeats() {
+        let mut acks = TurnAckState::default();
+        acks.remember((0..STAMP_MEMORY as u64 + 5).map(|seq| (seq, 0)));
+        acks.remember([(STAMP_MEMORY as u64 + 4, 0)].into_iter());
+        assert_eq!(acks.stamps.len(), STAMP_MEMORY);
+        assert_eq!(acks.stamps.front(), Some(&(5, 0)), "the oldest go first");
+    }
+
+    #[test]
+    fn the_outbox_names_the_commands_an_ack_decides() {
+        let mut outbox = TurnOutbox::default();
+        for (seq, tick) in [(3, 30), (4, 40), (5, 50)] {
+            outbox.push(TurnCommand {
+                seq,
+                direction: TurnDirection::Left,
+                generation: 1,
+                tick,
+            });
+        }
+        assert_eq!(
+            outbox.decided(5).collect::<Vec<_>>(),
+            vec![(3, 30), (4, 40)]
+        );
+        assert_eq!(outbox.decided(3).count(), 0);
     }
 }

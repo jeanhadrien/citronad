@@ -85,6 +85,11 @@ pub(crate) mod packet {
             self.compute_stats();
         }
 
+        // TRON PATCH: read-only accessor for `Transport::packet_loss`.
+        pub(crate) fn packet_loss(&self) -> f32 {
+            self.final_stats.packet_loss
+        }
+
         fn compute_stats(&mut self) {
             if self.rolling_stats.num_sent_packets > 0 {
                 self.final_stats.packet_loss = self.rolling_stats.num_sent_packets_lost as f32

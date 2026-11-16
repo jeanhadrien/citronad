@@ -140,7 +140,8 @@ measured `ping`.
 ## Settings file
 
 The client persists the player name, turn key bindings, rider look (color,
-shape), theme, effects toggle, saved accounts and an optional `manager_url`
+shape), theme, effects toggle, performance overlay level (F3), saved accounts
+and an optional `manager_url`
 to `client.json` in the platform config dir under `tron-zero\`
 (`%APPDATA%\tron-zero\client.json` on Windows; `TRON_CONFIG_FILE` overrides).
 Preferences are written debounced and atomically after a change. Reading or writing can fail without
@@ -703,3 +704,23 @@ covering it. These visual checks require running the client.
 Death feedback and manual human respawn are implemented; multiplayer respawn, latency/rollback,
 no-space retries and disconnect behavior still need the runtime smoke checks
 above. Unit tests and nettest cover the logic, not the windowed UI.
+
+### Performance overlay (F3)
+
+**F3** cycles the performance overlay (bottom right): off (default), `fps`
+(one number) and `net` (fps; frame time, its p99 over the last 300 frames and
+hitches over 50 ms since launch; ping, jitter and packet loss; rollbacks per
+second, mean depth in ticks over 5 s and total; late turns out of all turn
+verdicts seen). Settings > "Performance overlay" sets the same level, and it is
+saved in `client.json` (`overlay`). F3 is ignored while a key binding is being
+captured or the chat box is open. It shows in menus too.
+
+Where the figures come from (computed once per frame into `FrameStats` and
+`NetStats`, `crates/client/src/stats.rs`; the overlay only reads them): FPS and
+frame time from Bevy's `FrameTimeDiagnosticsPlugin`; ping and jitter from
+Lightyear's `Link`; loss is the share of packets *this client sent* that were
+never acked, over the transport's 5 s window (`Transport::packet_loss`, a
+vendored accessor); rollbacks from Lightyear's `PredictionMetrics`. A turn is
+late when the server executed it after the tick the client predicted (it costs
+a rollback) or rejected it as `TooLate`. The server reports only the newest
+verdict per ack on an unreliable channel, so the turn counts are a sample.

@@ -21,7 +21,8 @@ same code. Lib + bin: logic stays in the lib so `nettest` can run the real app.
 - `connection` (lifecycle, readiness, autoconnect, quit), `input/` (keyboard queue, `TurnOutbox` redundant delivery), `look` (rider color/shape, sent as `SetLook`).
 - `menu`, `settings`, `browser`, `config` (UI, bindings, room list, preferences), `chat`, `account` (manager account, ranked tickets, rating), `local_scan`, `host` (the "Host a server" button: the server on its own thread, stopped at quit), `tutorial` (the "Tutorial" button: a tutorial server on loopback, joined at once, fed the shipped step file or `TRON_TUTORIAL`, never parsed here; shows the server's status and goal area, hides the round bar and death panel; never judges).
 - `theme` — design tokens; new UI uses them.
-- `render/` — arena, trails, riders, `shape`, `smooth` (render pose), `fx`, `fog` (fog of war: mask + fog camera, only while the server announces `FogRules`; see `docs/specs/fog.md`), `layers`, camera, HUD, `death`, `round` (round bar and banners), `scoreboard` (held Tab, end screen), bot `debug`.
+- `render/` — arena, trails, riders, `shape`, `smooth` (render pose), `fx`, `fog` (fog of war: mask + fog camera, only while the server announces `FogRules`; see `docs/specs/fog.md`), `layers`, camera, HUD, `death`, `round` (round bar and banners), `scoreboard` (held Tab, end screen), bot `debug`, `perf` (the F3 performance overlay: `OverlayLevel` off/fps/net, saved in preferences, set in Settings).
+- `stats` — the client figures: `FrameStats` (fps, frame time, p99, hitches; from Bevy's `FrameTimeDiagnosticsPlugin`) and `NetStats` (ping, jitter, loss, rollbacks, turn verdicts from `TurnAckState::tally`), each computed once per frame by a system. Plain resources, no egui: the overlay only reads them, and a telemetry publisher can read the same ones.
 - `sim` — latency simulator (`TRON_SIM_*`), the only `rand` user besides the first-launch look.
 
 ## Rules
@@ -31,6 +32,7 @@ same code. Lib + bin: logic stays in the lib so `nettest` can run the real app.
 - Own rider is `Predicted`; opponents and bots are step-interpolated. Do not add client-side guesses about other riders without a netcode decision (`NETWORK.md`).
 - A one-shot player action is a message on a channel, never a `PlayerInput`.
 - UI text states what the server said (for example the respawn refusal reason); it does not re-derive game state.
+- A figure (frame, network) is computed once, in `stats`, into its resource; displays and exporters read the resource and compute nothing.
 
 ## Test
 

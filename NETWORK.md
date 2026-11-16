@@ -82,7 +82,11 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
 - [ ] Diagnostics: structured tracing correlating session, command, intended
   tick, applied/rejected and rollback range (the server `TurnLog` and harness
   traces exist; client side and rollback ranges do not); RTT/jitter/loss,
-  correction and bandwidth metrics.
+  correction and bandwidth metrics. The client now computes RTT, jitter,
+  uplink loss, rollback rate/depth, late turns and frame p99/hitches and shows
+  them in the F3 overlay (`crates/client/src/stats.rs`, `docs/guides/dev.md`);
+  still open: exporting them (`plans/telemetry.md`), bandwidth, server-side
+  figures and the structured tracing above.
 - [ ] Presentation and capacity: render smoothing exists (see
   `docs/specs/netcode-design.md`), but its feel under real jitter and loss is
   unmeasured and opponent trail tails still step at snapshot rate. Still to do:

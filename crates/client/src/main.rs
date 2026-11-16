@@ -8,7 +8,7 @@ use bevy::window::WindowCloseRequested;
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use tron_zero_client::{
     account, add_input_and_prediction, add_network, browser, chat, config, connection, host, input,
-    local_scan, menu, render, settings, sim, theme, tutorial,
+    local_scan, menu, render, settings, sim, stats, theme, tutorial,
 };
 
 fn main() {
@@ -30,6 +30,7 @@ fn main() {
     app.insert_resource(saved.bindings());
     app.insert_resource(saved.theme());
     app.insert_resource(saved.fx());
+    app.insert_resource(saved.overlay());
     let (look, rolled) = saved.look();
     if rolled {
         // First launch (or an unreadable part): keep the roll across launches.
@@ -91,6 +92,13 @@ fn main() {
             .after(connection::monitor_connection)
             .before(input::buffer_keyboard_input),
     );
+    // Frame and network figures (FPS from Bevy's frame-time diagnostic) and
+    // the F3 overlay that shows them.
+    stats::add_stats(&mut app);
+    app.add_systems(
+        PreUpdate,
+        render::cycle_overlay.after(bevy::input::InputSystems),
+    );
     app.init_resource::<render::ScoreboardShown>();
     // egui overlays share one pass; order keeps the menu above HUD/death on
     // any same-order tie (menu.open also hides both outright).
@@ -107,6 +115,7 @@ fn main() {
                 render::death_ui,
                 render::round_ui,
                 render::debug_panel_ui,
+                render::perf_overlay_ui,
                 chat::chat_ui,
                 menu::menu_ui,
             ),

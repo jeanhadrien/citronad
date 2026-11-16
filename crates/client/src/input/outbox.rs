@@ -48,6 +48,15 @@ impl TurnOutbox {
         self.unacked.iter().map(|command| command.tick)
     }
 
+    /// `(seq, stamp)` of the commands an ack with `received_below` decides,
+    /// read before [`Self::acknowledge`] drops them.
+    pub fn decided(&self, received_below: u64) -> impl Iterator<Item = (u64, u32)> + '_ {
+        self.unacked
+            .iter()
+            .take_while(move |command| command.seq < received_below)
+            .map(|command| (command.seq, command.tick))
+    }
+
     /// Add a freshly pressed command. A full outbox (the server has been silent
     /// for a whole batch worth of presses) gives up on its oldest command.
     pub fn push(&mut self, command: TurnCommand) {

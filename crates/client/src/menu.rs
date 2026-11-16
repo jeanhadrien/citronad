@@ -12,8 +12,8 @@ use crate::host::{HostAction, HostPanel, HostState};
 use crate::input::PendingInput;
 use crate::local_scan::LocalServers;
 use crate::look::{Look, random_look};
-use crate::render::FxSettings;
 use crate::render::shape;
+use crate::render::{FxSettings, OverlayLevel};
 use crate::settings::{
     MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
 };
@@ -127,6 +127,7 @@ enum UiAction {
     ResetBindings,
     SetTheme(ThemeId),
     SetEffects(bool),
+    SetOverlay(OverlayLevel),
 }
 
 impl UiAction {
@@ -256,6 +257,7 @@ fn settings_screen(
     ui: &mut egui::Ui,
     theme: &Theme,
     effects: bool,
+    overlay: OverlayLevel,
     bindings: &TurnBindings,
     rebind: &RebindState,
     action: &mut UiAction,
@@ -279,6 +281,17 @@ fn settings_screen(
     if ui.checkbox(&mut effects_on, "Particle effects").changed() {
         action.set_once(UiAction::SetEffects(effects_on));
     }
+    ui.horizontal_wrapped(|ui| {
+        body_label(ui, theme, "Performance overlay (F3)", 14.0);
+        for level in OverlayLevel::ALL {
+            if ui
+                .selectable_label(overlay == level, level.label())
+                .clicked()
+            {
+                action.set_once(UiAction::SetOverlay(level));
+            }
+        }
+    });
     ui.separator();
     for (side, title) in [(TurnSide::Left, "Left"), (TurnSide::Right, "Right")] {
         ui.label(
@@ -659,12 +672,13 @@ pub struct RankedUi<'w> {
     accounts: Res<'w, Accounts>,
 }
 
-/// What the player customizes: theme, effects and rider look (grouped to stay
-/// under Bevy's system parameter limit).
+/// What the player customizes: theme, effects, performance overlay and rider
+/// look (grouped to stay under Bevy's system parameter limit).
 #[derive(SystemParam)]
 pub struct Appearance<'w> {
     theme: ResMut<'w, Theme>,
     fx: ResMut<'w, FxSettings>,
+    overlay: ResMut<'w, OverlayLevel>,
     look: ResMut<'w, Look>,
 }
 
@@ -696,6 +710,7 @@ pub fn menu_ui(
     let Appearance {
         mut theme,
         mut fx,
+        mut overlay,
         mut look,
     } = appearance;
     let RankedUi {
@@ -764,9 +779,15 @@ pub fn menu_ui(
                             );
                         }
                     }
-                    MenuScreen::Settings => {
-                        settings_screen(ui, &theme, fx.enabled, &bindings, &rebind, &mut action)
-                    }
+                    MenuScreen::Settings => settings_screen(
+                        ui,
+                        &theme,
+                        fx.enabled,
+                        *overlay,
+                        &bindings,
+                        &rebind,
+                        &mut action,
+                    ),
                     MenuScreen::Look => look_screen(ui, &theme, *look, now, &mut action),
                     MenuScreen::Rooms => rooms_screen(
                         ui,
@@ -896,6 +917,10 @@ pub fn menu_ui(
             }
         }
         UiAction::SetEffects(enabled) => fx.enabled = enabled,
+        // A re-click on the active level must not rewrite the config.
+        UiAction::SetOverlay(level) => {
+            overlay.set_if_neq(level);
+        }
         UiAction::ResetBindings => {
             bindings.reset();
             rebind.capturing = None;

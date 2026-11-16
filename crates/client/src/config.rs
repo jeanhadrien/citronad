@@ -1,4 +1,5 @@
-//! Persisted client preferences (name, key bindings, rider look, manager URL).
+//! Persisted client preferences (name, key bindings, rider look, theme,
+//! effects, performance overlay level, manager URL, ranked accounts).
 //!
 //! A small JSON file in the platform config dir (override with
 //! `TRON_CONFIG_FILE`). Reading or writing it can fail for ordinary reasons
@@ -15,7 +16,7 @@ use shared::{PlayerColor, RiderShape};
 
 use crate::account::{Accounts, SavedAccount};
 use crate::look::{Look, random_look};
-use crate::render::FxSettings;
+use crate::render::{FxSettings, OverlayLevel};
 use crate::settings::{Binding, PlayerName, TurnBindings};
 use crate::theme::{Theme, ThemeId};
 
@@ -39,6 +40,10 @@ pub struct SavedConfig {
     pub theme: Option<ThemeId>,
     /// Particle effects on or off; `None` means on.
     pub effects: Option<bool>,
+    /// Performance overlay level (F3); `None` (or a level this build does
+    /// not know) means off.
+    #[serde(deserialize_with = "lenient")]
+    pub overlay: Option<OverlayLevel>,
     /// Rider color (packed RGB); `None` means "roll one on first launch".
     #[serde(deserialize_with = "lenient")]
     pub rider_color: Option<u32>,
@@ -67,6 +72,11 @@ impl SavedConfig {
         FxSettings {
             enabled: self.effects.unwrap_or(true),
         }
+    }
+
+    /// Performance overlay level to start with.
+    pub fn overlay(&self) -> OverlayLevel {
+        self.overlay.unwrap_or_default()
     }
 
     /// The theme to start with.
@@ -236,6 +246,7 @@ pub fn persist_preferences(
     bindings: Res<TurnBindings>,
     theme: Res<Theme>,
     fx: Res<FxSettings>,
+    overlay: Res<OverlayLevel>,
     look: Res<Look>,
     accounts: Res<Accounts>,
     time: Res<Time<Real>>,
@@ -250,6 +261,7 @@ pub fn persist_preferences(
         || bindings.is_changed()
         || theme.is_changed()
         || fx.is_changed()
+        || overlay.is_changed()
         || look.is_changed()
         || accounts.is_changed()
     {
@@ -272,6 +284,7 @@ pub fn persist_preferences(
         manager_url: prefs.manager_url.clone(),
         theme: Some(theme.id),
         effects: Some(fx.enabled),
+        overlay: Some(*overlay),
         rider_color: Some(look.color),
         rider_shape: Some(look.shape),
         accounts: accounts.0.clone(),
@@ -304,6 +317,7 @@ mod tests {
             manager_url: Some("http://lobby.example:3001".into()),
             theme: Some(ThemeId::Grid82),
             effects: Some(false),
+            overlay: Some(OverlayLevel::Net),
             rider_color: Some(0x12_34AB),
             rider_shape: Some(RiderShape::Hexagon),
             accounts: BTreeMap::from([(
@@ -319,6 +333,7 @@ mod tests {
         assert_eq!(loaded, config);
         assert_eq!(loaded.name().0, "Neo");
         assert_eq!(loaded.bindings(), bindings);
+        assert_eq!(loaded.overlay(), OverlayLevel::Net);
         let (look, rolled) = loaded.look();
         assert!(!rolled, "a complete saved look is never re-rolled");
         assert_eq!(look.color, 0x12_34AB);
@@ -402,6 +417,35 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_overlay_level_saves_it() {
+        let path = temp_file("overlay-change");
+        let mut world = persist_world(path.clone());
+        let mut schedule = Schedule::default();
+        schedule.add_systems(persist_preferences);
+        frame(&mut world, &mut schedule, 1);
+        *world.resource_mut::<OverlayLevel>() = OverlayLevel::Fps;
+        frame(&mut world, &mut schedule, 100);
+        frame(&mut world, &mut schedule, 600);
+        let saved = load_from(&path);
+        assert_eq!(saved.overlay, Some(OverlayLevel::Fps));
+        assert_eq!(saved.overlay(), OverlayLevel::Fps);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn an_overlay_level_from_a_newer_build_reads_as_off() {
+        let text = r#"{ "player_name": "Neo", "overlay": "Full", "effects": false }"#;
+        let config: SavedConfig = serde_json::from_str(text).unwrap();
+        assert_eq!(config.overlay, None);
+        assert_eq!(config.overlay(), OverlayLevel::Off);
+        assert_eq!(config.name().0, "Neo");
+        assert_eq!(config.effects, Some(false));
+        // An older file without the field: off.
+        let config: SavedConfig = serde_json::from_str(r#"{ "player_name": "Neo" }"#).unwrap();
+        assert_eq!(config.overlay(), OverlayLevel::Off);
+    }
+
+    #[test]
     fn saving_replaces_the_file_atomically_and_leaves_no_temp_file() {
         let path = temp_file("atomic");
         let first = SavedConfig {
@@ -431,6 +475,7 @@ mod tests {
         world.insert_resource(PlayerName("Neo".into()));
         world.init_resource::<Theme>();
         world.init_resource::<FxSettings>();
+        world.init_resource::<OverlayLevel>();
         world.init_resource::<Look>();
         world.init_resource::<Accounts>();
         world.insert_resource(Preferences {
@@ -494,6 +539,7 @@ mod tests {
             manager_url: None,
             theme: None,
             effects: None,
+            overlay: None,
             rider_color: None,
             rider_shape: None,
             accounts: BTreeMap::new(),

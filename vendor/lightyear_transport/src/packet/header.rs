@@ -143,6 +143,11 @@ impl PacketHeaderManager {
         }
     }
 
+    // TRON PATCH: read-only accessor for `Transport::packet_loss`.
+    pub(crate) fn packet_loss(&self) -> f32 {
+        self.stats_manager.packet_loss()
+    }
+
     /// Internal bookkeeping. Updates the list of packets that are NACKed (acknowledged as losts)
     pub(crate) fn update(&mut self, real: Duration, link_stats: &LinkStats) {
         self.stats_manager.update(real);
