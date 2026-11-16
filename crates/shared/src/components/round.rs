@@ -46,8 +46,7 @@ pub struct MatchStatus {
 }
 
 /// Fog-of-war settings (`docs/specs/fog.md`), on the match status entity.
-/// Absent when the server has no fog. Clients read it and never decide fog on
-/// their own.
+/// Absent when fog is off.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct FogRules {
     /// The Glow rule.

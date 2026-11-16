@@ -55,7 +55,8 @@ const QUAD_DEPTH: f32 = 100.0;
 /// How far a ghost's color is mixed toward the floor color.
 const GHOST_DIM: f32 = 0.6;
 
-/// Gizmo group drawn by the fog camera, above the fog (arena walls).
+/// Gizmo group that always shows: on layer 0 when fog is off, and on
+/// [`FOG_LAYER`] above the fog when it is on (walls, ghosts, bot debug).
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct FogGizmos;
 
@@ -116,7 +117,7 @@ pub fn add_fog(app: &mut App) {
         .resource_mut::<GizmoConfigStore>()
         .config_mut::<FogGizmos>()
         .0
-        .render_layers = RenderLayers::layer(FOG_LAYER);
+        .render_layers = RenderLayers::from_layers(&[0, FOG_LAYER]);
     app.init_resource::<FogDebugOff>();
     #[cfg(debug_assertions)]
     app.add_systems(Update, toggle_debug_off);
@@ -325,12 +326,7 @@ fn update_fog(
     }
     let trail_legs = segments.len();
     if let Ok(walls) = walls.single() {
-        segments.extend(walls.0.iter().map(|w| Segment {
-            a: Vec2::new(w[0], w[1]),
-            b: Vec2::new(w[2], w[3]),
-            owner: None,
-            from_head: 0,
-        }));
+        segments.extend(Segment::walls(&walls.0));
     }
 
     let polygon = pose.map_or_else(Vec::new, |(eye, heading)| {
@@ -376,9 +372,10 @@ fn update_fog(
     }
     let live_keys: HashSet<GhostKey> = legs.iter().flatten().map(|l| l.0).collect();
     scene.ghosts.forget_gone(&live_keys);
+    let glow = if rules.glow { FOG_GLOW_RADIUS } else { 0.0 };
     scene
         .ghosts
-        .draw(&seen_now, theme.background.bevy(), &mut ghosts);
+        .draw(&seen_now, glow, theme.background.bevy(), &mut ghosts);
 
     if rules.sparks {
         scene.sparks.step(
@@ -445,12 +442,14 @@ impl Ghosts {
     }
 
     /// Draw each ghost dimmed toward `floor`, except where the leg is seen
-    /// right now (`seen_now`, plus its glow margin): the real trail shows there.
-    // shortcut: parts revealed only by sparks circles still get a ghost over
-    // the real trail; upgrade if that shows.
+    /// right now (`seen_now`, plus its `glow` margin): the real trail shows there.
+    // shortcut: parts revealed only by sparks or by another leg's glow still
+    // get a ghost over the real trail; upgrade (ghosts masked in the fog
+    // shader) if that shows.
     fn draw(
         &self,
         seen_now: &HashMap<GhostKey, (Vec2, Vec2)>,
+        glow: f32,
         floor: Color,
         gizmos: &mut Gizmos<FogGizmos>,
     ) {
@@ -458,7 +457,7 @@ impl Ghosts {
             let color = g.color.mix(&floor, GHOST_DIM);
             match seen_now.get(key) {
                 Some(&(lo, hi)) => {
-                    let grow = Vec2::splat(FOG_GLOW_RADIUS);
+                    let grow = Vec2::splat(glow);
                     gizmos.line_2d(g.lo, (lo - grow).max(g.lo), color);
                     gizmos.line_2d((hi + grow).min(g.hi), g.hi, color);
                 }

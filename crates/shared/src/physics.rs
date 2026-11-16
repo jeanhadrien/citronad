@@ -34,6 +34,16 @@ impl Segment {
             from_head: n - 2 - i,
         })
     }
+
+    /// Wall segments (`WallSegments` rows, `x1, y1, x2, y2`) as obstacles.
+    pub fn walls(walls: &[[f32; 4]]) -> impl Iterator<Item = Segment> + '_ {
+        walls.iter().map(|w| Segment {
+            a: Vec2::new(w[0], w[1]),
+            b: Vec2::new(w[2], w[3]),
+            owner: None,
+            from_head: 0,
+        })
+    }
 }
 
 /// Nearest ray/segment contact, including collinear overlap and zero distance.
