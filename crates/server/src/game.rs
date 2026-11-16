@@ -11,11 +11,12 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use shared::spawn::{SpawnField, placed};
 use shared::{
-    DeathLog, DisplayName, FogRules, IsAlive, IsColliding, IsSliding, LifeGeneration, MatchFlow,
-    MatchRules, MatchStatus, MatchStep, Player, Roster, Rubber, Score, ShouldHandleDeath,
-    SpeedMult, TargetSpeedMult, Trail, round_winner,
+    DeathCause, DeathLog, DisplayName, FogRules, IsAlive, IsColliding, IsSliding, LifeGeneration,
+    MatchFlow, MatchRules, MatchStatus, MatchStep, Player, Roster, RoundEnd, Rubber, Score,
+    ShouldHandleDeath, SpeedMult, TargetSpeedMult, Trail, round_winner,
 };
 
+use crate::stats::{label, metric};
 use crate::systems::{Human, InitialSpawn};
 
 /// The match as the server runs it: the shared flow, plus what only the server
@@ -31,6 +32,8 @@ pub struct MatchState {
     status: Option<Entity>,
     /// Fog settings put on the status entity; `None`: no fog.
     pub(crate) fog: Option<FogRules>,
+    /// Fixed-clock time the current round began (`metric::ROUND_DURATION`).
+    round_started: Option<f64>,
 }
 
 impl MatchState {
@@ -41,6 +44,7 @@ impl MatchState {
             begun: 0,
             status: None,
             fog: None,
+            round_started: None,
         }
     }
 
@@ -135,6 +139,14 @@ impl Riders {
 /// Credit this tick's deaths to the scores. Runs after `simulate_players` and
 /// before `resolve_deaths`, which drains the log.
 pub fn count_scores(deaths: Res<DeathLog>, mut scores: Query<&mut Score, With<Player>>) {
+    for death in &deaths.0 {
+        let cause = match death.cause {
+            DeathCause::Wall => "wall",
+            DeathCause::OwnTrail => "own_trail",
+            DeathCause::Trail(_) => "trail",
+        };
+        metrics::counter!(metric::DEATHS_TOTAL, label::CAUSE => cause).increment(1);
+    }
     for (entity, credit) in Score::credits(&deaths.0) {
         if let Ok(mut score) = scores.get_mut(entity) {
             score.add(credit);
@@ -165,6 +177,7 @@ pub fn advance_match(world: &mut World) {
                 Some(world.get::<DisplayName>(entity)?.0.clone())
             });
             info!(winner = ?name, ?reason, "Match: round over");
+            count_round_end(world, reason);
             world.resource_mut::<MatchState>().winner = name;
             retire(world, &riders.alive);
         }
@@ -194,6 +207,27 @@ fn scores(world: &mut World) -> Vec<(Entity, Score)> {
         .collect()
 }
 
+/// The fixed clock, in seconds (0 in a bare test world).
+fn fixed_now(world: &World) -> f64 {
+    world
+        .get_resource::<Time<Fixed>>()
+        .map_or(0.0, Time::elapsed_secs_f64)
+}
+
+/// Count a round's end and record how long it was played.
+fn count_round_end(world: &mut World, reason: RoundEnd) {
+    let reason = match reason {
+        RoundEnd::LastStanding => "last_standing",
+        RoundEnd::TimeLimit => "time_limit",
+        RoundEnd::NoHumanLeft => "no_human_left",
+    };
+    metrics::counter!(metric::ROUND_END_TOTAL, label::REASON => reason).increment(1);
+    let now = fixed_now(world);
+    if let Some(started) = world.resource_mut::<MatchState>().round_started.take() {
+        metrics::histogram!(metric::ROUND_DURATION).record(now - started);
+    }
+}
+
 /// Stop riders where they are: dead, trail gone, as after a crash. Used on the
 /// round's survivors, who would otherwise keep riding through the break (and
 /// could die in it, which would reach the ranked reports).
@@ -216,8 +250,13 @@ pub(crate) fn retire(world: &mut World, riders: &[Entity]) {
 /// gone: the dead lost theirs and the survivors were retired), humans in a new
 /// life so their previous round's commands are stale.
 fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
+    let now = fixed_now(world);
+    if new_match {
+        metrics::counter!(metric::MATCH_TOTAL).increment(1);
+    }
     let (round, begun) = {
         let mut state = world.resource_mut::<MatchState>();
+        state.round_started = Some(now);
         state.begun += 1;
         if new_match {
             state.winner = None;

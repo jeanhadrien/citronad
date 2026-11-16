@@ -102,6 +102,7 @@ pub fn on_client_connected(
     let mut lease = SessionLease::default();
     if awaiting.iter().count() >= MAX_UNADMITTED_LINKS {
         warn!(link = ?trigger.entity, "Too many links awaiting a hello; closing the new one");
+        crate::admission::count_admission("unadmitted_cap");
         lease.close();
     }
     commands.entity(trigger.entity).insert((

@@ -272,6 +272,24 @@ pub enum TurnEventKind {
     Rejected(TurnRejectReason),
 }
 
+/// The `outcome` label of a command's fate (`metric::TURNS_TOTAL`).
+fn outcome_label(kind: TurnEventKind) -> &'static str {
+    match kind {
+        TurnEventKind::Queued { .. } => "queued",
+        TurnEventKind::Applied { .. } => "applied",
+        TurnEventKind::Rejected(reason) => match reason {
+            TurnRejectReason::StaleLife => "stale_life",
+            TurnRejectReason::NotAlive => "not_alive",
+            TurnRejectReason::QueueFull => "queue_full",
+            TurnRejectReason::TooFarAhead => "too_far_ahead",
+            TurnRejectReason::TooLate => "too_late",
+            TurnRejectReason::NotEligible => "not_eligible",
+        },
+    }
+}
+
+/// Every command's fate goes through here: counted, and logged when a
+/// [`TurnLog`] is present.
 fn note(
     log: &mut Option<ResMut<TurnLog>>,
     link: Entity,
@@ -279,6 +297,9 @@ fn note(
     server_tick: u32,
     kind: TurnEventKind,
 ) {
+    let outcome = outcome_label(kind);
+    metrics::counter!(crate::stats::metric::TURNS_TOTAL, crate::stats::label::OUTCOME => outcome)
+        .increment(1);
     if let Some(log) = log {
         log.0.push(TurnEvent {
             link,

@@ -35,6 +35,19 @@ pub enum Meter {
 impl Meter {
     const COUNT: usize = 7;
 
+    /// The `kind` label of a refusal (`metric::BUDGET_DENIED_TOTAL`).
+    fn label(self) -> &'static str {
+        match self {
+            Self::TurnBatches => "turn_batches",
+            Self::TurnRejections => "turn_rejections",
+            Self::SessionRequests => "session_requests",
+            Self::RespawnRequests => "respawn_requests",
+            Self::Handshake => "handshake",
+            Self::ChatMessages => "chat_messages",
+            Self::LookChanges => "look_changes",
+        }
+    }
+
     fn allowance_per_sec(self) -> u32 {
         match self {
             Self::TurnBatches => 5 * TICK_HZ as u32,
@@ -49,6 +62,14 @@ impl Meter {
 const CHAT_BURST: f64 = 4.0;
 /// Chat messages per second a player may sustain.
 const CHAT_REFILL_PER_SEC: f64 = 1.0;
+
+/// The `kind` label of a chat message dropped by the soft limit.
+const CHAT_SOFT_LABEL: &str = "chat_soft";
+
+fn count_denied(kind: &'static str) {
+    use crate::stats::{label, metric};
+    metrics::counter!(metric::BUDGET_DENIED_TOTAL, label::KIND => kind).increment(1);
+}
 
 #[derive(Clone, Copy, Default, Debug)]
 struct Window {
@@ -75,6 +96,7 @@ impl LinkBudget {
         self.chat_at = now;
         self.chat_fill = fill;
         if fill + 1.0 > CHAT_BURST {
+            count_denied(CHAT_SOFT_LABEL);
             return false;
         }
         self.chat_fill = fill + 1.0;
@@ -92,7 +114,11 @@ impl LinkBudget {
             };
         }
         window.used = window.used.saturating_add(n);
-        window.used <= meter.allowance_per_sec()
+        let allowed = window.used <= meter.allowance_per_sec();
+        if !allowed {
+            count_denied(meter.label());
+        }
+        allowed
     }
 }
 

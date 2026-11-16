@@ -540,9 +540,16 @@ fn unregister_blocking(cfg: &AnnounceConfig, reg: &Registration) {
     match request.call() {
         Ok(_) => tracing::info!(room_id = %reg.id, "Unregistered from manager"),
         Err(e) => {
+            count_failure("unregister");
             tracing::warn!(error = %e, room_id = %reg.id, "Failed to unregister (best-effort)")
         }
     }
+}
+
+/// Count a failed manager call by `op` (`metric::ANNOUNCE_FAILURE_TOTAL`).
+fn count_failure(op: &'static str) {
+    use crate::stats::{label, metric};
+    metrics::counter!(metric::ANNOUNCE_FAILURE_TOTAL, label::OP => op).increment(1);
 }
 
 /// Live counts written by Bevy, read by the announcer thread. Humans feed
@@ -709,6 +716,7 @@ pub fn spawn_announcer(
                 if let Some(reg) = result {
                     break (reg, advertised_web);
                 }
+                count_failure("register");
                 tracing::warn!("Retrying register in 5s");
                 std::thread::sleep(RETRY_DELAY);
             };
@@ -753,12 +761,14 @@ pub fn spawn_announcer(
                     HeartbeatOutcome::Ok => {
                         reported_tickets.extend(sent_tickets.into_iter().flatten());
                     }
-                    HeartbeatOutcome::Transient => {}
+                    HeartbeatOutcome::Transient => count_failure("heartbeat"),
                     HeartbeatOutcome::NotFound => {
+                        count_failure("heartbeat");
                         tracing::warn!("Manager lost our room — re-registering");
                         break;
                     }
                     HeartbeatOutcome::Unauthorized => {
+                        count_failure("heartbeat");
                         // Drop the room and start over; re-registering may 409
                         // until the old entry expires, which the retry loop reports.
                         std::thread::sleep(RETRY_DELAY);
@@ -769,10 +779,12 @@ pub fn spawn_announcer(
                     && let Some(batch) = ranked.next_batch()
                 {
                     match do_report(&agent, &cfg, &reg, &batch) {
-                        ReportOutcome::Delivered | ReportOutcome::Rejected => {
-                            ranked.acknowledge(batch.seq)
+                        ReportOutcome::Delivered => ranked.acknowledge(batch.seq),
+                        ReportOutcome::Rejected => {
+                            count_failure("report");
+                            ranked.acknowledge(batch.seq);
                         }
-                        ReportOutcome::Retry => {}
+                        ReportOutcome::Retry => count_failure("report"),
                     }
                 }
                 if counts.web_open() != advertised_web {

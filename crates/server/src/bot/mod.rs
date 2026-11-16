@@ -124,6 +124,7 @@ pub fn bot_brain_input(
     builder: WorldSnapshotBuilder,
     mut brains: Query<(Entity, &mut BotBrain, &IsAlive), With<Player>>,
     mut inputs: Query<&mut ActionState<PlayerInput>, With<BotBrain>>,
+    samples: Option<ResMut<crate::stats::Samples>>,
 ) {
     let tick = ticks.0;
     ticks.0 = tick.wrapping_add(1);
@@ -140,6 +141,8 @@ pub fn bot_brain_input(
             brain: &mut brain.brain,
         })
         .collect();
+    // Runner timing only (`stats`); the decisions never see it.
+    let started = std::time::Instant::now();
     let actions = drive(&mut seats, &builder, tick, &scheduler, None, |mut look| {
         let decision = look.act();
         if let Some(report) = &decision.report {
@@ -166,6 +169,11 @@ pub fn bot_brain_input(
         }
         decision
     });
+    if let Some(mut samples) = samples
+        && !seats.is_empty()
+    {
+        samples.bot_plan(started.elapsed().as_secs_f32() * 1000.0);
+    }
     for (seat, action) in seats.iter().zip(actions) {
         if let Ok(mut input) = inputs.get_mut(seat.entity) {
             input.0 = action.to_input();
