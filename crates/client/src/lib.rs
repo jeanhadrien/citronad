@@ -19,6 +19,7 @@ pub mod render;
 pub mod settings;
 pub mod sim;
 pub mod stats;
+pub mod telemetry;
 pub mod theme;
 pub mod tutorial;
 

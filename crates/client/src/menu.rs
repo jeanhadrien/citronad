@@ -17,6 +17,7 @@ use crate::render::{FxSettings, OverlayLevel};
 use crate::settings::{
     MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
 };
+use crate::telemetry::{OffReason, TelemetryChoice, TelemetryExport};
 use crate::theme::{self, Rgb, Theme, ThemeId};
 use crate::tutorial::TutorialState;
 use shared::RiderShape;
@@ -128,6 +129,7 @@ enum UiAction {
     SetTheme(ThemeId),
     SetEffects(bool),
     SetOverlay(OverlayLevel),
+    SetTelemetry(bool),
 }
 
 impl UiAction {
@@ -253,11 +255,38 @@ fn host_buttons(
     }
 }
 
+/// The telemetry row of Settings: the toggle (or why it does nothing in
+/// this launch) and the link to what is sent.
+#[derive(Debug, Clone, Copy)]
+struct TelemetryRow {
+    on: bool,
+    /// Set when this launch exports nothing whatever the toggle says.
+    off_note: Option<&'static str>,
+}
+
+fn telemetry_row(ui: &mut egui::Ui, theme: &Theme, row: TelemetryRow, action: &mut UiAction) {
+    ui.horizontal_wrapped(|ui| {
+        let mut on = row.on;
+        let toggle = ui.add_enabled(
+            row.off_note.is_none(),
+            egui::Checkbox::new(&mut on, "Send anonymous performance data"),
+        );
+        if toggle.changed() {
+            action.set_once(UiAction::SetTelemetry(on));
+        }
+        ui.hyperlink_to("What is sent", crate::telemetry::PRIVACY_URL);
+    });
+    if let Some(note) = row.off_note {
+        body_label(ui, theme, note, 12.0);
+    }
+}
+
 fn settings_screen(
     ui: &mut egui::Ui,
     theme: &Theme,
     effects: bool,
     overlay: OverlayLevel,
+    telemetry: TelemetryRow,
     bindings: &TurnBindings,
     rebind: &RebindState,
     action: &mut UiAction,
@@ -292,6 +321,7 @@ fn settings_screen(
             }
         }
     });
+    telemetry_row(ui, theme, telemetry, action);
     ui.separator();
     for (side, title) in [(TurnSide::Left, "Left"), (TurnSide::Right, "Right")] {
         ui.label(
@@ -672,13 +702,16 @@ pub struct RankedUi<'w> {
     accounts: Res<'w, Accounts>,
 }
 
-/// What the player customizes: theme, effects, performance overlay and rider
-/// look (grouped to stay under Bevy's system parameter limit).
+/// What the player customizes: theme, effects, performance overlay,
+/// telemetry and rider look (grouped to stay under Bevy's system parameter
+/// limit).
 #[derive(SystemParam)]
 pub struct Appearance<'w> {
     theme: ResMut<'w, Theme>,
     fx: ResMut<'w, FxSettings>,
     overlay: ResMut<'w, OverlayLevel>,
+    telemetry: ResMut<'w, TelemetryChoice>,
+    export: Option<Res<'w, TelemetryExport>>,
     look: ResMut<'w, Look>,
 }
 
@@ -711,8 +744,17 @@ pub fn menu_ui(
         mut theme,
         mut fx,
         mut overlay,
+        mut telemetry,
+        export,
         mut look,
     } = appearance;
+    let telemetry_row = TelemetryRow {
+        on: telemetry.0,
+        off_note: export
+            .as_deref()
+            .and_then(TelemetryExport::off_reason)
+            .map(OffReason::note),
+    };
     let RankedUi {
         join: mut ranked,
         mut standing,
@@ -784,6 +826,7 @@ pub fn menu_ui(
                         &theme,
                         fx.enabled,
                         *overlay,
+                        telemetry_row,
                         &bindings,
                         &rebind,
                         &mut action,
@@ -920,6 +963,9 @@ pub fn menu_ui(
         // A re-click on the active level must not rewrite the config.
         UiAction::SetOverlay(level) => {
             overlay.set_if_neq(level);
+        }
+        UiAction::SetTelemetry(on) => {
+            telemetry.set_if_neq(TelemetryChoice(on));
         }
         UiAction::ResetBindings => {
             bindings.reset();

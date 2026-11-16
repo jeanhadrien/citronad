@@ -3,6 +3,8 @@
 //!
 //! It computes nothing: every figure is read from [`FrameStats`],
 //! [`NetStats`], [`GraphHistory`] and [`RemoteServerStats`] (`crate::stats`).
+//! From `net` up it also shows the short session id
+//! (`telemetry::session_id`), which a player quotes in a bug report.
 //! The level is a player preference, saved with the others and set in
 //! Settings. At [`OverlayLevel::Full`] the client subscribes to the server's
 //! figures (`stats::sync_figures_subscription`).
@@ -85,19 +87,21 @@ pub fn cycle_overlay(
     }
 }
 
-/// The overlay's lines for `level`; empty when off. Pure so tests skip egui.
+/// The overlay's lines for `level`; empty when off. `session` is the short
+/// session id. Pure so tests skip egui.
 pub fn overlay_lines(
     level: OverlayLevel,
     frame: &FrameStats,
     net: &NetStats,
     server: &RemoteServerStats,
+    session: &str,
 ) -> Vec<String> {
     let fps = format!("{:.0} fps", frame.fps);
     match level {
         OverlayLevel::Off => Vec::new(),
         OverlayLevel::Fps => vec![fps],
         OverlayLevel::Full => {
-            let mut lines = overlay_lines(OverlayLevel::Net, frame, net, server);
+            let mut lines = overlay_lines(OverlayLevel::Net, frame, net, server, session);
             lines.extend(server_lines(net, server));
             lines
         }
@@ -132,6 +136,7 @@ pub fn overlay_lines(
                 net.turns.total(),
                 net.turns.rejected_late + net.turns.rejected_other
             ));
+            lines.push(format!("session {session}"));
             lines
         }
     }
@@ -209,7 +214,7 @@ pub fn perf_overlay_ui(
     history: Res<GraphHistory>,
     theme: Res<Theme>,
 ) {
-    let lines = overlay_lines(*level, &frame, &net, &server);
+    let lines = overlay_lines(*level, &frame, &net, &server, telemetry::session_id());
     if lines.is_empty() {
         return;
     }
@@ -302,6 +307,8 @@ mod tests {
         assert_eq!(*world.resource::<OverlayLevel>(), OverlayLevel::Net);
     }
 
+    const SESSION: &str = "1a2b3c4d";
+
     #[test]
     fn each_level_shows_its_figures() {
         let frame = FrameStats {
@@ -309,6 +316,7 @@ mod tests {
             frame_ms: 7.0,
             frame_p99_ms: 12.34,
             hitches: 2,
+            ..Default::default()
         };
         let mut net = NetStats {
             connected: true,
@@ -323,12 +331,12 @@ mod tests {
         net.turns.on_time = 9;
         net.turns.applied_late = 1;
         let server = RemoteServerStats::default();
-        assert!(overlay_lines(OverlayLevel::Off, &frame, &net, &server).is_empty());
+        assert!(overlay_lines(OverlayLevel::Off, &frame, &net, &server, SESSION).is_empty());
         assert_eq!(
-            overlay_lines(OverlayLevel::Fps, &frame, &net, &server),
+            overlay_lines(OverlayLevel::Fps, &frame, &net, &server, SESSION),
             vec!["144 fps"]
         );
-        let lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server);
+        let lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server, SESSION);
         assert_eq!(
             lines,
             vec![
@@ -337,11 +345,12 @@ mod tests {
                 "ping 21 ms  jitter 3 ms  loss 1.5%",
                 "rollbacks 1.5/s  depth 4.0  total 40",
                 "turns late 1/10  rejected 0",
+                "session 1a2b3c4d",
             ]
         );
         net.connected = false;
         net.rollback_depth = None;
-        let lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server);
+        let lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server, SESSION);
         assert_eq!(lines[2], "offline");
         assert!(lines[3].contains("depth -"));
     }
@@ -351,8 +360,8 @@ mod tests {
         let frame = FrameStats::default();
         let mut net = NetStats::default();
         let mut server = RemoteServerStats::default();
-        let net_lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server);
-        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server);
+        let net_lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server, SESSION);
+        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server, SESSION);
         assert_eq!(
             full[..net_lines.len()],
             net_lines[..],
@@ -360,7 +369,7 @@ mod tests {
         );
         assert_eq!(full[net_lines.len()..], ["server: no data (offline)"]);
         net.connected = true;
-        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server);
+        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server, SESSION);
         assert_eq!(full.last().unwrap(), "server: no data yet");
         server.latest = Some(shared::protocol::ServerFigures {
             tick_p50_us: 420,
@@ -372,7 +381,7 @@ mod tests {
             bytes_in_per_sec: 1_800,
             bytes_out_per_sec: 14_000,
         });
-        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server);
+        let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server, SESSION);
         assert_eq!(
             full[full.len() - 3..],
             [

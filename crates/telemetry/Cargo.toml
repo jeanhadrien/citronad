@@ -5,9 +5,8 @@ edition = "2024"
 description = "Telemetry plumbing shared by the server and the client: resource attributes, privacy scrub, OTLP export."
 
 [features]
-# The native OTLP/HTTP export (metrics recorder, log layer, exporter threads).
-# Off for a build that only needs the attributes and the scrub (the future
-# wasm client path, see AGENTS.md).
+# The native OTLP/HTTP export of the server (metrics recorder, log layer,
+# exporter threads). Native only.
 otlp = [
     "dep:opentelemetry_sdk",
     "dep:opentelemetry-otlp",
@@ -17,29 +16,68 @@ otlp = [
     "dep:reqwest",
     "dep:tracing-subscriber",
 ]
+# The client export, native and wasm (`pull.rs`): the same recorder and SDK
+# on a manual reader, collected by the caller and POSTed as OTLP/JSON with
+# `ehttp`.
+pull = [
+    "dep:opentelemetry_sdk",
+    "opentelemetry_sdk/experimental_metrics_custom_reader",
+    "dep:opentelemetry-proto",
+    "dep:opentelemetry-appender-tracing",
+    "dep:metrics-opentelemetry",
+    "dep:metrics",
+    "dep:tracing-subscriber",
+    "dep:serde_json",
+    "dep:ehttp",
+    "dep:web-sys",
+    "dep:wasm-bindgen",
+    "dep:js-sys",
+]
 
 [dependencies]
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "logs"] }
 rand.workspace = true
 tracing.workspace = true
 
-# --- `otlp` -------------------------------------------------------------------
+# --- `otlp` and `pull` --------------------------------------------------------
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "logs"], optional = true }
+opentelemetry-appender-tracing = { version = "0.33", default-features = false, optional = true }
+# `metrics` facade -> OpenTelemetry instruments. Versioned 0.<metrics><otel>.x:
+# 0.24033 is metrics 0.24 (the version Lightyear uses) on opentelemetry 0.33.
+metrics-opentelemetry = { version = "0.24033", optional = true }
+metrics = { version = "0.24", optional = true }
+# Same version as bevy_log, so the log layer fits `LogPlugin::custom_layer`.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"], optional = true }
+
+# --- `otlp` -------------------------------------------------------------------
 opentelemetry-otlp = { version = "0.33", default-features = false, features = [
     "http-proto",
     "metrics",
     "logs",
     "reqwest-blocking-client",
 ], optional = true }
-opentelemetry-appender-tracing = { version = "0.33", default-features = false, optional = true }
-# `metrics` facade -> OpenTelemetry instruments. Versioned 0.<metrics><otel>.x:
-# 0.24033 is metrics 0.24 (the version Lightyear uses) on opentelemetry 0.33.
-metrics-opentelemetry = { version = "0.24033", optional = true }
-metrics = { version = "0.24", optional = true }
 # Only to turn on TLS in the exporter's reqwest client (an https endpoint).
 reqwest = { version = "0.13", default-features = false, features = ["rustls"], optional = true }
-# Same version as bevy_log, so the log layer fits `LogPlugin::custom_layer`.
-tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"], optional = true }
+
+# --- `pull` -------------------------------------------------------------------
+# OTLP messages with their JSON mapping; no gRPC (`gen-tonic-messages` is prost only).
+opentelemetry-proto = { version = "0.33", default-features = false, features = [
+    "gen-tonic-messages",
+    "with-serde",
+    "metrics",
+    "logs",
+], optional = true }
+serde_json = { version = "1", optional = true }
+ehttp = { version = "0.7", optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# `rand` draws the instance id from getrandom, whose browser backend is a
+# feature (getrandom 0.4 needs no `--cfg` for it).
+getrandom = { version = "0.4", features = ["wasm_js"] }
+# `pull` only: the keep-alive POST on page hide and panic.
+web-sys = { version = "0.3", features = ["Window", "Document", "EventTarget", "RequestInit", "RequestMode", "Headers", "VisibilityState", "Response"], optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
 
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs", "testing"] }

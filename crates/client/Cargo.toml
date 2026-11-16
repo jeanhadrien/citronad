@@ -36,7 +36,12 @@ bevy = { workspace = true, features = [
 lightyear = { workspace = true, features = ["raw_connection", "input_native"] }
 # Only for `TransportSystems` (ordering the simulated uplink delay); same version as lightyear.
 lightyear_transport.workspace = true
-bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_clipboard"] }
+# `open_url`: the Settings link to PRIVACY.md opens in the browser.
+bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_clipboard", "open_url"] }
+# The client export (`telemetry.rs`), native and wasm alike.
+telemetry = { path = "../telemetry", package = "tron-zero-telemetry", features = ["pull"] }
+# The facade the figures are published to (same version as Lightyear's).
+metrics = "0.24"
 ehttp = "0.7"
 # Join tickets arrive base64-encoded from the manager.
 base64 = "0.22"

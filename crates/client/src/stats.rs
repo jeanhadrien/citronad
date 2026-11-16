@@ -47,6 +47,9 @@ pub struct FrameStats {
     pub fps: f64,
     /// Smoothed frame time (ms).
     pub frame_ms: f64,
+    /// The newest frame's time (ms), unsmoothed: what the telemetry
+    /// histogram records once per frame.
+    pub last_frame_ms: f64,
     /// 99th percentile frame time (ms) over the last [`FRAME_HISTORY`] frames.
     pub frame_p99_ms: f64,
     /// Frames longer than [`HITCH_MS`] since launch.
@@ -76,6 +79,8 @@ pub struct NetStats {
     /// Turn verdicts by outcome on this connection (a sample, see
     /// [`TurnTally`]; reset with the session).
     pub turns: TurnTally,
+    /// Turn verdicts by outcome since launch: every session's tally summed.
+    pub turns_since_launch: TurnTally,
 }
 
 /// Samples kept per graph series: one per frame, so a few seconds.
@@ -304,6 +309,9 @@ fn update_frame_stats(
     if let Some(ms) = frame.smoothed() {
         stats.frame_ms = ms;
     }
+    if let Some(ms) = frame.value() {
+        stats.last_frame_ms = ms;
+    }
     if let Some(p99) = percentile(frame.values().copied(), FRAME_PERCENTILE, &mut scratch) {
         stats.frame_p99_ms = p99;
     }
@@ -352,6 +360,16 @@ impl RollbackWindow {
     }
 }
 
+/// Add to `launch` what `current` (a session tally) gained since `last`.
+/// A tally smaller than `last` is a new session, which started from zero.
+pub fn accumulate_turns(launch: &mut TurnTally, last: TurnTally, current: TurnTally) {
+    let gained = |now: u64, before: u64| if now >= before { now - before } else { now };
+    launch.on_time += gained(current.on_time, last.on_time);
+    launch.applied_late += gained(current.applied_late, last.applied_late);
+    launch.rejected_late += gained(current.rejected_late, last.rejected_late);
+    launch.rejected_other += gained(current.rejected_other, last.rejected_other);
+}
+
 fn update_net_stats(
     time: Res<Time<Real>>,
     links: Query<(&Link, Option<&Transport>), (With<Client>, With<Connected>)>,
@@ -371,6 +389,8 @@ fn update_net_stats(
     stats.rollbacks = rollbacks;
     (stats.rollbacks_per_sec, stats.rollback_depth) =
         window.sample(time.elapsed_secs_f64(), rollbacks, ticks);
+    let last = stats.turns;
+    accumulate_turns(&mut stats.turns_since_launch, last, acks.tally);
     stats.turns = acks.tally;
 }
 
@@ -417,6 +437,23 @@ mod tests {
         history.push((at(164), 16.0));
         assert_eq!(count_new_hitches(history.iter().copied(), &mut seen), 1);
         assert_eq!(seen, Some(at(164)));
+    }
+
+    #[test]
+    fn launch_turn_totals_survive_a_session_reset() {
+        let tally = |on_time, applied_late| TurnTally {
+            on_time,
+            applied_late,
+            ..TurnTally::default()
+        };
+        let mut launch = TurnTally::default();
+        accumulate_turns(&mut launch, tally(0, 0), tally(5, 1));
+        accumulate_turns(&mut launch, tally(5, 1), tally(5, 1));
+        assert_eq!(launch, tally(5, 1));
+        // New session: its tally restarted from zero.
+        accumulate_turns(&mut launch, tally(5, 1), tally(2, 0));
+        accumulate_turns(&mut launch, tally(2, 0), tally(3, 2));
+        assert_eq!(launch, tally(8, 3));
     }
 
     #[test]

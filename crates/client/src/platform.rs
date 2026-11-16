@@ -41,6 +41,21 @@ pub fn is_local_dev_host(hostname: &str) -> bool {
         || host == "::1"
 }
 
+/// Whether this is a browser build on a page served from a local dev host
+/// ([`is_local_dev_host`]); always `false` natively.
+pub fn served_locally() -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        web_sys::window()
+            .and_then(|window| window.location().hostname().ok())
+            .is_some_and(|host| is_local_dev_host(&host))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        false
+    }
+}
+
 /// Whether the player can quit the app (there is no such thing in a browser tab).
 pub const CAN_QUIT: bool = cfg!(not(target_family = "wasm"));
 

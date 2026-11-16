@@ -1,5 +1,6 @@
 //! Persisted client preferences (name, key bindings, rider look, theme,
-//! effects, performance overlay level, manager URL, ranked accounts).
+//! effects, performance overlay level, telemetry toggle, manager URL, ranked
+//! accounts).
 //!
 //! A small JSON file in the platform config dir (override with
 //! `TRON_CONFIG_FILE`). Reading or writing it can fail for ordinary reasons
@@ -18,6 +19,7 @@ use crate::account::{Accounts, SavedAccount};
 use crate::look::{Look, random_look};
 use crate::render::{FxSettings, OverlayLevel};
 use crate::settings::{Binding, PlayerName, TurnBindings};
+use crate::telemetry::TelemetryChoice;
 use crate::theme::{Theme, ThemeId};
 
 #[cfg(not(target_family = "wasm"))]
@@ -44,6 +46,8 @@ pub struct SavedConfig {
     /// not know) means off.
     #[serde(deserialize_with = "lenient")]
     pub overlay: Option<OverlayLevel>,
+    /// Telemetry on or off (Settings); `None` means on.
+    pub telemetry: Option<bool>,
     /// Rider color (packed RGB); `None` means "roll one on first launch".
     #[serde(deserialize_with = "lenient")]
     pub rider_color: Option<u32>,
@@ -77,6 +81,11 @@ impl SavedConfig {
     /// Performance overlay level to start with.
     pub fn overlay(&self) -> OverlayLevel {
         self.overlay.unwrap_or_default()
+    }
+
+    /// The telemetry toggle to start with.
+    pub fn telemetry(&self) -> TelemetryChoice {
+        TelemetryChoice(self.telemetry.unwrap_or(true))
     }
 
     /// The theme to start with.
@@ -247,6 +256,7 @@ pub fn persist_preferences(
     theme: Res<Theme>,
     fx: Res<FxSettings>,
     overlay: Res<OverlayLevel>,
+    telemetry: Res<TelemetryChoice>,
     look: Res<Look>,
     accounts: Res<Accounts>,
     time: Res<Time<Real>>,
@@ -262,6 +272,7 @@ pub fn persist_preferences(
         || theme.is_changed()
         || fx.is_changed()
         || overlay.is_changed()
+        || telemetry.is_changed()
         || look.is_changed()
         || accounts.is_changed()
     {
@@ -285,6 +296,7 @@ pub fn persist_preferences(
         theme: Some(theme.id),
         effects: Some(fx.enabled),
         overlay: Some(*overlay),
+        telemetry: Some(telemetry.0),
         rider_color: Some(look.color),
         rider_shape: Some(look.shape),
         accounts: accounts.0.clone(),
@@ -318,6 +330,7 @@ mod tests {
             theme: Some(ThemeId::Grid82),
             effects: Some(false),
             overlay: Some(OverlayLevel::Net),
+            telemetry: Some(false),
             rider_color: Some(0x12_34AB),
             rider_shape: Some(RiderShape::Hexagon),
             accounts: BTreeMap::from([(
@@ -334,6 +347,8 @@ mod tests {
         assert_eq!(loaded.name().0, "Neo");
         assert_eq!(loaded.bindings(), bindings);
         assert_eq!(loaded.overlay(), OverlayLevel::Net);
+        assert_eq!(loaded.telemetry(), TelemetryChoice(false));
+        assert_eq!(SavedConfig::default().telemetry(), TelemetryChoice(true));
         let (look, rolled) = loaded.look();
         assert!(!rolled, "a complete saved look is never re-rolled");
         assert_eq!(look.color, 0x12_34AB);
@@ -476,6 +491,7 @@ mod tests {
         world.init_resource::<Theme>();
         world.init_resource::<FxSettings>();
         world.init_resource::<OverlayLevel>();
+        world.init_resource::<TelemetryChoice>();
         world.init_resource::<Look>();
         world.init_resource::<Accounts>();
         world.insert_resource(Preferences {
@@ -540,6 +556,7 @@ mod tests {
             theme: None,
             effects: None,
             overlay: None,
+            telemetry: None,
             rider_color: None,
             rider_shape: None,
             accounts: BTreeMap::new(),

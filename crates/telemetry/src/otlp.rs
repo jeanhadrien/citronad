@@ -11,48 +11,19 @@
 use core::time::Duration;
 
 use metrics_opentelemetry::{OpenTelemetryMetrics, OpenTelemetryRecorder};
-use opentelemetry::logs::{AnyValue, LogRecord as _};
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::{InstrumentationScope, KeyValue};
-use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_otlp::{LogExporter, MetricExporter, Protocol, WithExportConfig as _};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::logs::{BatchLogProcessor, LogProcessor, SdkLogRecord, SdkLoggerProvider};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
-use tracing_subscriber::Layer as _;
-use tracing_subscriber::Registry;
 
-use crate::{Service, attributes, endpoint_from_env, scrub};
-
-/// What `LogPlugin::custom_layer` takes (`bevy::log::BoxedLayer`).
-pub type LogLayer = Box<dyn tracing_subscriber::Layer<Registry> + Send + Sync + 'static>;
-
-/// Name of the meter every `metrics` instrument is created on.
-const METER: &str = "tron-zero";
+use crate::logs::{self, LogLayer};
+use crate::{InstallError, METER, Service, attributes, endpoint_from_env};
 
 /// How long a shutdown may wait for the last export.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Why export could not start.
-#[derive(Debug)]
-pub enum InstallError {
-    /// An exporter could not be built (a malformed endpoint, a TLS setup).
-    Exporter(String),
-    /// Another `metrics` recorder is already installed in this process.
-    RecorderTaken,
-}
-
-impl core::fmt::Display for InstallError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Exporter(e) => write!(f, "OTLP exporter: {e}"),
-            Self::RecorderTaken => f.write_str("a metrics recorder is already installed"),
-        }
-    }
-}
-
-impl std::error::Error for InstallError {}
 
 /// The running export: a meter provider behind the global `metrics` recorder
 /// and a logger provider behind [`Telemetry::log_layer`]. Cheap to clone;
@@ -144,12 +115,7 @@ impl Telemetry {
     /// targets into scrubbed log records. Hand it to
     /// `LogPlugin::custom_layer`.
     pub fn log_layer(&self) -> LogLayer {
-        let targets = self.log_targets;
-        let filter = tracing_subscriber::filter::filter_fn(move |meta| {
-            *meta.level() <= tracing::Level::WARN
-                && targets.iter().any(|t| meta.target().starts_with(t))
-        });
-        Box::new(OpenTelemetryTracingBridge::new(&self.logs).with_filter(filter))
+        logs::layer(&self.logs, self.log_targets)
     }
 
     /// Push what is buffered and stop the exporter threads. Call on every
@@ -168,20 +134,9 @@ struct Scrubbed<P>(P);
 
 impl<P: LogProcessor> LogProcessor for Scrubbed<P> {
     fn emit(&self, record: &mut SdkLogRecord, scope: &InstrumentationScope) {
-        let leaks = record.attributes_iter().any(|(_, value)| match value {
-            AnyValue::String(s) => scrub::needs_scrub(s.as_str()),
-            _ => false,
-        });
-        if leaks {
-            return;
+        if logs::clean(record, &[]) {
+            self.0.emit(record, scope);
         }
-        if let Some(AnyValue::String(body)) = record.body() {
-            let clean = scrub::scrub(body.as_str());
-            if clean != body.as_str() {
-                record.set_body(AnyValue::from(clean));
-            }
-        }
-        self.0.emit(record, scope);
     }
 
     fn force_flush(&self) -> OTelSdkResult {
@@ -209,7 +164,7 @@ impl<P: LogProcessor> LogProcessor for Scrubbed<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentelemetry::logs::{Logger as _, LoggerProvider as _};
+    use opentelemetry::logs::{AnyValue, LogRecord as _, Logger as _, LoggerProvider as _};
     use opentelemetry_sdk::logs::InMemoryLogExporter;
 
     fn provider(exporter: &InMemoryLogExporter) -> SdkLoggerProvider {

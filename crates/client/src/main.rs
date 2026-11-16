@@ -3,24 +3,47 @@
 //! Connects to a lightyear server via UDP / raw connection, sends keyboard
 //! inputs, predicts the local lightcycle, and renders the arena + players.
 
+use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
 use bevy::window::WindowCloseRequested;
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use tron_zero_client::{
     account, add_input_and_prediction, add_network, browser, chat, config, connection, host, input,
-    local_scan, menu, render, settings, sim, stats, theme, tutorial,
+    local_scan, menu, render, settings, sim, stats, telemetry, theme, tutorial,
 };
+
+/// The telemetry log layer, waiting for `LogPlugin` to pick it up.
+#[derive(Resource)]
+struct PendingLogLayer(BoxedLayer);
+
+fn take_log_layer(app: &mut App) -> Option<BoxedLayer> {
+    Some(app.world_mut().remove_resource::<PendingLogLayer>()?.0)
+}
 
 fn main() {
     let mut app = App::new();
 
+    // Telemetry before logging: its layer joins the subscriber `LogPlugin`
+    // installs. Off, nothing is installed at all.
+    let export = telemetry::start();
+    if let Some(layer) = export.log_layer() {
+        app.insert_resource(PendingLogLayer(layer));
+    }
+
     // Closing the window goes through the same clean quit as the menu button,
     // so the server gets the leave before the process exits.
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(primary_window()),
-        close_when_requested: false,
-        ..default()
-    }));
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(primary_window()),
+                close_when_requested: false,
+                ..default()
+            })
+            .set(LogPlugin {
+                custom_layer: take_log_layer,
+                ..default()
+            }),
+    );
     app.add_plugins(EguiPlugin::default());
     add_network(&mut app);
 
@@ -40,6 +63,9 @@ fn main() {
     app.insert_resource(browser::ManagerConfig::from_env_and_saved(
         saved.manager_url.clone(),
     ));
+    // After `DefaultPlugins` (the panic hook chains to Bevy's) and the name
+    // and lobby (the scrub removes both from log text).
+    telemetry::add_telemetry(&mut app, export.clone(), saved.telemetry());
     app.insert_resource(account::Accounts(saved.accounts.clone()));
     app.insert_resource(preferences);
     app.add_systems(Last, config::persist_preferences);
@@ -151,6 +177,12 @@ fn main() {
     );
 
     app.run();
+
+    // Native: the window closed and the session is torn down; send the last
+    // figures. (A browser never gets here: it flushes on page hide.)
+    if cfg!(not(target_family = "wasm")) {
+        export.flush_final();
+    }
 }
 
 /// The browser build draws into the page's `#bevy` canvas, sized to its parent,

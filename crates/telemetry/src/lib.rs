@@ -8,12 +8,47 @@
 
 pub mod scrub;
 
+#[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
+mod logs;
+#[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
+pub use logs::LogLayer;
+
 #[cfg(all(feature = "otlp", not(target_arch = "wasm32")))]
 mod otlp;
 #[cfg(all(feature = "otlp", not(target_arch = "wasm32")))]
-pub use otlp::{InstallError, LogLayer, Telemetry};
+pub use otlp::Telemetry;
+
+#[cfg(feature = "pull")]
+pub mod pull;
 
 pub use opentelemetry::KeyValue;
+
+/// Name of the meter every `metrics` instrument is created on.
+#[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
+const METER: &str = "tron-zero";
+
+/// Why export could not start.
+#[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
+#[derive(Debug)]
+pub enum InstallError {
+    /// An exporter could not be built (a malformed endpoint, a TLS setup).
+    Exporter(String),
+    /// Another `metrics` recorder is already installed in this process.
+    RecorderTaken,
+}
+
+#[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
+impl core::fmt::Display for InstallError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Exporter(e) => write!(f, "OTLP exporter: {e}"),
+            Self::RecorderTaken => f.write_str("a metrics recorder is already installed"),
+        }
+    }
+}
+
+#[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
+impl std::error::Error for InstallError {}
 
 use std::sync::OnceLock;
 
@@ -88,6 +123,15 @@ pub fn endpoint_from_env() -> Option<String> {
 pub fn instance_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| format!("{:032x}", rand::random::<u128>()))
+}
+
+/// Hex digits of [`instance_id`] that make the short session id.
+pub const SESSION_ID_CHARS: usize = 8;
+
+/// The short session id a player reads out of the overlay for a bug report:
+/// the start of [`instance_id`], so it finds this launch's records.
+pub fn session_id() -> &'static str {
+    &instance_id()[..SESSION_ID_CHARS]
 }
 
 /// `native` or `wasm`.

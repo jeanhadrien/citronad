@@ -16,6 +16,7 @@
 
 use std::net::SocketAddr;
 
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use lightyear::prelude::client::{Connect, Disconnect, InputDelayConfig, RawClient};
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
@@ -28,6 +29,7 @@ use shared::protocol::{
 use crate::input::{InputLifecycle, PendingInput, RespawnUi, TurnAckState, TurnOutbox, TurnSeq};
 use crate::menu::MenuState;
 use crate::settings::PlayerName;
+use crate::telemetry::{self, ConnectResult, DisconnectReason};
 
 const CONNECT_TIMEOUT_SECS: f64 = 10.0;
 /// Longest a quit waits for the leave to flush before exiting anyway.
@@ -55,6 +57,43 @@ struct Link {
     /// The name the server admitted us under. Admission can arrive before or
     /// after the first heartbeat reply, so it lives on the link, not a phase.
     admitted_name: Option<String>,
+    /// When the server admitted us (the session length counts from here).
+    admitted_at: Option<Instant>,
+}
+
+/// Why a session (or an attempt at one) ended, for the connect and
+/// disconnect counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    /// The player left, cancelled or quit (or the app stopped its server).
+    Left,
+    /// The transport failed or the link entity vanished.
+    Failed,
+    /// No answer in time (connect deadline or lost contact).
+    TimedOut,
+    /// The server refused the hello.
+    Rejected,
+}
+
+impl Ending {
+    /// The connect outcome of an attempt that ended before admission.
+    fn connect_result(self) -> ConnectResult {
+        match self {
+            Self::Left => ConnectResult::Cancelled,
+            Self::Failed => ConnectResult::Failed,
+            Self::TimedOut => ConnectResult::TimedOut,
+            Self::Rejected => ConnectResult::Rejected,
+        }
+    }
+
+    /// The reason of an admitted session's end.
+    fn disconnect_reason(self) -> DisconnectReason {
+        match self {
+            Self::Left => DisconnectReason::Left,
+            Self::TimedOut => DisconnectReason::TimedOut,
+            Self::Failed | Self::Rejected => DisconnectReason::Failed,
+        }
+    }
 }
 
 /// The connection state machine. `since` is the start of the connect deadline.
@@ -307,6 +346,7 @@ impl Session {
                 address,
                 last_send: None,
                 admitted_name: None,
+                admitted_at: None,
             },
             since: now,
             ticket,
@@ -344,16 +384,29 @@ impl Session {
     /// goes through `Leaving`, so the server is always told, whatever order
     /// the teardown systems run in.
     pub fn disconnect(&mut self, status: impl Into<String>) {
-        self.leave(status.into(), None);
+        self.leave(status.into(), None, Ending::Left);
     }
 
     /// [`Session::disconnect`] because the server refused the hello; the
     /// refusal outlives the teardown (see [`Session::join_rejected`]).
     fn disconnect_refused(&mut self, reason: JoinRejection) {
-        self.leave(reason.to_string(), Some(reason));
+        self.leave(reason.to_string(), Some(reason), Ending::Rejected);
     }
 
-    fn leave(&mut self, status: String, refusal: Option<JoinRejection>) {
+    /// [`Session::disconnect`] for a reason other than the player's.
+    fn disconnect_because(&mut self, status: impl Into<String>, ending: Ending) {
+        self.leave(status.into(), None, ending);
+    }
+
+    fn leave(&mut self, status: String, refusal: Option<JoinRejection>, ending: Ending) {
+        if let Some(link) = self.state.link()
+            && !matches!(self.state, State::Leaving { .. })
+        {
+            match link.admitted_at {
+                Some(at) => telemetry::session_ended(ending.disconnect_reason(), at.elapsed()),
+                None => telemetry::connect_ended(ending.connect_result()),
+            }
+        }
         self.state = match std::mem::take(&mut self.state) {
             State::Dialing { link, .. } => State::Unlinking {
                 entity: link.client,
@@ -463,9 +516,22 @@ impl Session {
         }
     }
 
-    /// The server accepted the hello and chose `name`.
-    fn admit(&mut self, name: String) {
+    /// The server accepted the hello and chose `name` (at `now`).
+    fn admit(&mut self, name: String, now: f64) {
+        let since = match &self.state {
+            State::Dialing { since, .. }
+            | State::Handshaking { since, .. }
+            | State::Synchronizing { since, .. } => Some(*since),
+            _ => None,
+        };
         if let Some(link) = self.state.link_mut() {
+            if link.admitted_at.is_none() {
+                telemetry::connect_ended(ConnectResult::Admitted);
+                if let Some(since) = since {
+                    telemetry::admitted_after(now - since);
+                }
+                link.admitted_at = Some(Instant::now());
+            }
             link.admitted_name = Some(name);
         }
     }
@@ -674,13 +740,13 @@ pub fn monitor_connection(
         ticket_sender,
     )) = clients.get_mut(entity)
     else {
-        session.disconnect("Connection entity was lost. Please retry.");
+        session.disconnect_because("Connection entity was lost. Please retry.", Ending::Failed);
         menu.open = true;
         return;
     };
     if let Some(reason) = disconnected.and_then(|state| state.reason.as_deref()) {
         warn!(%reason, "Connection failed");
-        session.disconnect(format!("Connection failed: {reason}"));
+        session.disconnect_because(format!("Connection failed: {reason}"), Ending::Failed);
         menu.open = true;
         return;
     }
@@ -707,7 +773,7 @@ pub fn monitor_connection(
             match reply {
                 HelloReply::Accepted { name } => {
                     info!(%name, "Join accepted");
-                    session.admit(name);
+                    session.admit(name, now);
                 }
                 HelloReply::Rejected(reason) => {
                     warn!(%reason, "Join rejected");
@@ -727,7 +793,7 @@ pub fn monitor_connection(
     }
     if let Some(reason) = session.timed_out(now) {
         warn!(%reason);
-        session.disconnect(reason);
+        session.disconnect_because(reason, Ending::TimedOut);
         menu.open = true;
         return;
     }
@@ -989,6 +1055,7 @@ mod tests {
             address: ADDRESS,
             last_send: None,
             admitted_name: None,
+            admitted_at: None,
         }
     }
 
@@ -1353,7 +1420,7 @@ mod tests {
             link: link(entity),
             last_reply: 100.0,
         });
-        session.admit("x".into());
+        session.admit("x".into(), 0.0);
         world.insert_resource(session);
         world
             .resource_mut::<Time<Real>>()
@@ -1417,7 +1484,7 @@ mod tests {
             world.resource::<Session>().phase(),
             ConnectionPhase::Synchronizing
         );
-        world.resource_mut::<Session>().admit("Final".into());
+        world.resource_mut::<Session>().admit("Final".into(), 0.0);
         world.run_system_once(monitor_connection).unwrap();
         let session = world.resource::<Session>();
         assert_eq!(session.phase(), ConnectionPhase::Playing);
