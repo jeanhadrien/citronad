@@ -21,7 +21,7 @@ build on it.
 ## Map
 
 - `systems/` — `simulate_players` at 120 Hz (`TICK_HZ`): turn → sense → move → rubber. The order is load-bearing.
-- `physics.rs` — `step_rider`, pure. `constants.rs` — every gameplay number.
+- `physics.rs` — `step_rider`, pure. `Contact<Id>` (in `components/player.rs`: a wall or the trail of rider `Id`; physics uses an opaque `u64`, entity bits in the sim and an index in the bots) names what the front ray and each side grind touched; the sim turns it into `DeathCause` and the replicated `Grinding` (`Contact<Entity>` per side, entity-mapped). `constants.rs` — every gameplay number.
 - `components/` — incl. `trail.rs` (the rollbackable trail of corners) and `round.rs` (replicated `MatchStatus`, `Score` and its credits from the death log).
 - `spawn.rs` — safe-spawn search, `SpawnField` (spawn inputs), `placed_at` (a rider placed with a `Start`: pose, speed, rubber, laid trail) and `placed` (its fresh-life case). `math.rs` — rotations, arena walls, seeded spawn.
 - `match_rules.rs` — `MatchRules` (respawn, end conditions, rounds, start condition), `Roster` (what the flow sees) and `MatchFlow`, the pure match state machine, incl. `may_spawn`. Outside the sim: not read by `simulate_players`, not in `PROTOCOL_ID`.

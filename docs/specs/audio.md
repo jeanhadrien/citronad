@@ -43,7 +43,7 @@ Replicated to every client (`shared/src/protocol.rs`), per rider:
 | Stored boost | `TargetSpeedMult` | inertia; `target - speed` = "held back" |
 | Velocity | `Velocity` | Doppler for free |
 | Rubber | `Rubber` | 0..`BASE_RUBBER` |
-| Grinding | `IsSliding` | bool; side and owner not replicated |
+| Grinding | `Grinding` | per side: wall or the trail's owner (`Contact<Entity>`) |
 | In rubber zone | `IsColliding` | bool |
 | Alive, life | `IsAlive`, `LifeGeneration` | life tag = dedupe key |
 | Trail | `Trail` | polyline; length, segment count |
@@ -53,7 +53,7 @@ Client-only: own turn presses (`input/keyboard.rs`, `TurnOutbox`), turn verdicts
 (`TurnVerdict` with `TooLate`, `NotEligible`), the camera, and `Rendered`
 render poses.
 
-**Timing caveat.** Opponents' plain-replicated flags (`IsSliding`, `SpeedMult`)
+**Timing caveat.** Opponents' plain-replicated flags (`Grinding`, `SpeedMult`)
 arrive at the confirmed tick, while their pose is interpolated behind it.
 `render/fx.rs` already reads them without compensation, which is fine for
 sparks. Audio uses the same approach, and so is up to one interpolation delay
@@ -180,7 +180,7 @@ hue picks the rider's root scale degree. Riders are recognizable by ear.
 |---|---|---|
 | `SpeedMult` 0.8–3.0 | Engine fundamental, log-mapped over ~1.5 octaves, plus brightness | "how fast" without looking |
 | `TargetSpeedMult - SpeedMult` | Second oscillator at the *target* pitch; the gap is audible as **beating/detune** | You *hear* stored boost held back by a wall slowdown; it resolves when you break free |
-| `IsSliding` | Band-passed granular sizzle; grain density ∝ speed. Panned to the grind side and tinted with the trail owner's timbre (own rider only, see note) | grind = reward sound |
+| `Grinding` | Band-passed granular sizzle; grain density ∝ speed. Panned to the grind side and tinted with the trail owner's timbre (own rider only, see note) | grind = reward sound |
 | `IsColliding` | Rising filtered-noise strain + a sub "thump" at zone entry | danger onset, instantly |
 | `Rubber` level | Engine timbre thins and gains crackle as rubber is spent; heals audibly with regen | "how fragile am I" across the next few seconds |
 | Turn press | Short transient with a 5% downward pitch blip (the turn costs 5% cruise) | ties the sound to the mechanic |
@@ -188,10 +188,8 @@ hue picks the rider's root scale degree. Riders are recognizable by ear.
 | Death (own life ends) | Engine voice shattered into grains, falling sweep, ambience ducks | — |
 | Spawn | Rezz chord on the rider's root | — |
 
-*Grind side and owner* are not replicated. For the own rider only, derive
-them with the shared physics sensing helpers over the same obstacle set the
-client already builds for prediction. That is one scan per frame. Opponents
-get the plain centered sizzle.
+*Grind side and owner* are replicated in `Grinding`, for every rider
+(predicted for the own rider): pan to the side, tint with the owner's timbre.
 
 ### 5.2 Opponents and bots (spatial)
 

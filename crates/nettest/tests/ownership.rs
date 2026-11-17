@@ -12,6 +12,9 @@
 
 use std::time::Duration;
 
+use glam::Vec2;
+use shared::Contact;
+
 use tron_zero_nettest::client::RiderRole;
 use tron_zero_nettest::{Impairment, Net, serial};
 
@@ -99,6 +102,37 @@ fn staggered_joins_rejoin_and_respawn_keep_ownership_per_client() {
     net.server.kill_rider(&bob);
     assert!(net.run_until(WAIT, |net| !net.clients[b].rider_alive()));
     assert_roles(&mut net, &all, &["Ann", "Bob", "Cy"]);
+}
+
+/// A rider grinding another's trail names that rider in `Grinding`, and each
+/// client reads it as its own entity for that rider: the grinder's client
+/// (predicted) and the trail owner's (replicated, entity-mapped) alike.
+#[test]
+fn grinding_names_the_trail_owner_in_each_clients_world() {
+    let _guard = serial();
+    let mut net = Net::new(Impairment::NONE);
+    let a = net.add_client_with("Ann", |_| {});
+    let b = net.add_client_with("Bob", |_| {});
+    assert!(playing(&mut net, &[a, b]));
+    let ann = net.server.player_id_named("Ann").expect("Ann's rider");
+    let bob = net.server.player_id_named("Bob").expect("Bob's rider");
+    // Ann's trail runs along y = 0; Bob rides beside it, 10 units above.
+    net.server.place_rider(&ann, Vec2::new(0.0, 0.0), Vec2::X);
+    net.server.set_trail(&ann, vec![Vec2::new(-900.0, 0.0)]);
+    net.server
+        .place_rider(&bob, Vec2::new(-800.0, 10.0), Vec2::X);
+
+    let grinds_ann = |net: &mut Net, i: usize| {
+        let ann_here = net.clients[i].rider_entity(&ann).expect("Ann seen");
+        let grinding = net.clients[i].grinding_of(&bob).unwrap_or_default();
+        grinding.right == Some(Contact::Trail(ann_here))
+    };
+    let seen = net.run_until(WAIT, |net| grinds_ann(net, a) && grinds_ann(net, b));
+    let views: Vec<_> = [a, b]
+        .iter()
+        .map(|&i| net.clients[i].grinding_of(&bob))
+        .collect();
+    assert!(seen, "Bob's grind as Ann and Bob see it: {views:?}");
 }
 
 #[test]

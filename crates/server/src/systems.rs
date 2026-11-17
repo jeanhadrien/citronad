@@ -418,7 +418,10 @@ mod tests {
             SpeedMult(20.0),
             TargetSpeedMult(30.0),
             Rubber(0.0),
-            IsSliding(true),
+            Grinding {
+                left: Some(Contact::Wall),
+                right: None,
+            },
             IsColliding(true),
             ShouldHandleDeath(false),
             Trail(vec![Vec2::ZERO, Vec2::X]),
@@ -447,7 +450,7 @@ mod tests {
         assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, 8);
         assert!(world.get::<IsAlive>(player).unwrap().0);
         assert!(world.get::<ShouldHandleDeath>(player).unwrap().0);
-        assert!(!world.get::<IsSliding>(player).unwrap().0);
+        assert!(!world.get::<Grinding>(player).unwrap().any());
         assert!(!world.get::<IsColliding>(player).unwrap().0);
         assert_eq!(world.get::<Rubber>(player).unwrap().0, BASE_RUBBER);
         assert_eq!(world.get::<SpeedMult>(player).unwrap().0, 1.0);

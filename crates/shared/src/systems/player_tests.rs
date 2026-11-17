@@ -172,7 +172,7 @@ fn escape_regenerates_rubber_and_keeps_the_speed() {
         world.get::<SpeedMult>(entity).unwrap().0,
         target * TURN_SPEED_FACTOR,
     );
-    assert!(world.get::<IsSliding>(entity).unwrap().0);
+    assert!(world.get::<Grinding>(entity).unwrap().any());
 }
 
 #[test]
@@ -185,7 +185,9 @@ fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_left() {
     );
     world.get_mut::<Rubber>(entity).unwrap().0 = 20.0;
     schedule.run(&mut world);
-    assert!(world.get::<IsSliding>(entity).unwrap().0);
+    // The top wall, on the left of a rider heading +X.
+    let grinding = *world.get::<Grinding>(entity).unwrap();
+    assert_eq!(grinding.left, Some(Contact::Wall));
     near(
         world.get::<Rubber>(entity).unwrap().0,
         20.0 + (20.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN,
@@ -269,7 +271,7 @@ fn slide_boosts_next_tick_and_open_space_decays_exponentially() {
         Vec2::X,
     );
     schedule.run(&mut world);
-    assert!(world.get::<IsSliding>(entity).unwrap().0);
+    assert!(world.get::<Grinding>(entity).unwrap().any());
     near(world.get::<SpeedMult>(entity).unwrap().0, 1.0);
     let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
     assert!(target > 1.0);
@@ -279,7 +281,7 @@ fn slide_boosts_next_tick_and_open_space_decays_exponentially() {
     *world.get_mut::<Trail>(entity).unwrap() = Trail::new(Vec2::ZERO);
     world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
     schedule.run(&mut world);
-    assert!(!world.get::<IsSliding>(entity).unwrap().0);
+    assert!(!world.get::<Grinding>(entity).unwrap().any());
     near(
         world.get::<TargetSpeedMult>(entity).unwrap().0,
         2.0 - SPEED_DECAY,
@@ -340,9 +342,30 @@ fn opponent_active_trail_can_be_a_sliding_wall() {
     let other = cycle(&mut world, Vec2::new(100.0, 5.0), Vec2::Y);
     *world.get_mut::<Trail>(other).unwrap() = Trail(vec![Vec2::new(-10.0, 5.0)]);
     schedule.run(&mut world);
-    assert!(world.get::<IsSliding>(entity).unwrap().0);
+    let grinding = *world.get::<Grinding>(entity).unwrap();
+    assert_eq!(grinding.left, Some(Contact::Trail(other)));
+    assert_eq!(grinding.right, None);
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
     assert!(world.get::<TargetSpeedMult>(entity).unwrap().0 > 1.0);
+}
+
+#[test]
+fn grinding_names_the_owner_of_the_trail_even_its_own() {
+    let (mut world, mut schedule) = setup();
+    // A spiral: the oldest leg runs at y = 10, left of the head.
+    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![
+        Vec2::new(-100.0, 10.0),
+        Vec2::new(200.0, 10.0),
+        Vec2::new(200.0, -100.0),
+        Vec2::new(-100.0, -100.0),
+        Vec2::new(-100.0, 0.0),
+    ]);
+    schedule.run(&mut world);
+    let grinding = *world.get::<Grinding>(entity).unwrap();
+    assert_eq!(grinding.left, Some(Contact::Trail(entity)));
+    assert_eq!(grinding.right, None);
+    assert!(grinding.touches(Contact::Trail(entity)));
 }
 
 #[test]
@@ -408,10 +431,10 @@ fn old_self_segment_collides_but_own_active_and_turn_junction_do_not() {
         3.0 * TURN_SPEED_FACTOR,
     );
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
-    assert!(!world.get::<IsSliding>(entity).unwrap().0);
+    assert!(!world.get::<Grinding>(entity).unwrap().any());
     world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::None;
     schedule.run(&mut world);
-    assert!(!world.get::<IsSliding>(entity).unwrap().0);
+    assert!(!world.get::<Grinding>(entity).unwrap().any());
 }
 
 #[test]

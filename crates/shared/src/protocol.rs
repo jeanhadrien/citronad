@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -594,7 +594,7 @@ pub fn register_protocol(app: &mut App) {
         .replicate()
         .predict()
         .add_interpolation_with(step);
-    app.component::<IsSliding>().replicate().predict();
+    app.component::<Grinding>().replicate().predict();
     app.component::<IsColliding>().replicate().predict();
     app.component::<ShouldHandleDeath>().replicate().predict();
     app.component::<LifeGeneration>().replicate().predict();

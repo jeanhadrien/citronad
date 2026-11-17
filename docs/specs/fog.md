@@ -13,7 +13,7 @@ You see the union of these areas:
 | **Cone** | `fog.cone_angle` (120°) wide, `fog.cone_range` (380 units) deep, centered on the rider's heading. | Yes: every trail, your own included. |
 | **Proximity** | A circle of `FOG_PROXIMITY_RADIUS` (90) around your rider. | No. |
 | **Glow** | `FOG_GLOW_RADIUS` (72, = `GRIND_RANGE`) around every trail part you can see (cone or proximity), and around **all of your own trail**, seen or not. | No: the glow reaches behind the trail. |
-| **Sparks** | A circle of `FOG_SPARKS_RADIUS` (150) around a grinding rider, visible to everyone. It stays `FOG_SPARKS_SECS` (2 s) after the grind ends and shrinks to nothing. | No. |
+| **Sparks** | A circle of `FOG_SPARKS_RADIUS` (150) around a rider grinding **your trail**, visible only to you. It stays `FOG_SPARKS_SECS` (2 s) after the grind ends and shrinks to nothing. | No. |
 
 With the glow radius equal to `GRIND_RANGE`, anyone close enough to grind a
 trail you can see is inside its glow.
@@ -32,10 +32,12 @@ trail you can see is inside its glow.
   place of death: cone and proximity frozen at the last pose, plus the
   ghosts. Their trail is cleared, so its glow is gone. A player who has not
   ridden yet sees only the ghosts and the arena.
-- **Grinding** means `IsSliding` (any obstacle within `GRIND_RANGE`, arena
-  walls and your own trail included). It is already replicated for the spark
-  particles, so Sparks needs no new data. A rider on the rim is therefore
-  always visible: accepted for v1.
+- **Grinding your trail** reads the replicated `Grinding` component: what
+  each side sensor grinds, a wall or the trail of a named rider
+  (`Contact<Entity>`, mapped to the client's entities by replication).
+  Grinding a wall, its own trail or a third rider's trail reveals nothing to
+  you. The spark particles still show every grind, but they are drawn under
+  the fog.
 
 Numbers in parentheses are starting values, to tune by playing. The cone
 range should stay below what the camera shows, or the fog edge is never on
@@ -132,7 +134,7 @@ Research notes (2026-11). No new dependency is needed.
   only the fog quad (`Material2d`, `fog.wgsl`, alpha = 1 - mask, dim grid from
   world coordinates) and the walls (gizmo group `FogGizmos` with
   `render_layers`). Ghosts are drawn on that layer too.
-- Sparks state (a circle per grinding rider, `FOG_SPARKS_SECS` countdown) is
+- Sparks state (a circle per rider grinding your trail, `FOG_SPARKS_SECS` countdown) is
   kept client-side. Glow is one rectangle per seen trail leg (the hull of its
   visible pieces, the parts inside the proximity circle included, clipped by
   `clip_to_circle`) plus one per leg of the own trail.
@@ -163,8 +165,6 @@ Research notes (2026-11). No new dependency is needed.
   not know about a hidden trail predicts its rider through it, then rolls
   back to a death.
 - Bots. They still see the whole arena.
-- Sparks visible only to the owner of the ground trail (`fog.sparks_reveal`).
 - A death flash that reveals the place of a death.
 - Engine sounds heard through fog (`docs/specs/audio.md`).
 - Own-trail glow limited to the last N seconds of trail.
-- Sparks only for trail grinds, not arena walls.

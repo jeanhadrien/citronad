@@ -345,7 +345,7 @@ impl Lab {
             speed: w.get::<SpeedMult>(e).unwrap().0,
             target: w.get::<TargetSpeedMult>(e).unwrap().0,
             rubber: w.get::<Rubber>(e).unwrap().0,
-            sliding: w.get::<IsSliding>(e).unwrap().0,
+            sliding: w.get::<Grinding>(e).unwrap().any(),
             colliding: w.get::<IsColliding>(e).unwrap().0,
             trail: w
                 .get::<Trail>(e)

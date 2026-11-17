@@ -5,8 +5,8 @@
 //!
 //! * **Derez**: a rider dies, its color bursts into streaks and a ring.
 //! * **Rezz**: a rider appears, a ring collapses onto it.
-//! * **Sparks**: a rider grinding (`IsSliding`: a side sensor within reach of a
-//!   wall or another rider's trail) sheds sparks.
+//! * **Sparks**: a rider grinding anything (`Grinding`: a side sensor within
+//!   reach of a wall or a trail, its own included) sheds sparks.
 //!
 //! Effects can be switched off ([`FxSettings`]); the theme scales how many
 //! particles each effect makes.
@@ -14,7 +14,7 @@
 use bevy::color::Mix;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use shared::{Direction, IsAlive, IsSliding, Player, PlayerColor, SpeedMult};
+use shared::{Direction, Grinding, IsAlive, Player, PlayerColor, SpeedMult};
 
 use super::player::RIDER_RADIUS;
 use super::smooth::{RenderSet, Rendered};
@@ -198,7 +198,7 @@ fn emit_fx(
             &Direction,
             &PlayerColor,
             &IsAlive,
-            &IsSliding,
+            &Grinding,
             &SpeedMult,
         ),
         With<Player>,
@@ -206,7 +206,7 @@ fn emit_fx(
     mut fx: ResMut<Fx>,
 ) {
     let dt = time.delta_secs().min(MAX_STEP_SECS);
-    for (entity, rendered, dir, color, alive, sliding, speed) in &riders {
+    for (entity, rendered, dir, color, alive, grinding, speed) in &riders {
         let was_alive = fx.seen.insert(entity, alive.0);
         if !settings.enabled {
             continue;
@@ -220,7 +220,7 @@ fn emit_fx(
             }
             _ => {}
         }
-        if alive.0 && sliding.0 {
+        if alive.0 && grinding.any() {
             let expected = SPARKS_PER_SEC * speed.0 * dt * theme.fx_scale;
             let mut count = expected.floor() as u32;
             if fx.random() < expected.fract() {
@@ -317,7 +317,7 @@ mod tests {
             Direction(Vec2::X),
             PlayerColor(0xff0000),
             IsAlive(alive),
-            IsSliding(false),
+            Grinding::default(),
             SpeedMult(1.0),
         )
     }

@@ -30,7 +30,7 @@ pub struct Cycle {
     target: &'static mut TargetSpeedMult,
     rubber: &'static mut Rubber,
     alive: &'static mut IsAlive,
-    sliding: &'static mut IsSliding,
+    grinding: &'static mut Grinding,
     colliding: &'static mut IsColliding,
     death: &'static mut ShouldHandleDeath,
     trail: &'static mut Trail,
@@ -77,11 +77,13 @@ pub struct DeathRecord {
 #[derive(Resource, Default, Debug)]
 pub struct DeathLog(pub Vec<DeathRecord>);
 
-fn death_cause(victim: Entity, front_owner: Option<u64>) -> DeathCause {
-    match front_owner {
-        None => DeathCause::Wall,
-        Some(bits) if bits == victim.to_bits() => DeathCause::OwnTrail,
-        Some(bits) => DeathCause::Trail(Entity::from_bits(bits)),
+/// `front` is the contact ahead at the start of the tick. A rider stopped at a
+/// crossing with nothing ahead has none and is counted as a wall death.
+fn death_cause(victim: Entity, front: Option<Contact>) -> DeathCause {
+    match front {
+        None | Some(Contact::Wall) => DeathCause::Wall,
+        Some(Contact::Trail(bits)) if bits == victim.to_bits() => DeathCause::OwnTrail,
+        Some(Contact::Trail(bits)) => DeathCause::Trail(Entity::from_bits(bits)),
     }
 }
 
@@ -188,7 +190,7 @@ pub fn simulate_players(
                 deaths.0.push(DeathRecord {
                     tick: tick.map(|t| t.0),
                     victim: player.entity,
-                    cause: death_cause(player.entity, outcome.front_owner),
+                    cause: death_cause(player.entity, outcome.front),
                 });
             }
             disable(&mut player);
@@ -196,7 +198,10 @@ pub fn simulate_players(
         }
         player.colliding.set_if_neq(IsColliding(outcome.colliding));
         player.rubber.set_if_neq(Rubber(outcome.rubber));
-        player.sliding.set_if_neq(IsSliding(outcome.sliding));
+        let [left, right] = outcome
+            .grind
+            .map(|side| side.map(|c| c.map(Entity::from_bits)));
+        player.grinding.set_if_neq(Grinding { left, right });
         player
             .target
             .set_if_neq(TargetSpeedMult(outcome.target_speed));
@@ -226,7 +231,7 @@ fn disable(player: &mut CycleItem<'_, '_>) {
     player.speed.set_if_neq(SpeedMult(0.0));
     player.target.set_if_neq(TargetSpeedMult(0.0));
     player.rubber.set_if_neq(Rubber(0.0));
-    player.sliding.set_if_neq(IsSliding(false));
+    player.grinding.set_if_neq(Grinding::default());
     player.colliding.set_if_neq(IsColliding(false));
     player.trail.set_if_neq(Trail::default());
 }

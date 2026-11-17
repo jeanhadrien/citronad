@@ -1,5 +1,6 @@
 //! Player entity components + input enum.
 
+use bevy_ecs::entity::{EntityMapper, MapEntities};
 use bevy_ecs::prelude::*;
 use bevy_reflect::Reflect;
 use glam::Vec2;
@@ -21,7 +22,7 @@ use crate::constants::BASE_RUBBER;
     PlayerColor,
     RiderShape,
     Rubber,
-    IsSliding,
+    Grinding,
     IsColliding,
     ShouldHandleDeath,
     super::trail::Trail,
@@ -157,10 +158,54 @@ impl Default for Rubber {
     }
 }
 
-/// True while a side sensor ray is within `GRIND_RANGE` of an obstacle
-/// (sliding/grinding). Triggers acceleration.
+/// What a sensor ray touched: an arena wall or the trail of rider `Id`.
+/// Pure physics names riders by an opaque `u64` (entity bits in the sim, an
+/// index in the bots); components hold the `Entity`, which replication maps
+/// to the receiving world's own.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Reflect)]
+pub enum Contact<Id = u64> {
+    Wall,
+    Trail(Id),
+}
+
+impl<Id> Contact<Id> {
+    pub fn map<To>(self, f: impl FnOnce(Id) -> To) -> Contact<To> {
+        match self {
+            Self::Wall => Contact::Wall,
+            Self::Trail(id) => Contact::Trail(f(id)),
+        }
+    }
+}
+
+impl MapEntities for Contact<Entity> {
+    fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
+        if let Self::Trail(rider) = self {
+            *rider = mapper.get_mapped(*rider);
+        }
+    }
+}
+
+/// What each side sensor grinds (within `GRIND_RANGE`, so it earns speed),
+/// whose trail included; `None` on a side that earns nothing.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct IsSliding(pub bool);
+pub struct Grinding {
+    #[entities]
+    pub left: Option<Contact<Entity>>,
+    #[entities]
+    pub right: Option<Contact<Entity>>,
+}
+
+impl Grinding {
+    /// Grinding anything: the tick earned speed.
+    pub fn any(&self) -> bool {
+        self.left.is_some() || self.right.is_some()
+    }
+
+    /// Grinding `contact` on either side.
+    pub fn touches(&self, contact: Contact<Entity>) -> bool {
+        self.left == Some(contact) || self.right == Some(contact)
+    }
+}
 
 /// True while the front sensor ray is inside the rubber zone (at least
 /// `SLOW_DOWN_DISTANCE`, wider with speed).

@@ -33,7 +33,8 @@ use shared::visibility::{
     clip_to_circle, visibility_polygon, visible_parts,
 };
 use shared::{
-    ARENA_HEIGHT, ARENA_WIDTH, Arena, Direction, FogRules, IsAlive, IsSliding, Player, PlayerColor,
+    ARENA_HEIGHT, ARENA_WIDTH, Arena, Contact, Direction, FogRules, Grinding, IsAlive, Player,
+    PlayerColor,
 };
 
 use super::arena::{GRID_STEP, GRID_THICKNESS};
@@ -258,7 +259,7 @@ fn update_fog(
     window: Query<&Window, With<PrimaryWindow>>,
     rules: Query<&FogRules>,
     own: Query<(Entity, &Rendered, &Direction, &IsAlive), (With<Player>, With<OwnRider>)>,
-    riders: Query<(Entity, &Rendered, &IsSliding, &IsAlive, &PlayerColor), With<Player>>,
+    riders: Query<(Entity, &Rendered, &Grinding, &IsAlive, &PlayerColor), With<Player>>,
     walls: Query<&WallSegments, With<Arena>>,
     mut ghosts: Gizmos<FogGizmos>,
     mut quad: Query<&mut Transform, With<FogQuad>>,
@@ -378,11 +379,12 @@ fn update_fog(
         .draw(&seen_now, glow, theme.background.bevy(), &mut ghosts);
 
     if rules.sparks {
+        let me = own.map(|o| o.0);
         scene.sparks.step(
             time.delta_secs(),
             riders
                 .iter()
-                .map(|(e, r, sliding, alive, _)| (e, r.head, sliding.0 && alive.0)),
+                .map(|(e, r, grinding, alive, _)| (e, r.head, alive.0 && sparks_on(grinding, me))),
         );
         for (at, radius) in scene.sparks.circles() {
             mask.circle(at, radius);
@@ -467,8 +469,14 @@ impl Ghosts {
     }
 }
 
-/// Grinding circles, kept client-side: a rider that grinds reveals a circle
-/// around its head; when the grind ends the circle stays where it was and
+/// Whether a rider's grind lights Sparks for the viewer `me`: only when it
+/// grinds the viewer's trail.
+fn sparks_on(grinding: &Grinding, me: Option<Entity>) -> bool {
+    me.is_some_and(|me| grinding.touches(Contact::Trail(me)))
+}
+
+/// Sparks circles, kept client-side: a rider that grinds your trail reveals a
+/// circle around its head; when the grind ends the circle stays where it was and
 /// shrinks to nothing over `FOG_SPARKS_SECS`.
 #[derive(Default)]
 struct Sparks(HashMap<Entity, (Vec2, f32)>);
@@ -609,6 +617,28 @@ mod tests {
         assert!((radius - FOG_SPARKS_RADIUS / 2.0).abs() < 1e-3);
         sparks.step(FOG_SPARKS_SECS, [(rider, Vec2::Y, false)].into_iter());
         assert_eq!(sparks.circles().count(), 0);
+    }
+
+    #[test]
+    fn only_grinding_the_viewers_trail_lights_sparks() {
+        let me = Entity::from_raw_u32(1).unwrap();
+        let other = Entity::from_raw_u32(2).unwrap();
+        let left = |contact| Grinding {
+            left: Some(contact),
+            right: None,
+        };
+        assert!(sparks_on(&left(Contact::Trail(me)), Some(me)));
+        // Its own trail, a third rider's, or a wall: nothing for me.
+        assert!(!sparks_on(&left(Contact::Trail(other)), Some(me)));
+        assert!(!sparks_on(&left(Contact::Wall), Some(me)));
+        assert!(!sparks_on(&Grinding::default(), Some(me)));
+        // Not riding (no own rider): no trail to grind.
+        assert!(!sparks_on(&left(Contact::Trail(me)), None));
+        let mixed = Grinding {
+            left: Some(Contact::Wall),
+            right: Some(Contact::Trail(me)),
+        };
+        assert!(sparks_on(&mixed, Some(me)));
     }
 
     #[test]

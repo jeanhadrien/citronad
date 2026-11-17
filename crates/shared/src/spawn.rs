@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use glam::Vec2;
 
 use crate::{
-    Arena, ArenaSize, Direction, IsAlive, IsColliding, IsSliding, PlayerInput, Position, Rubber,
+    Arena, ArenaSize, Direction, Grinding, IsAlive, IsColliding, PlayerInput, Position, Rubber,
     ShouldHandleDeath, SpeedMult, TargetSpeedMult, Trail, WallSegments,
 };
 
@@ -175,7 +175,7 @@ pub fn placed_at(start: &Start) -> impl Bundle + use<> {
         IsAlive(true),
         trail,
         ShouldHandleDeath(true),
-        IsSliding(false),
+        Grinding::default(),
         IsColliding(false),
         crate::ActionState(PlayerInput::None),
     )

@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use shared::spawn::{SpawnField, placed};
 use shared::{
-    DeathCause, DeathLog, DisplayName, FogRules, IsAlive, IsColliding, IsSliding, LifeGeneration,
+    DeathCause, DeathLog, DisplayName, FogRules, Grinding, IsAlive, IsColliding, LifeGeneration,
     MatchFlow, MatchRules, MatchStatus, MatchStep, Player, Roster, RoundEnd, Rubber, Score,
     ShouldHandleDeath, SpeedMult, TargetSpeedMult, Trail, round_winner,
 };
@@ -239,7 +239,7 @@ pub(crate) fn retire(world: &mut World, riders: &[Entity]) {
             SpeedMult(0.0),
             TargetSpeedMult(0.0),
             Rubber(0.0),
-            IsSliding(false),
+            Grinding::default(),
             IsColliding(false),
             Trail::default(),
         ));

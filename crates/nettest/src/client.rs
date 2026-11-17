@@ -310,6 +310,23 @@ impl TestClient {
             .map(|(_, trail)| trail.clone())
     }
 
+    /// This client's entity for the rider `player_id`.
+    pub fn rider_entity(&mut self, player_id: &str) -> Option<Entity> {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(Entity, &PlayerId), With<Player>>();
+        query
+            .iter(world)
+            .find(|(_, id)| id.0 == player_id)
+            .map(|(rider, _)| rider)
+    }
+
+    /// What the rider `player_id` grinds as this client sees it: predicted
+    /// for its own rider, replicated for the others.
+    pub fn grinding_of(&mut self, player_id: &str) -> Option<shared::Grinding> {
+        let rider = self.rider_entity(player_id)?;
+        self.app.world().get::<shared::Grinding>(rider).copied()
+    }
+
     pub fn rider_alive(&mut self) -> bool {
         let world = self.app.world_mut();
         let mut query = world.query_filtered::<&IsAlive, (With<Predicted>, With<Controlled>)>();

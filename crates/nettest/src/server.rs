@@ -237,6 +237,15 @@ impl TestServer {
         ));
     }
 
+    /// Replace a rider's trail corners (the head stays its `Position`).
+    pub fn set_trail(&mut self, player_id: &str, corners: Vec<Vec2>) {
+        let (rider, _) = self.rider(player_id).expect("rider exists");
+        self.app
+            .world_mut()
+            .entity_mut(rider)
+            .insert(Trail(corners));
+    }
+
     /// The authoritative `Trail` corners of a rider, by player id.
     pub fn trail_of(&mut self, player_id: &str) -> Option<Trail> {
         let (rider, _) = self.rider(player_id)?;
