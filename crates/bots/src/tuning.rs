@@ -288,6 +288,9 @@ pub struct Tiers {
     /// Riders alive from which `t1`, then `t2`, apply.
     pub t1_riders: usize,
     pub t2_riders: usize,
+    /// A build with at least this variety (the top builds) is always at the
+    /// `full` tier, whatever the load (a pinned tier still wins).
+    pub top_variety: u32,
     pub full: Limits,
     pub t1: Limits,
     pub t2: Limits,
@@ -306,9 +309,12 @@ pub struct Limits {
 }
 
 impl Tiers {
-    /// The tier for `alive` riders.
-    pub fn of_load(&self, alive: usize) -> Tier {
-        if alive >= self.t2_riders {
+    /// The tier for `alive` riders, for a build of `variety`: a top build is
+    /// always at the full tier, whatever the load.
+    pub fn of_load(&self, alive: usize, variety: u32) -> Tier {
+        if variety >= self.top_variety {
+            Tier::Full
+        } else if alive >= self.t2_riders {
             Tier::T2
         } else if alive >= self.t1_riders {
             Tier::T1

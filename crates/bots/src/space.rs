@@ -172,9 +172,9 @@ impl Default for Scratch {
 pub struct Room {
     /// Cells reached: at most `max(cap, 1)` (the start cell always counts).
     pub area: u32,
-    /// Share of the laid path's cells that run along something closed (a
-    /// wall, a trail, the path itself), `0..=1`: riding tight leaves no gaps
-    /// to waste.
+    /// Share of the laid path's cells that run along something closed other
+    /// than the laid path itself (a wall, a trail), `0..=1`: riding tight
+    /// leaves no gaps to waste.
     pub hug: f32,
 }
 
@@ -263,8 +263,9 @@ impl Space {
         self.hug(scratch, at)
     }
 
-    /// Share of the laid cells with a closed side neighbour at `at`: an
-    /// obstacle, or another cell of the same laid path.
+    /// Share of the laid cells with a closed side neighbour at `at`: a wall or
+    /// a trail. The laid path's own cells never count (a straight line of two
+    /// cells would hug everywhere).
     fn hug(&self, scratch: &Scratch, at: u32) -> f32 {
         let cells = &scratch.path_cells;
         if cells.is_empty() {
@@ -274,8 +275,7 @@ impl Space {
             .iter()
             .filter(|&&cell| {
                 side_cells(cell as usize).any(|next| {
-                    u32::from(self.free_at[next]) > at
-                        || (scratch.laid[next] == scratch.stamp && next != cell as usize)
+                    u32::from(self.free_at[next]) > at && scratch.laid[next] != scratch.stamp
                 })
             })
             .count();
@@ -317,6 +317,18 @@ mod tests {
         let mut scratch = Scratch::default();
         let room = space.measure(&mut scratch, &[], Vec2::ZERO, 0, 100_000);
         assert!((60..=100).contains(&room.area), "{}", room.area);
+    }
+
+    #[test]
+    fn a_line_in_the_open_does_not_hug_itself_but_hugs_a_wall() {
+        let space = Space::build(&walls([-300.0, -300.0, 300.0, 300.0]), &[]);
+        let mut scratch = Scratch::default();
+        let open = [(Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0))];
+        let room = space.measure(&mut scratch, &open, Vec2::new(0.0, 50.0), 0, 500);
+        assert_eq!(room.hug, 0.0);
+        let along = [(Vec2::new(-100.0, -270.0), Vec2::new(100.0, -270.0))];
+        let room = space.measure(&mut scratch, &along, Vec2::new(0.0, 0.0), 0, 500);
+        assert!(room.hug > 0.8, "{}", room.hug);
     }
 
     #[test]

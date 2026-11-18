@@ -81,6 +81,7 @@ slack = 6.0
 [tuning.tiers]
 t1_riders = 5
 t2_riders = 8
+top_variety = 3
 full = { flood_cap = 500, max_horizon = 64, max_variety = 3 }
 t1 = { flood_cap = 400, max_horizon = 48, max_variety = 3 }
 t2 = { flood_cap = 300, max_horizon = 36, max_variety = 2 }

@@ -175,9 +175,10 @@ fn pick(
         .into_iter()
         .filter_map(|i| {
             let index = atlas.world.index_of(seats[i].entity.to_bits())?;
+            let build = &seats[i].brain.build;
             let tier = run
                 .pin
-                .unwrap_or_else(|| seats[i].brain.build.tuning.tiers.of_load(alive));
+                .unwrap_or_else(|| build.tuning.tiers.of_load(alive, build.knobs.variety));
             Some((i, index, tier))
         })
         .collect();

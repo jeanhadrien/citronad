@@ -26,7 +26,7 @@ pub struct Terms {
     /// Turns spent (each costs speed and invites dithering), `-1..=0`.
     pub turn: f32,
     /// In a small region: how much of the new path runs along something closed
-    /// (a wall, a trail, itself), so the space is filled without gaps, `0..=1`.
+    /// (a wall, a trail; not the line itself), so the space is filled without gaps, `0..=1`.
     pub fill: f32,
     /// 1 for the plan already being followed.
     pub commit: f32,
