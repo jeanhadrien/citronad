@@ -55,21 +55,43 @@ fn cells_along(a: Vec2, b: Vec2) -> impl Iterator<Item = (usize, f32)> {
     })
 }
 
+thread_local! {
+    /// The last wall set rasterized on this thread and its grid. A memo only:
+    /// a hit is the grid a rasterization of the same walls gives, so a build is
+    /// the same with or without it. Walls change only between rounds.
+    static WALLS: std::cell::RefCell<Option<(Vec<[f32; 4]>, Vec<u16>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The grid with only `walls` blocked.
+fn walls_grid(walls: &[[f32; 4]]) -> Vec<u16> {
+    WALLS.with_borrow_mut(|memo| {
+        if let Some((known, grid)) = memo
+            && known.as_slice() == walls
+        {
+            return grid.clone();
+        }
+        let mut grid = vec![0; CELLS];
+        for w in walls {
+            let (a, b) = (Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3]));
+            for (cell, _) in cells_along(a, b) {
+                grid[cell] = FOREVER;
+            }
+        }
+        *memo = Some((walls.to_vec(), grid.clone()));
+        grid
+    })
+}
+
 impl Space {
     /// Rasterize the arena `walls` and the live riders' trails. Each trail is
     /// the polyline of `Trail::points`, tail first.
     #[cfg_attr(feature = "profiling", inline(never))]
     pub fn build(walls: &[[f32; 4]], trails: &[Vec<Vec2>]) -> Self {
         let mut space = Self {
-            free_at: vec![0; CELLS],
+            free_at: walls_grid(walls),
             coarse: Vec::new(),
         };
-        for w in walls {
-            let (a, b) = (Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3]));
-            for (cell, _) in cells_along(a, b) {
-                space.free_at[cell] = FOREVER;
-            }
-        }
         for points in trails {
             let total: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
             // A trail shorter than the cap does not shrink until it is full.
