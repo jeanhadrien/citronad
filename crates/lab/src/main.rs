@@ -326,7 +326,7 @@ fn main() -> ExitCode {
         // Without a command clap has already required the scenario.
         None => cli.run.map_or(Ok(()), run),
     };
-    #[cfg(feature = "profiling")]
+    #[cfg(feature = "timing")]
     let _ = write!(io::stderr(), "{}", bots::kernel::report());
     match result {
         Ok(()) => ExitCode::SUCCESS,

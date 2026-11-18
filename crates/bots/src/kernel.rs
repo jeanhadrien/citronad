@@ -1,4 +1,4 @@
-//! Per-kernel cost counters, for measuring only. Without the `profiling`
+//! Per-kernel cost counters, for measuring only. Without the `timing`
 //! feature every item here is empty and optimises away, so the planner stays
 //! free of any clock. With it, a [`Timer`] adds the time of its scope to a
 //! global counter; the lab prints them (`report`) after a run. Times are
@@ -42,11 +42,11 @@ pub enum Kernel {
 }
 
 /// Number of counters.
-#[cfg(feature = "profiling")]
+#[cfg(feature = "timing")]
 const KERNELS: usize = 17;
 
 impl Kernel {
-    #[cfg(feature = "profiling")]
+    #[cfg(feature = "timing")]
     const ALL: [Self; KERNELS] = [
         Self::Atlas,
         Self::Evaluate,
@@ -68,7 +68,7 @@ impl Kernel {
     ];
 }
 
-#[cfg(feature = "profiling")]
+#[cfg(feature = "timing")]
 mod on {
     use super::Kernel;
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -126,10 +126,10 @@ mod on {
     }
 }
 
-#[cfg(feature = "profiling")]
+#[cfg(feature = "timing")]
 pub use on::{Timer, count, report};
 
-#[cfg(not(feature = "profiling"))]
+#[cfg(not(feature = "timing"))]
 mod off {
     use super::Kernel;
 
@@ -147,5 +147,5 @@ mod off {
     pub fn count(_: Kernel, _: u64) {}
 }
 
-#[cfg(not(feature = "profiling"))]
+#[cfg(not(feature = "timing"))]
 pub use off::{Timer, count};

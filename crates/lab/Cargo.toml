@@ -21,6 +21,8 @@ rayon = "1"
 [features]
 # Forwarded to the bots crate for `scripts/profile.ps1` (phases stay separate frames in a profile).
 profiling = ["bots/profiling"]
+# Per-kernel timers of the planner, printed to stderr after any command.
+timing = ["bots/timing"]
 
 [lints]
 workspace = true

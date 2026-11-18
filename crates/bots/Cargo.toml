@@ -16,6 +16,9 @@ toml = "0.9"
 # `scripts/profile.ps1` builds with it: keeps the planner phases (race, Space::build, flood) as separate
 # frames in a samply profile. No behaviour change.
 profiling = []
+# Per-kernel timers and work counters (`kernel.rs`); the lab prints them. A wall clock inside the planner,
+# so measuring only: the server does not forward it. `cargo build --release -p tron-zero-lab --features timing`.
+timing = []
 
 [lints]
 workspace = true
