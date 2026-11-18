@@ -110,6 +110,10 @@ pub struct Scratch {
     queue: Vec<u32>,
     path_cells: Vec<u32>,
     pub race: crate::race::RaceScratch,
+    /// Obstacles gathered for one query of the planner.
+    pub gather: Vec<shared::physics::Segment>,
+    /// A line the bot would lay, as obstacles.
+    pub line: Vec<shared::physics::Segment>,
 }
 
 impl Default for Scratch {
@@ -122,6 +126,8 @@ impl Default for Scratch {
             queue: Vec::new(),
             path_cells: Vec::new(),
             race: crate::race::RaceScratch::default(),
+            gather: Vec::new(),
+            line: Vec::new(),
         }
     }
 }

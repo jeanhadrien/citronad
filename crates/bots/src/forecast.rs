@@ -2,12 +2,40 @@
 //! through the exact shared physics (`step_riders`, the sim's own tick), so a
 //! projected line cannot disagree with what the sim would do. The bot steers;
 //! the others ride straight on.
+//!
+//! The obstacles are culled to what the stepped riders can sense within the
+//! rollout (a bound from the physics' own speed limits), so a rollout costs the
+//! neighbourhood, not the room, and gives the same results as over everything.
 
 use glam::Vec2;
-use shared::physics::{RiderState, RiderStep, Segment, step_riders};
+use shared::physics::{RiderState, RiderStep, Segment, normal_step, rubber_zone, step_riders};
+use shared::{GRIND_ACCEL, GRIND_RANGE, MAX_SPEED_MULT, SPEED_DECAY, SPEED_RECOVER};
 
+use crate::atlas::Atlas;
 use crate::plan::Action;
-use crate::world::WorldSnapshot;
+
+/// Most grind a rider can earn in one tick, per unit of `GRIND_ACCEL`: both
+/// sides at full strength, with room for rounding.
+const MAX_GRIND: f32 = 2.1;
+/// Extra reach kept beyond the bound, against rounding.
+const CULL_SLACK: f32 = 2.0;
+
+/// An upper bound of how far a rider starting at cruise multiplier `start` can
+/// get in `ticks` ticks, and of how fast it can ride at the end of them.
+fn reach_bound(start: f32, ticks: u32) -> (f32, f32) {
+    let cap = MAX_SPEED_MULT.max(start);
+    let (mut cruise, mut reach) = (start.max(0.0), 0.0);
+    for _ in 0..ticks {
+        reach += normal_step(cruise);
+        let rate = if cruise < 1.0 {
+            SPEED_RECOVER
+        } else {
+            SPEED_DECAY
+        };
+        cruise = (cruise + GRIND_ACCEL * MAX_GRIND + (1.0 - cruise) * rate).min(cap);
+    }
+    (reach * 1.001, cap)
+}
 
 /// A bot and its neighbours, stepped tick by tick.
 pub struct Rollout {
@@ -21,12 +49,15 @@ pub struct Rollout {
     statics: Vec<Segment>,
     obstacles: Vec<Segment>,
     points: Vec<Vec2>,
+    /// Steps left before the culled obstacles stop being a full picture.
+    budget: u32,
 }
 
 impl Rollout {
-    /// Start from `world` with bot `me` and every living rider within `radius`
-    /// of it. `None` when `me` is dead.
-    pub fn new(world: &WorldSnapshot, me: usize, radius: f32) -> Option<Self> {
+    /// Start from the atlas' world with bot `me` and every living rider within
+    /// `radius` of it, for at most `ticks` steps. `None` when `me` is dead.
+    pub fn new(atlas: &Atlas, me: usize, radius: f32, ticks: u32) -> Option<Self> {
+        let world = &atlas.world;
         let bot = world.riders.get(me).filter(|r| r.alive)?;
         let mut ids = vec![me];
         ids.extend(
@@ -54,24 +85,42 @@ impl Rollout {
                 }
             })
             .collect();
-        let statics: Vec<Segment> = world
-            .obstacles()
-            .iter()
-            .filter(|s| s.owner.is_none_or(|owner| !ids.contains(&(owner as usize))))
-            .copied()
-            .collect();
+        // The box the stepped riders can sense in: where each can get to, plus
+        // the farthest an obstacle still matters (the rubber zone ahead, the
+        // grind range beside).
+        let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for &i in &ids {
+            let rider = &world.riders[i];
+            let (reach, cap) = reach_bound(rider.target_speed_mult, ticks);
+            let extent = reach + rubber_zone(cap).max(GRIND_RANGE) + CULL_SLACK;
+            lo = lo.min(rider.pos - Vec2::splat(extent));
+            hi = hi.max(rider.pos + Vec2::splat(extent));
+        }
+        let mut statics = Vec::new();
+        atlas.gather_box(
+            lo,
+            hi,
+            |s| s.owner.is_none_or(|owner| !ids.contains(&(owner as usize))),
+            &mut statics,
+        );
         Some(Self {
             steps,
             obstacles: statics.clone(),
             statics,
             ids,
             points: Vec::new(),
+            budget: ticks,
         })
     }
 
     /// One tick: the bot does `turn`, the others hold. `false` when the bot
     /// died. A neighbour that dies leaves no trail, as in the sim.
     pub fn step(&mut self, turn: Action) -> bool {
+        debug_assert!(
+            self.budget > 0,
+            "stepped past the ticks the box was cut for"
+        );
+        self.budget = self.budget.saturating_sub(1);
         self.obstacles.truncate(self.statics.len());
         for (step, &id) in self.steps.iter().zip(&self.ids) {
             step.trail
@@ -119,7 +168,7 @@ impl Rollout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::RiderSnapshot;
+    use crate::world::{RiderSnapshot, WorldSnapshot};
     use bevy_ecs::prelude::*;
     use glam::Vec2;
     use shared::{
@@ -142,7 +191,7 @@ mod tests {
             .id()
     }
 
-    fn rider_snapshot(world: &World, entities: &[Entity]) -> WorldSnapshot {
+    fn rider_snapshot(world: &World, entities: &[Entity]) -> Atlas {
         let riders = entities
             .iter()
             .map(|entity| {
@@ -159,11 +208,11 @@ mod tests {
                 }
             })
             .collect();
-        WorldSnapshot::new(
+        Atlas::new(WorldSnapshot::new(
             std::sync::Arc::new(arena_walls(ARENA_WIDTH, ARENA_HEIGHT)),
             riders,
             0,
-        )
+        ))
     }
 
     fn sim_state(world: &World, entity: Entity) -> (Vec2, Vec2, f32) {
@@ -204,7 +253,7 @@ mod tests {
         ];
 
         let snapshot = rider_snapshot(&world, &[a, b]);
-        let mut rollout = Rollout::new(&snapshot, 0, 5000.0).unwrap();
+        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200).unwrap();
 
         for action in inputs {
             world
@@ -245,7 +294,7 @@ mod tests {
         schedule.add_systems(simulate_players);
 
         let snapshot = rider_snapshot(&world, &[a, b]);
-        let mut rollout = Rollout::new(&snapshot, 0, 5000.0).unwrap();
+        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200).unwrap();
         for _ in 0..5 {
             schedule.run(&mut world);
             assert!(rollout.step(Action::Hold));
@@ -269,7 +318,7 @@ mod tests {
         world.spawn((Arena, WallSegments(arena_walls(ARENA_WIDTH, ARENA_HEIGHT))));
         let a = cycle(&mut world, Vec2::new(900.0, 0.0), Vec2::X);
         let snapshot = rider_snapshot(&world, &[a]);
-        let mut rollout = Rollout::new(&snapshot, 0, 5000.0).unwrap();
+        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200).unwrap();
         let alive_for = (0..200).take_while(|_| rollout.step(Action::Hold)).count();
         // 100 units at 3 per tick, then the rubber runs out.
         assert!((40..80).contains(&alive_for), "{alive_for}");

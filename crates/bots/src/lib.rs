@@ -8,6 +8,7 @@
 //! noise); personality is the weight vector of the objective
 //! (`objective::Weights`). One planner serves every build.
 
+pub mod atlas;
 pub mod config;
 pub mod drive;
 pub mod forecast;
@@ -25,12 +26,12 @@ pub mod style;
 pub mod tuning;
 pub mod world;
 
+use atlas::Atlas;
 use config::BotBuild;
 use plan::{Action, Plan};
 use planner::{Params, Report, plan as plan_maneuver, survives};
 use schedule::{Level, SchedulerConfig, Tier, should_redecide};
 use space::Scratch;
-use world::WorldSnapshot;
 
 /// Version of the planner's behaviour. It enters every build's rating id
 /// (`config::BotBuild::rating_id`), so a change in how the bots decide starts a
@@ -116,12 +117,12 @@ impl Brain {
     /// plan.
     pub fn act(
         &mut self,
-        world: &WorldSnapshot,
+        atlas: &Atlas,
         index: usize,
         tier: Tier,
         scheduler: &SchedulerConfig,
     ) -> Decision {
-        let tick = world.tick;
+        let tick = atlas.world.tick;
         let mut params = Params::new(&self.build, tier, self.seed);
         params.steady = self.steady;
         params.rounds = self.round;
@@ -132,10 +133,10 @@ impl Brain {
         let replan = cadence
             || rest
                 .as_ref()
-                .is_some_and(|rest| self.plan.due(tick) && !survives(world, index, rest, &params));
+                .is_some_and(|rest| self.plan.due(tick) && !survives(atlas, index, rest, &params));
         let report = replan.then(|| {
             let outcome =
-                plan_maneuver(world, index, &params, &mut self.scratch, rest, self.target);
+                plan_maneuver(atlas, index, &params, &mut self.scratch, rest, self.target);
             self.target = outcome.report.target;
             self.steady = outcome.maneuver.kind == plan::Kind::Hold;
             self.plan = Plan::start(tick, &outcome.maneuver);

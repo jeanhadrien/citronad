@@ -5,6 +5,7 @@
 
 use bevy_ecs::entity::Entity;
 
+use crate::atlas::Atlas;
 use crate::plan::Action;
 use crate::schedule::{SchedulerConfig, Tier};
 use crate::world::{WorldSnapshot, WorldSnapshotBuilder};
@@ -21,6 +22,8 @@ pub struct Seat<'a> {
 pub struct Look<'a> {
     pub entity: Entity,
     pub brain: &'a mut Brain,
+    pub atlas: &'a Atlas,
+    /// The snapshot of `atlas`.
     pub world: &'a WorldSnapshot,
     /// The bot's rider in `world.riders`.
     pub index: usize,
@@ -32,7 +35,7 @@ impl Look<'_> {
     /// The brain's decision for this tick.
     pub fn act(&mut self) -> Decision {
         self.brain
-            .act(self.world, self.index, self.tier, self.scheduler)
+            .act(self.atlas, self.index, self.tier, self.scheduler)
     }
 }
 
@@ -40,7 +43,8 @@ impl Look<'_> {
 ///
 /// A living bot looks on its reaction cadence and whenever a planned turn is
 /// due (`Brain::wants_view`); the snapshot is built once, in a tick where any
-/// bot looks. A bot that does not look holds straight: turns are one-shot, and
+/// bot looks, together with its `Atlas` (the index and facts every look reads).
+/// A bot that does not look holds straight: turns are one-shot, and
 /// repeating one would spin the rider into its own trail. `pin` fixes the
 /// level of detail; without it, it follows the number of riders alive, by
 /// each brain's tuning.
@@ -62,7 +66,8 @@ pub fn drive(
     if !looking.contains(&true) {
         return actions;
     }
-    let world = builder.build(tick);
+    let atlas = Atlas::new(builder.build(tick));
+    let world = &atlas.world;
     let alive = world.riders.iter().filter(|r| r.alive).count();
     for ((seat, looks), action) in seats.iter_mut().zip(looking).zip(&mut actions) {
         if !looks {
@@ -75,7 +80,8 @@ pub fn drive(
         *action = decide(Look {
             entity: seat.entity,
             brain: &mut *seat.brain,
-            world: &world,
+            atlas: &atlas,
+            world,
             index,
             tier,
             scheduler,

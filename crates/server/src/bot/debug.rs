@@ -176,6 +176,7 @@ pub fn insert_if_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bots::atlas::Atlas;
     use bots::config::{BotBuild, Difficulty, Personality};
     use bots::planner::{Params, plan};
     use bots::schedule::Tier;
@@ -241,7 +242,14 @@ mod tests {
         let tuning = bots::roster::builtin_tuning().unwrap();
         let build = BotBuild::from_difficulty("t", Personality::Duelist, Difficulty(2000), tuning);
         let params = Params::new(&build, Tier::Full, 1);
-        let outcome = plan(&world, 0, &params, &mut Scratch::default(), None, None);
+        let outcome = plan(
+            &Atlas::new(world.clone()),
+            0,
+            &params,
+            &mut Scratch::default(),
+            None,
+            None,
+        );
         let action = outcome.maneuver.first_action();
         let dbg = build_debug(&outcome.report, &world, 0, action, &build.knobs);
         assert_eq!(dbg.scores, outcome.report.scores);

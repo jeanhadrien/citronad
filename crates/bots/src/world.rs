@@ -1,8 +1,9 @@
 //! Read-only world snapshot the bots plan over.
 //!
 //! Built once per tick in which any bot looks. Walls are shared behind an
-//! `Arc`; each rider keeps its own trail. The obstacle segments and the room
-//! grid are built lazily and shared by every bot that looks at the snapshot.
+//! `Arc`; each rider keeps its own trail. The obstacle segments are built
+//! lazily and shared by every bot that looks at the snapshot (`atlas::Atlas`
+//! adds the index and the room grid).
 
 use std::sync::{Arc, OnceLock};
 
@@ -14,8 +15,6 @@ use shared::{
     Arena, Direction, IsAlive, Player, Position, Rubber, SpeedMult, TargetSpeedMult, Trail,
     WallSegments,
 };
-
-use crate::space::Space;
 
 #[derive(Clone, Debug)]
 pub struct RiderSnapshot {
@@ -37,7 +36,6 @@ pub struct WorldSnapshot {
     pub riders: Vec<RiderSnapshot>,
     pub tick: u32,
     obstacles: OnceLock<Vec<Segment>>,
-    space: OnceLock<Space>,
 }
 
 impl WorldSnapshot {
@@ -47,7 +45,6 @@ impl WorldSnapshot {
             riders,
             tick,
             obstacles: OnceLock::new(),
-            space: OnceLock::new(),
         }
     }
 
@@ -70,19 +67,6 @@ impl WorldSnapshot {
                 }
             }
             segments
-        })
-    }
-
-    /// The room grid: every wall and every live trail.
-    pub fn space(&self) -> &Space {
-        self.space.get_or_init(|| {
-            let trails: Vec<Vec<Vec2>> = self
-                .riders
-                .iter()
-                .filter(|r| r.alive)
-                .map(|r| r.trail.points(r.pos))
-                .collect();
-            Space::build(&self.walls, &trails)
         })
     }
 }

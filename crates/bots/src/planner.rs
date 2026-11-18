@@ -12,6 +12,7 @@ use glam::Vec2;
 use shared::physics::{Segment, nearest, normal_step, ray_hit, rubber_zone};
 use shared::{BASE_RUBBER, GRIND_RANGE, RUBBER_APPROACH, RUBBER_COST, rotate_left, rotate_right};
 
+use crate::atlas::Atlas;
 use crate::config::BotBuild;
 use crate::forecast::Rollout;
 use crate::grind::{self, Speed};
@@ -168,6 +169,15 @@ impl Path {
         end - leg.clamp_length_max(CELL * 0.75)
     }
 
+    /// The box around the line.
+    fn bounds(&self) -> (Vec2, Vec2) {
+        self.points[..self.len]
+            .iter()
+            .fold((self.points[0], self.points[0]), |(lo, hi), &p| {
+                (lo.min(p), hi.max(p))
+            })
+    }
+
     fn legs(&self) -> Vec<(Vec2, Vec2)> {
         self.points[..self.len]
             .windows(2)
@@ -202,10 +212,7 @@ struct Context<'a> {
     world: &'a WorldSnapshot,
     me: usize,
     rider: &'a RiderSnapshot,
-    obstacles: &'a [Segment],
-    /// The obstacles that are not the bot's own trail: what it may grind. A bot
-    /// that hugs its own coil only boxes itself in.
-    others: Vec<Segment>,
+    atlas: &'a Atlas,
     space: &'a Space,
     params: &'a Params,
     /// Distance covered per tick.
@@ -242,21 +249,16 @@ struct Foe {
 }
 
 /// What a decision of bot `me` shares between its candidates.
-fn context<'a>(world: &'a WorldSnapshot, me: usize, params: &'a Params) -> Context<'a> {
+fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
+    let world = &atlas.world;
     let rider = &world.riders[me];
     let t = &params.tuning;
     let mut cx = Context {
         world,
         me,
         rider,
-        obstacles: world.obstacles(),
-        others: world
-            .obstacles()
-            .iter()
-            .filter(|s| s.owner != Some(me as u64))
-            .copied()
-            .collect(),
-        space: world.space(),
+        atlas,
+        space: atlas.space(),
         params,
         step: STEP * rider.target_speed_mult.max(t.room.min_cruise),
         scale: 1.0 + params.noise * noise::unit(params.seed, world.tick, 0, 0),
@@ -279,15 +281,15 @@ fn context<'a>(world: &'a WorldSnapshot, me: usize, params: &'a Params) -> Conte
 /// is the opponent it pressured last time, kept unless another is clearly
 /// more vulnerable.
 pub fn plan(
-    world: &WorldSnapshot,
+    atlas: &Atlas,
     me: usize,
     params: &Params,
     scratch: &mut Scratch,
     current: Option<Maneuver>,
     focus: Option<u64>,
 ) -> Outcome {
-    let cx = context(world, me, params);
-    let mut scored: Vec<Scored> = candidates(&cx, current)
+    let cx = context(atlas, me, params);
+    let mut scored: Vec<Scored> = candidates(&cx, current, scratch)
         .iter()
         .enumerate()
         .map(|(index, maneuver)| evaluate(&cx, index, maneuver, scratch))
@@ -362,7 +364,7 @@ fn foes(cx: &Context) -> Vec<Foe> {
         .map(|(index, r)| {
             let speed = r.speed_mult.max(r.target_speed_mult);
             let pace = STEP * speed.max(t.room.min_cruise);
-            let hit = nearest(cx.obstacles, Some(index as u64), r.pos, r.dir, false);
+            let hit = cx.atlas.facts(index).clear;
             Foe {
                 index,
                 id: r.id,
@@ -483,7 +485,9 @@ fn race_top(
             let mut lines = laid_legs(path, pace);
             // The bot rides straight on after its maneuver.
             let end = path.end();
-            let ahead = nearest(cx.obstacles, Some(cx.me as u64), end, path.end_dir, false)
+            let ahead = cx
+                .atlas
+                .nearest(Some(cx.me as u64), end, path.end_dir, false)
                 .min((t.search.race_ticks - path.free).max(0.0) * onward);
             let last = lines.last().map_or(0.0, |leg| leg.tick_to);
             lines.push(Laid {
@@ -494,7 +498,9 @@ fn race_top(
                 tick_to: last + ahead / onward,
             });
             // The cut-off looks further along the same line.
-            let far = nearest(cx.obstacles, Some(cx.me as u64), end, path.end_dir, false)
+            let far = cx
+                .atlas
+                .nearest(Some(cx.me as u64), end, path.end_dir, false)
                 .min((t.cut.ticks - path.free).max(0.0) * onward);
             let mut mine = lines.clone();
             if let Some(leg) = mine.last_mut() {
@@ -603,10 +609,12 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
     let rider = &cx.world.riders[foe.index];
     let points = &line.path.points[..line.path.len];
     // The line the bot would ride stands in the target's way.
-    let mut obstacles = cx.obstacles.to_vec();
-    obstacles.extend(Segment::trail_legs(points, cx.me as u64));
+    let mut line = std::mem::take(&mut scratch.line);
+    line.clear();
+    line.extend(Segment::trail_legs(points, cx.me as u64));
     let ride = Ride {
-        obstacles: &obstacles,
+        atlas: cx.atlas,
+        extra: &line,
         owner: foe.index,
         pos: rider.pos,
         dir: rider.dir,
@@ -637,6 +645,7 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
         );
         best = Some(best.map_or(room.area, |b| b.max(room.area)));
     }
+    scratch.line = line;
     match best {
         None => 1.0,
         Some(area) => 0.5 * (1.0 - area as f32 / cx.params.tuning.room.need_cells).max(0.0),
@@ -669,7 +678,7 @@ fn verified_pick(cx: &Context, scored: &[Scored]) -> usize {
     let mut longest = (0, f32::NEG_INFINITY);
     let tuning = &cx.params.tuning;
     for (rank, candidate) in scored.iter().enumerate().take(tuning.search.verify_top) {
-        match first_death(cx.world, cx.me, &candidate.maneuver, horizon, tuning) {
+        match first_death(cx.atlas, cx.me, &candidate.maneuver, horizon, tuning) {
             None => return rank,
             Some(tick) => {
                 let seen = tick as f32 * cx.scale;
@@ -687,9 +696,9 @@ fn verified_pick(cx: &Context, scored: &[Scored]) -> usize {
 
 /// Whether the bot, riding `maneuver` from now, lives through the horizon, as
 /// it judges it (a noisy bot may read a death as farther than it is).
-pub fn survives(world: &WorldSnapshot, me: usize, maneuver: &Maneuver, params: &Params) -> bool {
-    let scale = 1.0 + params.noise * noise::unit(params.seed, world.tick, 0, 0);
-    first_death(world, me, maneuver, params.horizon, &params.tuning)
+pub fn survives(atlas: &Atlas, me: usize, maneuver: &Maneuver, params: &Params) -> bool {
+    let scale = 1.0 + params.noise * noise::unit(params.seed, atlas.world.tick, 0, 0);
+    first_death(atlas, me, maneuver, params.horizon, &params.tuning)
         .is_none_or(|tick| tick as f32 * scale >= params.horizon as f32)
 }
 
@@ -697,20 +706,20 @@ pub fn survives(world: &WorldSnapshot, me: usize, maneuver: &Maneuver, params: &
 /// riding straight on. `None` if it lives for `ticks`. Riders too far to reach
 /// the bot's line in time are left out.
 fn first_death(
-    world: &WorldSnapshot,
+    atlas: &Atlas,
     me: usize,
     maneuver: &Maneuver,
     ticks: u32,
     tuning: &Tuning,
 ) -> Option<u32> {
     let radius = ticks as f32 * tuning.room.rollout_reach + tuning.room.rollout_margin;
-    let mut rollout = Rollout::new(world, me, radius)?;
+    let mut rollout = Rollout::new(atlas, me, radius, ticks)?;
     (0..ticks).find(|&tick| !rollout.step(maneuver.action_at(tick)))
 }
 
 /// The maneuvers a bot with this budget weighs, in a fixed order: the plan it
 /// is following, riding straight, a turn now or later, then reversals.
-fn candidates(cx: &Context, current: Option<Maneuver>) -> Vec<Maneuver> {
+fn candidates(cx: &Context, current: Option<Maneuver>, scratch: &mut Scratch) -> Vec<Maneuver> {
     let params = cx.params;
     let reaction = params.reaction.max(1);
     let horizon = params.horizon;
@@ -765,7 +774,7 @@ fn candidates(cx: &Context, current: Option<Maneuver>) -> Vec<Maneuver> {
         }
     }
     if params.variety >= 2 && cx.weights.grind > 0.0 {
-        list.extend(lanes(cx));
+        list.extend(lanes(cx, scratch));
     }
     if let Some((figure, progress)) = cx.figure {
         list.extend(figure.candidates(progress, cx.step, horizon));
@@ -776,13 +785,13 @@ fn candidates(cx: &Context, current: Option<Maneuver>) -> Vec<Maneuver> {
 /// Maneuvers aimed at the surroundings, to ride close beside something: a turn
 /// timed to end up alongside the obstacle ahead, and for each side a sideways
 /// step that ends up beside the trail or wall there.
-fn lanes(cx: &Context) -> Vec<Maneuver> {
+fn lanes(cx: &Context, scratch: &mut Scratch) -> Vec<Maneuver> {
     let me = Some(cx.me as u64);
     let (pos, dir) = (cx.rider.pos, cx.rider.dir);
     let last = cx.params.horizon;
     let lanes = &cx.params.tuning.lanes;
     let mut list = Vec::new();
-    let front = nearest(cx.obstacles, me, pos, dir, false);
+    let front = cx.atlas.nearest(me, pos, dir, false);
     for gap in lanes.late_gaps {
         let at = ((front - gap) / cx.step).floor();
         if at >= 1.0 && (at as u32) < last {
@@ -801,7 +810,20 @@ fn lanes(cx: &Context) -> Vec<Maneuver> {
         (Action::Left, Action::Right, rotate_left(dir)),
         (Action::Right, Action::Left, rotate_right(dir)),
     ] {
-        let beside = nearest(&cx.others, None, pos, side, true);
+        let beside = {
+            // What the bot may grind: not its own trail (a bot that hugs its
+            // own coil only boxes itself in).
+            let (bucket, always) = cx.atlas.gather(pos, side);
+            scratch.gather.clear();
+            scratch.gather.extend(
+                bucket
+                    .iter()
+                    .chain(always)
+                    .filter(|s| s.owner != me)
+                    .copied(),
+            );
+            nearest(&scratch.gather, None, pos, side, true)
+        };
         if !(GRIND_RANGE..lanes.lane_reach).contains(&beside) {
             continue;
         }
@@ -826,7 +848,8 @@ fn lanes(cx: &Context) -> Vec<Maneuver> {
 /// obstacle each leg meets.
 fn trace(cx: &Context, maneuver: &Maneuver) -> Path {
     let ride = Ride {
-        obstacles: cx.obstacles,
+        atlas: cx.atlas,
+        extra: &[],
         owner: cx.me,
         pos: cx.rider.pos,
         dir: cx.rider.dir,
@@ -838,7 +861,9 @@ fn trace(cx: &Context, maneuver: &Maneuver) -> Path {
 
 /// Where a rider starts a line, and what stands in its way.
 struct Ride<'a> {
-    obstacles: &'a [Segment],
+    atlas: &'a Atlas,
+    /// Lines laid on top of the room.
+    extra: &'a [Segment],
     /// Index of the rider in the snapshot (the owner of its own trail).
     owner: usize,
     pos: Vec2,
@@ -877,7 +902,9 @@ impl Ride<'_> {
             let until = turns.peek().map_or(horizon, |t| t.at);
             let length = (until - tick) as f32 * self.step;
             if length > 0.0 {
-                let hit = nearest(self.obstacles, Some(self.owner as u64), pos, dir, false);
+                let hit =
+                    self.atlas
+                        .nearest_with(self.extra, Some(self.owner as u64), pos, dir, false);
                 if hit < length {
                     pos += dir * hit;
                     path.free += hit / self.step;
@@ -932,7 +959,7 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
     let mut burn = 0.0;
     for (from, to) in path.legs() {
         let dir = (to - from).normalize_or_zero();
-        let ahead = nearest(cx.obstacles, Some(cx.me as u64), to, dir, false);
+        let ahead = cx.atlas.nearest(Some(cx.me as u64), to, dir, false);
         if ahead >= zone {
             continue;
         }
@@ -968,12 +995,23 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let clear = if path.blocked {
         0.0
     } else {
-        let front = nearest(cx.obstacles, Some(cx.me as u64), end, path.end_dir, false);
+        let front = cx
+            .atlas
+            .nearest(Some(cx.me as u64), end, path.end_dir, false);
         (front / cx.step * cx.scale / t.room.clear_ticks).clamp(0.0, 1.0)
     };
     let legs = path.legs();
+    // What the bot may grind: obstacles near the line that are not its own trail.
+    let (lo, hi) = path.bounds();
+    scratch.gather.clear();
+    cx.atlas.gather_box(
+        lo - Vec2::splat(GRIND_RANGE + 1.0),
+        hi + Vec2::splat(GRIND_RANGE + 1.0),
+        |s| s.owner != Some(cx.me as u64),
+        &mut scratch.gather,
+    );
     let speed = grind::along(
-        &cx.others,
+        &scratch.gather,
         &legs,
         cx.rider.target_speed_mult,
         cx.step,
@@ -1063,8 +1101,19 @@ mod tests {
         Params::new(&build, Tier::Full, 1)
     }
 
+    fn atlas(world: &WorldSnapshot) -> Atlas {
+        Atlas::new(world.clone())
+    }
+
     fn decide(world: &WorldSnapshot, params: &Params) -> Outcome {
-        plan(world, 0, params, &mut Scratch::default(), None, None)
+        plan(
+            &atlas(world),
+            0,
+            params,
+            &mut Scratch::default(),
+            None,
+            None,
+        )
     }
 
     #[test]
@@ -1120,7 +1169,7 @@ mod tests {
 
     fn only(world: &WorldSnapshot, maneuver: Maneuver, scratch: &mut Scratch) -> Scored {
         let params = params(4000, 0.0);
-        evaluate(&context(world, 0, &params), 0, &maneuver, scratch)
+        evaluate(&context(&atlas(world), 0, &params), 0, &maneuver, scratch)
     }
 
     #[test]
@@ -1128,7 +1177,10 @@ mod tests {
         let me = rider(Vec2::ZERO, Vec2::X, vec![Vec2::new(-30.0, 0.0)]);
         let world = world(Vec::new(), vec![me, along_y(150.0, -500.0, 500.0)]);
         let params = params(4000, 0.0);
-        let lanes = lanes(&context(&world, 0, &params));
+        let lanes = lanes(
+            &context(&atlas(&world), 0, &params),
+            &mut Scratch::default(),
+        );
         // 150 units to the left, at 3 units a tick, less the gap kept.
         let step = lanes.iter().find(|m| {
             m.kind == Kind::Dodge && m.turns()[0].action == Action::Left && m.turns()[1].at == 46

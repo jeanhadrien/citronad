@@ -1,0 +1,375 @@
+//! The tick atlas: what every bot of one tick reads, built once in `drive`
+//! before any look. Read-only, so looks may run in parallel.
+//!
+//! - A **segment index**: the cardinal segments (walls and trail legs) in
+//!   per-row and per-column buckets, plus an always-scan list for anything else
+//!   (the any-shape escape hatch). A ray along an axis reads one bucket and the
+//!   list, and calls the unchanged `shared::physics::nearest` on them. That is
+//!   exact: `nearest` is a `min` over what a ray touches, so the order of the
+//!   slice does not matter, and a bucket holds every segment the ray could touch.
+//! - **Per-rider facts** that are the same for every bot that looks.
+//! - The room grid (`Space`), built here and rebuilt every tick (incremental
+//!   updates come later).
+//!
+//! The sim keeps its linear scan: its front ray feeds death attribution.
+
+use glam::Vec2;
+use shared::ARENA_WIDTH;
+use shared::physics::{Segment, nearest};
+
+use crate::space::Space;
+use crate::world::WorldSnapshot;
+
+/// Bucket side in world units.
+const BUCKET: f32 = 32.0;
+/// Buckets per axis (the arena, plus one for what lies on its edge).
+const BUCKETS: usize = (ARENA_WIDTH / BUCKET) as usize + 1;
+/// Slack in world units around a segment's extent when it is bucketed. Contact
+/// tests have a slack of `CONTACT_EPSILON` (0.001): this is far wider.
+const MARGIN: f32 = 1.0;
+/// Segments shorter than this go to the always-scan list: their contact tests
+/// degrade to the collinear branch.
+const MIN_LEG: f32 = 1.0;
+/// How far from a unit vector a ray direction may be to use the index.
+const UNIT_SLACK: f32 = 0.01;
+
+/// What is the same for every look of the tick, per rider.
+#[derive(Clone, Copy, Debug)]
+pub struct RiderFacts {
+    /// How far the rider rides straight on before an obstacle (infinite when a
+    /// dead rider, or nothing in the way).
+    pub clear: f32,
+    /// The larger of its current and its target speed multiplier: its speed band.
+    pub speed: f32,
+    /// Its newest trail corner, if it has turned.
+    pub corner: Option<Vec2>,
+}
+
+/// One axis' buckets: segments by the range of the coordinate along which the
+/// bucket's line runs, in CSR form.
+#[derive(Clone, Debug, Default)]
+struct Family {
+    /// `start[b]..start[b + 1]` are the items of bucket `b`.
+    start: Vec<u32>,
+    items: Vec<Segment>,
+}
+
+fn bucket_of(v: f32) -> usize {
+    (((v + ARENA_WIDTH * 0.5) / BUCKET).max(0.0) as usize).min(BUCKETS - 1)
+}
+
+/// The buckets a segment is registered in along coordinate `k`.
+fn span(s: &Segment, k: usize) -> (usize, usize) {
+    let (lo, hi) = (s.a[k].min(s.b[k]), s.a[k].max(s.b[k]));
+    (bucket_of(lo - MARGIN), bucket_of(hi + MARGIN))
+}
+
+impl Family {
+    fn build(segments: &[Segment], k: usize) -> Self {
+        let mut start = vec![0u32; BUCKETS + 1];
+        for s in segments {
+            let (lo, hi) = span(s, k);
+            for b in lo..=hi {
+                start[b + 1] += 1;
+            }
+        }
+        for b in 0..BUCKETS {
+            start[b + 1] += start[b];
+        }
+        let mut cursor = start.clone();
+        let mut items = vec![segments[0]; start[BUCKETS] as usize];
+        for s in segments {
+            let (lo, hi) = span(s, k);
+            for b in lo..=hi {
+                items[cursor[b] as usize] = *s;
+                cursor[b] += 1;
+            }
+        }
+        Self { start, items }
+    }
+
+    fn bucket(&self, b: usize) -> &[Segment] {
+        &self.items[self.start[b] as usize..self.start[b + 1] as usize]
+    }
+}
+
+/// The segment index.
+#[derive(Clone, Debug, Default)]
+struct Index {
+    /// By coordinate: `[x, y]`. A ray along X reads the bucket of its `y`.
+    family: [Family; 2],
+    /// Everything that is not a cardinal segment of some length.
+    always: Vec<Segment>,
+}
+
+fn cardinal(s: &Segment) -> bool {
+    (s.a.x == s.b.x || s.a.y == s.b.y) && s.a.distance(s.b) >= MIN_LEG
+}
+
+impl Index {
+    fn build(obstacles: &[Segment]) -> Self {
+        let (lined, always): (Vec<Segment>, Vec<Segment>) =
+            obstacles.iter().copied().partition(cardinal);
+        if lined.is_empty() {
+            return Self {
+                family: [Family::default(), Family::default()],
+                always,
+            };
+        }
+        Self {
+            family: [Family::build(&lined, 0), Family::build(&lined, 1)],
+            always,
+        }
+    }
+
+    /// The coordinate a ray along `dir` is bucketed by, if it runs along an axis
+    /// at about unit length (the contact slack assumes it).
+    fn lane(dir: Vec2) -> Option<usize> {
+        let unit = |v: f32| (v.abs() - 1.0).abs() < UNIT_SLACK;
+        if dir.y == 0.0 && unit(dir.x) {
+            Some(1)
+        } else if dir.x == 0.0 && unit(dir.y) {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    fn bucket(&self, k: usize, v: f32) -> &[Segment] {
+        let family = &self.family[k];
+        if family.start.is_empty() {
+            &[]
+        } else {
+            family.bucket(bucket_of(v))
+        }
+    }
+}
+
+/// Everything the bots of one tick read.
+#[derive(Clone, Debug)]
+pub struct Atlas {
+    pub world: WorldSnapshot,
+    space: Space,
+    index: Index,
+    facts: Vec<RiderFacts>,
+}
+
+impl Atlas {
+    /// Build the atlas of `world`: obstacles, index, facts, room grid.
+    pub fn new(world: WorldSnapshot) -> Self {
+        let index = Index::build(world.obstacles());
+        let mut atlas = Self {
+            space: Self::space_of(&world),
+            index,
+            facts: Vec::new(),
+            world,
+        };
+        atlas.facts = atlas
+            .world
+            .riders
+            .iter()
+            .enumerate()
+            .map(|(i, r)| RiderFacts {
+                clear: if r.alive {
+                    atlas.nearest(Some(i as u64), r.pos, r.dir, false)
+                } else {
+                    f32::INFINITY
+                },
+                speed: r.speed_mult.max(r.target_speed_mult),
+                corner: r.trail.0.last().copied(),
+            })
+            .collect();
+        atlas
+    }
+
+    /// The room grid: every wall and every live trail.
+    fn space_of(world: &WorldSnapshot) -> Space {
+        let trails: Vec<Vec<Vec2>> = world
+            .riders
+            .iter()
+            .filter(|r| r.alive)
+            .map(|r| r.trail.points(r.pos))
+            .collect();
+        Space::build(&world.walls, &trails)
+    }
+
+    pub fn space(&self) -> &Space {
+        &self.space
+    }
+
+    /// Every obstacle, in the form `shared::physics` expects.
+    pub fn obstacles(&self) -> &[Segment] {
+        self.world.obstacles()
+    }
+
+    /// The facts of the rider at snapshot index `i`.
+    pub fn facts(&self, i: usize) -> &RiderFacts {
+        &self.facts[i]
+    }
+
+    /// Every obstacle a ray from `origin` along `dir` may touch, as two slices
+    /// (the bucket and the always-scan list; the whole set when the ray does not
+    /// run along an axis).
+    pub fn gather(&self, origin: Vec2, dir: Vec2) -> (&[Segment], &[Segment]) {
+        match Index::lane(dir) {
+            Some(k) => (self.index.bucket(k, origin[k]), &self.index.always),
+            None => (self.world.obstacles(), &[]),
+        }
+    }
+
+    /// `shared::physics::nearest` over the gathered obstacles, with `extra`
+    /// segments (a line the rider would lay) counted as obstacles too.
+    pub fn nearest_with(
+        &self,
+        extra: &[Segment],
+        owner: Option<u64>,
+        origin: Vec2,
+        dir: Vec2,
+        side: bool,
+    ) -> f32 {
+        let (bucket, always) = self.gather(origin, dir);
+        nearest(bucket, owner, origin, dir, side)
+            .min(nearest(always, owner, origin, dir, side))
+            .min(nearest(extra, owner, origin, dir, side))
+    }
+
+    /// `shared::physics::nearest` over the gathered obstacles.
+    pub fn nearest(&self, owner: Option<u64>, origin: Vec2, dir: Vec2, side: bool) -> f32 {
+        self.nearest_with(&[], owner, origin, dir, side)
+    }
+
+    /// Push into `out` every obstacle for which `keep` holds whose extent
+    /// touches the box `lo..=hi`, each once.
+    pub fn gather_box(
+        &self,
+        lo: Vec2,
+        hi: Vec2,
+        keep: impl Fn(&Segment) -> bool,
+        out: &mut Vec<Segment>,
+    ) {
+        let touches =
+            |s: &Segment| s.a.min(s.b).cmple(hi).all() && s.a.max(s.b).cmpge(lo).all() && keep(s);
+        // Walk the axis along which the box is the shorter.
+        let k = usize::from(hi.y - lo.y <= hi.x - lo.x);
+        let (first, last) = (bucket_of(lo[k]), bucket_of(hi[k]));
+        if !self.index.family[k].start.is_empty() {
+            for b in first..=last {
+                for s in self.index.family[k].bucket(b) {
+                    // A segment sits in several buckets: take it in the first
+                    // one of them the walk reaches.
+                    if span(s, k).0.max(first) == b && touches(s) {
+                        out.push(*s);
+                    }
+                }
+            }
+        }
+        out.extend(self.index.always.iter().filter(|s| touches(s)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::RiderSnapshot;
+    use shared::{ARENA_HEIGHT, Trail, arena_walls};
+    use std::sync::Arc;
+
+    fn rider(pos: Vec2, dir: Vec2, trail: Vec<Vec2>) -> RiderSnapshot {
+        RiderSnapshot {
+            id: 1,
+            pos,
+            dir,
+            trail: Trail(trail),
+            alive: true,
+            rubber: shared::BASE_RUBBER,
+            speed_mult: 1.0,
+            target_speed_mult: 1.0,
+        }
+    }
+
+    /// A busy world: every ray from a grid of origins, in every direction and
+    /// both modes, equals the linear scan, bit for bit.
+    #[test]
+    fn gathered_rays_equal_the_linear_scan() {
+        let mut walls = arena_walls(ARENA_WIDTH, ARENA_HEIGHT);
+        // Something off the axes, and a degenerate segment: the always list.
+        walls.push([-300.0, -300.0, -100.0, -250.0]);
+        walls.push([50.0, 50.0, 50.0, 50.0]);
+        let riders = vec![
+            rider(
+                Vec2::new(200.0, 100.0),
+                Vec2::X,
+                vec![
+                    Vec2::new(-400.0, 100.0),
+                    Vec2::new(-400.0, 700.0),
+                    Vec2::new(0.0, 700.0),
+                    Vec2::new(0.0, 100.0),
+                ],
+            ),
+            rider(
+                Vec2::new(-700.0, -600.0),
+                Vec2::Y,
+                vec![Vec2::new(-700.0, -900.0), Vec2::new(300.0, -900.0)],
+            ),
+            rider(
+                Vec2::new(10.0, 10.0),
+                Vec2::NEG_Y,
+                vec![Vec2::new(10.0, 400.0)],
+            ),
+        ];
+        let atlas = Atlas::new(WorldSnapshot::new(Arc::new(walls), riders, 0));
+        let dirs = [
+            Vec2::X,
+            Vec2::NEG_X,
+            Vec2::Y,
+            Vec2::NEG_Y,
+            Vec2::new(0.6, 0.8),
+        ];
+        for owner in [None, Some(0), Some(2)] {
+            for side in [false, true] {
+                for x in (-1000..=1000).step_by(100) {
+                    for y in (-1000..=1000).step_by(100) {
+                        // On a grid line, off it, and right on a segment.
+                        for (dx, dy) in [(0.0, 0.0), (0.4, 0.7), (-400.0 - x as f32, 0.0)] {
+                            let origin = Vec2::new(x as f32 + dx, y as f32 + dy);
+                            for dir in dirs {
+                                let want = nearest(atlas.obstacles(), owner, origin, dir, side);
+                                let got = atlas.nearest(owner, origin, dir, side);
+                                assert_eq!(want.to_bits(), got.to_bits(), "{origin} {dir}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_gathers_what_touches_it_once() {
+        let walls = arena_walls(ARENA_WIDTH, ARENA_HEIGHT);
+        let riders = vec![rider(
+            Vec2::new(200.0, 100.0),
+            Vec2::X,
+            vec![
+                Vec2::new(-400.0, 100.0),
+                Vec2::new(-400.0, 700.0),
+                Vec2::new(0.0, 700.0),
+            ],
+        )];
+        let atlas = Atlas::new(WorldSnapshot::new(Arc::new(walls), riders, 0));
+        for (lo, hi) in [
+            (Vec2::new(-500.0, 0.0), Vec2::new(100.0, 800.0)),
+            (Vec2::new(-450.0, 300.0), Vec2::new(-350.0, 320.0)),
+            (Vec2::new(900.0, 900.0), Vec2::new(1200.0, 1200.0)),
+        ] {
+            let mut got = Vec::new();
+            atlas.gather_box(lo, hi, |_| true, &mut got);
+            let want = atlas
+                .obstacles()
+                .iter()
+                .filter(|s| s.a.min(s.b).cmple(hi).all() && s.a.max(s.b).cmpge(lo).all())
+                .count();
+            assert_eq!(got.len(), want, "{lo} {hi}");
+        }
+    }
+}

@@ -37,9 +37,10 @@ serves every bot. Used by the server (real games) and the lab (measurement).
 
 - `planner.rs` — candidates (short maneuvers), scoring, fight terms, the pick. `plan.rs` — maneuvers and the plan being followed.
 - `objective.rs` — `Terms`, `Weights`, round heat. `config.rs` — knobs, personalities, the `difficulty = N` authoring curve.
+- `atlas.rs` — the tick atlas, built once per tick in `drive` before any look and read-only: a segment index (row and column buckets of cardinal segments plus an always-scan list; a ray gathers one bucket and calls the unchanged `shared::physics::nearest`, exact because `nearest` is a `min`), per-rider facts (straight-ahead clear distance, speed band, newest corner), the room grid (`Space`, rebuilt each tick for now) and `gather_box` (the segments near a box: grind strips, culled rollouts).
 - `space.rs` — timed flood fill of reachable room. `race.rs` — who reaches which territory first. `grind.rs` — speed earned beside trails and walls.
 - `lib.rs` — `PLANNER_VERSION`: bump it with every behaviour change (it is part of every rating id). `schedule.rs` also holds `Level`, the per-look detail level the lab counts (`Decision::level`; only `Full` until the attention levels exist).
-- `forecast.rs` — the best candidates verified with the real `step_riders`. `style.rs` — the artist's figure.
+- `forecast.rs` — the best candidates verified with the real `step_riders`, over the obstacles culled to what the stepped riders can sense (a bound from the physics' speed limits, so results equal the uncut ones). `style.rs` — the artist's figure.
 - `spec.rs` — `BuildSpec`, a build in file vocabulary (personality, difficulty preset, knob and weight overrides by name), and `merged`.
 - `drive.rs` — one tick of decisions for a set of brains. `schedule.rs` — decision cadence and level-of-detail `Tier` (thresholds and limits in `tuning.rs`). `noise.rs` — seeded misjudgment. `world.rs` — the snapshot.
 
