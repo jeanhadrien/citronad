@@ -114,6 +114,8 @@ pub struct Scratch {
     pub gather: Vec<shared::physics::Segment>,
     /// A line the bot would lay, as obstacles.
     pub line: Vec<shared::physics::Segment>,
+    /// Lines laid for a flood, reused between candidates.
+    pub laid_legs: Vec<(Vec2, Vec2)>,
 }
 
 impl Default for Scratch {
@@ -128,6 +130,7 @@ impl Default for Scratch {
             race: crate::race::RaceScratch::default(),
             gather: Vec::new(),
             line: Vec::new(),
+            laid_legs: Vec::new(),
         }
     }
 }

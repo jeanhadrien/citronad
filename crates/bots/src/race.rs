@@ -48,6 +48,8 @@ pub struct RaceScratch {
     laid_by: Vec<u8>,
     /// Cells to claim, by tick: `cell | racer << 16`.
     buckets: Vec<Vec<u32>>,
+    /// The samples of the lines of one run: `cell | racer << 16`, and their tick.
+    samples: Vec<(u32, u16)>,
 }
 
 impl Default for RaceScratch {
@@ -59,6 +61,7 @@ impl Default for RaceScratch {
             laid_at: vec![0; CELLS],
             laid_by: vec![0; CELLS],
             buckets: vec![Vec::new(); MAX_TICKS],
+            samples: Vec::new(),
         }
     }
 }
@@ -106,25 +109,31 @@ pub fn run(space: &Space, scratch: &mut RaceScratch, costs: &[u16], lines: &[Lai
     let stamp = scratch.stamp;
     let free_at = space.coarse();
     let mut pending = 0usize;
+    // Sample every line once.
+    scratch.samples.clear();
+    for leg in lines {
+        samples(leg, |cell, tick| {
+            scratch
+                .samples
+                .push((cell as u32 | (leg.owner as u32) << 16, tick));
+        });
+    }
     // Lay every line first (its cells close behind the rider), then seed the
     // claims, so the order of the lines never matters to the result.
-    for leg in lines {
-        samples(leg, |cell, tick| {
-            if scratch.laid[cell] != stamp || tick < scratch.laid_at[cell] {
-                scratch.laid[cell] = stamp;
-                scratch.laid_at[cell] = tick;
-                scratch.laid_by[cell] = leg.owner as u8;
-            }
-        });
+    for &(entry, tick) in &scratch.samples {
+        let cell = (entry & 0xffff) as usize;
+        if scratch.laid[cell] != stamp || tick < scratch.laid_at[cell] {
+            scratch.laid[cell] = stamp;
+            scratch.laid_at[cell] = tick;
+            scratch.laid_by[cell] = (entry >> 16) as u8;
+        }
     }
-    for bucket in &mut scratch.buckets {
-        bucket.clear();
-    }
-    for leg in lines {
-        samples(leg, |cell, tick| {
-            scratch.buckets[usize::from(tick)].push(cell as u32 | (leg.owner as u32) << 16);
-            pending += 1;
-        });
+    // The buckets are empty here: a run ends only when every entry it pushed
+    // has been taken out and its bucket cleared.
+    debug_assert!(scratch.buckets.iter().all(Vec::is_empty));
+    for &(entry, tick) in &scratch.samples {
+        scratch.buckets[usize::from(tick)].push(entry);
+        pending += 1;
     }
     let mut cells = [0u32; MAX_RACERS];
     let mut tick = 0;

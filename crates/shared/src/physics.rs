@@ -436,21 +436,54 @@ pub struct RiderStep {
 /// projected world cannot drift from the real one. Returns one outcome per
 /// rider, in order; a `died` rider's trail is the caller's to clear.
 pub fn step_riders(riders: &mut [RiderStep], obstacles: &[Segment]) -> Vec<StepOutcome> {
-    let mut outcomes: Vec<StepOutcome> = riders
-        .iter_mut()
-        .map(|r| step_rider(r.owner, r.state, r.turn, obstacles, &mut r.trail))
-        .collect();
-    let moves: Vec<Move> = riders
-        .iter()
-        .zip(&outcomes)
-        .map(|(r, o)| Move {
+    let mut outcomes = Vec::new();
+    step_riders_into(
+        riders,
+        obstacles,
+        &mut outcomes,
+        &mut StepBuffers::default(),
+    );
+    outcomes
+}
+
+/// The working memory of [`step_riders_into`], kept between calls.
+#[derive(Default)]
+pub struct StepBuffers {
+    moves: Vec<Move>,
+    meetings: Vec<Meeting>,
+    stops: Vec<Option<f32>>,
+}
+
+/// [`step_riders`] into `outcomes` (cleared first) without allocating once the
+/// buffers have grown: same steps, same results.
+pub fn step_riders_into(
+    riders: &mut [RiderStep],
+    obstacles: &[Segment],
+    outcomes: &mut Vec<StepOutcome>,
+    buffers: &mut StepBuffers,
+) {
+    outcomes.clear();
+    outcomes.extend(
+        riders
+            .iter_mut()
+            .map(|r| step_rider(r.owner, r.state, r.turn, obstacles, &mut r.trail)),
+    );
+    buffers.moves.clear();
+    buffers
+        .moves
+        .extend(riders.iter().zip(outcomes.iter()).map(|(r, o)| Move {
             from: r.state.position,
             direction: o.direction,
             // A dead rider does not move; a zero move never meets anything.
             length: if o.died { 0.0 } else { o.step },
-        })
-        .collect();
-    for (i, length) in resolve_crossings(&moves).into_iter().enumerate() {
+        }));
+    let StepBuffers {
+        moves,
+        meetings,
+        stops,
+    } = buffers;
+    resolve_crossings_into(moves, meetings, stops);
+    for (i, &length) in stops.iter().enumerate() {
         let Some(length) = length else {
             continue;
         };
@@ -472,12 +505,11 @@ pub fn step_riders(riders: &mut [RiderStep], obstacles: &[Segment]) -> Vec<StepO
     }
     // Only now is each head final: a crossing stop shortens the move, and a
     // corner pruned against the longer move could still be needed.
-    for (rider, outcome) in riders.iter_mut().zip(&outcomes) {
+    for (rider, outcome) in riders.iter_mut().zip(outcomes.iter()) {
         if !outcome.died {
             rider.trail.prune(outcome.position);
         }
     }
-    outcomes
 }
 
 /// Rubber after one tick that lost `lost` units of distance, or `None` when it
@@ -522,6 +554,14 @@ struct Meeting {
     blocks: [bool; 2],
 }
 
+/// [`resolve_crossings_into`] with fresh buffers.
+#[cfg(test)]
+pub(crate) fn resolve_crossings(moves: &[Move]) -> Vec<Option<f32>> {
+    let (mut meetings, mut stops) = (Vec::new(), Vec::new());
+    resolve_crossings_into(moves, &mut meetings, &mut stops);
+    stops
+}
+
 /// Sweeps this tick's moves against each other: geometry grown during the tick
 /// is invisible to the start-of-tick snapshot `step_rider` senses against.
 ///
@@ -530,8 +570,13 @@ struct Meeting {
 /// rider that was itself stopped before a crossing never lays trail there.
 /// Returns each move's new length when it was shortened. Order-independent,
 /// and `+ - * /` only like the rest of the sim.
-pub(crate) fn resolve_crossings(moves: &[Move]) -> Vec<Option<f32>> {
-    let mut meetings = Vec::new();
+/// Into `stops` (replaced), with `meetings` as working memory.
+fn resolve_crossings_into(
+    moves: &[Move],
+    meetings: &mut Vec<Meeting>,
+    stops: &mut Vec<Option<f32>>,
+) {
+    meetings.clear();
     for i in 0..moves.len() {
         for j in i + 1..moves.len() {
             meetings.extend(meeting(moves, i, j));
@@ -539,25 +584,31 @@ pub(crate) fn resolve_crossings(moves: &[Move]) -> Vec<Option<f32>> {
     }
     // Stops happen in time order, so each meeting sees every earlier stop.
     // Meetings at the same time commute (a stop at `t` only matters for
-    // arrivals after `t`), so their relative order is irrelevant.
-    meetings.sort_by(|a, b| a.time.total_cmp(&b.time));
-    let mut stops: Vec<Option<f32>> = vec![None; moves.len()];
+    // arrivals after `t`), so their relative order is irrelevant. A stable
+    // insertion sort: there are few meetings, and it allocates nothing.
+    for at in 1..meetings.len() {
+        let mut to = at;
+        while to > 0 && meetings[to - 1].time.total_cmp(&meetings[to].time).is_gt() {
+            meetings.swap(to - 1, to);
+            to -= 1;
+        }
+    }
+    stops.clear();
+    stops.resize(moves.len(), None);
     let reaches = |stops: &[Option<f32>], rider: usize, time: f32| {
         stops[rider].is_none_or(|stop| stop > time)
     };
-    for m in &meetings {
-        if !(0..2).all(|k| reaches(&stops, m.riders[k], m.arrive[k])) {
+    for m in meetings.iter() {
+        if !(0..2).all(|k| reaches(stops, m.riders[k], m.arrive[k])) {
             continue;
         }
         for k in (0..2).filter(|&k| m.blocks[k]) {
             stops[m.riders[k]] = Some(m.time);
         }
     }
-    stops
-        .iter()
-        .zip(moves)
-        .map(|(stop, m)| stop.map(|t| (m.length * t - STOP_MARGIN).max(0.0)))
-        .collect()
+    for (stop, m) in stops.iter_mut().zip(moves) {
+        *stop = stop.map(|t| (m.length * t - STOP_MARGIN).max(0.0));
+    }
 }
 
 /// Where and when moves `i` and `j` meet, if their new segments touch.

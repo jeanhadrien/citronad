@@ -178,11 +178,10 @@ impl Path {
             })
     }
 
-    fn legs(&self) -> Vec<(Vec2, Vec2)> {
+    fn legs(&self) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
         self.points[..self.len]
             .windows(2)
             .map(|pair| (pair[0], pair[1]))
-            .collect()
     }
 }
 
@@ -199,6 +198,9 @@ struct Scored {
     safe: f32,
     /// The cruise speed the line reaches by grinding.
     speed: Speed,
+    /// How far it is clear straight on from the line's end (not read when the
+    /// line is blocked).
+    front: f32,
     /// Within the bot's risk of the best survival score: the fight terms may
     /// choose it. Ranked above every line that is not.
     eligible: bool,
@@ -485,10 +487,8 @@ fn race_top(
             let mut lines = laid_legs(path, pace);
             // The bot rides straight on after its maneuver.
             let end = path.end();
-            let ahead = cx
-                .atlas
-                .nearest(Some(cx.me as u64), end, path.end_dir, false)
-                .min((t.search.race_ticks - path.free).max(0.0) * onward);
+            let front = scored[i].front;
+            let ahead = front.min((t.search.race_ticks - path.free).max(0.0) * onward);
             let last = lines.last().map_or(0.0, |leg| leg.tick_to);
             lines.push(Laid {
                 owner: 0,
@@ -498,10 +498,7 @@ fn race_top(
                 tick_to: last + ahead / onward,
             });
             // The cut-off looks further along the same line.
-            let far = cx
-                .atlas
-                .nearest(Some(cx.me as u64), end, path.end_dir, false)
-                .min((t.cut.ticks - path.free).max(0.0) * onward);
+            let far = front.min((t.cut.ticks - path.free).max(0.0) * onward);
             let mut mine = lines.clone();
             if let Some(leg) = mine.last_mut() {
                 leg.to = end + path.end_dir * far;
@@ -621,7 +618,6 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
         step: foe.pace,
         horizon: cx.params.horizon,
     };
-    let mine: Vec<(Vec2, Vec2)> = points.windows(2).map(|pair| (pair[0], pair[1])).collect();
     let straight = Maneuver::hold();
     let replies = std::iter::once(straight).chain(
         REPLIES
@@ -634,8 +630,10 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
         if path.blocked {
             continue;
         }
-        let mut laid = path.legs();
-        laid.extend_from_slice(&mine);
+        let mut laid = std::mem::take(&mut scratch.laid_legs);
+        laid.clear();
+        laid.extend(path.legs());
+        laid.extend(points.windows(2).map(|pair| (pair[0], pair[1])));
         let room = cx.space.measure(
             scratch,
             &laid,
@@ -643,6 +641,7 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
             cx.params.horizon,
             cx.params.flood_cap,
         );
+        scratch.laid_legs = laid;
         best = Some(best.map_or(room.area, |b| b.max(room.area)));
     }
     scratch.line = line;
@@ -656,7 +655,6 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
 fn laid_legs(path: &Path, step: f32) -> Vec<Laid> {
     let mut arc = 0.0;
     path.legs()
-        .into_iter()
         .map(|(from, to)| {
             let tick_from = arc / step;
             arc += from.distance(to);
@@ -979,7 +977,10 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let path = trace(cx, maneuver);
     let end = path.end();
     // The opponents' lines ahead close room behind them as they ride.
-    let mut laid = path.legs();
+    let mut laid = std::mem::take(&mut scratch.laid_legs);
+    laid.clear();
+    laid.extend(path.legs());
+    let own_legs = laid.len();
     laid.extend(cx.foes.iter().map(|foe| (foe.pos, foe.future)));
     let room = cx.space.measure(
         scratch,
@@ -992,15 +993,17 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let area_seen = room.area as f32
         * (1.0 + params.noise * noise::unit(params.seed, cx.world.tick, index + 1, 1));
     let reach = (path.free * cx.scale / params.horizon as f32).clamp(0.0, 1.0);
+    let front = if path.blocked {
+        f32::INFINITY
+    } else {
+        cx.atlas
+            .nearest(Some(cx.me as u64), end, path.end_dir, false)
+    };
     let clear = if path.blocked {
         0.0
     } else {
-        let front = cx
-            .atlas
-            .nearest(Some(cx.me as u64), end, path.end_dir, false);
         (front / cx.step * cx.scale / t.room.clear_ticks).clamp(0.0, 1.0)
     };
-    let legs = path.legs();
     // What the bot may grind: obstacles near the line that are not its own trail.
     let (lo, hi) = path.bounds();
     scratch.gather.clear();
@@ -1012,11 +1015,12 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     );
     let speed = grind::along(
         &scratch.gather,
-        &legs,
+        &laid[..own_legs],
         cx.rider.target_speed_mult,
         cx.step,
         maneuver.first_action() != Action::Hold,
     );
+    scratch.laid_legs = laid;
     let cramped = 1.0 - (area_seen / t.room.need_cells).clamp(0.0, 1.0);
     let grind_cap = t.lanes.grind_cap;
     let roomy = (area_seen / params.flood_cap as f32).clamp(0.0, 1.0);
@@ -1057,6 +1061,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         reach,
         safe,
         speed,
+        front,
         eligible: true,
         bold: false,
     }

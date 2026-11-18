@@ -8,7 +8,10 @@
 //! neighbourhood, not the room, and gives the same results as over everything.
 
 use glam::Vec2;
-use shared::physics::{RiderState, RiderStep, Segment, normal_step, rubber_zone, step_riders};
+use shared::physics::{
+    RiderState, RiderStep, Segment, StepBuffers, StepOutcome, normal_step, rubber_zone,
+    step_riders_into,
+};
 use shared::{GRIND_ACCEL, GRIND_RANGE, MAX_SPEED_MULT, SPEED_DECAY, SPEED_RECOVER};
 
 use crate::atlas::Atlas;
@@ -49,6 +52,8 @@ pub struct Rollout {
     statics: Vec<Segment>,
     obstacles: Vec<Segment>,
     points: Vec<Vec2>,
+    outcomes: Vec<StepOutcome>,
+    buffers: StepBuffers,
     /// Steps left before the culled obstacles stop being a full picture.
     budget: u32,
 }
@@ -110,6 +115,8 @@ impl Rollout {
             ids,
             points: Vec::new(),
             budget: ticks,
+            outcomes: Vec::new(),
+            buffers: StepBuffers::default(),
         })
     }
 
@@ -129,14 +136,17 @@ impl Rollout {
                 .extend(Segment::trail_legs(&self.points, id as u64));
         }
         self.steps[0].turn = turn.to_input();
-        let outcomes = step_riders(&mut self.steps, &self.obstacles);
-        let mut dead = Vec::new();
-        for (index, (step, outcome)) in self.steps.iter_mut().zip(&outcomes).enumerate() {
+        step_riders_into(
+            &mut self.steps,
+            &self.obstacles,
+            &mut self.outcomes,
+            &mut self.buffers,
+        );
+        if self.outcomes[0].died {
+            return false;
+        }
+        for (step, outcome) in self.steps.iter_mut().zip(&self.outcomes) {
             if outcome.died {
-                if index == 0 {
-                    return false;
-                }
-                dead.push(index);
                 continue;
             }
             step.state = RiderState {
@@ -146,9 +156,12 @@ impl Rollout {
                 rubber: outcome.rubber,
             };
         }
-        for index in dead.into_iter().rev() {
-            self.steps.remove(index);
-            self.ids.remove(index);
+        // A neighbour that died leaves the rollout, highest index first.
+        for index in (1..self.outcomes.len()).rev() {
+            if self.outcomes[index].died {
+                self.steps.remove(index);
+                self.ids.remove(index);
+            }
         }
         true
     }
