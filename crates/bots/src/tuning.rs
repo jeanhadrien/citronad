@@ -309,10 +309,10 @@ pub struct Limits {
 }
 
 impl Tiers {
-    /// The tier for `alive` riders, for a build of `variety`: a top build is
-    /// always at the full tier, whatever the load.
-    pub fn of_load(&self, alive: usize, variety: u32) -> Tier {
-        if variety >= self.top_variety {
+    /// The tier for `alive` riders, for a build of `variety`: a top build that
+    /// fights is always at the full tier, whatever the load (an artist is not).
+    pub fn of_load(&self, alive: usize, variety: u32, fights: bool) -> Tier {
+        if fights && variety >= self.top_variety {
             Tier::Full
         } else if alive >= self.t2_riders {
             Tier::T2

@@ -176,9 +176,12 @@ fn pick(
         .filter_map(|i| {
             let index = atlas.world.index_of(seats[i].entity.to_bits())?;
             let build = &seats[i].brain.build;
-            let tier = run
-                .pin
-                .unwrap_or_else(|| build.tuning.tiers.of_load(alive, build.knobs.variety));
+            let tier = run.pin.unwrap_or_else(|| {
+                build
+                    .tuning
+                    .tiers
+                    .of_load(alive, build.knobs.variety, build.weights.fights())
+            });
             Some((i, index, tier))
         })
         .collect();
