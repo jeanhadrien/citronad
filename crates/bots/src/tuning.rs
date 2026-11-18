@@ -23,6 +23,40 @@ pub struct Tuning {
     pub tiers: Tiers,
     pub replan: Replan,
     pub levels: Levels,
+    pub budget: Budget,
+}
+
+/// Work budget of one tick (`crate::drive`), a last resort: when the looks a
+/// tick admits would cost more than `units`, cadence looks wait (at most
+/// `drive::MAX_DEFER` ticks each); a look with a turn due never waits. A look
+/// costs the units of the level its bot last planned at.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Budget {
+    /// Units per tick; 0 = no budget (every look is admitted).
+    pub units: u32,
+    /// Cost of a look at Reflex, Tactical and Full.
+    pub reflex: u32,
+    pub tactical: u32,
+    pub full: u32,
+}
+
+impl Budget {
+    /// Whether a budget is set.
+    pub fn on(&self) -> bool {
+        self.units > 0
+    }
+
+    /// What a look at `level` costs.
+    pub fn cost(&self, level: crate::schedule::Level) -> u32 {
+        use crate::schedule::Level;
+        match level {
+            Level::Skip => 0,
+            Level::Reflex => self.reflex,
+            Level::Tactical => self.tactical,
+            Level::Full => self.full,
+        }
+    }
 }
 
 /// Detail levels (`crate::attention`): how much a look that plans anew thinks,

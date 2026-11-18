@@ -62,6 +62,9 @@ pub mod metric {
     pub const DEATHS_TOTAL: &str = "server.deaths.total";
     /// Histogram (ms): the bots' look-plan-emit of one tick, all bots.
     pub const BOT_PLAN_DURATION: &str = "server.bots.plan.duration";
+    /// Gauge: the highest detail level the bots may plan at (0 skip, 1 reflex,
+    /// 2 tactical, 3 full = no cap), set by the load valve (`bot::load`).
+    pub const BOT_LEVEL_CAP: &str = "server.bots.level_cap";
     /// Gauge (s): time since the server started.
     pub const UPTIME: &str = "server.uptime";
     /// Counter: failed calls to the lobby manager, by `op`.
@@ -191,6 +194,11 @@ pub fn describe() {
         metric::BOT_PLAN_DURATION,
         Unit::Milliseconds,
         "Bot planning per tick, all bots"
+    );
+    describe_gauge!(
+        metric::BOT_LEVEL_CAP,
+        Unit::Count,
+        "Highest bot detail level (3 = no cap)"
     );
     describe_gauge!(metric::UPTIME, Unit::Seconds, "Time since start");
     describe_counter!(
@@ -432,9 +440,12 @@ pub fn update_stats(
 }
 
 /// Write the period's figures to the `metrics` facade.
-pub fn publish(stats: Res<ServerStats>) {
+pub fn publish(stats: Res<ServerStats>, valve: Option<Res<crate::bot::BotValve>>) {
     use metrics::{counter, gauge, histogram};
     gauge!(metric::UPTIME).set(stats.uptime_secs);
+    if let Some(valve) = valve {
+        gauge!(metric::BOT_LEVEL_CAP).set(valve.cap().index() as f32);
+    }
     gauge!(metric::PLAYERS_HUMANS).set(stats.humans);
     gauge!(metric::PLAYERS_BOTS).set(stats.bots);
     gauge!(metric::LINKS).set(stats.links);

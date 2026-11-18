@@ -168,6 +168,11 @@ fn main() {
         stats::add_publish(&mut app);
     }
 
+    // Bot looks run on a pool here; the embedded host never builds one.
+    if let Some(threads) = bot::BotThreads::from_env() {
+        app.insert_resource(threads);
+    }
+
     app.run();
 
     // Reached on a requested exit (max uptime): leave the lobby cleanly.

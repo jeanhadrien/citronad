@@ -8313,6 +8313,7 @@ dependencies = [
  "lightyear_transport",
  "metrics",
  "rand 0.10.2",
+ "rayon",
  "serde",
  "serde_json",
  "time",

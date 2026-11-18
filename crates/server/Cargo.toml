@@ -26,6 +26,8 @@ lightyear_transport.workspace = true
 time = "0.3"
 tokio = { version = "1", features = ["rt"] }
 rand.workspace = true
+# Parallel bot looks on the dedicated server (`bot/load.rs`); the lab uses the same major.
+rayon = "1"
 tracing.workspace = true
 serde.workspace = true
 serde_json = "1"

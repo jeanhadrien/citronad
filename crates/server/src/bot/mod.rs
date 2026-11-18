@@ -9,11 +9,13 @@
 //! The tutorial seats its own bots per attempt (`crate::tutorial`).
 
 pub(crate) mod debug;
+pub mod load;
 
 use bevy::prelude::*;
 use bots::Brain;
 use bots::config::BotBuild;
-use bots::drive::{Seat, drive};
+use bots::drive::{Run, Seat, drive_with};
+use bots::schedule::Level;
 use bots::world::WorldSnapshotBuilder;
 use lightyear::prelude::*;
 use shared::match_rules::RESPAWN_DELAY_TICKS;
@@ -22,6 +24,7 @@ use shared::{ActionState, DisplayName, IsAlive, Player, PlayerColor, PlayerInput
 
 pub use bots::schedule::SchedulerConfig;
 pub use debug::BotDebugConfig;
+pub use load::{BotThreads, BotValve};
 
 const BOT_COLORS: [u32; 8] = [
     0xFF4444, 0x44FF44, 0x4488FF, 0xFFCC00, 0xFF44FF, 0x44FFFF, 0xFF8800, 0x8844FF,
@@ -68,6 +71,7 @@ pub fn add_bots(app: &mut App, roster: Vec<BotBuild>, debug: BotDebugConfig) {
 pub fn add_drive(app: &mut App, debug: BotDebugConfig) {
     app.init_resource::<SchedulerConfig>();
     app.init_resource::<DriveTick>();
+    app.init_resource::<BotValve>();
     app.insert_resource(debug);
     app.add_systems(
         FixedUpdate,
@@ -126,6 +130,8 @@ pub fn bot_brain_input(
     mut inputs: Query<&mut ActionState<PlayerInput>, With<BotBrain>>,
     humans: Query<Entity, (With<crate::systems::Human>, With<Player>)>,
     samples: Option<ResMut<crate::stats::Samples>>,
+    threads: Option<Res<BotThreads>>,
+    mut valve: Option<ResMut<BotValve>>,
 ) {
     let tick = ticks.0;
     ticks.0 = tick.wrapping_add(1);
@@ -146,45 +152,64 @@ pub fn bot_brain_input(
     let started = std::time::Instant::now();
     // Whom the bots near must take seriously: people, spectators not among them.
     let humans: Vec<Entity> = humans.iter().collect();
-    let actions = drive(
+    let run = Run {
+        pin: None,
+        humans: &humans,
+        cap: valve.as_deref().map_or(Level::Full, BotValve::cap),
+        fan: threads
+            .as_deref()
+            .map(|threads| threads as &dyn bots::drive::Fan),
+    };
+    let outcome = drive_with(
         &mut seats,
         &builder,
         tick,
         &scheduler,
-        None,
-        &humans,
-        |mut look| {
-            let decision = look.act();
-            if let Some(report) = &decision.report {
-                debug!(
-                    bot = %look.brain.build.name,
-                    kind = ?report.kind,
-                    mode = ?report.mode,
-                    action = ?decision.action,
-                    area = report.area,
-                    open = report.open,
-                    scores = ?report.scores,
-                    "bot plan"
+        &run,
+        |look, decision| {
+            let Some(report) = &decision.report else {
+                return;
+            };
+            debug!(
+                bot = %look.brain.build.name,
+                kind = ?report.kind,
+                mode = ?report.mode,
+                action = ?decision.action,
+                area = report.area,
+                open = report.open,
+                scores = ?report.scores,
+                "bot plan"
+            );
+            if debug_cfg.enabled {
+                let snapshot = debug::build_debug(
+                    report,
+                    look.world,
+                    look.index,
+                    decision.action,
+                    &look.brain.build.knobs,
                 );
-                if debug_cfg.enabled {
-                    let snapshot = debug::build_debug(
-                        report,
-                        look.world,
-                        look.index,
-                        decision.action,
-                        &look.brain.build.knobs,
-                    );
-                    debug::insert_if_enabled(&mut commands, &debug_cfg, look.entity, snapshot);
-                }
+                debug::insert_if_enabled(&mut commands, &debug_cfg, look.entity, snapshot);
             }
-            decision
         },
     );
+    // The whole look-plan-emit of the tick: snapshot, atlas and every look.
+    let ms = started.elapsed().as_secs_f32() * 1000.0;
     if let Some(mut samples) = samples
         && !seats.is_empty()
     {
-        samples.bot_plan(started.elapsed().as_secs_f32() * 1000.0);
+        samples.bot_plan(ms);
     }
+    if outcome.looked > 0
+        && let Some(valve) = valve.as_deref_mut()
+        && let Some(cap) = valve.observe(ms)
+    {
+        info!(
+            cap = cap.name(),
+            average_ms = valve.average_ms(),
+            "Bot detail level cap changed"
+        );
+    }
+    let actions = outcome.actions;
     for (seat, action) in seats.iter().zip(actions) {
         if let Ok(mut input) = inputs.get_mut(seat.entity) {
             input.0 = action.to_input();

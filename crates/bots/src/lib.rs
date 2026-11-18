@@ -69,6 +69,10 @@ pub struct Brain {
     round: bool,
     /// What the last plan saw, to tell whether the world has news since.
     seen: Option<Seen>,
+    /// Ticks the budget has held back this bot's cadence look (`drive`).
+    owed: u32,
+    /// The level of the last plan: what the budget charges for the next look.
+    last: Level,
 }
 
 /// What one tick decided.
@@ -99,6 +103,8 @@ impl Brain {
             steady: false,
             round: false,
             seen: None,
+            owed: 0,
+            last: Level::Full,
         }
     }
 
@@ -120,8 +126,33 @@ impl Brain {
     /// planned turn is due (and is checked before it is made). Other ticks
     /// are `Action::Hold` without a snapshot.
     pub fn wants_view(&self, tick: u32, scheduler: &SchedulerConfig) -> bool {
-        should_redecide(scheduler, tick, self.slot, self.build.knobs.reaction_ticks)
-            || self.plan.due(tick)
+        self.on_cadence(tick, scheduler) || self.plan.due(tick)
+    }
+
+    /// The reaction cadence falls on `tick`, or the budget held the look back.
+    pub(crate) fn on_cadence(&self, tick: u32, scheduler: &SchedulerConfig) -> bool {
+        self.owed > 0
+            || should_redecide(scheduler, tick, self.slot, self.build.knobs.reaction_ticks)
+    }
+
+    /// A planned turn is due at `tick`: a look that never waits.
+    pub(crate) fn turn_due(&self, tick: u32) -> bool {
+        self.plan.due(tick)
+    }
+
+    /// Ticks the budget has already held this bot's look back.
+    pub(crate) fn owed(&self) -> u32 {
+        self.owed
+    }
+
+    /// The budget holds this tick's cadence look back.
+    pub(crate) fn defer(&mut self) {
+        self.owed += 1;
+    }
+
+    /// The level the next look is charged at.
+    pub(crate) fn last_level(&self) -> Level {
+        self.last
     }
 
     /// The input for tick `world.tick` for the rider at `index`, under the
@@ -135,13 +166,28 @@ impl Brain {
         tier: Tier,
         scheduler: &SchedulerConfig,
     ) -> Decision {
+        self.act_capped(atlas, index, tier, scheduler, Level::Full)
+    }
+
+    /// [`Brain::act`] with the level of a cadence look held to at most `cap`
+    /// (the runner's load valve). A due turn that no longer survives, and a
+    /// Reflex line that fails its checks, still plan at Full: danger is never
+    /// capped.
+    pub fn act_capped(
+        &mut self,
+        atlas: &Atlas,
+        index: usize,
+        tier: Tier,
+        scheduler: &SchedulerConfig,
+        cap: Level,
+    ) -> Decision {
         let tick = atlas.world.tick;
         let mut params = Params::new(&self.build, tier, self.seed);
         params.steady = self.steady;
         params.rounds = self.round;
         params.age = tick.saturating_sub(*self.born.get_or_insert(tick));
         self.plan.drop_before(tick);
-        let cadence = should_redecide(scheduler, tick, self.slot, self.build.knobs.reaction_ticks);
+        let cadence = self.on_cadence(tick, scheduler);
         let rest = self.plan.remaining(tick);
         let figure = Figure::of(&params.weights, &params.tuning.artist).is_some();
         let quiet = cadence
@@ -175,10 +221,14 @@ impl Brain {
                 self.seen.as_ref(),
                 self.build.knobs.variety,
             )
+            .min(cap)
         };
         let replan = (cadence && !quiet) || deadly(&self.plan);
         if replan && level != Level::Full && deadly(&self.plan) {
             level = Level::Full;
+        }
+        if cadence {
+            self.owed = 0;
         }
         let report = replan.then(|| {
             let mut outcome = None;
@@ -200,6 +250,7 @@ impl Brain {
             self.steady = outcome.maneuver.kind == plan::Kind::Hold;
             self.plan = Plan::start(tick, &outcome.maneuver);
             self.seen = Some(Seen::capture(atlas, index, tier, &params, &mut outcome));
+            self.last = level;
             outcome.report
         });
         Decision {
