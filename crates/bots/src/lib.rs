@@ -25,6 +25,7 @@ pub mod roster;
 pub mod schedule;
 pub mod space;
 pub mod spec;
+pub mod strategy;
 pub mod style;
 pub mod tuning;
 pub mod world;
@@ -43,7 +44,7 @@ use style::Figure;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 5;
+pub const PLANNER_VERSION: u32 = 6;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.
@@ -73,6 +74,8 @@ pub struct Brain {
     owed: u32,
     /// The level of the last plan: what the budget charges for the next look.
     last: Level,
+    /// The strategic map, shared with the other brains of the room (`drive`).
+    strategy: Option<std::sync::Arc<strategy::Map>>,
 }
 
 /// What one tick decided.
@@ -105,6 +108,7 @@ impl Brain {
             seen: None,
             owed: 0,
             last: Level::Full,
+            strategy: None,
         }
     }
 

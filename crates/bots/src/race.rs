@@ -66,7 +66,7 @@ impl Default for RaceScratch {
     }
 }
 
-fn cell_of(p: Vec2) -> usize {
+pub(crate) fn cell_of(p: Vec2) -> usize {
     let local = (p + Vec2::splat(ARENA_WIDTH * 0.5)) / CELL_C;
     let x = (local.x.max(0.0) as usize).min(M - 1);
     let y = (local.y.max(0.0) as usize).min(M - 1);
@@ -74,7 +74,7 @@ fn cell_of(p: Vec2) -> usize {
 }
 
 /// The in-bounds 4-neighbours of a coarse cell.
-fn around(cell: usize) -> impl Iterator<Item = usize> {
+pub(crate) fn around(cell: usize) -> impl Iterator<Item = usize> {
     let (x, y) = (cell % M, cell / M);
     [
         (x > 0).then(|| cell - 1),

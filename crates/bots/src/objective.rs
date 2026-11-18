@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::tuning::Heat;
 
 /// How many terms there are; the length of both `values` arrays.
-pub const TERM_COUNT: usize = 13;
+pub const TERM_COUNT: usize = 15;
 
 /// What a candidate maneuver achieves, one measurement per term.
 #[derive(Clone, Copy, Debug, Default)]
@@ -48,6 +48,12 @@ pub struct Terms {
     pub rubber: f32,
     /// How well the line continues the bot's figure, `-1..=1` (see `style`).
     pub style: f32,
+    /// Kill intent from the strategic map: progress towards the chokepoint
+    /// that cuts the target off, `-1..=1` (0 without a cut point).
+    pub waypoint: f32,
+    /// Far-field territory from the strategic map: the share of the cells
+    /// around the line's end that the bot reaches first, `0..=1`.
+    pub domain: f32,
 }
 
 impl Terms {
@@ -66,6 +72,8 @@ impl Terms {
             self.grind,
             self.rubber,
             self.style,
+            self.waypoint,
+            self.domain,
         ]
     }
 }
@@ -94,6 +102,14 @@ pub struct Weights {
     /// How much it cares to ride its figure (`style`); fighters keep it at 0.
     #[serde(default)]
     pub style: f32,
+    /// How much it cares to cut its target off at a chokepoint (kill intent,
+    /// from the strategic map). 0 switches the term off.
+    #[serde(default)]
+    pub waypoint: f32,
+    /// How much it cares to ride where it reaches the cells first (far-field
+    /// territory, from the strategic map). 0 switches the term off.
+    #[serde(default)]
+    pub domain: f32,
     /// Not a term: which figure it rides, an index into `style`'s cycles
     /// (0 staircase, 1 square wave).
     #[serde(default)]
@@ -123,6 +139,8 @@ impl Weights {
         grind: 4.0,
         rubber: 0.5,
         style: 0.0,
+        waypoint: 0.8,
+        domain: 0.3,
         motif: 0.0,
         stride: 200.0,
         risk: 0.25,
@@ -136,6 +154,8 @@ impl Weights {
             control: 0.0,
             engage: 0.0,
             grind: 0.0,
+            waypoint: 0.0,
+            domain: 0.0,
             ..self
         }
     }
@@ -189,6 +209,8 @@ impl Weights {
             self.grind,
             self.rubber,
             self.style,
+            self.waypoint,
+            self.domain,
         ]
     }
 

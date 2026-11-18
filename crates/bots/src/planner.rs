@@ -253,6 +253,9 @@ struct Context<'a> {
     weights: Weights,
     /// The bot's figure and where it stands in it, for a bot with style.
     figure: Option<(Figure, Progress)>,
+    /// The bot's place in the strategic map, with the chokepoint to cut a foe
+    /// off at (kill intent), when the map has one.
+    map: Option<(usize, Option<Vec2>)>,
 }
 
 /// An opponent as the bot sees it: where it is and where it is likely to be.
@@ -293,8 +296,10 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         weights: params.weights,
         figure: Figure::of(&params.weights, &t.artist)
             .map(|figure| (figure, figure.progress(&rider.trail.points(rider.pos)))),
+        map: None,
     };
     cx.foes = foes(&cx);
+    cx.map = strategy(&cx);
     // An artist does not take up the fight as the round ages.
     if !cx.foes.is_empty() && cx.figure.is_none() {
         cx.weights = params.weights.heated(heat(params), &t.heat);
@@ -432,7 +437,7 @@ fn sort(scored: &mut [Scored]) {
 }
 
 /// Ticks a rider at `speed` (at least `min_cruise`) needs to cross one coarse cell.
-fn cell_cost(speed: f32, min_cruise: f32) -> u16 {
+pub(crate) fn cell_cost(speed: f32, min_cruise: f32) -> u16 {
     (CELL * COARSE as f32 / (STEP * speed.max(min_cruise)))
         .round()
         .max(1.0) as u16
@@ -476,6 +481,33 @@ fn foes(cx: &Context) -> Vec<Foe> {
             }
         })
         .collect()
+}
+
+/// The bot's place in the strategic map and the nearest chokepoint it can cut a
+/// perceived foe off at: where its kill intent leads (`Terms::waypoint`).
+fn strategy(cx: &Context) -> Option<(usize, Option<Vec2>)> {
+    let weights = &cx.params.weights;
+    if cx.figure.is_some() || (weights.waypoint <= 0.0 && weights.domain <= 0.0) {
+        return None;
+    }
+    let map = cx.atlas.strategy()?;
+    let me = map.index_of(cx.rider.id)?;
+    let range = cx.params.tuning.strategy.waypoint_range;
+    let cut = (weights.waypoint > 0.0)
+        .then(|| {
+            cx.foes
+                .iter()
+                .filter_map(|foe| map.waypoint(me, map.index_of(foe.id)?))
+                .filter(|cut| cut.pos.distance(cx.rider.pos) <= range)
+                .min_by_key(|cut| (cut.left, cut.arrive))
+                .map(|cut| cut.pos)
+        })
+        .flatten();
+    crate::kernel::count(crate::kernel::Kernel::MapLooks, 1);
+    if cut.is_some() {
+        crate::kernel::count(crate::kernel::Kernel::Cuts, 1);
+    }
+    Some((me, cut))
 }
 
 /// How much territory matters to a bot with the nearest opponent `near` units
@@ -546,9 +578,10 @@ fn race_top(
     {
         picks.push(hold);
     }
-    let foe_costs: Vec<u16> = cx.foes.iter().map(|foe| foe.cost).collect();
-    let foe_lines: Vec<Laid> = cx
-        .foes
+    // The race is the local fight: the nearest few foes.
+    let racers = &cx.foes[..cx.foes.len().min(t.search.race_foes.max(1))];
+    let foe_costs: Vec<u16> = racers.iter().map(|foe| foe.cost).collect();
+    let foe_lines: Vec<Laid> = racers
         .iter()
         .enumerate()
         .map(|(n, foe)| Laid {
@@ -612,7 +645,7 @@ fn race_top(
             + t.target.distance * me.distance(cx.foes[foe].pos) / 1000.0
             - t.target.rubber * (1.0 - cx.foes[foe].rubber / BASE_RUBBER).clamp(0.0, 1.0)
     };
-    let best = (0..cx.foes.len()).min_by(|&a, &b| vulnerability(a).total_cmp(&vulnerability(b)))?;
+    let best = (0..racers.len()).min_by(|&a, &b| vulnerability(a).total_cmp(&vulnerability(b)))?;
     let kept = focus.and_then(|id| cx.foes.iter().position(|f| f.id == id));
     let target = match kept {
         Some(k) if vulnerability(k) <= vulnerability(best) + t.target.stick => k,
@@ -1082,6 +1115,30 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
     burn
 }
 
+/// What the strategic map says of a line ending at `end`: the progress it makes
+/// towards the chokepoint to cut the target off at (`-1..=1`), and the share of
+/// the cells around its end that the bot reaches first (`0..=1`).
+fn strategic_terms(cx: &Context, end: Vec2) -> (f32, f32) {
+    let (Some(map), Some((me, cut))) = (cx.atlas.strategy(), cx.map) else {
+        return (0.0, 0.0);
+    };
+    let progress = cut.map_or(0.0, |cut| {
+        let (from, to) = (cx.rider.pos.distance(cut), end.distance(cut));
+        // A bot that has arrived has nothing left to approach.
+        if from < CELL * COARSE as f32 * 2.0 {
+            0.0
+        } else {
+            ((from - to) / (cx.step * cx.params.horizon as f32)).clamp(-1.0, 1.0)
+        }
+    });
+    let domain = if cx.params.weights.domain > 0.0 {
+        map.claim(me, end)
+    } else {
+        0.0
+    };
+    (progress, domain)
+}
+
 /// Measure and score one candidate.
 fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scratch) -> Scored {
     let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Evaluate);
@@ -1138,6 +1195,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let grind_cap = t.lanes.grind_cap;
     let roomy = (area_seen / params.flood_cap as f32).clamp(0.0, 1.0);
     let safe = if path.blocked { 0.0 } else { roomy * roomy };
+    let (waypoint, domain) = strategic_terms(cx, end);
     let terms = Terms {
         space: ((1.0 + area_seen.max(0.0)).ln() / (1.0 + params.flood_cap as f32).ln())
             .clamp(0.0, 1.0),
@@ -1159,6 +1217,8 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         style: cx.figure.map_or(0.0, |(figure, progress)| {
             safe * figure.rate(progress, maneuver, cx.step, params.horizon)
         }),
+        waypoint: safe * waypoint,
+        domain: safe * domain,
     };
     Scored {
         index,
@@ -1167,6 +1227,8 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         // The fight terms join the score later, among the safe lines only.
         score: cx.weights.value(&Terms {
             engage: 0.0,
+            waypoint: 0.0,
+            domain: 0.0,
             ..terms
         }),
         terms,

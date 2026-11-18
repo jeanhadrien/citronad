@@ -24,6 +24,26 @@ pub struct Tuning {
     pub replan: Replan,
     pub levels: Levels,
     pub budget: Budget,
+    pub strategy: Strategic,
+}
+
+/// The strategic map (`crate::strategy`): built on a slower cadence for all
+/// the riders, read by the far-field terms of the planner.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Strategic {
+    /// Ticks between two builds of the map (it is also rebuilt whenever the set
+    /// of riders alive changes); 0 = no map, the strategic terms read nothing.
+    pub cadence: u32,
+    /// A coarse cell still shut after this many ticks counts as wall for the
+    /// chokepoints and chambers.
+    pub block_ticks: u32,
+    /// A chokepoint is a seal of a rider when closing it leaves the rider at
+    /// most this many coarse cells; `seals_kept` tightest ones are kept.
+    pub seal_max: u32,
+    pub seals_kept: usize,
+    /// A cut point further than this from the bot (units) is not a waypoint.
+    pub waypoint_range: f32,
 }
 
 /// Work budget of one tick (`crate::drive`), a last resort: when the looks a
@@ -153,6 +173,9 @@ pub struct Search {
     /// Trails are always all considered; this limits riders, not collision.
     pub perception_range: f32,
     pub perception_foes: usize,
+    /// The territory race is the local fight: only the `race_foes` nearest
+    /// foes run in it (the far field is the strategic map's).
+    pub race_foes: usize,
 }
 
 /// Engagement: heading towards the nearest opponent.

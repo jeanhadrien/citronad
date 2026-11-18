@@ -13,11 +13,14 @@
 //!
 //! The sim keeps its linear scan: its front ray feeds death attribution.
 
+use std::sync::Arc;
+
 use glam::Vec2;
 use shared::ARENA_WIDTH;
 use shared::physics::{Segment, nearest};
 
 use crate::space::Space;
+use crate::strategy::Map;
 use crate::world::WorldSnapshot;
 
 /// Bucket side in world units.
@@ -152,6 +155,8 @@ pub struct Atlas {
     space: Space,
     index: Index,
     facts: Vec<RiderFacts>,
+    /// The strategic map of the room, when the runner built one (`drive`).
+    strategy: Option<Arc<Map>>,
 }
 
 impl Atlas {
@@ -166,6 +171,7 @@ impl Atlas {
             space: Self::space_of(&world),
             index,
             facts: Vec::new(),
+            strategy: None,
             world,
         };
         atlas.facts = atlas
@@ -200,6 +206,29 @@ impl Atlas {
 
     pub fn space(&self) -> &Space {
         &self.space
+    }
+
+    /// The strategic map, if the room has one.
+    pub fn strategy(&self) -> Option<&Map> {
+        self.strategy.as_deref()
+    }
+
+    pub(crate) fn set_strategy(&mut self, map: Arc<Map>) {
+        self.strategy = Some(map);
+    }
+
+    /// The riders alive as the map sees them, with the pace of each.
+    pub(crate) fn sources(&self, min_cruise: f32) -> Vec<crate::strategy::Source> {
+        self.world
+            .riders
+            .iter()
+            .filter(|r| r.alive)
+            .map(|r| crate::strategy::Source {
+                id: r.id,
+                pos: r.pos,
+                cost: crate::planner::cell_cost(r.speed_mult.max(r.target_speed_mult), min_cruise),
+            })
+            .collect()
     }
 
     /// Every obstacle, in the form `shared::physics` expects.

@@ -3,11 +3,14 @@
 //! a decision (logging, debug overlay, timing): it plugs in through the
 //! `decide` closure of [`drive`], or the `observe` closure of [`drive_with`].
 
+use std::sync::Arc;
+
 use bevy_ecs::entity::Entity;
 
 use crate::atlas::Atlas;
 use crate::plan::Action;
 use crate::schedule::{Level, SchedulerConfig, Tier};
+use crate::strategy::Map;
 use crate::world::{WorldSnapshot, WorldSnapshotBuilder};
 use crate::{Brain, Decision};
 
@@ -150,6 +153,11 @@ fn pick(
     if order.is_empty() {
         return None;
     }
+    // The map's tuning is the first looking seat's, as the budget's is.
+    let strategic = order
+        .first()
+        .map(|&i| seats[i].brain.build.tuning.strategy)
+        .filter(|strategic| strategic.cadence > 0);
     let snapshot = {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Snapshot);
         let mut snapshot = builder.build(tick);
@@ -158,7 +166,10 @@ fn pick(
         }
         snapshot
     };
-    let atlas = Atlas::new(snapshot);
+    let mut atlas = Atlas::new(snapshot);
+    if let Some(strategic) = strategic {
+        refresh_strategy(seats, &mut atlas, tick, &strategic);
+    }
     let alive = atlas.world.riders.iter().filter(|r| r.alive).count();
     let looks = order
         .into_iter()
@@ -175,6 +186,54 @@ fn pick(
         looks,
         deferred,
     })
+}
+
+/// Give the room its strategic map: the freshest one a brain holds while it
+/// still describes the world (within the cadence, the same riders alive), else
+/// one built from this tick's atlas. Every living brain keeps the map, so the
+/// next tick finds it whoever looks.
+fn refresh_strategy(
+    seats: &mut [Seat<'_>],
+    atlas: &mut Atlas,
+    tick: u32,
+    strategic: &crate::tuning::Strategic,
+) {
+    let mut alive: Vec<u64> = atlas
+        .world
+        .riders
+        .iter()
+        .filter(|r| r.alive)
+        .map(|r| r.id)
+        .collect();
+    alive.sort_unstable();
+    let held = seats
+        .iter()
+        .filter_map(|seat| seat.brain.strategy.as_ref())
+        .max_by_key(|map| map.tick)
+        .filter(|map| map.fresh(tick, &alive, strategic.cadence))
+        .cloned();
+    let map = held.unwrap_or_else(|| {
+        let min_cruise = seats
+            .first()
+            .map_or(0.0, |seat| seat.brain.build.tuning.room.min_cruise);
+        Arc::new(Map::build(
+            tick,
+            atlas.space().coarse(),
+            &atlas.sources(min_cruise),
+            strategic,
+        ))
+    });
+    for seat in seats.iter_mut().filter(|seat| seat.alive) {
+        if !seat
+            .brain
+            .strategy
+            .as_ref()
+            .is_some_and(|held| Arc::ptr_eq(held, &map))
+        {
+            seat.brain.strategy = Some(Arc::clone(&map));
+        }
+    }
+    atlas.set_strategy(map);
 }
 
 /// The seats that look, as [`Look`]s with their seat index, in the order of

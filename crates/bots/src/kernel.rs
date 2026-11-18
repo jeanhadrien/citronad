@@ -28,6 +28,8 @@ pub enum Kernel {
     Room,
     /// `drive`: the world snapshot.
     Snapshot,
+    /// `strategy::Map::build`: the strategic map.
+    Strategy,
     /// One rollout step: the legs of the stepped trails.
     StepLegs,
     /// One rollout step: what each rider senses.
@@ -41,11 +43,14 @@ pub enum Kernel {
     Steps,
     Dynamic,
     Cells,
+    /// Looks of a bot with a strategic map, and those with a cut point to aim at.
+    MapLooks,
+    Cuts,
 }
 
 /// Number of counters.
 #[cfg(feature = "timing")]
-const KERNELS: usize = 18;
+const KERNELS: usize = 21;
 
 impl Kernel {
     #[cfg(feature = "timing")]
@@ -60,6 +65,7 @@ impl Kernel {
         Self::Index,
         Self::Room,
         Self::Snapshot,
+        Self::Strategy,
         Self::StepLegs,
         Self::StepSense,
         Self::StepPhysics,
@@ -68,6 +74,8 @@ impl Kernel {
         Self::Steps,
         Self::Dynamic,
         Self::Cells,
+        Self::MapLooks,
+        Self::Cuts,
     ];
 }
 
