@@ -63,7 +63,7 @@ pub struct BotKnobs {
 
 impl BotKnobs {
     /// Stable 32-bit FNV-1a hash of the personality, its weights, every knob
-    /// and the planner tuning. Two builds with the same hash are the same bot,
+    /// the planner tuning and `PLANNER_VERSION`. Two builds with the same hash are the same bot,
     /// wherever they run.
     fn fingerprint(&self, personality: Personality, weights: &Weights, tuning: &Tuning) -> u32 {
         let mut tuning_bytes = Vec::new();
@@ -89,6 +89,7 @@ impl BotKnobs {
             .chain(knobs.iter().flat_map(|word| word.to_le_bytes()))
             .chain(weights.iter().flat_map(|word| word.to_le_bytes()))
             .chain(tuning_bytes)
+            .chain(crate::PLANNER_VERSION.to_le_bytes())
             .fold(0x811c_9dc5_u32, |hash, byte| {
                 (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
             })

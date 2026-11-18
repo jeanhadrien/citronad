@@ -8,7 +8,7 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemState;
 use bots::Brain;
 use bots::drive::{Seat, drive};
-use bots::schedule::{SchedulerConfig, Tier};
+use bots::schedule::{Level, SchedulerConfig, Tier};
 use bots::world::WorldSnapshotBuilder;
 use glam::Vec2;
 use scene::brain_seed;
@@ -16,6 +16,7 @@ use serde::Serialize;
 use shared::spawn::{SpawnField, placed, placed_at};
 use shared::*;
 
+use crate::decisions::DecisionHash;
 use crate::forced;
 use crate::scenario::{Action, Heading, Scenario, TierPin};
 use crate::stats::{IDLE_RANGE, RiderStats, RoundResult};
@@ -180,6 +181,13 @@ pub struct Lab {
     round_start: u32,
     done: bool,
     rounds: Vec<RoundResult>,
+    /// Wall-clock nanoseconds the bots spent on each tick run so far: the sum
+    /// of that tick's looks, 0 for a tick without any. Not deterministic.
+    tick_nanos: Vec<u32>,
+    /// Looks per detail level (`Level::index`).
+    looks_by_level: [u64; Level::ALL.len()],
+    /// Hash of every decision so far (see `decisions`).
+    decisions: DecisionHash,
 }
 
 impl Lab {
@@ -264,6 +272,9 @@ impl Lab {
             round_start: 0,
             done: false,
             rounds: Vec::new(),
+            tick_nanos: Vec::new(),
+            looks_by_level: [0; Level::ALL.len()],
+            decisions: DecisionHash::default(),
         };
         if let Some(round) = lab.flow.as_ref().map(MatchFlow::round) {
             lab.push_match(EventKind::RoundStart { round });
@@ -294,6 +305,23 @@ impl Lab {
             .iter()
             .map(|r| r.think_nanos.as_slice())
             .collect()
+    }
+
+    /// Wall-clock nanoseconds the bots spent per tick (all looks of the tick
+    /// summed; 0 for a tick nobody looked in), one entry per tick run. Not
+    /// deterministic: for cost reports only.
+    pub fn tick_nanos(&self) -> &[u32] {
+        &self.tick_nanos
+    }
+
+    /// Looks per detail level, indexed by `Level::index`.
+    pub fn looks_by_level(&self) -> &[u64; Level::ALL.len()] {
+        &self.looks_by_level
+    }
+
+    /// Hash of every bot decision so far: the oracle of `tests/decisions.rs`.
+    pub fn decision_hash(&self) -> DecisionHash {
+        self.decisions
     }
 
     pub fn tick(&self) -> u32 {
@@ -631,10 +659,17 @@ impl Lab {
             .get(&self.world)
             .expect("snapshot queries are infallible");
         let mut nanos: Vec<(Entity, u32)> = Vec::new();
+        let seat_of: Vec<(Entity, usize)> = at
+            .iter()
+            .zip(&seats)
+            .map(|(&i, seat)| (seat.entity, i))
+            .collect();
+        let tick = self.tick;
+        let (decisions, looks) = (&mut self.decisions, &mut self.looks_by_level);
         let actions = drive(
             &mut seats,
             &builder,
-            self.tick,
+            tick,
             &self.scheduler,
             self.tier,
             |mut look| {
@@ -642,8 +677,19 @@ impl Lab {
                 let decision = look.act();
                 let spent = u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX);
                 nanos.push((look.entity, spent));
+                let rider = seat_of
+                    .iter()
+                    .find(|(entity, _)| *entity == look.entity)
+                    .map_or(usize::MAX, |&(_, i)| i);
+                decisions.look(tick, rider, &decision);
+                looks[decision.level.index()] += 1;
                 decision
             },
+        );
+        self.tick_nanos.push(
+            nanos
+                .iter()
+                .fold(0u32, |sum, &(_, spent)| sum.saturating_add(spent)),
         );
         let mut inputs: Vec<Option<PlayerInput>> = vec![None; self.riders.len()];
         for (&i, action) in at.iter().zip(actions) {

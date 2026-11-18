@@ -1,0 +1,18 @@
+# Last rider standing with 32 riders, 5 rounds per match, nobody respawns: the
+# round heat applies, so the report tells deaths by skill from deaths once the
+# round got hot. Like rounds4.
+seeds = 10
+quick_seeds = 1
+roster = "builtin"
+
+[[setup]]
+name = "rounds32"
+riders = 32
+
+[setup.match]
+respawn = "never"
+rounds = 5
+
+[setup.match.end]
+last_standing = true
+time_limit = 3600

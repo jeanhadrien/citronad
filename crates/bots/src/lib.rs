@@ -28,9 +28,16 @@ pub mod world;
 use config::BotBuild;
 use plan::{Action, Plan};
 use planner::{Params, Report, plan as plan_maneuver, survives};
-use schedule::{SchedulerConfig, Tier, should_redecide};
+use schedule::{Level, SchedulerConfig, Tier, should_redecide};
 use space::Scratch;
 use world::WorldSnapshot;
+
+/// Version of the planner's behaviour. It enters every build's rating id
+/// (`config::BotBuild::rating_id`), so a change in how the bots decide starts a
+/// fresh rating history. Bump it with every behaviour change of this crate (and
+/// re-bless the goldens and the lab's decision hashes); never for a refactor
+/// that keeps every decision.
+pub const PLANNER_VERSION: u32 = 1;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.
@@ -62,6 +69,8 @@ pub struct Decision {
     pub action: Action,
     /// Set when this tick planned anew.
     pub report: Option<Report>,
+    /// How much thinking this look got.
+    pub level: Level,
 }
 
 impl Brain {
@@ -135,6 +144,7 @@ impl Brain {
         Decision {
             action: self.plan.take(tick),
             report,
+            level: Level::Full,
         }
     }
 }

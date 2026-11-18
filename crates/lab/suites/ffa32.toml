@@ -1,0 +1,17 @@
+# Baseline free-for-all with 32 riders (the roster repeats around the table),
+# today's rules, the default 2000-unit arena. The level of detail follows the
+# rider count, as on the server. A scale suite of `plans/bot-performance.md`:
+# read the per-tick cost table next to the per-look one.
+seeds = 20
+quick_seeds = 2
+roster = "builtin"
+
+[[setup]]
+name = "ffa32"
+riders = 32
+
+[setup.match]
+respawn = { after = 240 }
+
+[setup.match.end]
+time_limit = 3600

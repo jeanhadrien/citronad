@@ -99,6 +99,7 @@ fn samples(leg: &Laid, mut each: impl FnMut(usize, u16)) {
 /// Run the race over `space`: `costs[r]` is the ticks racer `r` needs to cross
 /// a coarse cell, `lines` the lines ridden (each leg tagged with its racer).
 /// Returns the cells each racer reached first; on a tie the lower index wins.
+#[cfg_attr(feature = "profiling", inline(never))]
 pub fn run(space: &Space, scratch: &mut RaceScratch, costs: &[u16], lines: &[Laid]) -> Cells {
     debug_assert!(costs.len() <= MAX_RACERS);
     scratch.stamp += 1;

@@ -29,6 +29,34 @@ pub enum Tier {
     T2,
 }
 
+/// How much thinking one look gets, for the lab's per-level counters
+/// (`Decision::level`). Today there is one level; the attention levels of
+/// `plans/bot-performance.md` (Reflex, Tactical) join it and the counters need
+/// no other change: add a variant, `ALL`, `index` and `name`, and return it
+/// from `Brain::act`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Full,
+}
+
+impl Level {
+    /// Every level, cheapest first.
+    pub const ALL: [Level; 1] = [Level::Full];
+
+    /// Position in [`Level::ALL`], the slot of a per-level counter.
+    pub fn index(self) -> usize {
+        match self {
+            Level::Full => 0,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Full => "full",
+        }
+    }
+}
+
 /// The single redecide predicate. `enabled=false` decides every tick; otherwise
 /// the global override wins, else each bot's reaction period phase-shifts by
 /// its slot so expensive work is spread across ticks.

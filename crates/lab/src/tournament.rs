@@ -43,6 +43,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use bots::config::BotBuild;
+use bots::schedule::Level;
 use bots::spec::BuildSpec;
 use rayon::prelude::*;
 use scene::{Rider, Scene};
@@ -50,6 +51,7 @@ use serde::{Deserialize, Serialize};
 use shared::{MatchRules, RoundEnd, TICK_HZ};
 
 use crate::builds;
+use crate::decisions::DecisionHash;
 use crate::pattern;
 use crate::scenario::{Scenario, TierPin};
 use crate::sim::{EventKind, Lab};
@@ -217,6 +219,10 @@ struct SeatResult {
     trail: u32,
     /// Wall and own-trail deaths an opponent forced (see `forced`).
     forced: u32,
+    /// Deaths (of any cause, and the direct ones among them) from the age at
+    /// which the round heat is full (`tuning.heat.span`); last-standing rounds only.
+    hot: u32,
+    direct_hot: u32,
     alive_ticks: u64,
     idle_ticks: u64,
     rubber_ticks: u64,
@@ -236,6 +242,12 @@ struct GameResult {
     timeouts: u32,
     /// Rounds in which the last riders died on the same tick.
     draws: u32,
+    /// Wall-clock nanoseconds of the bots per tick (see `Lab::tick_nanos`).
+    tick_nanos: Vec<u32>,
+    /// Looks per detail level.
+    levels: [u64; Level::ALL.len()],
+    /// Hash of every decision of the match.
+    decisions: DecisionHash,
 }
 
 fn seat_name(seat: usize) -> String {
@@ -298,6 +310,8 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
             own_trail: 0,
             trail: 0,
             forced: 0,
+            hot: 0,
+            direct_hot: 0,
             alive_ticks: stats.alive_ticks,
             idle_ticks: stats.idle_ticks,
             rubber_ticks: stats.rubber_ticks,
@@ -311,11 +325,24 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
             continue;
         };
         let victim = seat_of(&event.rider).expect("seat names");
+        // Hot: a last-standing round whose age reached the span that brings
+        // the round heat to full (`bots::planner::heat`).
+        let span = suite.builds[seats[victim].build].tuning.heat.span;
+        let hot = rules.end.last_standing
+            && lab
+                .rounds()
+                .iter()
+                .find(|r| (r.start..=r.end).contains(&event.tick))
+                .is_some_and(|r| (event.tick - r.start) as f32 >= span);
+        if hot {
+            seats[victim].hot += 1;
+        }
         match cause.strip_prefix("trail:") {
             None if cause == "wall" => seats[victim].wall += 1,
             None => seats[victim].own_trail += 1,
             Some(killer) => {
                 seats[victim].trail += 1;
+                seats[victim].direct_hot += u32::from(hot);
                 let killer = seat_of(killer).expect("seat names");
                 let victim_build = seats[victim].build;
                 *seats[killer].kills_on.entry(victim_build).or_default() += 1;
@@ -342,6 +369,9 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
             .iter()
             .filter(|r| r.reason == RoundEnd::LastStanding && r.winner.is_none())
             .count() as u32,
+        tick_nanos: lab.tick_nanos().to_vec(),
+        levels: *lab.looks_by_level(),
+        decisions: lab.decision_hash(),
     }
 }
 
@@ -355,6 +385,8 @@ struct Totals {
     own_trail: u32,
     trail: u32,
     forced: u32,
+    hot: u32,
+    direct_hot: u32,
     alive_ticks: u64,
     idle_ticks: u64,
     rubber_ticks: u64,
@@ -382,6 +414,10 @@ pub struct BuildRow {
     /// Wall and own-trail deaths an opponent forced; they are among
     /// `deaths_wall` and `deaths_own_trail`.
     pub deaths_forced: u32,
+    /// Deaths from the age at which the round heat is full, and the direct
+    /// ones among them (last-standing setups; 0 elsewhere, where there is no heat).
+    pub deaths_hot: u32,
+    pub direct_hot: u32,
     /// Unforced wall and own-trail deaths / all deaths: the pure self-kills.
     pub self_kill_share: Option<f64>,
     pub median_life_ticks: Option<f64>,
@@ -453,6 +489,9 @@ pub struct SetupReport {
     pub builds: Vec<String>,
     /// `kills[a][b]`: kills of build `a` on build `b`.
     pub kills: Vec<Vec<u32>>,
+    /// Hash of every bot decision of the setup's matches, folded in game order
+    /// (hex, see `decisions`): equal runs of one planner give equal hashes.
+    pub decision_hash: String,
 }
 
 /// Wall-clock cost of `Brain::think` per build. Not deterministic.
@@ -460,6 +499,27 @@ pub struct SetupReport {
 pub struct Timing {
     pub threads: usize,
     pub builds: Vec<BuildTiming>,
+    /// The same per setup, with the cost of whole ticks.
+    pub setups: Vec<SetupTiming>,
+}
+
+/// Wall-clock cost of the bots in one setup: per look and per tick (the sum of
+/// the looks of a tick, 0 for a tick nobody looked in). Not deterministic.
+#[derive(Debug, Serialize)]
+pub struct SetupTiming {
+    pub setup: String,
+    pub looks: usize,
+    pub look_mean_us: f64,
+    pub look_p99_us: f64,
+    pub ticks: usize,
+    pub tick_mean_us: f64,
+    pub tick_p99_us: f64,
+    pub tick_p999_us: f64,
+    pub tick_worst_us: f64,
+    /// Where the worst tick was: its tick in the match and the match's seed.
+    pub tick_worst_at: (u32, u64),
+    /// Looks per detail level, in `Level::ALL` order (deterministic).
+    pub levels: Vec<(String, u64)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -498,6 +558,21 @@ fn quantile(sorted: &[u32], q: f64) -> f64 {
     f64::from(sorted[rank - 1])
 }
 
+/// Mean, p99, p99.9 and worst of `nanos`, in microseconds (all 0 when empty); sorts it.
+fn cost(nanos: &mut [u32]) -> (f64, f64, f64, f64) {
+    if nanos.is_empty() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    nanos.sort_unstable();
+    let sum: f64 = nanos.iter().map(|&n| f64::from(n)).sum();
+    (
+        sum / nanos.len() as f64 / 1000.0,
+        quantile(nanos, 0.99) / 1000.0,
+        quantile(nanos, 0.999) / 1000.0,
+        f64::from(nanos[nanos.len() - 1]) / 1000.0,
+    )
+}
+
 /// A pool of `threads` threads (`None`: half the cores, so a lab run leaves
 /// the machine usable).
 pub fn thread_pool(threads: Option<usize>) -> Result<rayon::ThreadPool, String> {
@@ -528,6 +603,12 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
     let mut kills = vec![vec![vec![0u32; m]; m]; suite.setups.len()];
     let mut matches = vec![0u32; suite.setups.len()];
     let mut nanos: Vec<Vec<u32>> = vec![Vec::new(); m];
+    let n_setups = suite.setups.len();
+    let mut look_nanos: Vec<Vec<u32>> = vec![Vec::new(); n_setups];
+    let mut tick_nanos: Vec<Vec<u32>> = vec![Vec::new(); n_setups];
+    let mut levels = vec![[0u64; Level::ALL.len()]; n_setups];
+    let mut hashes = vec![DecisionHash::default(); n_setups];
+    let mut worst_at = vec![(0u32, 0u64, 0u32); n_setups];
     let mut timeouts = vec![0u32; suite.setups.len()];
     let mut draws = vec![0u32; suite.setups.len()];
     let mut rounds_played = vec![0u32; suite.setups.len()];
@@ -535,6 +616,20 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
         timeouts[game.setup] += result.timeouts;
         rounds_played[game.setup] += result.seats[0].rounds;
         draws[game.setup] += result.draws;
+        if let Some((tick, &worst)) = result
+            .tick_nanos
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, n)| **n)
+            && worst > worst_at[game.setup].2
+        {
+            worst_at[game.setup] = (tick as u32, game.seed, worst);
+        }
+        tick_nanos[game.setup].extend(&result.tick_nanos);
+        hashes[game.setup].fold(result.decisions);
+        for (sum, n) in levels[game.setup].iter_mut().zip(result.levels) {
+            *sum += n;
+        }
         matches[game.setup] += 1;
         for seat in result.seats {
             let t = &mut totals[game.setup][seat.build];
@@ -544,6 +639,8 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
             t.own_trail += seat.own_trail;
             t.trail += seat.trail;
             t.forced += seat.forced;
+            t.hot += seat.hot;
+            t.direct_hot += seat.direct_hot;
             t.alive_ticks += seat.alive_ticks;
             t.idle_ticks += seat.idle_ticks;
             t.rubber_ticks += seat.rubber_ticks;
@@ -555,6 +652,7 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
                 kills[game.setup][seat.build][victim] += n;
                 t.kills += n;
             }
+            look_nanos[game.setup].extend(&seat.think_nanos);
             nanos[seat.build].extend(seat.think_nanos);
         }
     }
@@ -585,6 +683,8 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
                         deaths_own_trail: t.own_trail,
                         deaths_trail: t.trail,
                         deaths_forced: t.forced,
+                        deaths_hot: t.hot,
+                        direct_hot: t.direct_hot,
                         self_kill_share: ratio(f64::from(t.wall + t.own_trail - t.forced), deaths),
                         median_life_ticks: median(&t.lifetimes),
                         idle_share: ratio(t.idle_ticks as f64, alive),
@@ -605,6 +705,7 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
                 rows,
                 builds: suite.builds.iter().map(|b| b.name.clone()).collect(),
                 kills: kills[i].clone(),
+                decision_hash: format!("{:016x}", hashes[i].value()),
             }
         })
         .collect();
@@ -627,6 +728,32 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
                     } else {
                         quantile(ns, 0.99) / 1000.0
                     },
+                }
+            })
+            .collect(),
+        setups: suite
+            .setups
+            .iter()
+            .enumerate()
+            .map(|(i, spec)| {
+                let (look_mean_us, look_p99_us, _, _) = cost(&mut look_nanos[i]);
+                let (tick_mean_us, tick_p99_us, tick_p999_us, tick_worst_us) =
+                    cost(&mut tick_nanos[i]);
+                SetupTiming {
+                    setup: spec.name.clone(),
+                    looks: look_nanos[i].len(),
+                    look_mean_us,
+                    look_p99_us,
+                    ticks: tick_nanos[i].len(),
+                    tick_mean_us,
+                    tick_p99_us,
+                    tick_p999_us,
+                    tick_worst_us,
+                    tick_worst_at: (worst_at[i].0, worst_at[i].1),
+                    levels: Level::ALL
+                        .iter()
+                        .map(|level| (level.name().to_string(), levels[i][level.index()]))
+                        .collect(),
                 }
             })
             .collect(),
@@ -690,6 +817,19 @@ impl Report {
                     pct(r.pattern),
                 );
             }
+            if setup.last_standing {
+                out += "\nDeaths once the round heat is full (round age >= heat span) against all deaths:\n\n| build | deaths | hot | direct | direct hot |\n|---|---:|---:|---:|---:|\n";
+                for r in &setup.rows {
+                    out += &format!(
+                        "| {} | {} | {} | {} | {} |\n",
+                        r.build,
+                        r.deaths_wall + r.deaths_own_trail + r.deaths_trail,
+                        r.deaths_hot,
+                        r.deaths_trail,
+                        r.direct_hot
+                    );
+                }
+            }
             out += "\nKills, direct and forced (row killed column):\n\n| |";
             for name in &setup.builds {
                 out += &format!(" {name} |");
@@ -716,6 +856,34 @@ impl Report {
                 "| {} | {} | {:.1} | {:.1} |\n",
                 t.build, t.decisions, t.mean_us, t.p99_us
             );
+        }
+        out += "\nPer setup, per look and per tick (the sum of the looks of a tick; ticks nobody looked in count 0):\n\n";
+        out += "| setup | looks | look mean us | look p99 us | ticks | tick mean us | tick p99 us | tick p99.9 us | tick worst us |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+        for t in &self.timing.setups {
+            out += &format!(
+                "| {} | {} | {:.1} | {:.1} | {} | {:.1} | {:.1} | {:.1} | {:.1} (tick {} of seed {}) |\n",
+                t.setup,
+                t.looks,
+                t.look_mean_us,
+                t.look_p99_us,
+                t.ticks,
+                t.tick_mean_us,
+                t.tick_p99_us,
+                t.tick_p999_us,
+                t.tick_worst_us,
+                t.tick_worst_at.0,
+                t.tick_worst_at.1
+            );
+        }
+        out += "\nLooks per detail level (deterministic):\n\n| setup | level | looks |\n|---|---|---:|\n";
+        for t in &self.timing.setups {
+            for (level, looks) in &t.levels {
+                out += &format!("| {} | {level} | {looks} |\n", t.setup);
+            }
+        }
+        out += "\nDecision hash per setup (deterministic; see `lab::decisions`):\n\n";
+        for setup in &self.setups {
+            out += &format!("- {}: `{}`\n", setup.name, setup.decision_hash);
         }
         out
     }

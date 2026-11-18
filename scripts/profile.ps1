@@ -22,7 +22,8 @@ foreach ($tool in 'cargo', 'samply') {
 }
 New-Item -ItemType Directory -Force target\profiles | Out-Null
 $out = Join-Path (Resolve-Path target\profiles).Path "$Target-$(Get-Date -Format yyyyMMdd-HHmmss).json.gz"
-$bin = (Resolve-Path 'target\profiling').Path
+# Not resolved yet: a fresh checkout has no target\profiling until the cargo build below.
+$bin = Join-Path (Get-Location).Path 'target\profiling'
 $record = @('record', '--save-only', '--no-open', '--unstable-presymbolicate', '-o', $out)
 # Samply finds a .pdb only through the bare file name the trace gives, which it resolves
 # against its own working directory: it runs from the binaries' folder, so a path
@@ -42,7 +43,7 @@ function Stop-Ours {
 try {
     switch ($Target) {
         'server' {
-            cargo build --profile profiling -p tron-zero-server -p tron-zero-nettest --example idle_human
+            cargo build --profile profiling -p tron-zero-server -p tron-zero-nettest --example idle_human --features tron-zero-server/profiling
             # Bots only play while a human is connected. The official config (the default)
             # keeps them riding when that human is dead, as on the deployed server.
             if ($env:SERVER_CONFIG) { $env:SERVER_CONFIG = Abs $env:SERVER_CONFIG }
@@ -55,7 +56,7 @@ try {
             Record tron-zero-server.exe
         }
         'client' {
-            cargo build --profile profiling -p tron-zero-server -p tron-zero-client
+            cargo build --profile profiling -p tron-zero-server -p tron-zero-client --features tron-zero-server/profiling
             if (-not $env:TRON_SIM_LATENCY_MS) { $env:TRON_SIM_LATENCY_MS = '20' }
             $env:TRON_AUTOCONNECT = '127.0.0.1:5000'
             if (-not $env:SERVER_CONFIG) { $env:SERVER_CONFIG = 'crates\server\config\local.toml' }
@@ -64,7 +65,7 @@ try {
             Record tron-zero-client.exe
         }
         'lab' {
-            cargo build --profile profiling -p tron-zero-lab
+            cargo build --profile profiling -p tron-zero-lab --features profiling
             if (-not $Rest) { $Rest = 'tournament', 'crates\lab\suites\ffa8.toml', '--quick' }
             Record tron-zero-lab.exe ($Rest | ForEach-Object { Abs $_ })
         }

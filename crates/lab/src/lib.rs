@@ -10,6 +10,7 @@
 
 pub mod bench;
 pub mod builds;
+pub mod decisions;
 pub mod forced;
 pub mod ladder;
 pub mod pattern;

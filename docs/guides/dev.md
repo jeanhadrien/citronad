@@ -455,12 +455,23 @@ with no lab change; an unknown name is an error. `roster = "file.toml"` (or
 `"builtin"`, the roster the server seats) adds a
 roster file (see "Ladder").
 
-The last section, decision cost (mean and p99 microseconds per `Brain::think`),
-is wall-clock and depends on the machine and the thread count: never compare
-it across runs, and never assert on it.
+The last sections, decision cost, are wall-clock and depend on the machine and
+the thread count: never compare them across runs with other settings, and never
+assert on them. They give the mean and p99 microseconds per `Brain::act` (per
+build, then per setup) and per tick: the sum of the looks of one tick (a tick
+nobody looked in counts 0), with its mean, p99, p99.9 and worst value and where
+the worst one was. The worst tick of a run on a busy desktop is mostly noise from
+the OS (it lands on a different tick each run): trust p99.9 more, and repeat a
+run for noise. Next come the looks per detail level (deterministic; one level,
+`full`, until the attention levels land) and the decision hash of each setup (a
+hash of every bot decision, see `crates/lab/tests/decisions.rs`). A last-standing
+setup also gets the deaths once the round heat is full against all deaths: the
+rounds that end through the heat, not through skill. The cost tables want a
+quiet machine: `--threads 2` and nothing else heavy running.
 
-Baseline suites live in `crates/lab/suites/` (1v1, FFA with 4 and 8 riders under
-today's rules, and 4-rider last rider standing over 5 rounds); a release run of
+Baseline suites live in `crates/lab/suites/` (1v1, FFA with 4, 8, 16 and 32
+riders under today's rules, and last rider standing over 5 rounds with 4, 8, 16
+and 32 riders); a release run of
 all of them takes a few minutes, `--quick` about 30 seconds each (`rounds4` is
 the slowest). To prove a bot change, run the same suite
 before and after and compare the columns that the change targets.
@@ -607,7 +618,9 @@ scenario; a scenario without a golden fails). After an intended behaviour change
 CPU flamegraphs of the server with its bots, the client, or the lab, recorded
 with [samply](https://github.com/mstange/samply) on the `profiling` cargo
 profile (release + debug info, `target/profiling/`; the real `release` build is
-untouched).
+untouched). The script builds with the `profiling` cargo feature (`bots`, forwarded by
+`lab` and `server`), which keeps the race, `Space::build` and the flood as
+separate frames (`#[inline(never)]`; no behaviour change).
 
 One-time setup (Windows):
 

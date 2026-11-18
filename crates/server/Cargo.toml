@@ -37,5 +37,9 @@ ed25519-dalek = "2"
 base64 = "0.22"
 ctrlc = { version = "3", features = ["termination"] }
 
+[features]
+# Forwarded to the bots crate for `scripts/profile.ps1` (phases stay separate frames in a profile).
+profiling = ["bots/profiling"]
+
 [lints]
 workspace = true

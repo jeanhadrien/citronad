@@ -12,5 +12,10 @@ glam.workspace = true
 serde.workspace = true
 toml = "0.9"
 
+[features]
+# `scripts/profile.ps1` builds with it: keeps the planner phases (race, Space::build, flood) as separate
+# frames in a samply profile. No behaviour change.
+profiling = []
+
 [lints]
 workspace = true

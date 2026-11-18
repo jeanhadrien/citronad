@@ -58,6 +58,7 @@ fn cells_along(a: Vec2, b: Vec2) -> impl Iterator<Item = (usize, f32)> {
 impl Space {
     /// Rasterize the arena `walls` and the live riders' trails. Each trail is
     /// the polyline of `Trail::points`, tail first.
+    #[cfg_attr(feature = "profiling", inline(never))]
     pub fn build(walls: &[[f32; 4]], trails: &[Vec<Vec2>]) -> Self {
         let mut space = Self {
             free_at: vec![0; CELLS],
@@ -141,6 +142,7 @@ impl Space {
     /// that are free by the time the rider gets there. `laid` is the rider's
     /// own new trail (blocked for good). Stops after `cap` cells. The start
     /// cell is always free: the head sits on its own trail.
+    #[cfg_attr(feature = "profiling", inline(never))]
     pub fn measure(
         &self,
         scratch: &mut Scratch,
