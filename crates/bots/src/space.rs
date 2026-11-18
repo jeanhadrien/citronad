@@ -193,7 +193,10 @@ impl Space {
         cap: u32,
     ) -> Room {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Flood);
-        let hug = self.lay(scratch, laid, at);
+        let hug = {
+            let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Lay);
+            self.lay(scratch, laid, at)
+        };
         let stamp = scratch.stamp;
 
         // A laid cell is never entered: marking it seen says so in one test.
@@ -217,8 +220,17 @@ impl Space {
             }
             let cell = scratch.queue[head] as usize;
             head += 1;
-            for next in side_cells(cell) {
-                if scratch.seen[next] == stamp || u32::from(self.free_at[next]) > arrive {
+            // The in-bounds side cells, left, right, up, down.
+            let (x, y) = (cell % N, cell / N);
+            let sides = [
+                (x > 0, cell.wrapping_sub(1)),
+                (x + 1 < N, cell + 1),
+                (y > 0, cell.wrapping_sub(N)),
+                (y + 1 < N, cell + N),
+            ];
+            for (inside, next) in sides {
+                if !inside || scratch.seen[next] == stamp || u32::from(self.free_at[next]) > arrive
+                {
                     continue;
                 }
                 scratch.seen[next] = stamp;

@@ -20,6 +20,8 @@ pub enum Kernel {
     RolloutNew,
     /// `planner::first_death`: a rollout from start to end.
     Rollout,
+    /// `Space::measure`: laying the path and its hug, before the fill.
+    Lay,
     /// `Atlas::new`: the segment index.
     Index,
     /// `Atlas::new`: the room grid.
@@ -43,7 +45,7 @@ pub enum Kernel {
 
 /// Number of counters.
 #[cfg(feature = "timing")]
-const KERNELS: usize = 17;
+const KERNELS: usize = 18;
 
 impl Kernel {
     #[cfg(feature = "timing")]
@@ -54,6 +56,7 @@ impl Kernel {
         Self::Race,
         Self::RolloutNew,
         Self::Rollout,
+        Self::Lay,
         Self::Index,
         Self::Room,
         Self::Snapshot,
