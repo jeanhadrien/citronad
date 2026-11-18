@@ -233,6 +233,8 @@ struct SeatResult {
     pattern_len: f64,
     ridden_len: f64,
     think_nanos: Vec<u32>,
+    cadence_looks: u64,
+    quiet_looks: u64,
 }
 
 /// One finished match: every seat's numbers and how its rounds ended.
@@ -293,32 +295,41 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
     let mut seats: Vec<SeatResult> = game
         .seats
         .iter()
-        .zip(lab.stats().into_iter().zip(lab.think_nanos()))
+        .zip(
+            lab.stats()
+                .into_iter()
+                .zip(lab.think_nanos())
+                .zip(lab.news_looks()),
+        )
         .enumerate()
-        .map(|(seat, (&build, (stats, nanos)))| SeatResult {
-            pattern_len: patterned[seat],
-            ridden_len: stats.speed_sum * f64::from(shared::BASE_SPEED) / TICK_HZ,
-            build,
-            rounds: lab.rounds().len() as u32,
-            wins: lab
-                .rounds()
-                .iter()
-                .filter(|r| r.winner == Some(seat))
-                .count() as u32,
-            kills_on: BTreeMap::new(),
-            wall: 0,
-            own_trail: 0,
-            trail: 0,
-            forced: 0,
-            hot: 0,
-            direct_hot: 0,
-            alive_ticks: stats.alive_ticks,
-            idle_ticks: stats.idle_ticks,
-            rubber_ticks: stats.rubber_ticks,
-            speed_sum: stats.speed_sum,
-            lifetimes: stats.lifetimes.clone(),
-            think_nanos: nanos.to_vec(),
-        })
+        .map(
+            |(seat, (&build, ((stats, nanos), (cadence_looks, quiet_looks))))| SeatResult {
+                cadence_looks,
+                quiet_looks,
+                pattern_len: patterned[seat],
+                ridden_len: stats.speed_sum * f64::from(shared::BASE_SPEED) / TICK_HZ,
+                build,
+                rounds: lab.rounds().len() as u32,
+                wins: lab
+                    .rounds()
+                    .iter()
+                    .filter(|r| r.winner == Some(seat))
+                    .count() as u32,
+                kills_on: BTreeMap::new(),
+                wall: 0,
+                own_trail: 0,
+                trail: 0,
+                forced: 0,
+                hot: 0,
+                direct_hot: 0,
+                alive_ticks: stats.alive_ticks,
+                idle_ticks: stats.idle_ticks,
+                rubber_ticks: stats.rubber_ticks,
+                speed_sum: stats.speed_sum,
+                lifetimes: stats.lifetimes.clone(),
+                think_nanos: nanos.to_vec(),
+            },
+        )
         .collect();
     for event in lab.events() {
         let EventKind::Death { cause, .. } = &event.kind else {
@@ -394,6 +405,8 @@ struct Totals {
     lifetimes: Vec<u32>,
     pattern_len: f64,
     ridden_len: f64,
+    cadence_looks: u64,
+    quiet_looks: u64,
 }
 
 /// Metrics of one build in one setup. Rates are `None` when undefined.
@@ -426,6 +439,10 @@ pub struct BuildRow {
     pub mean_speed: Option<f64>,
     /// Share of the ridden path that is a repeated motif (see `pattern`).
     pub pattern: Option<f64>,
+    /// Looks on the bot's reaction cadence, and the share of them in a world
+    /// with no news (the looks replan on news may skip, see `bots::news`).
+    pub cadence_looks: u64,
+    pub quiet_share: Option<f64>,
 }
 
 /// Metric names `BuildRow::metric` knows, in table order.
@@ -648,6 +665,8 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
             t.lifetimes.extend(seat.lifetimes);
             t.pattern_len += seat.pattern_len;
             t.ridden_len += seat.ridden_len;
+            t.cadence_looks += seat.cadence_looks;
+            t.quiet_looks += seat.quiet_looks;
             for (victim, n) in seat.kills_on {
                 kills[game.setup][seat.build][victim] += n;
                 t.kills += n;
@@ -691,6 +710,8 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
                         rubber_share: ratio(t.rubber_ticks as f64, alive),
                         mean_speed: ratio(t.speed_sum, alive),
                         pattern: ratio(t.pattern_len, t.ridden_len),
+                        cadence_looks: t.cadence_looks,
+                        quiet_share: ratio(t.quiet_looks as f64, t.cadence_looks as f64),
                     }
                 })
                 .collect();
@@ -829,6 +850,15 @@ impl Report {
                         r.direct_hot
                     );
                 }
+            }
+            out += "\nCadence looks in a world with no news:\n\n| build | cadence looks | quiet |\n|---|---:|---:|\n";
+            for r in &setup.rows {
+                out += &format!(
+                    "| {} | {} | {} |\n",
+                    r.build,
+                    r.cadence_looks,
+                    pct(r.quiet_share)
+                );
             }
             out += "\nKills, direct and forced (row killed column):\n\n| |";
             for name in &setup.builds {

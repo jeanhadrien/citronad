@@ -13,6 +13,7 @@ pub mod config;
 pub mod drive;
 pub mod forecast;
 pub mod grind;
+pub mod news;
 pub mod noise;
 pub mod objective;
 pub mod plan;
@@ -28,10 +29,12 @@ pub mod world;
 
 use atlas::Atlas;
 use config::BotBuild;
+use news::Seen;
 use plan::{Action, Plan};
 use planner::{Params, Report, plan as plan_maneuver, survives};
 use schedule::{Level, SchedulerConfig, Tier, should_redecide};
 use space::Scratch;
+use style::Figure;
 
 /// Version of the planner's behaviour. It enters every build's rating id
 /// (`config::BotBuild::rating_id`), so a change in how the bots decide starts a
@@ -62,6 +65,8 @@ pub struct Brain {
     steady: bool,
     /// Plays a round of last rider standing: the round heats up.
     round: bool,
+    /// What the last plan saw, to tell whether the world has news since.
+    seen: Option<Seen>,
 }
 
 /// What one tick decided.
@@ -72,6 +77,11 @@ pub struct Decision {
     pub report: Option<Report>,
     /// How much thinking this look got.
     pub level: Level,
+    /// The look fell on the bot's reaction cadence.
+    pub cadence: bool,
+    /// A cadence look with a plan to compare to, in whose world nothing was
+    /// new (see `news`): the look the bot may skip.
+    pub quiet: bool,
 }
 
 impl Brain {
@@ -86,6 +96,7 @@ impl Brain {
             target: None,
             steady: false,
             round: false,
+            seen: None,
         }
     }
 
@@ -134,18 +145,27 @@ impl Brain {
             || rest
                 .as_ref()
                 .is_some_and(|rest| self.plan.due(tick) && !survives(atlas, index, rest, &params));
+        let figure = Figure::of(&params.weights, &params.tuning.artist).is_some();
+        let quiet = cadence
+            && self
+                .seen
+                .as_ref()
+                .is_some_and(|seen| !seen.news(atlas, index, tier, &params, figure));
         let report = replan.then(|| {
-            let outcome =
+            let mut outcome =
                 plan_maneuver(atlas, index, &params, &mut self.scratch, rest, self.target);
             self.target = outcome.report.target;
             self.steady = outcome.maneuver.kind == plan::Kind::Hold;
             self.plan = Plan::start(tick, &outcome.maneuver);
+            self.seen = Some(Seen::capture(atlas, index, tier, &params, &mut outcome));
             outcome.report
         });
         Decision {
             action: self.plan.take(tick),
             report,
             level: Level::Full,
+            cadence,
+            quiet,
         }
     }
 }

@@ -84,6 +84,14 @@ full = { flood_cap = 500, max_horizon = 64, max_variety = 3 }
 t1 = { flood_cap = 400, max_horizon = 48, max_variety = 3 }
 t2 = { flood_cap = 300, max_horizon = 36, max_variety = 2 }
 
+[tuning.replan]
+radius = 700.0
+max_stale = 24
+drift = 2.0
+drift_speed = 0.05
+speed_step = 0.25
+heat_bands = 4.0
+
 [[build]]
 name = "Wisp (Novice)"
 personality = "trapper"

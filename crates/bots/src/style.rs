@@ -95,12 +95,22 @@ impl Figure {
         Progress { leg, next }
     }
 
+    /// Ticks until the next turn of the figure is due (0 when it is overdue).
+    pub fn due(&self, progress: Progress, step: f32) -> u32 {
+        ((self.stride - progress.leg) / step).round().max(0.0) as u32
+    }
+
+    /// Ticks between two turns of the figure.
+    pub fn each(&self, step: f32) -> u32 {
+        (self.stride / step).round().max(1.0) as u32
+    }
+
     /// The turns that continue the figure: the next one when the leg reaches
     /// the stride (also turned the other way, for when a wall is in the way),
     /// and with the one after it.
     pub fn candidates(&self, progress: Progress, step: f32, horizon: u32) -> Vec<Maneuver> {
-        let due = ((self.stride - progress.leg) / step).round().max(0.0) as u32;
-        let each = (self.stride / step).round().max(1.0) as u32;
+        let due = self.due(progress, step);
+        let each = self.each(step);
         let first = self.cycle[progress.next];
         let second = self.cycle[(progress.next + 1) % self.cycle.len()];
         let mut list = Vec::new();

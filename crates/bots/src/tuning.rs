@@ -21,6 +21,28 @@ pub struct Tuning {
     pub heat: Heat,
     pub artist: Artist,
     pub tiers: Tiers,
+    pub replan: Replan,
+}
+
+/// Replan on news (`crate::news`): at a cadence look a bot whose world shows
+/// nothing new keeps its plan. A build whose `reaction_ticks` reaches
+/// `max_stale` never skips.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Replan {
+    /// Riders within this many units of the bot (when it planned) are watched
+    /// for news: a turn, a death, a spawn, a change of speed band.
+    pub radius: f32,
+    /// A plan this many ticks old (or older) is replaced at the next look.
+    pub max_stale: u32,
+    /// The bot's own position (units) and target speed (multiplier) may be this
+    /// far off what its plan's rollout predicted.
+    pub drift: f32,
+    pub drift_speed: f32,
+    /// Width of a speed band, in speed multiplier.
+    pub speed_step: f32,
+    /// Round heat bands per unit of heat: crossing one is news.
+    pub heat_bands: f32,
 }
 
 /// Room and safety.

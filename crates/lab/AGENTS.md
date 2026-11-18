@@ -34,6 +34,7 @@ from tick 0, read the trace and the PNG. It also measures bots.
 - `stats.rs`, `forced.rs` (forced kills), `pattern.rs` (pattern score).
 - `decisions.rs` — `DecisionHash`, a hash of every bot decision of a run; a tournament report carries one per setup, and `tests/decisions.rs` checks them against `tests/decisions.expected` (the oracle for refactors that must keep the bots exact; `LAB_BLESS=1`, or `just bless`, re-blesses it, with a `bots::PLANNER_VERSION` bump when behaviour changed).
 - `tutorial.rs` — plays a tutorial step with a player script and the step's `scene::step::Judge`, placed with `scene::step::SEED` (`tests/tutorial.rs`: every shipped step passes with its solution, not idle or with its `must_fail` scripts; the scene fixtures replay identically, with the same expectations as the server's tests). Starts come from `scene::Scene::place`, seeds from `scene::{rider_seed, brain_seed}`.
+- A tournament report also has, per build and setup, the cadence looks and the share of them in a world with no news (`Decision::quiet`).
 - A tournament report also has the bot cost per setup (per look and per tick: mean, p99, p99.9, worst), the looks per detail level and, for last-standing setups, the deaths after the round heat is full. Wall-clock parts are timing only.
 - Data: `scenarios/` (+ `*.golden.jsonl`), `puzzles/` (pass/fail bot situations), `suites/`, `tuning/`.
 

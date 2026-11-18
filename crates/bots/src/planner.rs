@@ -16,6 +16,7 @@ use crate::atlas::Atlas;
 use crate::config::BotBuild;
 use crate::forecast::Rollout;
 use crate::grind::{self, Speed};
+use crate::news::Own;
 use crate::noise;
 use crate::objective::{Terms, Weights};
 use crate::plan::{Action, Kind, MAX_TURNS, Maneuver, Turn};
@@ -85,7 +86,7 @@ impl Params {
 /// How hot the round is for the bot, `0..=heat.max` (`1` is full): a round that
 /// nobody wins by waiting has to come to an end, so riders grow bolder as it
 /// ages. Only bots told they play a round feel it.
-fn heat(params: &Params) -> f32 {
+pub(crate) fn heat(params: &Params) -> f32 {
     if !params.rounds {
         return 0.0;
     }
@@ -139,6 +140,12 @@ pub struct Report {
 pub struct Outcome {
     pub maneuver: Maneuver,
     pub report: Report,
+    /// Where the chosen maneuver's rollout puts the bot after each tick from
+    /// now (shorter than the horizon when the rollout ends in a death).
+    pub trace: Vec<Own>,
+    /// For a bot with a figure: ticks until its next turn is due, and between
+    /// two turns.
+    pub figure: Option<(u32, u32)>,
 }
 
 /// A candidate's straight-line geometry: where it goes before the horizon or
@@ -304,7 +311,7 @@ pub fn plan(
         None
     };
 
-    let pick = verified_pick(&cx, &scored);
+    let (pick, trace) = verified_pick(&cx, &scored);
     let chosen = &scored[pick];
     let hold = scored.iter().find(|s| s.maneuver.kind == Kind::Hold);
     let mode = if chosen.maneuver.kind != Kind::Hold && hold.is_some_and(|h| h.reach < 0.999) {
@@ -322,6 +329,10 @@ pub fn plan(
         *slot = slot.max(s.score);
     }
     Outcome {
+        trace,
+        figure: cx
+            .figure
+            .map(|(figure, progress)| (figure.due(progress, cx.step), figure.each(cx.step))),
         maneuver: chosen.maneuver,
         report: Report {
             kind: chosen.maneuver.kind,
@@ -673,32 +684,43 @@ fn laid_legs(path: &Path, step: f32) -> Vec<Laid> {
 
 /// Index (into `scored`, best first) of the first candidate the physics lets
 /// live; failing that, the one that lives longest as the bot sees it.
-fn verified_pick(cx: &Context, scored: &[Scored]) -> usize {
+fn verified_pick(cx: &Context, scored: &[Scored]) -> (usize, Vec<Own>) {
     let horizon = cx.params.horizon;
     let mut longest = (0, f32::NEG_INFINITY);
     let tuning = &cx.params.tuning;
+    // The rollout of the candidate being checked, and of the longest so far.
+    let (mut trace, mut best) = (Vec::new(), Vec::new());
     for (rank, candidate) in scored.iter().enumerate().take(tuning.search.verify_top) {
-        match first_death(cx.atlas, cx.me, &candidate.maneuver, horizon, tuning) {
-            None => return rank,
+        trace.clear();
+        match first_death(
+            cx.atlas,
+            cx.me,
+            &candidate.maneuver,
+            horizon,
+            tuning,
+            Some(&mut trace),
+        ) {
+            None => return (rank, trace),
             Some(tick) => {
                 let seen = tick as f32 * cx.scale;
                 if seen >= horizon as f32 {
-                    return rank;
+                    return (rank, trace);
                 }
                 if seen > longest.1 {
                     longest = (rank, seen);
+                    std::mem::swap(&mut trace, &mut best);
                 }
             }
         }
     }
-    longest.0
+    (longest.0, best)
 }
 
 /// Whether the bot, riding `maneuver` from now, lives through the horizon, as
 /// it judges it (a noisy bot may read a death as farther than it is).
 pub fn survives(atlas: &Atlas, me: usize, maneuver: &Maneuver, params: &Params) -> bool {
     let scale = 1.0 + params.noise * noise::unit(params.seed, atlas.world.tick, 0, 0);
-    first_death(atlas, me, maneuver, params.horizon, &params.tuning)
+    first_death(atlas, me, maneuver, params.horizon, &params.tuning, None)
         .is_none_or(|tick| tick as f32 * scale >= params.horizon as f32)
 }
 
@@ -711,10 +733,21 @@ fn first_death(
     maneuver: &Maneuver,
     ticks: u32,
     tuning: &Tuning,
+    mut trace: Option<&mut Vec<Own>>,
 ) -> Option<u32> {
     let radius = ticks as f32 * tuning.room.rollout_reach + tuning.room.rollout_margin;
     let mut rollout = Rollout::new(atlas, me, radius, ticks)?;
-    (0..ticks).find(|&tick| !rollout.step(maneuver.action_at(tick)))
+    (0..ticks).find(|&tick| {
+        let lives = rollout.step(maneuver.action_at(tick));
+        if let (true, Some(trace)) = (lives, trace.as_deref_mut()) {
+            let me = rollout.me();
+            trace.push(Own {
+                pos: me.position,
+                speed: me.target_speed,
+            });
+        }
+        !lives
+    })
 }
 
 /// The maneuvers a bot with this budget weighs, in a fixed order: the plan it

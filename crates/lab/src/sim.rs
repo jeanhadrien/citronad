@@ -160,6 +160,10 @@ struct LabRider {
     /// nanoseconds. Not part of
     /// any deterministic output.
     think_nanos: Vec<u32>,
+    /// Looks on the reaction cadence, and those of them in a quiet world
+    /// (`bots::Decision::quiet`).
+    cadence_looks: u64,
+    quiet_looks: u64,
 }
 
 pub struct Lab {
@@ -246,6 +250,8 @@ impl Lab {
                 prev_nearest: None,
                 stats: RiderStats::default(),
                 think_nanos: Vec::new(),
+                cadence_looks: 0,
+                quiet_looks: 0,
             });
         }
 
@@ -304,6 +310,15 @@ impl Lab {
         self.riders
             .iter()
             .map(|r| r.think_nanos.as_slice())
+            .collect()
+    }
+
+    /// Per rider, in `riders()` order: looks on the reaction cadence, and the
+    /// ones among them in a quiet world (no news, see `bots::news`).
+    pub fn news_looks(&self) -> Vec<(u64, u64)> {
+        self.riders
+            .iter()
+            .map(|r| (r.cadence_looks, r.quiet_looks))
             .collect()
     }
 
@@ -659,6 +674,7 @@ impl Lab {
             .get(&self.world)
             .expect("snapshot queries are infallible");
         let mut nanos: Vec<(Entity, u32)> = Vec::new();
+        let mut cadence: Vec<(Entity, bool, bool)> = Vec::new();
         let seat_of: Vec<(Entity, usize)> = at
             .iter()
             .zip(&seats)
@@ -683,6 +699,7 @@ impl Lab {
                     .map_or(usize::MAX, |&(_, i)| i);
                 decisions.look(tick, rider, &decision);
                 looks[decision.level.index()] += 1;
+                cadence.push((look.entity, decision.cadence, decision.quiet));
                 decision
             },
         );
@@ -694,6 +711,12 @@ impl Lab {
         let mut inputs: Vec<Option<PlayerInput>> = vec![None; self.riders.len()];
         for (&i, action) in at.iter().zip(actions) {
             inputs[i] = Some(action.to_input());
+        }
+        for (entity, on_cadence, quiet) in cadence {
+            if let Some(rider) = self.riders.iter_mut().find(|r| r.entity == entity) {
+                rider.cadence_looks += u64::from(on_cadence);
+                rider.quiet_looks += u64::from(quiet);
+            }
         }
         for (entity, spent) in nanos {
             if let Some(rider) = self.riders.iter_mut().find(|r| r.entity == entity) {
