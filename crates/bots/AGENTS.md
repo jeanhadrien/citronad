@@ -35,7 +35,7 @@ serves every bot. Used by the server (real games) and the lab (measurement).
 
 ## Map
 
-- `planner.rs` — candidates (short maneuvers), scoring, fight terms, the pick. `plan.rs` — maneuvers and the plan being followed.
+- `planner.rs` — candidates (short maneuvers), scoring, fight terms, the pick. Perception: `foes` keeps the riders within `[tuning.search] perception_range` units, the `perception_foes` nearest (at most `MAX_RACERS - 1`); only they enter engagement, the race and the target choice. Trails are all considered (atlas queries) whatever riders are perceived. `plan.rs` — maneuvers and the plan being followed.
 - `objective.rs` — `Terms`, `Weights`, round heat. `config.rs` — knobs, personalities, the `difficulty = N` authoring curve.
 - `atlas.rs` — the tick atlas, built once per tick in `drive` before any look and read-only: a segment index (row and column buckets of cardinal segments plus an always-scan list; a ray gathers one bucket and calls the unchanged `shared::physics::nearest`, exact because `nearest` is a `min`), per-rider facts (straight-ahead clear distance, speed band, newest corner), the room grid (`Space`, rebuilt each tick for now) and `gather_box` (the segments near a box: grind strips, culled rollouts).
 - `space.rs` — timed flood fill of reachable room. `race.rs` — who reaches which territory first. `grind.rs` — speed earned beside trails and walls.

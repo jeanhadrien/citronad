@@ -56,6 +56,11 @@ pub struct Search {
     /// close the target must be for it.
     pub reply_top: usize,
     pub reply_range: f32,
+    /// Perception: a bot reasons only about riders within `perception_range`
+    /// units, the `perception_foes` nearest of them (at most `MAX_RACERS - 1`).
+    /// Trails are always all considered; this limits riders, not collision.
+    pub perception_range: f32,
+    pub perception_foes: usize,
 }
 
 /// Engagement: heading towards the nearest opponent.

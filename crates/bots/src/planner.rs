@@ -351,19 +351,28 @@ fn cell_cost(speed: f32, min_cruise: f32) -> u16 {
         .max(1.0) as u16
 }
 
-/// The living opponents with their likely whereabouts, nearest first, at most
-/// as many as a race holds.
+/// The living opponents the bot perceives with their likely whereabouts,
+/// nearest first: within `perception_range`, at most `perception_foes` (and
+/// never more than a race holds). Only those get their per-rider work done.
 fn foes(cx: &Context) -> Vec<Foe> {
     let me = cx.rider.pos;
     let horizon = cx.params.horizon as f32;
     let t = &cx.params.tuning;
-    let mut list: Vec<Foe> = cx
+    let range2 = t.search.perception_range * t.search.perception_range;
+    let mut near: Vec<(f32, usize)> = cx
         .world
         .riders
         .iter()
         .enumerate()
         .filter(|&(i, r)| i != cx.me && r.alive)
-        .map(|(index, r)| {
+        .map(|(i, r)| (me.distance_squared(r.pos), i))
+        .filter(|&(d2, _)| d2 <= range2)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    near.truncate(t.search.perception_foes.min(MAX_RACERS - 1));
+    near.into_iter()
+        .map(|(_, index)| {
+            let r = &cx.world.riders[index];
             let speed = r.speed_mult.max(r.target_speed_mult);
             let pace = STEP * speed.max(t.room.min_cruise);
             let hit = cx.atlas.facts(index).clear;
@@ -379,14 +388,7 @@ fn foes(cx: &Context) -> Vec<Foe> {
                 cost: cell_cost(speed, t.room.min_cruise),
             }
         })
-        .collect();
-    list.sort_by(|a, b| {
-        me.distance_squared(a.pos)
-            .total_cmp(&me.distance_squared(b.pos))
-            .then(a.index.cmp(&b.index))
-    });
-    list.truncate(MAX_RACERS - 1);
-    list
+        .collect()
 }
 
 /// How much territory matters to a bot with the nearest opponent `near` units

@@ -26,6 +26,8 @@ race_top = 7
 race_ticks = 160.0
 reply_top = 3
 reply_range = 700.0
+perception_range = 1500.0
+perception_foes = 5
 
 [tuning.engage]
 range = 250.0
