@@ -8,8 +8,8 @@
 //!   exact: `nearest` is a `min` over what a ray touches, so the order of the
 //!   slice does not matter, and a bucket holds every segment the ray could touch.
 //! - **Per-rider facts** that are the same for every bot that looks.
-//! - The room grid (`Space`), built here and rebuilt every tick (incremental
-//!   updates come later).
+//! - The room grid (`Space`), followed from tick to tick through the runner's
+//!   [`Memory`]: a tick lays only what the heads rode since.
 //!
 //! The sim keeps its linear scan: its front ray feeds death attribution.
 
@@ -19,7 +19,7 @@ use glam::Vec2;
 use shared::ARENA_WIDTH;
 use shared::physics::{Segment, nearest};
 
-use crate::space::Space;
+use crate::space::{Rooms, Space};
 use crate::strategy::Map;
 use crate::world::WorldSnapshot;
 
@@ -159,16 +159,33 @@ pub struct Atlas {
     strategy: Option<Arc<Map>>,
 }
 
+/// What the atlas keeps from one tick to the next: the room grid's trails, so
+/// a tick lays only what the heads rode since. Owned by the runner (one per
+/// room) and handed to `drive`; a fresh one gives the same grid up to the
+/// rounding of the odometers (`space::Rooms`), so it is a saving, not a
+/// source of decisions.
+#[derive(Clone, Debug, Default)]
+pub struct Memory {
+    rooms: Rooms,
+}
+
 impl Atlas {
-    /// Build the atlas of `world`: obstacles, index, facts, room grid.
+    /// Build the atlas of `world` from nothing: obstacles, index, facts, room
+    /// grid.
     pub fn new(world: WorldSnapshot) -> Self {
+        Self::remember(world, &mut Memory::default())
+    }
+
+    /// Build the atlas of `world`, the room grid from what `memory` kept of
+    /// earlier ticks (and kept for the next).
+    pub fn remember(world: WorldSnapshot, memory: &mut Memory) -> Self {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Atlas);
         let index = {
             let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Index);
             Index::build(world.obstacles())
         };
         let mut atlas = Self {
-            space: Self::space_of(&world),
+            space: Self::space_of(&world, &mut memory.rooms),
             index,
             facts: Vec::new(),
             strategy: None,
@@ -193,15 +210,16 @@ impl Atlas {
     }
 
     /// The room grid: every wall and every live trail.
-    fn space_of(world: &WorldSnapshot) -> Space {
+    fn space_of(world: &WorldSnapshot, rooms: &mut Rooms) -> Space {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Room);
-        let trails: Vec<Vec<Vec2>> = world
-            .riders
-            .iter()
-            .filter(|r| r.alive)
-            .map(|r| r.trail.points(r.pos))
-            .collect();
-        Space::build(&world.walls, &trails)
+        rooms.update(
+            world.tick,
+            &world.walls,
+            world
+                .riders
+                .iter()
+                .map(|r| (r.id, r.alive, &r.trail, r.pos)),
+        )
     }
 
     pub fn space(&self) -> &Space {
@@ -318,7 +336,6 @@ mod tests {
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,
             target_speed_mult: 1.0,
-            human: false,
         }
     }
 

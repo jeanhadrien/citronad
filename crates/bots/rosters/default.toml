@@ -17,6 +17,7 @@ min_cruise = 0.8
 rubber_slack = 10.0
 rollout_reach = 9.0
 rollout_margin = 150.0
+rollout_stepped = 2
 
 [tuning.search]
 verify_top = 6
@@ -27,6 +28,7 @@ reply_range = 700.0
 perception_range = 1500.0
 perception_foes = 5
 race_foes = 3
+race_horizon = 400
 
 [tuning.engage]
 range = 250.0
@@ -86,6 +88,7 @@ t2 = { flood_cap = 300, max_horizon = 36, max_variety = 2 }
 
 [tuning.replan]
 radius = 700.0
+artist_radius = 400.0
 max_stale = 24
 horizon_share = 0.5
 calm_ticks = 70.0
@@ -96,8 +99,7 @@ speed_step = 0.25
 heat_bands = 4.0
 
 [tuning.levels]
-human_range = 1500.0
-fight_range = 500.0
+fight_range = 700.0
 reflex_contact = 250.0
 reflex_contact_calm = 40.0
 reflex_flood_cap = 400
@@ -111,6 +113,7 @@ units = 0
 reflex = 1
 tactical = 3
 full = 8
+max_defer = 2
 
 [tuning.strategy]
 cadence = 30
@@ -118,6 +121,7 @@ block_ticks = 150
 seal_max = 300
 seals_kept = 4
 waypoint_range = 1500.0
+arrive_cells = 2.0
 
 [[build]]
 name = "Moth (Medium)"

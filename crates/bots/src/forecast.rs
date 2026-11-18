@@ -6,6 +6,11 @@
 //! The obstacles are culled to what the stepped riders can sense within the
 //! rollout (a bound from the physics' own speed limits), so a rollout costs the
 //! neighbourhood, not the room, and gives the same results as over everything.
+//!
+//! Only the nearest neighbours are stepped (`[tuning.room] rollout_stepped`);
+//! the others are [`Ghost`]s riding straight on, cheap and close to what a
+//! stepped rider that holds does, but blind: they never grind, slow down at a
+//! wall, die, or stop the bot at a crossing.
 
 use glam::Vec2;
 use shared::physics::{
@@ -45,6 +50,30 @@ fn touches(s: &Segment, lo: Vec2, hi: Vec2) -> bool {
     s.a.min(s.b).cmple(hi).all() && s.a.max(s.b).cmpge(lo).all()
 }
 
+/// A neighbour that rides straight on at its speed and stops where its road
+/// ends, without the physics. Its trail grows and retreats like a rider's.
+struct Ghost {
+    id: usize,
+    trail: shared::Trail,
+    pos: Vec2,
+    dir: Vec2,
+    /// Distance per tick, and left to ride before its road ends.
+    step: f32,
+    left: f32,
+    /// Its trail legs that stay as they are for the rest of the rollout (see
+    /// `Rollout::stable`).
+    stable: (usize, usize),
+}
+
+impl Ghost {
+    fn ride(&mut self) {
+        let step = self.step.min(self.left);
+        self.left -= step;
+        self.pos += self.dir * step;
+        self.trail.prune(self.pos);
+    }
+}
+
 /// A bot and its neighbours, stepped tick by tick.
 pub struct Rollout {
     /// The bot first, then the riders close enough to matter.
@@ -53,14 +82,29 @@ pub struct Rollout {
     ids: Vec<usize>,
     /// The box each stepped rider can sense in (parallel to `steps`).
     boxes: Vec<(Vec2, Vec2)>,
-    /// What each stepped rider senses (parallel to `steps`): the walls and the
-    /// trails of riders that are not stepped, within its box (the first
-    /// `fixed` entries, kept), then the stepped riders' growing trails within
-    /// its box, rebuilt every tick so the start-of-tick snapshot matches
-    /// `simulate_players`.
+    /// How far each stepped rider can ride in the whole rollout (parallel to
+    /// `steps`): its tail retreats no further.
+    reach: Vec<f32>,
+    /// Per stepped rider, its trail legs that stay as they are for the rest
+    /// of the rollout: `from_head` in `stable[j].0..=stable[j].1` (empty when
+    /// the first is larger). Older legs may be cut by the retreating tail; the
+    /// head leg grows.
+    stable: Vec<(usize, usize)>,
+    /// The walls and the trails of riders that are not stepped, in the box of
+    /// any stepped rider.
+    statics: Vec<Segment>,
+    /// What each stepped rider senses (parallel to `steps`): the statics and
+    /// the stable legs of the stepped riders within its box (the first `fixed`
+    /// entries, kept), then their other legs within its box, rebuilt every
+    /// tick so the start-of-tick snapshot matches `simulate_players`.
     sensed: Vec<Vec<Segment>>,
     fixed: Vec<usize>,
-    /// Every stepped rider's trail legs of this tick.
+    /// The neighbours that are not stepped.
+    ghosts: Vec<Ghost>,
+    /// The bot's newest corner: a turn renumbers every `from_head` of its
+    /// trail, so its stable legs are renumbered with it.
+    corner: Option<Vec2>,
+    /// The stepped riders' changing trail legs of this tick.
     legs: Vec<Segment>,
     points: Vec<Vec2>,
     outcomes: Vec<StepOutcome>,
@@ -71,20 +115,43 @@ pub struct Rollout {
 
 impl Rollout {
     /// Start from the atlas' world with bot `me` and every living rider within
-    /// `radius` of it, for at most `ticks` steps. `None` when `me` is dead.
-    pub fn new(atlas: &Atlas, me: usize, radius: f32, ticks: u32) -> Option<Self> {
+    /// `radius` of it, for at most `ticks` steps: the `stepped` nearest through
+    /// the physics, the others as ghosts. `None` when `me` is dead.
+    pub fn new(atlas: &Atlas, me: usize, radius: f32, ticks: u32, stepped: usize) -> Option<Self> {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::RolloutNew);
         let world = &atlas.world;
         let bot = world.riders.get(me).filter(|r| r.alive)?;
+        let mut near: Vec<(f32, usize)> = world
+            .riders
+            .iter()
+            .enumerate()
+            .filter(|&(i, r)| i != me && r.alive)
+            .map(|(i, r)| (r.pos.distance(bot.pos), i))
+            .filter(|&(d, _)| d <= radius)
+            .collect();
+        // Nearest first, ties by index; then each part in index order.
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut ghosted: Vec<usize> = near.iter().skip(stepped).map(|&(_, i)| i).collect();
+        ghosted.sort_unstable();
+        near.truncate(stepped);
+        near.sort_by_key(|&(_, i)| i);
         let mut ids = vec![me];
-        ids.extend(
-            world
-                .riders
-                .iter()
-                .enumerate()
-                .filter(|&(i, r)| i != me && r.alive && r.pos.distance(bot.pos) <= radius)
-                .map(|(i, _)| i),
-        );
+        ids.extend(near.iter().map(|&(_, i)| i));
+        let ghosts: Vec<Ghost> = ghosted
+            .iter()
+            .map(|&i| {
+                let rider = &world.riders[i];
+                Ghost {
+                    id: i,
+                    trail: rider.trail.clone(),
+                    pos: rider.pos,
+                    dir: rider.dir,
+                    step: normal_step(rider.speed_mult),
+                    left: atlas.facts(i).clear,
+                    stable: (1, 0),
+                }
+            })
+            .collect();
         let steps = ids
             .iter()
             .map(|&i| {
@@ -107,6 +174,7 @@ impl Rollout {
         // grind range beside).
         let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
         let mut boxes = Vec::with_capacity(ids.len());
+        let mut reach_of = Vec::with_capacity(ids.len());
         for &i in &ids {
             let rider = &world.riders[i];
             let (reach, cap) = reach_bound(rider.target_speed_mult, ticks);
@@ -116,6 +184,7 @@ impl Rollout {
                 rider.pos + Vec2::splat(extent),
             );
             boxes.push((from, to));
+            reach_of.push(reach + CULL_SLACK);
             lo = lo.min(from);
             hi = hi.max(to);
         }
@@ -123,34 +192,100 @@ impl Rollout {
         atlas.gather_box(
             lo,
             hi,
-            |s| s.owner.is_none_or(|owner| !ids.contains(&(owner as usize))),
+            |s| {
+                s.owner.is_none_or(|owner| {
+                    !ids.contains(&(owner as usize)) && !ghosted.contains(&(owner as usize))
+                })
+            },
             &mut statics,
         );
         crate::kernel::count(crate::kernel::Kernel::Riders, ids.len() as u64);
         crate::kernel::count(crate::kernel::Kernel::Statics, statics.len() as u64);
-        // Each rider keeps the statics of its own box.
-        let sensed: Vec<Vec<Segment>> = boxes
-            .iter()
-            .map(|&(from, to)| {
-                statics
-                    .iter()
-                    .filter(|s| touches(s, from, to))
-                    .copied()
-                    .collect()
-            })
-            .collect();
-        Some(Self {
+        let mut rollout = Self {
             steps,
-            fixed: sensed.iter().map(Vec::len).collect(),
-            sensed,
+            sensed: vec![Vec::new(); ids.len()],
+            fixed: vec![0; ids.len()],
+            stable: vec![(1, 0); ids.len()],
+            reach: reach_of,
             boxes,
+            statics,
+            corner: None,
+            ghosts,
             legs: Vec::new(),
             ids,
             points: Vec::new(),
             budget: ticks,
             outcomes: Vec::new(),
             buffers: StepBuffers::default(),
-        })
+        };
+        rollout.split();
+        Some(rollout)
+    }
+
+    /// Split the stepped riders' trails into the legs that stay as they are
+    /// for the rest of the rollout and the others, and give each stepped rider
+    /// the statics and stable legs of its own box.
+    fn split(&mut self) {
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::StepSplit);
+        self.corner = self.steps[0].trail.0.last().copied();
+        let mut stable_legs = std::mem::take(&mut self.legs);
+        stable_legs.clear();
+        for ((step, &id), (stable, &reach)) in self
+            .steps
+            .iter()
+            .zip(&self.ids)
+            .zip(self.stable.iter_mut().zip(&self.reach))
+        {
+            step.trail
+                .points_into(step.state.position, &mut self.points);
+            // A leg that starts at least `reach` from the tail is never cut:
+            // the tail retreats as far as the head rides, at most. Only the
+            // tail point is interpolated, so such a leg's ends are corners.
+            let mut from_tail = 0.0;
+            *stable = (1, 0);
+            for leg in Segment::trail_legs(&self.points, id as u64) {
+                if leg.from_head >= 1 && from_tail >= reach {
+                    if stable.0 > stable.1 {
+                        *stable = (1, leg.from_head);
+                    }
+                    stable_legs.push(leg);
+                }
+                from_tail += leg.a.distance(leg.b);
+            }
+        }
+        let ticks = self.budget as f32;
+        for ghost in &mut self.ghosts {
+            ghost.trail.points_into(ghost.pos, &mut self.points);
+            let reach = ghost.step * ticks + CULL_SLACK;
+            let mut from_tail = 0.0;
+            ghost.stable = (1, 0);
+            for leg in Segment::trail_legs(&self.points, ghost.id as u64) {
+                if leg.from_head >= 1 && from_tail >= reach {
+                    if ghost.stable.0 > ghost.stable.1 {
+                        ghost.stable = (1, leg.from_head);
+                    }
+                    stable_legs.push(leg);
+                }
+                from_tail += leg.a.distance(leg.b);
+            }
+        }
+        for ((sensed, fixed), &(lo, hi)) in self
+            .sensed
+            .iter_mut()
+            .zip(self.fixed.iter_mut())
+            .zip(&self.boxes)
+        {
+            sensed.clear();
+            sensed.extend(
+                self.statics
+                    .iter()
+                    .chain(&stable_legs)
+                    .filter(|s| touches(s, lo, hi))
+                    .copied(),
+            );
+            *fixed = sensed.len();
+        }
+        self.legs = stable_legs;
     }
 
     /// One tick: the bot does `turn`, the others hold. `false` when the bot
@@ -162,14 +297,41 @@ impl Rollout {
         );
         self.budget = self.budget.saturating_sub(1);
         crate::kernel::count(crate::kernel::Kernel::Steps, 1);
+        // Only the bot turns, and a turn renumbers its legs one further from
+        // the head: the stable ones keep their place in the fixed part.
+        let corner = self.steps[0].trail.0.last().copied();
+        if corner != self.corner {
+            self.corner = corner;
+            let bot = Some(self.ids[0] as u64);
+            let (newest, oldest) = &mut self.stable[0];
+            if newest <= oldest {
+                *newest += 1;
+                *oldest += 1;
+                for (sensed, &fixed) in self.sensed.iter_mut().zip(&self.fixed) {
+                    for s in sensed[..fixed].iter_mut().filter(|s| s.owner == bot) {
+                        s.from_head += 1;
+                    }
+                }
+            }
+        }
         {
             let _time = crate::kernel::Timer::start(crate::kernel::Kernel::StepLegs);
             self.legs.clear();
-            for (step, &id) in self.steps.iter().zip(&self.ids) {
+            for ((step, &id), &stable) in self.steps.iter().zip(&self.ids).zip(&self.stable) {
                 step.trail
                     .points_into(step.state.position, &mut self.points);
-                self.legs
-                    .extend(Segment::trail_legs(&self.points, id as u64));
+                self.legs.extend(
+                    Segment::trail_legs(&self.points, id as u64)
+                        .filter(|s| !(stable.0..=stable.1).contains(&s.from_head)),
+                );
+            }
+            for ghost in &self.ghosts {
+                ghost.trail.points_into(ghost.pos, &mut self.points);
+                let stable = ghost.stable;
+                self.legs.extend(
+                    Segment::trail_legs(&self.points, ghost.id as u64)
+                        .filter(|s| !(stable.0..=stable.1).contains(&s.from_head)),
+                );
             }
         }
         {
@@ -197,6 +359,9 @@ impl Rollout {
         if self.outcomes[0].died {
             return false;
         }
+        for ghost in &mut self.ghosts {
+            ghost.ride();
+        }
         for (step, outcome) in self.steps.iter_mut().zip(&self.outcomes) {
             if outcome.died {
                 continue;
@@ -212,10 +377,18 @@ impl Rollout {
         for index in (1..self.outcomes.len()).rev() {
             if self.outcomes[index].died {
                 self.steps.remove(index);
-                self.ids.remove(index);
+                let dead = Some(self.ids.remove(index) as u64);
                 self.boxes.remove(index);
+                self.reach.remove(index);
+                self.stable.remove(index);
                 self.sensed.remove(index);
                 self.fixed.remove(index);
+                // Its stable legs leave what the others sense.
+                for (sensed, fixed) in self.sensed.iter_mut().zip(self.fixed.iter_mut()) {
+                    sensed.truncate(*fixed);
+                    sensed.retain(|s| s.owner != dead);
+                    *fixed = sensed.len();
+                }
             }
         }
         true
@@ -273,7 +446,6 @@ mod tests {
                     rubber: world.get::<Rubber>(*entity).unwrap().0,
                     speed_mult: world.get::<SpeedMult>(*entity).unwrap().0,
                     target_speed_mult: world.get::<TargetSpeedMult>(*entity).unwrap().0,
-                    human: false,
                 }
             })
             .collect();
@@ -322,7 +494,7 @@ mod tests {
         ];
 
         let snapshot = rider_snapshot(&world, &[a, b]);
-        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200).unwrap();
+        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200, usize::MAX).unwrap();
 
         for action in inputs {
             world
@@ -363,7 +535,7 @@ mod tests {
         schedule.add_systems(simulate_players);
 
         let snapshot = rider_snapshot(&world, &[a, b]);
-        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200).unwrap();
+        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200, usize::MAX).unwrap();
         for _ in 0..5 {
             schedule.run(&mut world);
             assert!(rollout.step(Action::Hold));
@@ -387,7 +559,7 @@ mod tests {
         world.spawn((Arena, WallSegments(arena_walls(ARENA_WIDTH, ARENA_HEIGHT))));
         let a = cycle(&mut world, Vec2::new(900.0, 0.0), Vec2::X);
         let snapshot = rider_snapshot(&world, &[a]);
-        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200).unwrap();
+        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200, usize::MAX).unwrap();
         let alive_for = (0..200).take_while(|_| rollout.step(Action::Hold)).count();
         // 100 units at 3 per tick, then the rubber runs out.
         assert!((40..80).contains(&alive_for), "{alive_for}");

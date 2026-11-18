@@ -36,6 +36,8 @@ pub enum Kernel {
     StepSense,
     /// One rollout step: the physics.
     StepPhysics,
+    /// A rollout splits its stepped trails into stable and changing legs.
+    StepSplit,
     /// Work counts, not times: rollouts' stepped riders, culled statics, steps,
     /// dynamic legs (summed over steps), flood cells expanded.
     Riders,
@@ -50,7 +52,7 @@ pub enum Kernel {
 
 /// Number of counters.
 #[cfg(feature = "timing")]
-const KERNELS: usize = 21;
+const KERNELS: usize = 22;
 
 impl Kernel {
     #[cfg(feature = "timing")]
@@ -69,6 +71,7 @@ impl Kernel {
         Self::StepLegs,
         Self::StepSense,
         Self::StepPhysics,
+        Self::StepSplit,
         Self::Riders,
         Self::Statics,
         Self::Steps,

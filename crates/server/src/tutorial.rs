@@ -467,6 +467,7 @@ mod tests {
         steps.truncate(1);
         world.insert_resource(Tutorial::new(steps, out.clone()));
         world.init_resource::<DriveTick>();
+        world.init_resource::<crate::bot::BotMemory>();
         world.init_resource::<TickDeaths>();
         world.spawn((
             shared::Arena,

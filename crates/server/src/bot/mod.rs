@@ -50,6 +50,10 @@ pub struct BotRoster(pub Vec<BotBuild>);
 #[derive(Resource, Default)]
 pub struct DriveTick(pub u32);
 
+/// What the bots' atlas keeps from tick to tick (the room grid's trails).
+#[derive(Resource, Default)]
+pub struct BotMemory(pub bots::atlas::Memory);
+
 /// Seat `roster` (may be empty) and drive it ([`add_drive`]). Dead bots are
 /// placed after the humans' respawns, so both see each other. Call after
 /// `add_core`.
@@ -71,6 +75,7 @@ pub fn add_bots(app: &mut App, roster: Vec<BotBuild>, debug: BotDebugConfig) {
 pub fn add_drive(app: &mut App, debug: BotDebugConfig) {
     app.init_resource::<SchedulerConfig>();
     app.init_resource::<DriveTick>();
+    app.init_resource::<BotMemory>();
     app.init_resource::<BotValve>();
     app.insert_resource(debug);
     app.add_systems(
@@ -125,10 +130,10 @@ pub fn bot_brain_input(
     debug_cfg: Res<BotDebugConfig>,
     scheduler: Res<SchedulerConfig>,
     mut ticks: ResMut<DriveTick>,
+    mut memory: ResMut<BotMemory>,
     builder: WorldSnapshotBuilder,
     mut brains: Query<(Entity, &mut BotBrain, &IsAlive), With<Player>>,
     mut inputs: Query<&mut ActionState<PlayerInput>, With<BotBrain>>,
-    humans: Query<Entity, (With<crate::systems::Human>, With<Player>)>,
     samples: Option<ResMut<crate::stats::Samples>>,
     threads: Option<Res<BotThreads>>,
     mut valve: Option<ResMut<BotValve>>,
@@ -150,11 +155,8 @@ pub fn bot_brain_input(
         .collect();
     // Runner timing only (`stats`); the decisions never see it.
     let started = std::time::Instant::now();
-    // Whom the bots near must take seriously: people, spectators not among them.
-    let humans: Vec<Entity> = humans.iter().collect();
     let run = Run {
         pin: None,
-        humans: &humans,
         cap: valve.as_deref().map_or(Level::Full, BotValve::cap),
         fan: threads
             .as_deref()
@@ -162,6 +164,7 @@ pub fn bot_brain_input(
     };
     let outcome = drive_with(
         &mut seats,
+        &mut memory.0,
         &builder,
         tick,
         &scheduler,

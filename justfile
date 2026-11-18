@@ -30,7 +30,7 @@ default:
 [windows]
 play profile="dev":
     @Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-server'; ./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p tron-zero-server"; \
-    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-client'; `$env:TRON_OTEL_REUSE = '1'; ./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client"; \
+    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-client'; `$env:TRON_OTEL_REUSE = '1'; {{ if lowercase(profile) == "dev" { "`$env:RUSTC_BOOTSTRAP = '1'; `$env:RUSTFLAGS = '-Zshare-generics=no'; `$env:CARGO_TARGET_DIR = 'target/dyn'; " } else { "" } }}./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client"; \
     Write-Host 'Server and client launched (simulated RTT {{ sim_latency }} ms). Close both windows to stop.'
 
 # Server and client export telemetry to local SigNoz when it is there (scripts/with-otel.*;
@@ -91,7 +91,12 @@ dev-cloud $SERVER_CONFIG="crates/server/config/dev-cloud.toml":
 server *args:
     cargo run -p tron-zero-server {{ args }}
 
+# Windows: Bevy as a DLL needs generic sharing off (else rust-lld/link.exe: undefined `anon.*.llvm.*`);
+# -Z needs RUSTC_BOOTSTRAP on stable. Own target dir so the changed RUSTFLAGS don't rebuild `target/`.
 # Desktop client (dev feature: Bevy as a DLL for faster rebuilds)
+[env("RUSTC_BOOTSTRAP", "1")]
+[env("RUSTFLAGS", "-Zshare-generics=no")]
+[env("CARGO_TARGET_DIR", "target/dyn")]
 [group('play')]
 client *args:
     cargo run -p tron-zero-client --features dev {{ args }}

@@ -7,7 +7,10 @@
 //!   measured with rays and one small flood and verified by one rollout.
 //! - **Tactical**: riders near, no fight. The usual candidates at reduced
 //!   variety, no territory race.
-//! - **Full**: danger, a fight, a human near, or no open plan to lean on.
+//! - **Full**: danger, a fight, or no open plan to lean on.
+//!
+//! Every rider counts alike, bot or person: a look is cheap because nobody is
+//! near, never because the riders near are bots.
 //!
 //! Danger escalates at once: a Reflex look whose line fails its checks becomes
 //! Full, and so does any look whose due turn would not survive. The build caps
@@ -33,13 +36,12 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
     let rider = &world.riders[me];
     let min_cruise = params.tuning.room.min_cruise;
     let pace = STEP * rider.target_speed_mult.max(min_cruise);
-    let (mut nearest, mut contact, mut human) = (f32::INFINITY, f32::INFINITY, false);
+    let (mut nearest, mut contact) = (f32::INFINITY, f32::INFINITY);
     for (i, other) in world.riders.iter().enumerate() {
         if i == me || !other.alive {
             continue;
         }
         let distance = rider.pos.distance(other.pos);
-        human |= other.human && distance <= levels.human_range;
         nearest = nearest.min(distance);
         let theirs = STEP
             * other
@@ -49,7 +51,7 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
         contact = contact.min(distance / (pace + theirs));
     }
     let fights = params.weights.fights();
-    let level = if human || seen.is_none() || (fights && nearest <= levels.fight_range) {
+    let level = if seen.is_none() || (fights && nearest <= levels.fight_range) {
         Level::Full
     } else if atlas.facts(me).clear >= params.horizon as f32 * pace
         && contact
@@ -80,7 +82,7 @@ mod tests {
     use crate::space::Scratch;
     use crate::world::{RiderSnapshot, WorldSnapshot};
 
-    fn rider(pos: Vec2, human: bool) -> RiderSnapshot {
+    fn rider(pos: Vec2) -> RiderSnapshot {
         RiderSnapshot {
             id: 1,
             pos,
@@ -90,21 +92,16 @@ mod tests {
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,
             target_speed_mult: 1.0,
-            human,
         }
     }
 
     /// The level of a bot at the south west corner, riding east, with another
     /// rider at `other`.
-    fn level_beside(other: Vec2, human: bool, difficulty: u32) -> Level {
+    fn level_beside(other: Vec2, difficulty: u32) -> Level {
         let walls = Arc::new(arena_walls(ARENA_WIDTH, ARENA_HEIGHT));
-        let mut foe = rider(other, human);
+        let mut foe = rider(other);
         foe.id = 2;
-        let world = WorldSnapshot::new(
-            walls,
-            vec![rider(Vec2::new(-800.0, -800.0), false), foe],
-            10,
-        );
+        let world = WorldSnapshot::new(walls, vec![rider(Vec2::new(-800.0, -800.0)), foe], 10);
         let atlas = Atlas::new(world);
         let tuning = crate::roster::builtin_tuning().unwrap();
         let build =
@@ -116,23 +113,21 @@ mod tests {
     }
 
     #[test]
-    fn the_level_follows_distance_humans_and_the_builds_cap() {
+    fn the_level_follows_distance_and_the_builds_cap() {
         let far = Vec2::new(900.0, 900.0);
         let near = Vec2::new(-600.0, -700.0);
         let mid = Vec2::new(-300.0, 100.0);
-        assert_eq!(level_beside(far, false, 2500), Level::Reflex);
-        assert_eq!(level_beside(mid, false, 2500), Level::Tactical);
-        assert_eq!(level_beside(near, false, 2500), Level::Full);
-        // A person anywhere in range asks for everything.
-        assert_eq!(level_beside(mid, true, 2500), Level::Full);
+        assert_eq!(level_beside(far, 2500), Level::Reflex);
+        assert_eq!(level_beside(mid, 2500), Level::Tactical);
+        assert_eq!(level_beside(near, 2500), Level::Full);
         // A weak build never goes beyond Tactical.
-        assert_eq!(level_beside(near, false, 500), Level::Tactical);
+        assert_eq!(level_beside(near, 500), Level::Tactical);
     }
 
     #[test]
     fn a_look_before_any_plan_is_full() {
         let walls = Arc::new(arena_walls(ARENA_WIDTH, ARENA_HEIGHT));
-        let world = WorldSnapshot::new(walls, vec![rider(Vec2::ZERO, false)], 10);
+        let world = WorldSnapshot::new(walls, vec![rider(Vec2::ZERO)], 10);
         let atlas = Atlas::new(world);
         let tuning = crate::roster::builtin_tuning().unwrap();
         let build = BotBuild::from_difficulty("t", Personality::Adaptive, Difficulty(2500), tuning);

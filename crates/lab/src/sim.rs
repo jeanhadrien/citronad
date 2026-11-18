@@ -227,6 +227,8 @@ pub struct Lab {
     tick_nanos: Vec<u32>,
     /// Looks per detail level (`Level::index`).
     looks_by_level: [u64; Level::ALL.len()],
+    /// What the bots' atlas keeps from tick to tick.
+    memory: bots::atlas::Memory,
     /// Hash of every decision so far (see `decisions`).
     decisions: DecisionHash,
     /// Decide as the server does (see [`ServerPath`]).
@@ -319,6 +321,7 @@ impl Lab {
             rounds: Vec::new(),
             tick_nanos: Vec::new(),
             looks_by_level: [0; Level::ALL.len()],
+            memory: bots::atlas::Memory::default(),
             decisions: DecisionHash::default(),
             path: env_server_path(),
         };
@@ -328,8 +331,6 @@ impl Lab {
         lab
     }
 
-    /// True once a match has played all its rounds; always false without a
-    /// `[match]` block.
     /// Decide through `drive_with` as the server does: looks in order for
     /// `threads` < 2, else on a pool of that many threads. The decisions are
     /// the same; the time of a tick is the whole call, atlas included.
@@ -339,6 +340,8 @@ impl Lab {
         self
     }
 
+    /// True once a match has played all its rounds; always false without a
+    /// `[match]` block.
     pub fn done(&self) -> bool {
         self.done
     }
@@ -706,13 +709,6 @@ impl Lab {
             .iter()
             .map(|r| self.world.get::<IsAlive>(r.entity).unwrap().0)
             .collect();
-        // The lab has no people: its stand-ins are the riders it scripts.
-        let humans: Vec<Entity> = self
-            .riders
-            .iter()
-            .filter(|r| r.bot.is_none())
-            .map(|r| r.entity)
-            .collect();
         let mut at = Vec::new();
         let mut seats = Vec::new();
         for (i, (rider, alive)) in self.riders.iter_mut().zip(alive).enumerate() {
@@ -741,13 +737,13 @@ impl Lab {
         if let Some(path) = self.path.clone() {
             let run = Run {
                 pin: self.tier,
-                humans: &humans,
                 cap: Level::Full,
                 fan: path.0.is_some().then_some(&*path as &dyn Fan),
             };
             let started = Instant::now();
             let outcome = drive_with(
                 &mut seats,
+                &mut self.memory,
                 &builder,
                 tick,
                 &self.scheduler,
@@ -779,11 +775,11 @@ impl Lab {
         }
         let actions = drive(
             &mut seats,
+            &mut self.memory,
             &builder,
             tick,
             &self.scheduler,
             self.tier,
-            &humans,
             |mut look| {
                 let started = Instant::now();
                 let decision = look.act();

@@ -15,6 +15,7 @@ use crate::atlas::Atlas;
 use crate::planner::{Mode, Outcome, Params, heat};
 use crate::schedule::Tier;
 use crate::space::STEP;
+use crate::style::Figure;
 use crate::tuning::Replan;
 
 /// Where a plan's rollout puts the bot after a tick: position and target speed.
@@ -68,6 +69,16 @@ fn heat_band(params: &Params, tuning: &Replan) -> u32 {
     (heat(params) * tuning.heat_bands).floor() as u32
 }
 
+/// How far from the bot riders are watched for news.
+fn radius(params: &Params) -> f32 {
+    let tuning = &params.tuning.replan;
+    if Figure::of(&params.weights, &params.tuning.artist).is_some() {
+        tuning.artist_radius
+    } else {
+        tuning.radius
+    }
+}
+
 impl Seen {
     /// What the plan of bot `me` at the atlas' tick saw, given its `outcome`.
     pub fn capture(
@@ -81,11 +92,12 @@ impl Seen {
         let world = &atlas.world;
         let tick = world.tick;
         let origin = world.riders[me].pos;
+        let radius = radius(params);
         let near: Vec<Watched> = world
             .riders
             .iter()
             .enumerate()
-            .filter(|&(i, r)| i != me && r.alive && r.pos.distance(origin) <= tuning.radius)
+            .filter(|&(i, r)| i != me && r.alive && r.pos.distance(origin) <= radius)
             .map(|(i, r)| Watched {
                 id: r.id,
                 corner: atlas.facts(i).corner,
@@ -164,6 +176,7 @@ impl Seen {
         {
             return true;
         }
+        let radius = radius(params);
         let mut watched = 0;
         for (i, r) in world.riders.iter().enumerate() {
             if i == me || !r.alive {
@@ -177,7 +190,7 @@ impl Seen {
                     }
                     watched += 1;
                 }
-                None if r.pos.distance(rider.pos) <= tuning.radius => return true,
+                None if r.pos.distance(rider.pos) <= radius => return true,
                 None => {}
             }
         }

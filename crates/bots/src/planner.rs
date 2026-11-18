@@ -22,7 +22,7 @@ use crate::objective::{Terms, Weights};
 use crate::plan::{Action, Kind, MAX_TURNS, Maneuver, Turn};
 use crate::race::{self, Cells, Laid, MAX_RACERS};
 use crate::schedule::Tier;
-use crate::space::{CELL, COARSE, STEP, Scratch, Space};
+use crate::space::{CELL, COARSE, Foes, STEP, Scratch, Space};
 use crate::style::{Figure, Progress};
 use crate::tuning::Tuning;
 use crate::world::{RiderSnapshot, WorldSnapshot};
@@ -320,6 +320,7 @@ pub fn plan(
     focus: Option<u64>,
 ) -> Outcome {
     let cx = context(atlas, me, params);
+    lay_foes(&cx, scratch);
     let mut scored: Vec<Scored> = candidates(&cx, current, scratch)
         .iter()
         .enumerate()
@@ -382,6 +383,7 @@ pub fn reflex(
     current: Option<Maneuver>,
 ) -> Option<Outcome> {
     let cx = context(atlas, me, params);
+    lay_foes(&cx, scratch);
     let maneuver = match cx.figure {
         Some((figure, progress)) => figure
             .candidates(progress, cx.step, params.horizon)
@@ -426,6 +428,11 @@ pub fn reflex(
             target: None,
         },
     })
+}
+
+/// Lay the perceived foes' lines ahead for every flood of this look.
+fn lay_foes(cx: &Context, scratch: &mut Scratch) {
+    Space::lay_foes(scratch, cx.foes.iter().map(|foe| (foe.pos, foe.future)));
 }
 
 fn sort(scored: &mut [Scored]) {
@@ -629,7 +636,13 @@ fn race_top(
             lines.extend(foe_lines.iter().copied());
             (
                 i,
-                race::run(cx.space, &mut scratch.race, &costs, &lines),
+                race::run(
+                    cx.space,
+                    &mut scratch.race,
+                    &costs,
+                    &lines,
+                    t.search.race_horizon,
+                ),
                 mine,
             )
         })
@@ -646,7 +659,8 @@ fn race_top(
             - t.target.rubber * (1.0 - cx.foes[foe].rubber / BASE_RUBBER).clamp(0.0, 1.0)
     };
     let best = (0..racers.len()).min_by(|&a, &b| vulnerability(a).total_cmp(&vulnerability(b)))?;
-    let kept = focus.and_then(|id| cx.foes.iter().position(|f| f.id == id));
+    // Only a foe the race covered can stay the target: the others have no cells.
+    let kept = focus.and_then(|id| racers.iter().position(|f| f.id == id));
     let target = match kept {
         Some(k) if vulnerability(k) <= vulnerability(best) + t.target.stick => k,
         _ => best,
@@ -759,6 +773,7 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
         let room = cx.space.measure(
             scratch,
             &laid,
+            Foes::Off,
             path.flood_start(),
             cx.params.horizon,
             cx.params.flood_cap,
@@ -846,7 +861,7 @@ fn first_death(
 ) -> Option<u32> {
     let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Rollout);
     let radius = ticks as f32 * tuning.room.rollout_reach + tuning.room.rollout_margin;
-    let mut rollout = Rollout::new(atlas, me, radius, ticks)?;
+    let mut rollout = Rollout::new(atlas, me, radius, ticks, tuning.room.rollout_stepped)?;
     (0..ticks).find(|&tick| {
         let lives = rollout.step(maneuver.action_at(tick));
         if let (true, Some(trace)) = (lives, trace.as_deref_mut()) {
@@ -1125,7 +1140,7 @@ fn strategic_terms(cx: &Context, end: Vec2) -> (f32, f32) {
     let progress = cut.map_or(0.0, |cut| {
         let (from, to) = (cx.rider.pos.distance(cut), end.distance(cut));
         // A bot that has arrived has nothing left to approach.
-        if from < CELL * COARSE as f32 * 2.0 {
+        if from < CELL * COARSE as f32 * cx.params.tuning.strategy.arrive_cells {
             0.0
         } else {
             ((from - to) / (cx.step * cx.params.horizon as f32)).clamp(-1.0, 1.0)
@@ -1146,15 +1161,15 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let t = &params.tuning;
     let path = trace(cx, maneuver);
     let end = path.end();
-    // The opponents' lines ahead close room behind them as they ride.
+    // The opponents' lines ahead close room behind them as they ride (laid
+    // once per look, `lay_foes`).
     let mut laid = std::mem::take(&mut scratch.laid_legs);
     laid.clear();
     laid.extend(path.legs());
-    let own_legs = laid.len();
-    laid.extend(cx.foes.iter().map(|foe| (foe.pos, foe.future)));
     let room = cx.space.measure(
         scratch,
         &laid,
+        Foes::Laid,
         path.flood_start(),
         params.horizon,
         params.flood_cap,
@@ -1185,7 +1200,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     );
     let speed = grind::along(
         &scratch.gather,
-        &laid[..own_legs],
+        &laid,
         cx.rider.target_speed_mult,
         cx.step,
         maneuver.first_action() != Action::Hold,
@@ -1260,7 +1275,6 @@ mod tests {
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,
             target_speed_mult: 1.0,
-            human: false,
         }
     }
 

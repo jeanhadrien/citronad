@@ -101,11 +101,19 @@ fn samples(leg: &Laid, mut each: impl FnMut(usize, u16)) {
 
 /// Run the race over `space`: `costs[r]` is the ticks racer `r` needs to cross
 /// a coarse cell, `lines` the lines ridden (each leg tagged with its racer).
-/// Returns the cells each racer reached first; on a tie the lower index wins.
+/// Returns the cells each racer reached first, before tick `horizon`; on a tie
+/// the lower index wins.
 #[cfg_attr(feature = "profiling", inline(never))]
-pub fn run(space: &Space, scratch: &mut RaceScratch, costs: &[u16], lines: &[Laid]) -> Cells {
+pub fn run(
+    space: &Space,
+    scratch: &mut RaceScratch,
+    costs: &[u16],
+    lines: &[Laid],
+    horizon: u32,
+) -> Cells {
     let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Race);
     debug_assert!(costs.len() <= MAX_RACERS);
+    let horizon = (horizon as usize).min(MAX_TICKS);
     scratch.stamp += 1;
     let stamp = scratch.stamp;
     let free_at = space.coarse();
@@ -133,12 +141,14 @@ pub fn run(space: &Space, scratch: &mut RaceScratch, costs: &[u16], lines: &[Lai
     // has been taken out and its bucket cleared.
     debug_assert!(scratch.buckets.iter().all(Vec::is_empty));
     for &(entry, tick) in &scratch.samples {
-        scratch.buckets[usize::from(tick)].push(entry);
-        pending += 1;
+        if usize::from(tick) < horizon {
+            scratch.buckets[usize::from(tick)].push(entry);
+            pending += 1;
+        }
     }
     let mut cells = [0u32; MAX_RACERS];
     let mut tick = 0;
-    while pending > 0 && tick < MAX_TICKS {
+    while pending > 0 && tick < horizon {
         let batch = std::mem::take(&mut scratch.buckets[tick]);
         pending -= batch.len();
         for &entry in &batch {
@@ -150,7 +160,7 @@ pub fn run(space: &Space, scratch: &mut RaceScratch, costs: &[u16], lines: &[Lai
             scratch.claimed[cell] = stamp;
             cells[r] += 1;
             let arrive = tick + usize::from(costs[r]);
-            if arrive >= MAX_TICKS {
+            if arrive >= horizon {
                 continue;
             }
             for next in around(cell) {
@@ -204,7 +214,7 @@ mod tests {
         let space = Space::build(&walls(400.0), &[]);
         let mut scratch = RaceScratch::default();
         let lines = [stand(0, -300.0, 0.0), stand(1, 100.0, 0.0)];
-        let cells = run(&space, &mut scratch, &[13, 13], &lines);
+        let cells = run(&space, &mut scratch, &[13, 13], &lines, u32::MAX);
         assert!(cells[1] > cells[0], "{cells:?}");
         assert!(cells[0] > 0);
     }
@@ -219,6 +229,7 @@ mod tests {
             &mut scratch,
             &[13, 13],
             &[stand(0, 0.0, -300.0), foe],
+            u32::MAX,
         );
         // A line from the bot's side across to the north wall, ridden at once,
         // seals the foe in the east half.
@@ -229,7 +240,21 @@ mod tests {
             tick_from: 0.0,
             tick_to: 1.0,
         };
-        let cut = run(&space, &mut scratch, &[13, 13], &[line, foe]);
+        let cut = run(&space, &mut scratch, &[13, 13], &[line, foe], u32::MAX);
         assert!(cut[1] < open[1], "{cut:?} vs {open:?}");
+    }
+
+    #[test]
+    fn a_horizon_hands_out_only_what_is_reached_before_it() {
+        let space = Space::build(&walls(1000.0), &[]);
+        let mut scratch = RaceScratch::default();
+        let lines = [stand(0, -500.0, 0.0), stand(1, 500.0, 0.0)];
+        let all = run(&space, &mut scratch, &[13, 13], &lines, u32::MAX);
+        let near = run(&space, &mut scratch, &[13, 13], &lines, 130);
+        assert!(near[0] < all[0] && near[1] < all[1], "{near:?} vs {all:?}");
+        // About a diamond of ten cells' radius each.
+        assert!((150..=250).contains(&near[0]), "{near:?}");
+        // The buckets are left empty for the next run.
+        assert_eq!(run(&space, &mut scratch, &[13, 13], &lines, u32::MAX), all);
     }
 }

@@ -599,15 +599,9 @@ fn resolve_crossings_into(
     }
     // Stops happen in time order, so each meeting sees every earlier stop.
     // Meetings at the same time commute (a stop at `t` only matters for
-    // arrivals after `t`), so their relative order is irrelevant. A stable
-    // insertion sort: there are few meetings, and it allocates nothing.
-    for at in 1..meetings.len() {
-        let mut to = at;
-        while to > 0 && meetings[to - 1].time.total_cmp(&meetings[to].time).is_gt() {
-            meetings.swap(to - 1, to);
-            to -= 1;
-        }
-    }
+    // arrivals after `t`), so their relative order is irrelevant. An unstable
+    // sort allocates nothing.
+    meetings.sort_unstable_by(|a, b| a.time.total_cmp(&b.time));
     stops.clear();
     stops.resize(moves.len(), None);
     let reaches = |stops: &[Option<f32>], rider: usize, time: f32| {

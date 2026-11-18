@@ -541,6 +541,7 @@ mod tests {
             seal_max: 300,
             seals_kept: 4,
             waypoint_range: 1500.0,
+            arrive_cells: 2.0,
         }
     }
 

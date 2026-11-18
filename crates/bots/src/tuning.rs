@@ -44,11 +44,14 @@ pub struct Strategic {
     pub seals_kept: usize,
     /// A cut point further than this from the bot (units) is not a waypoint.
     pub waypoint_range: f32,
+    /// A bot closer than this many coarse cells to its cut point has arrived:
+    /// the waypoint term reads nothing.
+    pub arrive_cells: f32,
 }
 
 /// Work budget of one tick (`crate::drive`), a last resort: when the looks a
 /// tick admits would cost more than `units`, cadence looks wait (at most
-/// `drive::MAX_DEFER` ticks each); a look with a turn due never waits. A look
+/// `max_defer` ticks each); a look with a turn due never waits. A look
 /// costs the units of the level its bot last planned at.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +62,8 @@ pub struct Budget {
     pub reflex: u32,
     pub tactical: u32,
     pub full: u32,
+    /// Ticks the budget may hold a cadence look back, at most.
+    pub max_defer: u32,
 }
 
 impl Budget {
@@ -84,8 +89,6 @@ impl Budget {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Levels {
-    /// A human rider within this many units makes a look Full.
-    pub human_range: f32,
     /// A bot that fights, with a rider within this many units, looks Full.
     pub fight_range: f32,
     /// A rider the bot can meet (distance over the two paces) no sooner than
@@ -112,6 +115,9 @@ pub struct Replan {
     /// Riders within this many units of the bot (when it planned) are watched
     /// for news: a turn, a death, a spawn, a change of speed band.
     pub radius: f32,
+    /// The same radius for an artist: it looks every few ticks to keep its
+    /// figure, so a smaller watch keeps most of those looks cheap.
+    pub artist_radius: f32,
     /// A plan this many ticks old (or older) is replaced at the next look.
     pub max_stale: u32,
     /// The look after the next must still fall within this share of the plan's
@@ -152,6 +158,11 @@ pub struct Room {
     /// `rollout_margin`, are left out of a physics check.
     pub rollout_reach: f32,
     pub rollout_margin: f32,
+    /// Neighbours within that radius stepped through the physics, nearest
+    /// first; the others ride straight on as ghosts (their trails grow, they
+    /// stop where their road ends, never grind, turn or die). A number at
+    /// least the riders in reach steps every one of them.
+    pub rollout_stepped: usize,
 }
 
 /// How many candidates get the costly checks.
@@ -176,6 +187,10 @@ pub struct Search {
     /// The territory race is the local fight: only the `race_foes` nearest
     /// foes run in it (the far field is the strategic map's).
     pub race_foes: usize,
+    /// Latest tick at which the race still hands out a cell: what nobody
+    /// reaches sooner is left to the strategic map's far field. Cheaper the
+    /// smaller; the whole arena takes about 1000.
+    pub race_horizon: u32,
 }
 
 /// Engagement: heading towards the nearest opponent.

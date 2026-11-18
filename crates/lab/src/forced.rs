@@ -24,7 +24,7 @@
 //! pocket, so it stays a pure self-kill; a pocket whose opponent walls are
 //! older than the window was entered knowingly and stays one too.
 
-use bots::space::{STEP, Scratch, Space};
+use bots::space::{Foes, STEP, Scratch, Space};
 use glam::Vec2;
 
 use crate::sim::{Event, EventKind, RiderView};
@@ -78,7 +78,9 @@ pub fn forced_by(
             })
             .collect();
         let space = Space::build(walls, &lines);
-        space.measure(&mut scratch, &[], head, 0, CAP).area
+        space
+            .measure(&mut scratch, &[], Foes::Off, head, 0, CAP)
+            .area
     };
     let closed = room(None);
     if closed as f32 >= POCKET_CELLS {

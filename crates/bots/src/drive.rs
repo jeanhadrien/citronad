@@ -7,15 +7,12 @@ use std::sync::Arc;
 
 use bevy_ecs::entity::Entity;
 
-use crate::atlas::Atlas;
+use crate::atlas::{Atlas, Memory};
 use crate::plan::Action;
 use crate::schedule::{Level, SchedulerConfig, Tier};
 use crate::strategy::Map;
 use crate::world::{WorldSnapshot, WorldSnapshotBuilder};
 use crate::{Brain, Decision};
-
-/// Ticks the work budget may hold a cadence look back, at most.
-pub const MAX_DEFER: u32 = 2;
 
 /// A bot in the arena, as the caller sees it.
 pub struct Seat<'a> {
@@ -52,9 +49,6 @@ pub struct Run<'a> {
     /// Fixes the level of detail; without it, it follows the number of riders
     /// alive, by each brain's tuning.
     pub pin: Option<Tier>,
-    /// The riders a person plays (the runner knows; spectators are not among
-    /// them): bots near one look at full detail.
-    pub humans: &'a [Entity],
     /// The highest level a look that plans anew may take (the runner's load
     /// valve; `Level::Full` = no cap). Danger is never capped.
     pub cap: Level,
@@ -67,7 +61,6 @@ impl Default for Run<'_> {
     fn default() -> Self {
         Self {
             pin: None,
-            humans: &[],
             cap: Level::Full,
             fan: None,
         }
@@ -110,6 +103,7 @@ struct Picked {
 /// Which seats look this tick, within the work budget, and the atlas they read.
 fn pick(
     seats: &mut [Seat<'_>],
+    memory: &mut Memory,
     builder: &WorldSnapshotBuilder<'_, '_>,
     tick: u32,
     scheduler: &SchedulerConfig,
@@ -129,7 +123,8 @@ fn pick(
     if let Some(budget) = budget {
         // Looks that cannot wait (a due turn, or already held back as long as
         // allowed) are admitted first; the cadence looks take what is left.
-        let must = |seat: &Seat<'_>| seat.brain.turn_due(tick) || seat.brain.owed() >= MAX_DEFER;
+        let must =
+            |seat: &Seat<'_>| seat.brain.turn_due(tick) || seat.brain.owed() >= budget.max_defer;
         let mut spent: u32 = order
             .iter()
             .filter(|&&i| must(&seats[i]))
@@ -160,13 +155,9 @@ fn pick(
         .filter(|strategic| strategic.cadence > 0);
     let snapshot = {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Snapshot);
-        let mut snapshot = builder.build(tick);
-        for rider in &mut snapshot.riders {
-            rider.human = run.humans.iter().any(|human| human.to_bits() == rider.id);
-        }
-        snapshot
+        builder.build(tick)
     };
-    let mut atlas = Atlas::new(snapshot);
+    let mut atlas = Atlas::remember(snapshot, memory);
     if let Some(strategic) = strategic {
         refresh_strategy(seats, &mut atlas, tick, &strategic);
     }
@@ -272,6 +263,8 @@ fn looks_of<'a>(
 }
 
 /// Run tick `tick` for `seats`; returns one action per seat, in order.
+/// `memory` is what the room's atlas kept of earlier ticks (one per room,
+/// owned by the runner).
 ///
 /// A living bot looks on its reaction cadence and whenever a planned turn is
 /// due (`Brain::wants_view`); the snapshot is built once, in a tick where any
@@ -279,26 +272,23 @@ fn looks_of<'a>(
 /// A bot that does not look holds straight: turns are one-shot, and
 /// repeating one would spin the rider into its own trail. `pin` fixes the
 /// level of detail; without it, it follows the number of riders alive, by
-/// each brain's tuning. `humans` are the riders a person plays (the runner
-/// knows; spectators are not among them): bots near one look at full detail.
-/// `decide` runs once per looking bot, in slot order, and must return its
+/// each brain's tuning. `decide` runs once per looking bot, in slot order, and must return its
 /// decision, usually `look.act()`. Sequential, no cap: the lab's drive.
 pub fn drive(
     seats: &mut [Seat<'_>],
+    memory: &mut Memory,
     builder: &WorldSnapshotBuilder<'_, '_>,
     tick: u32,
     scheduler: &SchedulerConfig,
     pin: Option<Tier>,
-    humans: &[Entity],
     mut decide: impl FnMut(Look<'_>) -> Decision,
 ) -> Vec<Action> {
     let run = Run {
         pin,
-        humans,
         ..Run::default()
     };
     let mut actions = vec![Action::Hold; seats.len()];
-    let Some(picked) = pick(seats, builder, tick, scheduler, &run) else {
+    let Some(picked) = pick(seats, memory, builder, tick, scheduler, &run) else {
         return actions;
     };
     for (i, look) in looks_of(seats, &picked, scheduler, run.cap) {
@@ -312,6 +302,7 @@ pub fn drive(
 /// its decision afterwards, in slot order, whatever the threads did.
 pub fn drive_with(
     seats: &mut [Seat<'_>],
+    memory: &mut Memory,
     builder: &WorldSnapshotBuilder<'_, '_>,
     tick: u32,
     scheduler: &SchedulerConfig,
@@ -322,7 +313,7 @@ pub fn drive_with(
         actions: vec![Action::Hold; seats.len()],
         ..Outcome::default()
     };
-    let Some(picked) = pick(seats, builder, tick, scheduler, run) else {
+    let Some(picked) = pick(seats, memory, builder, tick, scheduler, run) else {
         return outcome;
     };
     outcome.deferred = picked.deferred;
