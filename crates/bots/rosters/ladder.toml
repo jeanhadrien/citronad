@@ -87,6 +87,9 @@ t2 = { flood_cap = 300, max_horizon = 36, max_variety = 2 }
 [tuning.replan]
 radius = 700.0
 max_stale = 24
+horizon_share = 0.5
+calm_ticks = 70.0
+turn_watch = 12
 drift = 2.0
 drift_speed = 0.05
 speed_step = 0.25

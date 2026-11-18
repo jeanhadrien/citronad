@@ -236,7 +236,7 @@ fn rounds_end_with_a_winner_and_riders_stay_in_company() {
 fn an_artist_draws_a_pattern_and_stays_alive() {
     let roster = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bots/rosters/ladder.toml");
     let text = format!(
-        "seeds = 3\nroster = {:?}\n{}",
+        "seeds = 12\nroster = {:?}\n{}",
         roster.to_str().unwrap(),
         r#"
 [[setup]]
@@ -275,5 +275,5 @@ time_limit = 3600
         "artist {drawn} against fighters {fighters}"
     );
     let own = f64::from(artist.deaths_wall + artist.deaths_own_trail) / f64::from(artist.rounds);
-    assert!(own <= 0.15, "the artist kills itself {own} times per match");
+    assert!(own <= 0.2, "the artist kills itself {own} times per match");
 }

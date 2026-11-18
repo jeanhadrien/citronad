@@ -32,7 +32,7 @@ use config::BotBuild;
 use news::Seen;
 use plan::{Action, Plan};
 use planner::{Params, Report, plan as plan_maneuver, survives};
-use schedule::{Level, SchedulerConfig, Tier, should_redecide};
+use schedule::{Level, SchedulerConfig, Tier, period, should_redecide};
 use space::Scratch;
 use style::Figure;
 
@@ -41,7 +41,7 @@ use style::Figure;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 2;
+pub const PLANNER_VERSION: u32 = 3;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.
@@ -80,7 +80,7 @@ pub struct Decision {
     /// The look fell on the bot's reaction cadence.
     pub cadence: bool,
     /// A cadence look with a plan to compare to, in whose world nothing was
-    /// new (see `news`): the look the bot may skip.
+    /// new (see `news`): the bot keeps its plan, unless a due turn is deadly.
     pub quiet: bool,
 }
 
@@ -141,16 +141,31 @@ impl Brain {
         self.plan.drop_before(tick);
         let cadence = should_redecide(scheduler, tick, self.slot, self.build.knobs.reaction_ticks);
         let rest = self.plan.remaining(tick);
-        let replan = cadence
-            || rest
-                .as_ref()
-                .is_some_and(|rest| self.plan.due(tick) && !survives(atlas, index, rest, &params));
         let figure = Figure::of(&params.weights, &params.tuning.artist).is_some();
         let quiet = cadence
-            && self
-                .seen
-                .as_ref()
-                .is_some_and(|seen| !seen.news(atlas, index, tier, &params, figure));
+            && self.seen.as_ref().is_some_and(|seen| {
+                !seen.news(
+                    atlas,
+                    index,
+                    tier,
+                    &params,
+                    figure,
+                    period(scheduler, self.build.knobs.reaction_ticks),
+                    rest.as_ref()
+                        .and_then(|rest| rest.turns().first().map(|t| t.at)),
+                )
+            });
+        // A look in a quiet world keeps its plan, unless the turn that is due
+        // no longer survives the physics: that always plans.
+        let deadly = |plan: &Plan| {
+            rest.as_ref()
+                .is_some_and(|rest| plan.due(tick) && !survives(atlas, index, rest, &params))
+        };
+        let replan = if quiet {
+            deadly(&self.plan)
+        } else {
+            cadence || deadly(&self.plan)
+        };
         let report = replan.then(|| {
             let mut outcome =
                 plan_maneuver(atlas, index, &params, &mut self.scratch, rest, self.target);
@@ -163,7 +178,11 @@ impl Brain {
         Decision {
             action: self.plan.take(tick),
             report,
-            level: Level::Full,
+            level: if quiet && report.is_none() {
+                Level::Skip
+            } else {
+                Level::Full
+            },
             cadence,
             quiet,
         }

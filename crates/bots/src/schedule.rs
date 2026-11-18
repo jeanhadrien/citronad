@@ -30,28 +30,32 @@ pub enum Tier {
 }
 
 /// How much thinking one look gets, for the lab's per-level counters
-/// (`Decision::level`). Today there is one level; the attention levels of
+/// (`Decision::level`). Today there are two; the attention levels of
 /// `plans/bot-performance.md` (Reflex, Tactical) join it and the counters need
 /// no other change: add a variant, `ALL`, `index` and `name`, and return it
 /// from `Brain::act`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    /// A cadence look in a world with no news: the plan is kept.
+    Skip,
     Full,
 }
 
 impl Level {
     /// Every level, cheapest first.
-    pub const ALL: [Level; 1] = [Level::Full];
+    pub const ALL: [Level; 2] = [Level::Skip, Level::Full];
 
     /// Position in [`Level::ALL`], the slot of a per-level counter.
     pub fn index(self) -> usize {
         match self {
-            Level::Full => 0,
+            Level::Skip => 0,
+            Level::Full => 1,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
+            Level::Skip => "skip",
             Level::Full => "full",
         }
     }
@@ -69,11 +73,17 @@ pub fn should_redecide(
     if !config.enabled {
         return true;
     }
-    let epoch = if config.base_epoch_ticks > 0 {
+    let epoch = period(config, reaction_ticks);
+    tick % epoch == (slot_index as u32) % epoch
+}
+
+/// Ticks between two looks on the cadence.
+pub fn period(config: &SchedulerConfig, reaction_ticks: u32) -> u32 {
+    if !config.enabled {
+        1
+    } else if config.base_epoch_ticks > 0 {
         config.base_epoch_ticks
     } else {
         reaction_ticks.max(1)
-    };
-    let epoch = epoch.max(1);
-    tick % epoch == (slot_index as u32) % epoch
+    }
 }

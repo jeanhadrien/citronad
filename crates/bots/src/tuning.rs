@@ -35,6 +35,17 @@ pub struct Replan {
     pub radius: f32,
     /// A plan this many ticks old (or older) is replaced at the next look.
     pub max_stale: u32,
+    /// The look after the next must still fall within this share of the plan's
+    /// horizon: a plan only vouches for the ticks it was verified over, so
+    /// skipping a look is allowed while `age + period <= horizon_share * horizon`.
+    pub horizon_share: f32,
+    /// Obstacles closer than this many ticks straight ahead are never a quiet
+    /// world: close quarters need every look.
+    pub calm_ticks: f32,
+    /// An artist looks every time while its next planned turn is at most this
+    /// many ticks away: the plan times the turn from the speed it assumed, and
+    /// the figure wants the leg to the unit.
+    pub turn_watch: u32,
     /// The bot's own position (units) and target speed (multiplier) may be this
     /// far off what its plan's rollout predicted.
     pub drift: f32,

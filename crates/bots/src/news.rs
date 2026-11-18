@@ -12,8 +12,9 @@
 use glam::Vec2;
 
 use crate::atlas::Atlas;
-use crate::planner::{Outcome, Params, heat};
+use crate::planner::{Mode, Outcome, Params, heat};
 use crate::schedule::Tier;
+use crate::space::STEP;
 use crate::tuning::Replan;
 
 /// Where a plan's rollout puts the bot after a tick: position and target speed.
@@ -37,6 +38,14 @@ struct Watched {
 #[derive(Clone, Debug)]
 pub struct Seen {
     tick: u32,
+    /// The horizon the plan was verified over.
+    horizon: u32,
+    /// The plan was made in open space: any other mode (an escape, a fight,
+    /// little room) is time-critical and needs every look.
+    open: bool,
+    /// A bot that fights had riders within the radius: it is hunting or being
+    /// hunted, and the timing of its turns matters.
+    engaged: bool,
     tier: Tier,
     heat: u32,
     /// The riders within the radius that were alive.
@@ -72,7 +81,7 @@ impl Seen {
         let world = &atlas.world;
         let tick = world.tick;
         let origin = world.riders[me].pos;
-        let near = world
+        let near: Vec<Watched> = world
             .riders
             .iter()
             .enumerate()
@@ -83,6 +92,7 @@ impl Seen {
                 band: band(atlas.facts(i).speed, tuning.speed_step),
             })
             .collect();
+        let engaged = params.weights.fights() && !near.is_empty();
         let planned = outcome.maneuver.turns().len() as u32;
         let figure_at = outcome.figure.and_then(|(due, each)| {
             let at = tick + due + planned * each;
@@ -90,6 +100,9 @@ impl Seen {
         });
         Self {
             tick,
+            horizon: params.horizon,
+            open: outcome.report.mode == Mode::Explore,
+            engaged,
             tier,
             heat: heat_band(params, tuning),
             near,
@@ -103,7 +116,9 @@ impl Seen {
     /// made: a watched rider turned, died or changed speed band; a rider came
     /// within the radius; the bot is off its predicted track; a figure turn
     /// came into the horizon; the level of detail or the round heat stepped;
-    /// the plan is `max_stale` ticks old. `figure`: the bot rides a figure.
+    /// the plan is `max_stale` ticks old, or would no longer vouch for the
+    /// ticks up to the bot's next look, `period` ticks on; an artist's planned
+    /// turn (`next_turn` ticks away) is near. `figure`: the bot rides a figure.
     pub fn news(
         &self,
         atlas: &Atlas,
@@ -111,14 +126,24 @@ impl Seen {
         tier: Tier,
         params: &Params,
         figure: bool,
+        period: u32,
+        next_turn: Option<u32>,
     ) -> bool {
         let tuning = &params.tuning.replan;
         let world = &atlas.world;
         let age = world.tick.saturating_sub(self.tick);
-        if age >= tuning.max_stale || tier != self.tier || heat_band(params, tuning) != self.heat {
+        let rider = &world.riders[me];
+        let pace = STEP * rider.target_speed_mult.max(params.tuning.room.min_cruise);
+        if !self.open
+            || self.engaged
+            || atlas.facts(me).clear < tuning.calm_ticks * pace
+            || age >= tuning.max_stale
+            || (age + period) as f32 > tuning.horizon_share * self.horizon as f32
+            || tier != self.tier
+            || heat_band(params, tuning) != self.heat
+        {
             return true;
         }
-        let rider = &world.riders[me];
         let Some(expected) = age.checked_sub(1).and_then(|k| self.track.get(k as usize)) else {
             return true;
         };
@@ -127,7 +152,10 @@ impl Seen {
         {
             return true;
         }
-        if figure && atlas.facts(me).corner != self.own_corner {
+        if figure
+            && (atlas.facts(me).corner != self.own_corner
+                || next_turn.is_some_and(|at| at <= tuning.turn_watch))
+        {
             return true;
         }
         if self
