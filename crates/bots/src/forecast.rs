@@ -162,23 +162,30 @@ impl Rollout {
         );
         self.budget = self.budget.saturating_sub(1);
         crate::kernel::count(crate::kernel::Kernel::Steps, 1);
-        self.legs.clear();
-        for (step, &id) in self.steps.iter().zip(&self.ids) {
-            step.trail
-                .points_into(step.state.position, &mut self.points);
-            self.legs
-                .extend(Segment::trail_legs(&self.points, id as u64));
-        }
-        for ((sensed, &fixed), &(lo, hi)) in
-            self.sensed.iter_mut().zip(&self.fixed).zip(&self.boxes)
         {
-            sensed.truncate(fixed);
-            sensed.extend(self.legs.iter().filter(|s| touches(s, lo, hi)).copied());
-            crate::kernel::count(
-                crate::kernel::Kernel::Dynamic,
-                (sensed.len() - fixed) as u64,
-            );
+            let _time = crate::kernel::Timer::start(crate::kernel::Kernel::StepLegs);
+            self.legs.clear();
+            for (step, &id) in self.steps.iter().zip(&self.ids) {
+                step.trail
+                    .points_into(step.state.position, &mut self.points);
+                self.legs
+                    .extend(Segment::trail_legs(&self.points, id as u64));
+            }
         }
+        {
+            let _time = crate::kernel::Timer::start(crate::kernel::Kernel::StepSense);
+            for ((sensed, &fixed), &(lo, hi)) in
+                self.sensed.iter_mut().zip(&self.fixed).zip(&self.boxes)
+            {
+                sensed.truncate(fixed);
+                sensed.extend(self.legs.iter().filter(|s| touches(s, lo, hi)).copied());
+                crate::kernel::count(
+                    crate::kernel::Kernel::Dynamic,
+                    (sensed.len() - fixed) as u64,
+                );
+            }
+        }
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::StepPhysics);
         self.steps[0].turn = turn.to_input();
         let sensed = &self.sensed;
         step_riders_sensing(

@@ -26,6 +26,12 @@ pub enum Kernel {
     Room,
     /// `drive`: the world snapshot.
     Snapshot,
+    /// One rollout step: the legs of the stepped trails.
+    StepLegs,
+    /// One rollout step: what each rider senses.
+    StepSense,
+    /// One rollout step: the physics.
+    StepPhysics,
     /// Work counts, not times: rollouts' stepped riders, culled statics, steps,
     /// dynamic legs (summed over steps), flood cells expanded.
     Riders,
@@ -37,7 +43,7 @@ pub enum Kernel {
 
 /// Number of counters.
 #[cfg(feature = "profiling")]
-const KERNELS: usize = 14;
+const KERNELS: usize = 17;
 
 impl Kernel {
     #[cfg(feature = "profiling")]
@@ -51,6 +57,9 @@ impl Kernel {
         Self::Index,
         Self::Room,
         Self::Snapshot,
+        Self::StepLegs,
+        Self::StepSense,
+        Self::StepPhysics,
         Self::Riders,
         Self::Statics,
         Self::Steps,

@@ -81,14 +81,26 @@ impl Space {
                         .ceil()
                         .min(f32::from(FOREVER - 1));
                     space.free_at[cell] = space.free_at[cell].max(frees as u16);
+                    if space.free_at[cell] > 0 {}
                 }
                 arc += length;
             }
         }
-        let mut coarse = vec![0; M * M];
-        for (cell, &frees) in space.free_at.iter().enumerate() {
-            let at = (cell / N / COARSE) * M + (cell % N) / COARSE;
-            coarse[at] = coarse[at].max(frees);
+        // A coarse cell is the max of its `COARSE` x `COARSE` fine cells.
+        let fine = &space.free_at;
+        let mut coarse = Vec::with_capacity(M * M);
+        for row in fine.chunks_exact(N * COARSE) {
+            let (top, rest) = row.split_at(N);
+            for x in 0..M {
+                let at = x * COARSE;
+                let mut frees = 0;
+                for line in [top, &rest[..N]] {
+                    for &cell in &line[at..at + COARSE] {
+                        frees = frees.max(cell);
+                    }
+                }
+                coarse.push(frees);
+            }
         }
         space.coarse = coarse;
         space
@@ -106,7 +118,6 @@ pub struct Scratch {
     stamp: u32,
     seen: Vec<u32>,
     laid: Vec<u32>,
-    dist: Vec<u16>,
     queue: Vec<u32>,
     path_cells: Vec<u32>,
     pub race: crate::race::RaceScratch,
@@ -124,7 +135,6 @@ impl Default for Scratch {
             stamp: 0,
             seen: vec![0; CELLS],
             laid: vec![0; CELLS],
-            dist: vec![0; CELLS],
             queue: Vec::new(),
             path_cells: Vec::new(),
             race: crate::race::RaceScratch::default(),
@@ -138,7 +148,7 @@ impl Default for Scratch {
 /// Room found by a flood.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
-    /// Cells reached (at most the cap).
+    /// Cells reached: at most `max(cap, 1)` (the start cell always counts).
     pub area: u32,
     /// Share of the laid path's cells that run along something closed (a
     /// wall, a trail, the path itself), `0..=1`: riding tight leaves no gaps
@@ -149,7 +159,7 @@ pub struct Room {
 impl Space {
     /// Flood from the cell of `from`, reached `at` ticks from now, over cells
     /// that are free by the time the rider gets there. `laid` is the rider's
-    /// own new trail (blocked for good). Stops after `cap` cells. The start
+    /// own new trail (blocked for good). Stops at `cap` cells. The start
     /// cell is always free: the head sits on its own trail.
     #[cfg_attr(feature = "profiling", inline(never))]
     pub fn measure(
@@ -161,6 +171,50 @@ impl Space {
         cap: u32,
     ) -> Room {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Flood);
+        let hug = self.lay(scratch, laid, at);
+        let stamp = scratch.stamp;
+
+        // A laid cell is never entered: marking it seen says so in one test.
+        for &cell in &scratch.path_cells {
+            scratch.seen[cell as usize] = stamp;
+        }
+        let start = cell_index(from);
+        scratch.seen[start] = stamp;
+        scratch.queue.clear();
+        scratch.queue.push(start as u32);
+        let (mut area, mut head) = (1, 0);
+        // The queue holds the cells of one distance after the other; a cell
+        // one step further is reached `CELL_TICKS` later.
+        let (mut level_end, mut depth) = (1, 0u16);
+        let mut arrive = at + CELL_TICKS as u32;
+        'flood: while head < scratch.queue.len() && area < cap {
+            if head == level_end {
+                level_end = scratch.queue.len();
+                depth += 1;
+                arrive = at + ((f32::from(depth) + 1.0) * CELL_TICKS) as u32;
+            }
+            let cell = scratch.queue[head] as usize;
+            head += 1;
+            for next in side_cells(cell) {
+                if scratch.seen[next] == stamp || u32::from(self.free_at[next]) > arrive {
+                    continue;
+                }
+                scratch.seen[next] = stamp;
+                scratch.queue.push(next as u32);
+                area += 1;
+                // Strict: the count never passes the cap.
+                if area >= cap {
+                    break 'flood;
+                }
+            }
+        }
+        crate::kernel::count(crate::kernel::Kernel::Cells, u64::from(area));
+        Room { area, hug }
+    }
+
+    /// Mark the cells of the laid path in `scratch` under a fresh stamp and
+    /// return its `hug`.
+    fn lay(&self, scratch: &mut Scratch, laid: &[(Vec2, Vec2)], at: u32) -> f32 {
         scratch.stamp += 1;
         let stamp = scratch.stamp;
         scratch.path_cells.clear();
@@ -172,32 +226,7 @@ impl Space {
                 }
             }
         }
-        let hug = self.hug(scratch, at);
-
-        let start = cell_index(from);
-        scratch.seen[start] = stamp;
-        scratch.dist[start] = 0;
-        scratch.queue.clear();
-        scratch.queue.push(start as u32);
-        let mut area = 1;
-        let mut head = 0;
-        while head < scratch.queue.len() && area < cap {
-            let cell = scratch.queue[head] as usize;
-            head += 1;
-            let arrive = at + ((f32::from(scratch.dist[cell]) + 1.0) * CELL_TICKS) as u32;
-            for next in side_cells(cell) {
-                let open = scratch.laid[next] != stamp && u32::from(self.free_at[next]) <= arrive;
-                if !open || scratch.seen[next] == stamp {
-                    continue;
-                }
-                scratch.seen[next] = stamp;
-                scratch.dist[next] = scratch.dist[cell] + 1;
-                scratch.queue.push(next as u32);
-                area += 1;
-            }
-        }
-        crate::kernel::count(crate::kernel::Kernel::Cells, u64::from(area));
-        Room { area, hug }
+        self.hug(scratch, at)
     }
 
     /// Share of the laid cells with a closed side neighbour at `at`: an
@@ -288,5 +317,121 @@ mod tests {
             later.area,
             now.area
         );
+    }
+
+    impl Space {
+        /// The flood written the plain way: a distance per cell, a test of
+        /// every neighbour for laid, free and seen.
+        fn measure_reference(
+            &self,
+            scratch: &mut Scratch,
+            laid: &[(Vec2, Vec2)],
+            from: Vec2,
+            at: u32,
+            cap: u32,
+        ) -> Room {
+            let hug = self.lay(scratch, laid, at);
+            let stamp = scratch.stamp;
+            let mut dist = vec![0u16; CELLS];
+            let mut seen = vec![false; CELLS];
+            let start = cell_index(from);
+            seen[start] = true;
+            let mut queue = vec![start];
+            let (mut area, mut head) = (1, 0);
+            'flood: while head < queue.len() && area < cap {
+                let cell = queue[head];
+                head += 1;
+                let arrive = at + ((f32::from(dist[cell]) + 1.0) * CELL_TICKS) as u32;
+                for next in side_cells(cell) {
+                    let open =
+                        scratch.laid[next] != stamp && u32::from(self.free_at[next]) <= arrive;
+                    if !open || seen[next] {
+                        continue;
+                    }
+                    seen[next] = true;
+                    dist[next] = dist[cell] + 1;
+                    queue.push(next);
+                    area += 1;
+                    if area >= cap {
+                        break 'flood;
+                    }
+                }
+            }
+            Room { area, hug }
+        }
+    }
+
+    /// A pseudo-random world of walls, trails and a laid path.
+    struct Lcg(u32);
+
+    impl Lcg {
+        fn next(&mut self, range: f32) -> f32 {
+            self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (self.0 >> 8) as f32 / (1u32 << 24) as f32 * range
+        }
+    }
+
+    /// An axis-aligned polyline of `legs` legs from a random point.
+    fn polyline(rng: &mut Lcg, legs: usize, reach: f32) -> Vec<Vec2> {
+        let mut at = Vec2::new(rng.next(1800.0) - 900.0, rng.next(1800.0) - 900.0);
+        let mut points = vec![at];
+        for i in 0..legs {
+            let length = rng.next(reach) + 20.0;
+            let sign = if rng.next(1.0) < 0.5 { -1.0 } else { 1.0 };
+            at += if i % 2 == 0 {
+                Vec2::new(sign * length, 0.0)
+            } else {
+                Vec2::new(0.0, sign * length)
+            };
+            at = at.clamp(Vec2::splat(-990.0), Vec2::splat(990.0));
+            points.push(at);
+        }
+        points
+    }
+
+    fn worlds() -> impl Iterator<Item = (Space, Vec<(Vec2, Vec2)>, Vec2, u32)> {
+        let mut rng = Lcg(7);
+        (0..300).map(move |round| {
+            let arena = walls([-1000.0, -1000.0, 1000.0, 1000.0]);
+            // Open rooms, crowded ones and corridors (many long parallel legs).
+            let riders = [0, 2, 8, 24][round % 4];
+            let trails: Vec<Vec<Vec2>> = (0..riders)
+                .map(|_| {
+                    let legs = 2 + (rng.next(10.0) as usize);
+                    polyline(&mut rng, legs, 700.0)
+                })
+                .collect();
+            let space = Space::build(&arena, &trails);
+            let legs = 1 + (rng.next(3.0) as usize);
+            let path = polyline(&mut rng, legs, 200.0);
+            let laid: Vec<(Vec2, Vec2)> = path.windows(2).map(|p| (p[0], p[1])).collect();
+            (space, laid, path[0], rng.next(300.0) as u32)
+        })
+    }
+
+    #[test]
+    fn the_flood_finds_the_room_of_the_plain_queue() {
+        let mut scratch = Scratch::default();
+        let mut capped = 0;
+        for (space, laid, from, at) in worlds() {
+            for cap in [0, 1, 7, 150, 400, 1500, 100_000] {
+                let queue = space.measure(&mut scratch, &laid, from, at, cap);
+                let waves = space.measure_reference(&mut scratch, &laid, from, at, cap);
+                assert_eq!(queue, waves, "cap {cap} at {at} from {from}");
+                assert!(queue.area <= cap.max(1));
+                capped += usize::from(queue.area == cap);
+            }
+        }
+        assert!(capped > 100, "{capped}");
+    }
+
+    #[test]
+    fn the_cap_is_strict() {
+        let space = Space::build(&walls([-300.0, -300.0, 300.0, 300.0]), &[]);
+        let mut scratch = Scratch::default();
+        for cap in [2, 3, 50, 99] {
+            let room = space.measure(&mut scratch, &[], Vec2::ZERO, 0, cap);
+            assert_eq!(room.area, cap);
+        }
     }
 }
