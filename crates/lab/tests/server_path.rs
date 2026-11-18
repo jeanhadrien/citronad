@@ -1,7 +1,7 @@
 //! The server's drive path (`drive_with`): parallel looks and the work budget.
 //! Decisions must not depend on the thread count.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 
 use std::collections::BTreeMap;
 
@@ -86,4 +86,57 @@ fn a_work_budget_defers_looks_deterministically() {
         looks_on * 10 >= looks_off * 8,
         "{looks_on} looks with a budget, {looks_off} without"
     );
+}
+
+/// The server's `bot_plan` figure at 8 and 32 bots, on this machine: the whole
+/// `drive_with` call of a tick that has looks (snapshot, atlas, looks), looks in
+/// order and on 2 and 4 threads. Not a test: `cargo nextest run -p tron-zero-lab
+/// --release --run-ignored only server_path_timing --no-capture`.
+#[test]
+#[ignore = "timing, prints a table"]
+fn server_path_timing() {
+    println!(
+        "| bots | budget | look threads | ticks with looks | mean us | p50 us | p99 us | p99.9 us | worst us |"
+    );
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for (bots, budget, threads) in [
+        (8, None, 1),
+        (8, None, 2),
+        (8, None, 4),
+        (8, None, 1),
+        (8, None, 2),
+        (8, None, 4),
+        (32, None, 1),
+        (32, None, 2),
+        (32, None, 4),
+        (32, None, 1),
+        (32, None, 2),
+        (32, None, 4),
+        (32, Some(80), 1),
+        (32, Some(40), 1),
+    ] {
+        let mut scenario = scenario(bots, budget);
+        scenario.until = 3600;
+        let mut lab = Lab::with_seed(&scenario, scenario.seed).with_server_path(threads);
+        lab.run(scenario.until, 0);
+        let mut us: Vec<f64> = lab
+            .tick_nanos()
+            .iter()
+            .skip(20)
+            .filter(|&&n| n > 0)
+            .map(|&n| f64::from(n) / 1000.0)
+            .collect();
+        us.sort_by(f64::total_cmp);
+        let at = |q: f64| us[((us.len() as f64 * q) as usize).min(us.len() - 1)];
+        println!(
+            "| {bots} | {} | {threads} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
+            budget.map_or("off".to_string(), |b| b.to_string()),
+            us.len(),
+            us.iter().sum::<f64>() / us.len() as f64,
+            at(0.5),
+            at(0.99),
+            at(0.999),
+            us[us.len() - 1]
+        );
+    }
 }
