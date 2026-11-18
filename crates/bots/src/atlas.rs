@@ -157,7 +157,11 @@ pub struct Atlas {
 impl Atlas {
     /// Build the atlas of `world`: obstacles, index, facts, room grid.
     pub fn new(world: WorldSnapshot) -> Self {
-        let index = Index::build(world.obstacles());
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Atlas);
+        let index = {
+            let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Index);
+            Index::build(world.obstacles())
+        };
         let mut atlas = Self {
             space: Self::space_of(&world),
             index,
@@ -184,6 +188,7 @@ impl Atlas {
 
     /// The room grid: every wall and every live trail.
     fn space_of(world: &WorldSnapshot) -> Space {
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Room);
         let trails: Vec<Vec<Vec2>> = world
             .riders
             .iter()

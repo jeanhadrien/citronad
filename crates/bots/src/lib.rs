@@ -14,6 +14,7 @@ pub mod config;
 pub mod drive;
 pub mod forecast;
 pub mod grind;
+pub mod kernel;
 pub mod news;
 pub mod noise;
 pub mod objective;

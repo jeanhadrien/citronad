@@ -462,11 +462,26 @@ pub fn step_riders_into(
     outcomes: &mut Vec<StepOutcome>,
     buffers: &mut StepBuffers,
 ) {
+    step_riders_sensing(riders, |_| obstacles, outcomes, buffers);
+}
+
+/// [`step_riders_into`] where rider `i` senses only `sensed(i)`: for a caller
+/// that knows which obstacles a rider can reach during the tick (a forecaster
+/// culling per rider). The result equals the full set's whenever every
+/// obstacle left out is out of that rider's sensing range, since a contact
+/// outside it changes no outcome (and ties never go by obstacle order).
+pub fn step_riders_sensing<'a>(
+    riders: &mut [RiderStep],
+    sensed: impl Fn(usize) -> &'a [Segment],
+    outcomes: &mut Vec<StepOutcome>,
+    buffers: &mut StepBuffers,
+) {
     outcomes.clear();
     outcomes.extend(
         riders
             .iter_mut()
-            .map(|r| step_rider(r.owner, r.state, r.turn, obstacles, &mut r.trail)),
+            .enumerate()
+            .map(|(i, r)| step_rider(r.owner, r.state, r.turn, sensed(i), &mut r.trail)),
     );
     buffers.moves.clear();
     buffers

@@ -160,6 +160,7 @@ impl Space {
         at: u32,
         cap: u32,
     ) -> Room {
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Flood);
         scratch.stamp += 1;
         let stamp = scratch.stamp;
         scratch.path_cells.clear();
@@ -195,6 +196,7 @@ impl Space {
                 area += 1;
             }
         }
+        crate::kernel::count(crate::kernel::Kernel::Cells, u64::from(area));
         Room { area, hug }
     }
 

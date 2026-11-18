@@ -68,10 +68,14 @@ pub fn drive(
     if !looking.contains(&true) {
         return actions;
     }
-    let mut snapshot = builder.build(tick);
-    for rider in &mut snapshot.riders {
-        rider.human = humans.iter().any(|human| human.to_bits() == rider.id);
-    }
+    let snapshot = {
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Snapshot);
+        let mut snapshot = builder.build(tick);
+        for rider in &mut snapshot.riders {
+            rider.human = humans.iter().any(|human| human.to_bits() == rider.id);
+        }
+        snapshot
+    };
     let atlas = Atlas::new(snapshot);
     let world = &atlas.world;
     let alive = world.riders.iter().filter(|r| r.alive).count();

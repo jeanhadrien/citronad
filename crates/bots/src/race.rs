@@ -104,6 +104,7 @@ fn samples(leg: &Laid, mut each: impl FnMut(usize, u16)) {
 /// Returns the cells each racer reached first; on a tie the lower index wins.
 #[cfg_attr(feature = "profiling", inline(never))]
 pub fn run(space: &Space, scratch: &mut RaceScratch, costs: &[u16], lines: &[Laid]) -> Cells {
+    let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Race);
     debug_assert!(costs.len() <= MAX_RACERS);
     scratch.stamp += 1;
     let stamp = scratch.stamp;

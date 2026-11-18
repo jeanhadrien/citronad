@@ -811,6 +811,7 @@ fn first_death(
     tuning: &Tuning,
     mut trace: Option<&mut Vec<Own>>,
 ) -> Option<u32> {
+    let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Rollout);
     let radius = ticks as f32 * tuning.room.rollout_reach + tuning.room.rollout_margin;
     let mut rollout = Rollout::new(atlas, me, radius, ticks)?;
     (0..ticks).find(|&tick| {
@@ -1083,6 +1084,7 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
 
 /// Measure and score one candidate.
 fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scratch) -> Scored {
+    let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Evaluate);
     let params = cx.params;
     let t = &params.tuning;
     let path = trace(cx, maneuver);

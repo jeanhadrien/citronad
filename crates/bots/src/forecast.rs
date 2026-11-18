@@ -10,7 +10,7 @@
 use glam::Vec2;
 use shared::physics::{
     RiderState, RiderStep, Segment, StepBuffers, StepOutcome, normal_step, rubber_zone,
-    step_riders_into,
+    step_riders_sensing,
 };
 use shared::{GRIND_ACCEL, GRIND_RANGE, MAX_SPEED_MULT, SPEED_DECAY, SPEED_RECOVER};
 
@@ -40,17 +40,28 @@ fn reach_bound(start: f32, ticks: u32) -> (f32, f32) {
     (reach * 1.001, cap)
 }
 
+/// Whether the extent of `s` touches the box `lo..=hi`.
+fn touches(s: &Segment, lo: Vec2, hi: Vec2) -> bool {
+    s.a.min(s.b).cmple(hi).all() && s.a.max(s.b).cmpge(lo).all()
+}
+
 /// A bot and its neighbours, stepped tick by tick.
 pub struct Rollout {
     /// The bot first, then the riders close enough to matter.
     steps: Vec<RiderStep>,
     /// Snapshot index of each step; the owner tag of its trail segments.
     ids: Vec<usize>,
-    /// Walls and the trails of riders that are not stepped. Obstacles are
-    /// rebuilt every tick as these plus the stepped riders' growing trails,
-    /// so the start-of-tick snapshot matches `simulate_players`.
-    statics: Vec<Segment>,
-    obstacles: Vec<Segment>,
+    /// The box each stepped rider can sense in (parallel to `steps`).
+    boxes: Vec<(Vec2, Vec2)>,
+    /// What each stepped rider senses (parallel to `steps`): the walls and the
+    /// trails of riders that are not stepped, within its box (the first
+    /// `fixed` entries, kept), then the stepped riders' growing trails within
+    /// its box, rebuilt every tick so the start-of-tick snapshot matches
+    /// `simulate_players`.
+    sensed: Vec<Vec<Segment>>,
+    fixed: Vec<usize>,
+    /// Every stepped rider's trail legs of this tick.
+    legs: Vec<Segment>,
     points: Vec<Vec2>,
     outcomes: Vec<StepOutcome>,
     buffers: StepBuffers,
@@ -62,6 +73,7 @@ impl Rollout {
     /// Start from the atlas' world with bot `me` and every living rider within
     /// `radius` of it, for at most `ticks` steps. `None` when `me` is dead.
     pub fn new(atlas: &Atlas, me: usize, radius: f32, ticks: u32) -> Option<Self> {
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::RolloutNew);
         let world = &atlas.world;
         let bot = world.riders.get(me).filter(|r| r.alive)?;
         let mut ids = vec![me];
@@ -94,12 +106,18 @@ impl Rollout {
         // the farthest an obstacle still matters (the rubber zone ahead, the
         // grind range beside).
         let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        let mut boxes = Vec::with_capacity(ids.len());
         for &i in &ids {
             let rider = &world.riders[i];
             let (reach, cap) = reach_bound(rider.target_speed_mult, ticks);
             let extent = reach + rubber_zone(cap).max(GRIND_RANGE) + CULL_SLACK;
-            lo = lo.min(rider.pos - Vec2::splat(extent));
-            hi = hi.max(rider.pos + Vec2::splat(extent));
+            let (from, to) = (
+                rider.pos - Vec2::splat(extent),
+                rider.pos + Vec2::splat(extent),
+            );
+            boxes.push((from, to));
+            lo = lo.min(from);
+            hi = hi.max(to);
         }
         let mut statics = Vec::new();
         atlas.gather_box(
@@ -108,10 +126,25 @@ impl Rollout {
             |s| s.owner.is_none_or(|owner| !ids.contains(&(owner as usize))),
             &mut statics,
         );
+        crate::kernel::count(crate::kernel::Kernel::Riders, ids.len() as u64);
+        crate::kernel::count(crate::kernel::Kernel::Statics, statics.len() as u64);
+        // Each rider keeps the statics of its own box.
+        let sensed: Vec<Vec<Segment>> = boxes
+            .iter()
+            .map(|&(from, to)| {
+                statics
+                    .iter()
+                    .filter(|s| touches(s, from, to))
+                    .copied()
+                    .collect()
+            })
+            .collect();
         Some(Self {
             steps,
-            obstacles: statics.clone(),
-            statics,
+            fixed: sensed.iter().map(Vec::len).collect(),
+            sensed,
+            boxes,
+            legs: Vec::new(),
             ids,
             points: Vec::new(),
             budget: ticks,
@@ -128,17 +161,29 @@ impl Rollout {
             "stepped past the ticks the box was cut for"
         );
         self.budget = self.budget.saturating_sub(1);
-        self.obstacles.truncate(self.statics.len());
+        crate::kernel::count(crate::kernel::Kernel::Steps, 1);
+        self.legs.clear();
         for (step, &id) in self.steps.iter().zip(&self.ids) {
             step.trail
                 .points_into(step.state.position, &mut self.points);
-            self.obstacles
+            self.legs
                 .extend(Segment::trail_legs(&self.points, id as u64));
         }
+        for ((sensed, &fixed), &(lo, hi)) in
+            self.sensed.iter_mut().zip(&self.fixed).zip(&self.boxes)
+        {
+            sensed.truncate(fixed);
+            sensed.extend(self.legs.iter().filter(|s| touches(s, lo, hi)).copied());
+            crate::kernel::count(
+                crate::kernel::Kernel::Dynamic,
+                (sensed.len() - fixed) as u64,
+            );
+        }
         self.steps[0].turn = turn.to_input();
-        step_riders_into(
+        let sensed = &self.sensed;
+        step_riders_sensing(
             &mut self.steps,
-            &self.obstacles,
+            |i| &sensed[i][..],
             &mut self.outcomes,
             &mut self.buffers,
         );
@@ -161,6 +206,9 @@ impl Rollout {
             if self.outcomes[index].died {
                 self.steps.remove(index);
                 self.ids.remove(index);
+                self.boxes.remove(index);
+                self.sensed.remove(index);
+                self.fixed.remove(index);
             }
         }
         true
