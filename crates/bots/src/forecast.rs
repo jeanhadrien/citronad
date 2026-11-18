@@ -218,6 +218,7 @@ mod tests {
                     rubber: world.get::<Rubber>(*entity).unwrap().0,
                     speed_mult: world.get::<SpeedMult>(*entity).unwrap().0,
                     target_speed_mult: world.get::<TargetSpeedMult>(*entity).unwrap().0,
+                    human: false,
                 }
             })
             .collect();

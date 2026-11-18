@@ -222,6 +222,7 @@ mod tests {
             rubber: 0.0,
             speed_mult: 1.0,
             target_speed_mult: 1.0,
+            human: false,
         }
     }
 

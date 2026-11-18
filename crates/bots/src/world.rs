@@ -28,6 +28,9 @@ pub struct RiderSnapshot {
     pub rubber: f32,
     pub speed_mult: f32,
     pub target_speed_mult: f32,
+    /// A person rides it (the runner says so, see `drive`): bots near a human
+    /// think harder. The builder leaves it unset.
+    pub human: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +120,7 @@ impl WorldSnapshotBuilder<'_, '_> {
                         rubber: rubber.0,
                         speed_mult: speed.0,
                         target_speed_mult: target.0,
+                        human: false,
                     }
                 },
             )

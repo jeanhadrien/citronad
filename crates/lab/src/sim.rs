@@ -657,6 +657,13 @@ impl Lab {
             .iter()
             .map(|r| self.world.get::<IsAlive>(r.entity).unwrap().0)
             .collect();
+        // The lab has no people: its stand-ins are the riders it scripts.
+        let humans: Vec<Entity> = self
+            .riders
+            .iter()
+            .filter(|r| r.bot.is_none())
+            .map(|r| r.entity)
+            .collect();
         let mut at = Vec::new();
         let mut seats = Vec::new();
         for (i, (rider, alive)) in self.riders.iter_mut().zip(alive).enumerate() {
@@ -688,6 +695,7 @@ impl Lab {
             tick,
             &self.scheduler,
             self.tier,
+            &humans,
             |mut look| {
                 let started = Instant::now();
                 let decision = look.act();

@@ -60,6 +60,8 @@ pub struct Params {
     /// The last plan was to ride straight on: riding straight still is
     /// following it.
     pub steady: bool,
+    /// The territory race may run (not at a Tactical look).
+    pub race: bool,
 }
 
 impl Params {
@@ -79,7 +81,22 @@ impl Params {
             age: 0,
             rounds: false,
             steady: false,
+            race: true,
         }
+    }
+
+    /// The budget of a Tactical look: reduced variety, no territory race.
+    pub fn tactical(mut self) -> Self {
+        self.variety = self.variety.min(self.tuning.levels.tactical_variety);
+        self.race = false;
+        self
+    }
+
+    /// The budget of a Reflex look: one small flood.
+    pub fn reflex(mut self) -> Self {
+        self.flood_cap = self.flood_cap.min(self.tuning.levels.reflex_flood_cap);
+        self.race = false;
+        self
     }
 }
 
@@ -347,6 +364,65 @@ pub fn plan(
     }
 }
 
+/// A Reflex look: the one line the bot is on (the plan it follows, or riding
+/// straight; for a bot with a figure, the figure's next turn at its exact
+/// time), measured by one small flood and verified by one rollout. `None` when
+/// that line is not plainly open and safe (blocked or cramped within the
+/// horizon, or the physics kills it): the bot needs a real look.
+pub fn reflex(
+    atlas: &Atlas,
+    me: usize,
+    params: &Params,
+    scratch: &mut Scratch,
+    current: Option<Maneuver>,
+) -> Option<Outcome> {
+    let cx = context(atlas, me, params);
+    let maneuver = match cx.figure {
+        Some((figure, progress)) => figure
+            .candidates(progress, cx.step, params.horizon)
+            .first()
+            .copied()
+            .unwrap_or_else(Maneuver::hold),
+        None => current.unwrap_or_else(Maneuver::hold),
+    };
+    let line = evaluate(&cx, 0, &maneuver, scratch);
+    if line.path.blocked || line.reach < 0.999 || (line.area as f32) < params.tuning.room.need_cells
+    {
+        return None;
+    }
+    let mut trace = Vec::new();
+    let death = first_death(
+        atlas,
+        me,
+        &maneuver,
+        params.horizon,
+        &params.tuning,
+        Some(&mut trace),
+    );
+    if death.is_some_and(|tick| (tick as f32 * cx.scale) < params.horizon as f32) {
+        return None;
+    }
+    let mut scores = [0.0; 3];
+    scores[maneuver.first_action().index()] = line.score;
+    Some(Outcome {
+        trace,
+        figure: cx
+            .figure
+            .map(|(figure, progress)| (figure.due(progress, cx.step), figure.each(cx.step))),
+        maneuver,
+        report: Report {
+            kind: maneuver.kind,
+            mode: Mode::Explore,
+            scores,
+            area: line.area,
+            open: 1,
+            terms: line.terms,
+            horizon: params.horizon,
+            target: None,
+        },
+    })
+}
+
 fn sort(scored: &mut [Scored]) {
     scored.sort_by(|a, b| {
         (b.eligible.cmp(&a.eligible))
@@ -428,7 +504,7 @@ fn fight(
         }
     }
     sort(scored);
-    let target = if cx.weights.races() {
+    let target = if cx.weights.races() && cx.params.race {
         race_top(cx, scored, scratch, focus)
     } else {
         None
@@ -1120,6 +1196,7 @@ mod tests {
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,
             target_speed_mult: 1.0,
+            human: false,
         }
     }
 

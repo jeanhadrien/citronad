@@ -284,6 +284,7 @@ mod tests {
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,
             target_speed_mult: 1.0,
+            human: false,
         }
     }
 

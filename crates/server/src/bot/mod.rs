@@ -124,6 +124,7 @@ pub fn bot_brain_input(
     builder: WorldSnapshotBuilder,
     mut brains: Query<(Entity, &mut BotBrain, &IsAlive), With<Player>>,
     mut inputs: Query<&mut ActionState<PlayerInput>, With<BotBrain>>,
+    humans: Query<Entity, (With<crate::systems::Human>, With<Player>)>,
     samples: Option<ResMut<crate::stats::Samples>>,
 ) {
     let tick = ticks.0;
@@ -143,32 +144,42 @@ pub fn bot_brain_input(
         .collect();
     // Runner timing only (`stats`); the decisions never see it.
     let started = std::time::Instant::now();
-    let actions = drive(&mut seats, &builder, tick, &scheduler, None, |mut look| {
-        let decision = look.act();
-        if let Some(report) = &decision.report {
-            debug!(
-                bot = %look.brain.build.name,
-                kind = ?report.kind,
-                mode = ?report.mode,
-                action = ?decision.action,
-                area = report.area,
-                open = report.open,
-                scores = ?report.scores,
-                "bot plan"
-            );
-            if debug_cfg.enabled {
-                let snapshot = debug::build_debug(
-                    report,
-                    look.world,
-                    look.index,
-                    decision.action,
-                    &look.brain.build.knobs,
+    // Whom the bots near must take seriously: people, spectators not among them.
+    let humans: Vec<Entity> = humans.iter().collect();
+    let actions = drive(
+        &mut seats,
+        &builder,
+        tick,
+        &scheduler,
+        None,
+        &humans,
+        |mut look| {
+            let decision = look.act();
+            if let Some(report) = &decision.report {
+                debug!(
+                    bot = %look.brain.build.name,
+                    kind = ?report.kind,
+                    mode = ?report.mode,
+                    action = ?decision.action,
+                    area = report.area,
+                    open = report.open,
+                    scores = ?report.scores,
+                    "bot plan"
                 );
-                debug::insert_if_enabled(&mut commands, &debug_cfg, look.entity, snapshot);
+                if debug_cfg.enabled {
+                    let snapshot = debug::build_debug(
+                        report,
+                        look.world,
+                        look.index,
+                        decision.action,
+                        &look.brain.build.knobs,
+                    );
+                    debug::insert_if_enabled(&mut commands, &debug_cfg, look.entity, snapshot);
+                }
             }
-        }
-        decision
-    });
+            decision
+        },
+    );
     if let Some(mut samples) = samples
         && !seats.is_empty()
     {

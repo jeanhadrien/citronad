@@ -22,6 +22,31 @@ pub struct Tuning {
     pub artist: Artist,
     pub tiers: Tiers,
     pub replan: Replan,
+    pub levels: Levels,
+}
+
+/// Detail levels (`crate::attention`): how much a look that plans anew thinks,
+/// picked from what the atlas shows, cheapest first.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Levels {
+    /// A human rider within this many units makes a look Full.
+    pub human_range: f32,
+    /// A bot that fights, with a rider within this many units, looks Full.
+    pub fight_range: f32,
+    /// A rider the bot can meet (distance over the two paces) no sooner than
+    /// this many ticks is far enough for a Reflex look.
+    pub reflex_contact: f32,
+    /// The same for a bot that does not fight (an artist): only a rider this
+    /// close takes it out of Reflex.
+    pub reflex_contact_calm: f32,
+    /// Cells the one flood of a Reflex look may cover.
+    pub reflex_flood_cap: u32,
+    /// Richest variety of a Tactical look.
+    pub tactical_variety: u32,
+    /// A build needs at least this much variety to reach Full; below it,
+    /// Tactical is the highest level (difficulty caps the level).
+    pub full_variety: u32,
 }
 
 /// Replan on news (`crate::news`): at a cadence look a bot whose world shows

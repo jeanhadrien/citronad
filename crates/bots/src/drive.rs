@@ -47,7 +47,8 @@ impl Look<'_> {
 /// A bot that does not look holds straight: turns are one-shot, and
 /// repeating one would spin the rider into its own trail. `pin` fixes the
 /// level of detail; without it, it follows the number of riders alive, by
-/// each brain's tuning.
+/// each brain's tuning. `humans` are the riders a person plays (the runner
+/// knows; spectators are not among them): bots near one look at full detail.
 /// `decide` runs once per looking bot and must return its decision, usually
 /// `look.act()`.
 pub fn drive(
@@ -56,6 +57,7 @@ pub fn drive(
     tick: u32,
     scheduler: &SchedulerConfig,
     pin: Option<Tier>,
+    humans: &[Entity],
     mut decide: impl FnMut(Look<'_>) -> Decision,
 ) -> Vec<Action> {
     let mut actions = vec![Action::Hold; seats.len()];
@@ -66,7 +68,11 @@ pub fn drive(
     if !looking.contains(&true) {
         return actions;
     }
-    let atlas = Atlas::new(builder.build(tick));
+    let mut snapshot = builder.build(tick);
+    for rider in &mut snapshot.riders {
+        rider.human = humans.iter().any(|human| human.to_bits() == rider.id);
+    }
+    let atlas = Atlas::new(snapshot);
     let world = &atlas.world;
     let alive = world.riders.iter().filter(|r| r.alive).count();
     for ((seat, looks), action) in seats.iter_mut().zip(looking).zip(&mut actions) {

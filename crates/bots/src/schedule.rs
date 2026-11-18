@@ -29,33 +29,41 @@ pub enum Tier {
     T2,
 }
 
-/// How much thinking one look gets, for the lab's per-level counters
-/// (`Decision::level`). Today there are two; the attention levels of
-/// `plans/bot-performance.md` (Reflex, Tactical) join it and the counters need
-/// no other change: add a variant, `ALL`, `index` and `name`, and return it
-/// from `Brain::act`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How much thinking one look gets (`Decision::level`, counted per level by the
+/// lab): see `crate::attention` for how a look picks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     /// A cadence look in a world with no news: the plan is kept.
     Skip,
+    /// Open space, nothing near: rays, one small flood, one rollout of the
+    /// plan being followed.
+    Reflex,
+    /// Riders near but no fight: the usual candidates at reduced variety, no
+    /// territory race.
+    Tactical,
+    /// Everything.
     Full,
 }
 
 impl Level {
     /// Every level, cheapest first.
-    pub const ALL: [Level; 2] = [Level::Skip, Level::Full];
+    pub const ALL: [Level; 4] = [Level::Skip, Level::Reflex, Level::Tactical, Level::Full];
 
     /// Position in [`Level::ALL`], the slot of a per-level counter.
     pub fn index(self) -> usize {
         match self {
             Level::Skip => 0,
-            Level::Full => 1,
+            Level::Reflex => 1,
+            Level::Tactical => 2,
+            Level::Full => 3,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Level::Skip => "skip",
+            Level::Reflex => "reflex",
+            Level::Tactical => "tactical",
             Level::Full => "full",
         }
     }

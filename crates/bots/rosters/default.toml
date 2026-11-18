@@ -15,7 +15,7 @@ need_cells = 300.0
 clear_ticks = 20.0
 min_cruise = 0.8
 rubber_slack = 10.0
-rollout_reach = 6.0
+rollout_reach = 9.0
 rollout_margin = 150.0
 
 [tuning.search]
@@ -92,6 +92,15 @@ drift = 2.0
 drift_speed = 0.05
 speed_step = 0.25
 heat_bands = 4.0
+
+[tuning.levels]
+human_range = 1500.0
+fight_range = 500.0
+reflex_contact = 250.0
+reflex_contact_calm = 40.0
+reflex_flood_cap = 400
+tactical_variety = 2
+full_variety = 2
 
 [[build]]
 name = "Moth (Medium)"

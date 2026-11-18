@@ -9,6 +9,7 @@
 //! (`objective::Weights`). One planner serves every build.
 
 pub mod atlas;
+pub mod attention;
 pub mod config;
 pub mod drive;
 pub mod forecast;
@@ -31,7 +32,7 @@ use atlas::Atlas;
 use config::BotBuild;
 use news::Seen;
 use plan::{Action, Plan};
-use planner::{Params, Report, plan as plan_maneuver, survives};
+use planner::{Params, Report, plan as plan_maneuver, reflex, survives};
 use schedule::{Level, SchedulerConfig, Tier, period, should_redecide};
 use space::Scratch;
 use style::Figure;
@@ -41,7 +42,7 @@ use style::Figure;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 3;
+pub const PLANNER_VERSION: u32 = 4;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.
@@ -161,14 +162,39 @@ impl Brain {
             rest.as_ref()
                 .is_some_and(|rest| plan.due(tick) && !survives(atlas, index, rest, &params))
         };
-        let replan = if quiet {
-            deadly(&self.plan)
+        // What a look in the plan's world thinks: a due turn that no longer
+        // survives, or the first look, is Full; otherwise attention picks.
+        let mut level = if quiet || !cadence {
+            Level::Full
         } else {
-            cadence || deadly(&self.plan)
+            attention::pick(
+                atlas,
+                index,
+                &params,
+                self.seen.as_ref(),
+                self.build.knobs.variety,
+            )
         };
+        let replan = (cadence && !quiet) || deadly(&self.plan);
+        if replan && level != Level::Full && deadly(&self.plan) {
+            level = Level::Full;
+        }
         let report = replan.then(|| {
-            let mut outcome =
-                plan_maneuver(atlas, index, &params, &mut self.scratch, rest, self.target);
+            let mut outcome = None;
+            if level == Level::Reflex {
+                outcome = reflex(atlas, index, &params.reflex(), &mut self.scratch, rest);
+                if outcome.is_none() {
+                    level = Level::Full;
+                }
+            }
+            let mut outcome = outcome.unwrap_or_else(|| {
+                let params = if level == Level::Tactical {
+                    params.tactical()
+                } else {
+                    params
+                };
+                plan_maneuver(atlas, index, &params, &mut self.scratch, rest, self.target)
+            });
             self.target = outcome.report.target;
             self.steady = outcome.maneuver.kind == plan::Kind::Hold;
             self.plan = Plan::start(tick, &outcome.maneuver);
@@ -181,7 +207,7 @@ impl Brain {
             level: if quiet && report.is_none() {
                 Level::Skip
             } else {
-                Level::Full
+                level
             },
             cadence,
             quiet,
