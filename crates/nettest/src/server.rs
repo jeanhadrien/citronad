@@ -7,7 +7,10 @@ use bevy::prelude::*;
 use glam::Vec2;
 use lightyear::prelude::input::native::NativeBuffer;
 use lightyear::prelude::*;
-use shared::{ActionState, Direction, IsAlive, PlayerId, PlayerInput, Position, Trail};
+use shared::{
+    ActionState, DeathCause, DeathLog, DeathRecord, Direction, IsAlive, PlayerId, PlayerInput,
+    Position, Trail,
+};
 use tron_zero_server as ts;
 use ts::systems::Human;
 use ts::turns::TurnLog;
@@ -250,6 +253,26 @@ impl TestServer {
     pub fn trail_of(&mut self, player_id: &str) -> Option<Trail> {
         let (rider, _) = self.rider(player_id)?;
         self.app.world().get::<Trail>(rider).cloned()
+    }
+
+    /// Record a death in the sim's death log, as `simulate_players` would
+    /// (the rider itself is left as it is): `killer` is the owner of the trail
+    /// hit, `None` for a wall.
+    pub fn log_death(&mut self, victim: &str, killer: Option<&str>) {
+        let (victim, _) = self.rider(victim).expect("rider exists");
+        let cause = match killer {
+            Some(killer) => DeathCause::Trail(self.rider(killer).expect("killer exists").0),
+            None => DeathCause::Wall,
+        };
+        self.app
+            .world_mut()
+            .resource_mut::<DeathLog>()
+            .0
+            .push(DeathRecord {
+                tick: None,
+                victim,
+                cause,
+            });
     }
 
     /// Kill a rider as if it had crashed (the queue and life rules must cope).

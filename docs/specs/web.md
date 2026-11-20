@@ -29,7 +29,11 @@ rollback. Where the time goes, in order:
    `+ - * /` only, which compiles to straight wasm f32 ops (bit-identical to
    native, so prediction matches the server).
 2. **Trail rendering.** Gizmo/mesh rebuilds per frame; same as native.
-3. **egui.** Only the HUD while playing.
+3. **egui.** Only the debug panel (dev); the UI is the terminal grid.
+4. **Terminal grid upload.** Any changed cell re-uploads the whole grid
+   texture (full window size, RGBA) and each changed name tag its own; a
+   shortcut for now. Keep per-frame churn low (numeric readouts refresh at
+   about 4 Hz) and profile on wasm before adding partial uploads.
 
 Not worth doing: WebGPU, wasm threads (would need cross-origin isolation
 headers, which GitHub Pages can't set, for a sim that runs in microseconds per

@@ -8,10 +8,12 @@
 //!   white on black into a half-resolution texture, from one mesh rebuilt each
 //!   frame;
 //! * scene camera (order -1, layer 0): the whole world, as before;
-//! * the main camera (order 0, hosts egui) moves to [`FOG_LAYER`] and stops
-//!   clearing: it draws the fog quad and the walls over the scene, then egui.
+//! * the main camera (order 0) moves to [`FOG_LAYER`] and stops clearing: it
+//!   draws the fog quad and the walls over the scene. The terminal UI and egui
+//!   cameras (`UiCamera`, orders 1 and 2) come after it.
 //!
-//! All cameras are `Camera2d`, so `follow_player` keeps them on the same spot.
+//! All these cameras are `Camera2d`, so `follow_player` keeps them on the same
+//! spot; the `UiCamera`s are excluded from it and from every world-camera query.
 //! Without `FogRules` none of this exists.
 
 use bevy::asset::{RenderAssetUsages, embedded_asset};
@@ -41,6 +43,7 @@ use super::arena::{GRID_STEP, GRID_THICKNESS};
 use super::camera::CAMERA_VIEW_HEIGHT;
 use super::smooth::{OwnRider, RenderSet, Rendered};
 use crate::theme::Theme;
+use crate::tui::UiCamera;
 use crate::tutorial::TutorialState;
 
 /// Render layer of the mask camera and the shapes it draws.
@@ -144,7 +147,7 @@ fn fog_lifecycle(
     scene: Option<Res<FogScene>>,
     mut main: Query<
         (Entity, &mut Camera, &Projection, &Transform),
-        (With<Camera2d>, Without<FogEntity>),
+        (With<Camera2d>, Without<FogEntity>, Without<UiCamera>),
     >,
     fog: Query<Entity, With<FogEntity>>,
     mut images: ResMut<Assets<Image>>,
@@ -197,8 +200,8 @@ fn fog_lifecycle(
     first.apply(&mut initial);
     let shapes = meshes.add(initial);
 
-    // The main camera keeps egui and the top of the stack; the world moves to
-    // a camera below it.
+    // The main camera keeps the top of the world stack; the world moves to a
+    // camera below it.
     camera.clear_color = ClearColorConfig::None;
     commands.entity(cam).insert(RenderLayers::layer(FOG_LAYER));
     commands.entity(cam).with_child((

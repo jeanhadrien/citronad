@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::chat::ChatState;
 use crate::settings::RebindState;
 use crate::stats::{FrameStats, GRAPH_SAMPLES, GraphHistory, NetStats, RemoteServerStats};
-use crate::theme::Theme;
+use crate::theme::{Rgb, Theme};
 
 /// Key that cycles the overlay level.
 pub const OVERLAY_KEY: KeyCode = KeyCode::F3;
@@ -171,6 +171,10 @@ fn server_lines(net: &NetStats, server: &RemoteServerStats) -> Vec<String> {
     ]
 }
 
+fn egui_color(c: Rgb) -> egui::Color32 {
+    egui::Color32::from_rgb(c.0, c.1, c.2)
+}
+
 /// A line graph of `values` (oldest first) in a fixed box, scaled to their
 /// maximum but never below `floor`, with its caption above.
 fn graph(ui: &mut egui::Ui, caption: &str, values: &VecDeque<f32>, floor: f32, theme: &Theme) {
@@ -179,11 +183,20 @@ fn graph(ui: &mut egui::Ui, caption: &str, values: &VecDeque<f32>, floor: f32, t
         egui::RichText::new(format!("{caption}  max {max:.1} ms"))
             .size(TEXT_SIZE)
             .family(egui::FontFamily::Monospace)
-            .color(theme.body.egui().gamma_multiply(OVERLAY_ALPHA)),
+            .color(egui_color(theme.body).gamma_multiply(OVERLAY_ALPHA)),
     );
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::from(GRAPH_SIZE), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, theme.track.egui_alpha(GRAPH_FILL_ALPHA));
+    painter.rect_filled(
+        rect,
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(
+            theme.track.0,
+            theme.track.1,
+            theme.track.2,
+            GRAPH_FILL_ALPHA,
+        ),
+    );
     if values.len() < 2 {
         return;
     }
@@ -201,7 +214,7 @@ fn graph(ui: &mut egui::Ui, caption: &str, values: &VecDeque<f32>, floor: f32, t
         .collect();
     painter.add(egui::Shape::line(
         points,
-        egui::Stroke::new(1.0, theme.accent.egui().gamma_multiply(OVERLAY_ALPHA)),
+        egui::Stroke::new(1.0, egui_color(theme.accent).gamma_multiply(OVERLAY_ALPHA)),
     ));
 }
 
@@ -236,7 +249,7 @@ pub fn perf_overlay_ui(
                     egui::RichText::new(line)
                         .size(TEXT_SIZE)
                         .family(egui::FontFamily::Monospace)
-                        .color(theme.body.egui().gamma_multiply(OVERLAY_ALPHA)),
+                        .color(egui_color(theme.body).gamma_multiply(OVERLAY_ALPHA)),
                 );
             }
         });

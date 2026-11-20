@@ -9,7 +9,7 @@ use bevy::window::WindowCloseRequested;
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use tron_zero_client::{
     account, add_input_and_prediction, add_network, browser, chat, config, connection, host, input,
-    local_scan, menu, render, settings, sim, stats, telemetry, theme, tutorial,
+    local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial,
 };
 
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
@@ -129,28 +129,20 @@ fn main() {
             .after(bevy::input::InputSystems)
             .before(input::buffer_keyboard_input),
     );
-    app.init_resource::<render::ScoreboardShown>();
-    // egui overlays share one pass; order keeps the menu above HUD/death on
-    // any same-order tie (menu.open also hides both outright).
+    // The terminal grid (`tui/`) draws the HUD, round bar, tutorial panel,
+    // scoreboard, death panel, chat and the menu (menu.open hides the in-game
+    // panels); only the debug panel and the F3 overlay are egui, on a camera
+    // above it.
+    tui::add_tui(&mut app);
+    render::add_hud(&mut app);
+    render::add_round(&mut app);
+    render::add_scoreboard(&mut app);
+    render::add_death(&mut app);
+    chat::add_chat(&mut app);
+    menu::add_menu(&mut app);
     app.add_systems(
         EguiPrimaryContextPass,
-        (
-            theme::apply_egui_theme,
-            (
-                render::hud_ui,
-                render::status_badge_ui,
-                // Decides first whether the board is up: the death panel
-                // makes room for it.
-                render::scoreboard_ui.before(render::death_ui),
-                render::death_ui,
-                render::round_ui,
-                render::debug_panel_ui,
-                render::perf_overlay_ui,
-                chat::chat_ui,
-                menu::menu_ui,
-            ),
-        )
-            .chain(),
+        (render::debug_panel_ui, render::perf_overlay_ui).chain(),
     );
 
     // Input: buffer key presses every frame, consume per fixed tick.

@@ -16,6 +16,7 @@ use shared::{
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
+use crate::tui::UiCamera;
 
 use super::fog::FogGizmos;
 use super::smooth::Rendered;
@@ -149,7 +150,7 @@ pub fn draw_bot_debug(
     locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
-    camera: Query<&Transform, With<Camera2d>>,
+    camera: Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
     mut gizmos: Gizmos<FogGizmos>,
 ) {
     if !overlay.enabled {
@@ -179,7 +180,7 @@ pub fn draw_bot_debug(
 fn debug_anchor(
     locals: &Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
     clients: &Query<Entity, (With<Client>, With<Connected>)>,
-    camera: &Query<&Transform, With<Camera2d>>,
+    camera: &Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
 ) -> Vec2 {
     let local = clients.single().ok().and_then(|client| {
         locals
@@ -330,7 +331,7 @@ pub fn debug_panel_ui(
     locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     bots: Query<(Entity, &Rendered, &BotDebug, Option<&DisplayName>, &IsAlive), DebugBot>,
-    camera: Query<&Transform, With<Camera2d>>,
+    camera: Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
 ) {
     if !overlay.enabled || menu.open || session.phase() != ConnectionPhase::Playing {
         return;

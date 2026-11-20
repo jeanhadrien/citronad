@@ -90,6 +90,10 @@ the name of the link's rider (never client-supplied) and broadcasts a
 `ChatLine { name, color, text }` (the sender's current color) to every admitted link. A soft per-link leaky bucket
 (burst 4, 1 message/s) silently drops excess messages; only a flood far above
 a human rate (`Meter::ChatMessages`) closes the link.
+The kill feed rides the same channel: each death in the sim's `DeathLog` goes out as
+`KillLine { victim, cause: Wall | OwnTrail | Trail(killer) }` (display names) to every
+admitted link (`server/chat.rs::broadcast_kills`); the client logs it as a system chat
+line. Registered last, protocol version 15.
 This is basic lifecycle handling and abuse bounding, not authenticated
 admission or a replacement for the hardening tracked in `NETWORK.md`.
 

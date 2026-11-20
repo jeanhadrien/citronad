@@ -129,8 +129,7 @@ Research notes (2026-11). No new dependency is needed.
   projection (all cameras are `Camera2d`, so `follow_player` moves them).
 - Gizmos draw after every sprite and mesh of their camera, so a fog quad in
   the main camera could not sit over trails. While fog is on, the world is
-  drawn by a *scene camera* (order -1) and the main camera (order 0, the one
-  that carries egui, so the UI stays on top) moves to its own layer and draws
+  drawn by a *scene camera* (order -1) and the main camera (order 0) moves to its own layer and draws
   only the fog quad (`Material2d`, `fog.wgsl`, alpha = 1 - mask, dim grid from
   world coordinates) and the walls (gizmo group `FogGizmos` with
   `render_layers`). Ghosts are drawn on that layer too.

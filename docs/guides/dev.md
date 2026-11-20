@@ -80,7 +80,7 @@ If a build mysteriously rebuilds from scratch, you probably touched the repo fro
 - `tron-zero-shared` — lib, the simulation core (no transport, no rendering).
 - `tron-zero-bots` — lib, the bot brain (plan maneuvers over a world snapshot, check them with the real physics; no ECS systems, no networking).
 - `tron-zero-server` — lib + bin, headless server: netcode wiring in the lib (`add_core`), bot roster/scheduling and manager HTTP in the bin.
-- `tron-zero-client` — lib + bin, rendering + UI (egui); the lib holds connection, input and prediction so tests can drive them without a window.
+- `tron-zero-client` — lib + bin, rendering + UI (terminal grid; egui for the debug panel); the lib holds connection, input and prediction so tests can drive them without a window.
 - `tron-zero-lab` — lib + bin, headless deterministic scenario runner (see below).
 - `tron-zero-nettest` — lib + tests, real server and clients over loopback UDP (see below).
 - `server-manager/` — Bun/TypeScript lobby service (see its README).
@@ -718,12 +718,16 @@ ignoring case and spaces).
 - Connecting/synchronizing offers **Cancel**. An attempt times out after
   10 seconds; an established session stops after 5 seconds without a heartbeat
   reply. Errors remain visible, and connecting again is an explicit click.
-- **Escape** toggles the translucent overlay during play. **Resume** or Enter
-  closes it. The live session and camera continue behind it: your rider keeps
-  moving and can die. This is not a pause or invulnerability mode.
+- **Escape** goes back one menu screen (Look to Settings; Settings, Servers and
+  Leaderboard to Main). On the main screen it closes the menu during play and
+  does nothing otherwise; with the menu closed it opens it. Up/Down (or
+  Left/Right) move the selection, Enter acts, Left/Right change sliders and
+  choices; the mouse hovers, clicks and drags sliders (a tap clicks). The live
+  session and camera continue behind the menu: your rider keeps moving and can
+  die. This is not a pause or invulnerability mode.
 - While the menu is open, turning and respawn keys are captured and queued turns
   are cleared. The frame that closes the menu is also captured, so Enter cannot
-  simultaneously resume and respawn. The death prompt returns after Resume.
+  simultaneously close the menu and respawn. The death prompt returns after it closes.
 - **Disconnect** leaves the session and returns to the menu. Lightyear removes
   replicated entities before reconnection becomes available. The camera, menu,
   and death overlay are reused; input and respawn UI state are reset.
@@ -790,10 +794,10 @@ rollback. Local prediction adds no configured input-delay ticks.
 
 ### Player HUD
 
-The egui HUD (`render/hud.rs`) shows a frameless rubber meter with its
-percentage at bottom left and a ping badge at top right (amber `sim Nms` when
-the latency simulator is on). There is no speed readout, slide/collision
-indicator or control hint. The meter color follows the theme and the rubber
+The HUD (`render/hud.rs`, drawn in the terminal grid) shows `RUB` and `SPD`
+gauges with their readouts at bottom left and a ping badge at top right
+(amber `sim Nms` when the latency simulator is on). There is no
+slide/collision indicator or control hint. The meter color follows the theme and the rubber
 fraction; the bar follows depletion/regeneration immediately, without
 smoothing, and reads the local predicted rider, not remote/confirmed copies.
 

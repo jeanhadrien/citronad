@@ -148,7 +148,7 @@ and saved preferences (`localStorage`). The Quit button is hidden.
 
 Bevy features: the workspace dependency has `default-features = false` and each
 crate opts in. The client enables only 2D rendering (`2d_bevy_render`: camera,
-gizmos, `Text2d`), `bevy_winit` and the default font; `bevy_egui` runs with
+gizmos, sprites), `bevy_winit`, no bevy text or default font; `bevy_egui` runs with
 `render` only (no `bevy_ui`, picking, URL opening). No 3D, PBR, UI, audio,
 gamepad or scene support is compiled in.
 

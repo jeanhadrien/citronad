@@ -38,6 +38,23 @@ fn a_typed_line_reaches_everyone_with_the_senders_name() {
 }
 
 #[test]
+fn a_death_reaches_every_client_as_a_kill_line() {
+    let _guard = serial();
+    let (mut net, a, b) = two_players();
+    let ann = net.server.player_id_named("Ann").expect("Ann's rider");
+    let bob = net.server.player_id_named("Bob").expect("Bob's rider");
+    net.server.log_death(&bob, Some(&ann));
+    net.server.log_death(&ann, None);
+    let delivered = net.run_until(WAIT, |net| {
+        [a, b]
+            .iter()
+            .all(|&i| net.clients[i].kill_lines() == ["> Bob derezzed by Ann", "> Ann hit a wall"])
+    });
+    assert!(delivered, "got {:?}", net.clients[a].kill_lines());
+    assert!(net.clients[b].chat_lines().is_empty(), "not a player line");
+}
+
+#[test]
 fn typing_does_not_steer_the_rider() {
     let _guard = serial();
     let (mut net, a, _) = two_players();

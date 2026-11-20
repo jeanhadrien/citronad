@@ -5,8 +5,9 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../shared", package = "tron-zero-shared" }
-# 2D rendering only (Camera2d, gizmos, Text2d); bevy_egui draws the UI. Spelled
-# out instead of the "2d" / "default_app" bundles to leave out what they add:
+# 2D rendering only (Camera2d, gizmos, sprites); the UI is the ratatui
+# grid (`tui/`) and bevy_egui. Spelled out instead of the "2d" / "default_app"
+# bundles to leave out what they add:
 # bevy_animation, hdr, png, post-processing, picking, scenes and
 # reflect_auto_register (which keeps every reflected type's code alive).
 bevy = { workspace = true, features = [
@@ -22,7 +23,6 @@ bevy = { workspace = true, features = [
     "bevy_mesh",
     "bevy_shader",
     "bevy_material",
-    "bevy_text",
     "bevy_window",
     "bevy_winit",
     "bevy_sprite",
@@ -31,23 +31,28 @@ bevy = { workspace = true, features = [
     "bevy_sprite_render",
     "bevy_gizmos",
     "bevy_gizmos_render",
-    "default_font",
 ] }
 lightyear = { workspace = true, features = ["raw_connection", "input_native"] }
 # Only for `TransportSystems` (ordering the simulated uplink delay); same version as lightyear.
 lightyear_transport.workspace = true
-# `open_url`: the Settings link to PRIVACY.md opens in the browser.
-bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_clipboard", "open_url"] }
+bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_clipboard"] }
+# Opens PRIVACY.md from Settings ("What is sent").
+webbrowser = "1"
 # The client export (`telemetry.rs`), native and wasm alike.
 telemetry = { path = "../telemetry", package = "tron-zero-telemetry", features = ["pull"] }
 # The facade the figures are published to (same version as Lightyear's).
 metrics = "0.24"
+# Terminal-style UI: ratatui buffers rasterised on the CPU into a Bevy image
+# (`tui/`). No crossterm; ratatui is only used for layout and widgets.
+ratatui = { version = "0.30", default-features = false }
+soft_ratatui = { version = "0.2", default-features = false, features = ["embedded-ttf"] }
 ehttp = "0.7"
 # Join tickets arrive base64-encoded from the manager.
 base64 = "0.22"
 rand.workspace = true
 serde.workspace = true
 serde_json = "1"
+tachyonfx = { version = "0.25", default-features = false, features = ["std", "wasm", "sendable"] }
 
 # Native: raw UDP and a config file in the platform config dir.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

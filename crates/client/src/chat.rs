@@ -12,16 +12,23 @@ use std::collections::VecDeque;
 use bevy::ecs::message::MessageReader;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
 use lightyear::prelude::{Client, Connected, MessageReceiver, MessageSender};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Alignment, Margin, Rect};
+use ratatui::text::{Line, Span};
 use shared::protocol::{
-    ChatChannel, ChatLine, ChatSend, MAX_CHAT_CHARS, is_chat_char, sanitize_chat,
+    ChatChannel, ChatLine, ChatSend, KillCause, KillLine, MAX_CHAT_CHARS, is_chat_char,
+    sanitize_chat,
 };
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::look::Look;
 use crate::menu::MenuState;
 use crate::theme::{Rgb, Theme};
+use crate::tui::fx::{Effects, Slot};
+use crate::tui::widgets::{backed, stack, text};
+use crate::tui::{Tui, TuiSet};
+use crate::tutorial::TutorialState;
 
 /// Lines kept in memory.
 const LOG_CAP: usize = 50;
@@ -32,8 +39,10 @@ const SHOWN_WHILE_IDLE: usize = 8;
 /// A line stays fully visible this long, then fades out over [`FADE_SECS`].
 const VISIBLE_SECS: f64 = 8.0;
 const FADE_SECS: f64 = 2.0;
-/// Wrap width of the overlay, in points.
-const WRAP_WIDTH: f32 = 520.0;
+/// Wrap width of the overlay, in cells.
+const WIDTH: u16 = 50;
+/// A fading line dims in this many colour steps.
+const FADE_STEPS: f32 = 4.0;
 
 /// Whether the player is composing a message, and what they typed so far.
 #[derive(Resource, Default)]
@@ -63,6 +72,19 @@ pub struct ChatEntry {
     /// Sender color (packed RGB).
     pub color: u32,
     pub at: f64,
+    /// A server notice (kill feed): `text` is the whole line, drawn in the
+    /// warn colour with no sender.
+    pub system: bool,
+}
+
+/// The shell-log line of a death: `> escher derezzed by jh`.
+fn kill_text(kill: &KillLine) -> String {
+    let victim = &kill.victim;
+    match &kill.cause {
+        KillCause::Wall => format!("> {victim} hit a wall"),
+        KillCause::OwnTrail => format!("> {victim} hit their own trail"),
+        KillCause::Trail(killer) => format!("> {victim} derezzed by {killer}"),
+    }
 }
 
 #[derive(Resource, Default)]
@@ -176,29 +198,52 @@ pub fn chat_controls(
     }
 }
 
-/// Move arriving chat lines into the log.
+/// Move arriving chat lines and kill notices into the log.
 pub fn receive_chat(
     time: Res<Time<Real>>,
-    mut clients: Query<&mut MessageReceiver<ChatLine>, (With<Client>, With<Connected>)>,
+    tutorial: Res<TutorialState>,
+    mut clients: Query<
+        (
+            &mut MessageReceiver<ChatLine>,
+            &mut MessageReceiver<KillLine>,
+        ),
+        (With<Client>, With<Connected>),
+    >,
     mut log: ResMut<ChatLog>,
 ) {
-    for mut receiver in &mut clients {
-        for line in receiver.receive() {
+    let at = time.elapsed_secs_f64();
+    for (mut chat, mut kills) in &mut clients {
+        for line in chat.receive() {
             log.push(ChatEntry {
                 name: line.name,
                 text: line.text,
                 color: line.color,
-                at: time.elapsed_secs_f64(),
+                at,
+                system: false,
+            });
+        }
+        // The tutorial server sends a kill line on every failed attempt.
+        for kill in kills.receive() {
+            if tutorial.active() {
+                continue;
+            }
+            log.push(ChatEntry {
+                name: String::new(),
+                text: kill_text(&kill),
+                color: 0,
+                at,
+                system: true,
             });
         }
     }
 }
 
-/// Top-left chat overlay: no background, a one-pixel shadow keeps the text
-/// legible over the arena. Non-interactive, so clicks fall through.
+/// Top-left chat: no panel, a translucent backing behind the text keeps it
+/// legible over the arena. The caret is a plain block; blinking comes with
+/// the menu's text fields.
 // Bevy injects each resource as its own parameter; the count is structural.
-pub fn chat_ui(
-    mut contexts: EguiContexts,
+pub fn draw_chat(
+    mut tui: ResMut<Tui>,
     time: Res<Time<Real>>,
     session: Res<Session>,
     menu: Res<MenuState>,
@@ -206,76 +251,203 @@ pub fn chat_ui(
     chat: Res<ChatState>,
     log: Res<ChatLog>,
     look: Res<Look>,
+    mut fx: ResMut<Effects>,
+    mut newest: Local<f64>,
 ) {
     if session.phase() != ConnectionPhase::Playing || menu.open {
         return;
     }
     let lines = visible_lines(&log, time.elapsed_secs_f64(), chat.typing);
-    if lines.is_empty() && !chat.typing {
+    let prompt = chat.typing.then(|| {
+        (
+            session.name(),
+            Rgb::from_u32(look.color),
+            chat.buffer.as_str(),
+        )
+    });
+    if lines.is_empty() && prompt.is_none() {
         return;
     }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    egui::Area::new("chat".into())
-        .anchor(egui::Align2::LEFT_TOP, [16.0, 16.0])
-        .interactable(false)
-        .show(ctx, |ui| {
-            ui.set_max_width(WRAP_WIDTH);
-            for (entry, alpha) in lines {
-                let name = format!("{}: ", entry.name);
-                shadowed_line(
-                    ui,
-                    (
-                        &name,
-                        Rgb::from_u32(entry.color).egui().gamma_multiply(alpha),
-                    ),
-                    (&entry.text, theme.body.egui().gamma_multiply(alpha)),
-                );
-            }
-            if chat.typing {
-                let prompt = format!("{}: ", session.name());
-                let typed = format!("{}|", chat.buffer);
-                shadowed_line(
-                    ui,
-                    (&prompt, Rgb::from_u32(look.color).egui()),
-                    (&typed, theme.body.egui()),
-                );
-            }
-        });
+    let area = tui.area().inner(Margin::new(1, 1));
+    let last = draw_lines(&mut tui.buf, area, &theme, &lines, prompt);
+    // A line that arrived since the last frame fades in.
+    let at = lines.last().map_or(0.0, |(entry, _)| entry.at);
+    if let Some(last) = last
+        && at > *newest
+    {
+        fx.start(Slot::Chat, last);
+    }
+    *newest = at;
 }
 
-/// One wrapped line made of a coloured head and tail, drawn twice (shadow,
-/// then text) because egui has no text shadow.
-fn shadowed_line(ui: &mut egui::Ui, head: (&str, egui::Color32), tail: (&str, egui::Color32)) {
-    let font = egui::FontId::proportional(16.0);
-    let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = WRAP_WIDTH;
-    for (text, color) in [head, tail] {
-        job.append(
-            text,
-            0.0,
-            egui::TextFormat {
-                font_id: font.clone(),
-                color,
-                ..Default::default()
-            },
-        );
+/// Wrap the entries and the typing prompt to [`WIDTH`] cells and stack them
+/// from the top of `area`; when they do not all fit, the oldest are dropped.
+/// Returns where the newest entry went.
+fn draw_lines(
+    buf: &mut Buffer,
+    area: Rect,
+    theme: &Theme,
+    entries: &[(&ChatEntry, f32)],
+    prompt: Option<(&str, Rgb, &str)>,
+) -> Option<Rect> {
+    let area = Rect::new(area.x, area.y, area.width.min(WIDTH), area.height);
+    let wrapped: Vec<Vec<Line<'static>>> = entries
+        .iter()
+        .map(|(entry, alpha)| {
+            let spans = if entry.system {
+                vec![text(entry.text.clone(), faded(theme.warn, *alpha))]
+            } else {
+                vec![
+                    text(
+                        format!("{}: ", entry.name),
+                        faded(Rgb::from_u32(entry.color), *alpha),
+                    ),
+                    text(entry.text.clone(), faded(theme.body, *alpha)),
+                ]
+            };
+            wrap(spans, area.width)
+        })
+        .collect();
+    let last_len = wrapped.last().map_or(0, Vec::len);
+    let mut lines: Vec<Line<'static>> = wrapped.into_iter().flatten().collect();
+    // The newest entry ends where the prompt starts.
+    let prompt_at = lines.len();
+    if let Some((name, color, typed)) = prompt {
+        lines.extend(wrap(
+            vec![
+                text(format!("{name}: "), color),
+                text(format!("{typed}\u{258c}"), theme.body),
+            ],
+            area.width,
+        ));
     }
-    let galley = ui.painter().layout_job(job);
-    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-    let shadow = egui::Color32::from_black_alpha(200);
-    ui.painter().galley_with_override_text_color(
-        rect.min + egui::vec2(1.0, 1.0),
-        galley.clone(),
-        shadow,
+    let skip = lines.len().saturating_sub(area.height as usize);
+    let lines = lines
+        .into_iter()
+        .skip(skip)
+        .map(|line| backed(line.spans))
+        .collect();
+    stack(buf, area, Alignment::Left, false, lines);
+    let end = prompt_at.saturating_sub(skip);
+    let start = end.saturating_sub(last_len);
+    (end > start).then(|| {
+        Rect::new(
+            area.x,
+            area.y + start as u16,
+            area.width,
+            (end - start) as u16,
+        )
+    })
+}
+
+/// A colour dimmed to the current step of a fade: [`FADE_STEPS`] distinct
+/// values, so a fading line re-rasterises a few times, not every frame.
+fn faded(color: Rgb, alpha: f32) -> Rgb {
+    let k = (alpha * FADE_STEPS).ceil() / FADE_STEPS;
+    let dim = |c: u8| (f32::from(c) * k).round() as u8;
+    Rgb(dim(color.0), dim(color.1), dim(color.2))
+}
+
+/// Break styled text into lines of at most `width` cells, at spaces when it
+/// can and in the middle of a word when a word is wider than a line.
+fn wrap(spans: Vec<Span<'static>>, width: u16) -> Vec<Line<'static>> {
+    let width = usize::from(width.max(1));
+    let mut lines = vec![];
+    let mut line = Line::default();
+    let mut x = 0;
+    for span in spans {
+        for word in span.content.split_inclusive(' ') {
+            // A word that fits on a fresh line moves there whole.
+            let w = Span::raw(word.trim_end()).width();
+            if x + w > width && x > 0 && w <= width {
+                lines.push(std::mem::take(&mut line));
+                x = 0;
+            }
+            for c in word.chars() {
+                let cw = Span::raw(c.to_string()).width();
+                if x + cw > width {
+                    if c == ' ' {
+                        continue;
+                    }
+                    lines.push(std::mem::take(&mut line));
+                    x = 0;
+                }
+                x += cw;
+                match line.spans.last_mut() {
+                    Some(last) if last.style == span.style => last.content.to_mut().push(c),
+                    _ => line.spans.push(Span::styled(c.to_string(), span.style)),
+                }
+            }
+        }
+    }
+    lines.push(line);
+    lines
+}
+
+pub fn add_chat(app: &mut App) {
+    // Before the round bar: where they overlap on a narrow grid, the bar wins.
+    app.add_systems(
+        Update,
+        draw_chat
+            .in_set(TuiSet::Draw)
+            .before(crate::render::round::draw_round),
     );
-    ui.painter().galley(rect.min, galley, egui::Color32::WHITE);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn rows(buf: &Buffer) -> Vec<String> {
+        (0..buf.area.height)
+            .map(|y| crate::tui::widgets::row_text(buf, y).trim_end().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn lines_wrap_to_the_width_at_spaces_and_inside_long_words() {
+        let plain = |s: &str| wrap(vec![Span::raw(s.to_owned())], 10);
+        let text_of = |lines: Vec<Line<'static>>| -> Vec<String> {
+            lines.iter().map(ToString::to_string).collect()
+        };
+        assert_eq!(text_of(plain("hello big world")), ["hello big ", "world"]);
+        assert_eq!(text_of(plain("abcdefghijklmnop")), ["abcdefghij", "klmnop"]);
+        assert_eq!(text_of(plain("")), [""]);
+        // Styles survive the cut.
+        let lines = wrap(
+            vec![
+                text("ann: ", Rgb(1, 2, 3)),
+                text("a long message here", Rgb(4, 5, 6)),
+            ],
+            12,
+        );
+        assert_eq!(text_of(lines.clone()), ["ann: a long ", "message here"]);
+        assert_eq!(lines[1].spans[0].style, text("", Rgb(4, 5, 6)).style);
+    }
+
+    #[test]
+    fn fading_is_stepped_and_the_typing_prompt_is_always_shown() {
+        let c = Rgb(200, 100, 40);
+        assert_eq!(faded(c, 1.0), c);
+        assert_eq!(faded(c, 0.9), faded(c, 0.76));
+        assert_ne!(faded(c, 0.7), faded(c, 0.76));
+        assert_eq!(faded(c, 0.0), Rgb(0, 0, 0));
+
+        let theme = Theme::default();
+        let log = log_with(&[0.0, 1.0, 2.0, 3.0]);
+        let entries = visible_lines(&log, 4.0, false);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 3));
+        let area = buf.area;
+        let newest = draw_lines(
+            &mut buf,
+            area,
+            &theme,
+            &entries,
+            Some(("me", Rgb(9, 9, 9), "hi")),
+        );
+        // Three rows for four lines and a prompt: the newest are kept.
+        assert_eq!(rows(&buf), ["a: 2", "a: 3", "me: hi\u{258c}"]);
+        assert_eq!(newest, Some(Rect::new(0, 1, 30, 1)));
+    }
 
     fn log_with(arrivals: &[f64]) -> ChatLog {
         let mut log = ChatLog::default();
@@ -285,9 +457,26 @@ mod tests {
                 text: i.to_string(),
                 color: 0,
                 at: *at,
+                system: false,
             });
         }
         log
+    }
+
+    #[test]
+    fn kill_lines_read_like_a_shell_log() {
+        let kill = |cause| {
+            kill_text(&KillLine {
+                victim: "jh".into(),
+                cause,
+            })
+        };
+        assert_eq!(kill(KillCause::Wall), "> jh hit a wall");
+        assert_eq!(kill(KillCause::OwnTrail), "> jh hit their own trail");
+        assert_eq!(
+            kill(KillCause::Trail("escher".into())),
+            "> jh derezzed by escher"
+        );
     }
 
     #[test]
