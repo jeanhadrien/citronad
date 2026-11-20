@@ -1,12 +1,16 @@
 //! Lightcycle + trail rendering.
 
 use bevy::prelude::*;
+use ratatui::buffer::Buffer;
+use ratatui::style::{Color as Tint, Style};
+use ratatui::text::Line;
 use shared::{Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
 
 use super::layers::Z_LABEL;
 use super::shape;
 use super::smooth::Rendered;
-use crate::theme::Theme;
+use crate::theme::{Rgb, Theme};
+use crate::tui::panel::Panel;
 
 /// Radius of the outline drawn for a lightcycle, in world units.
 pub(super) const RIDER_RADIUS: f32 = 14.0;
@@ -15,12 +19,13 @@ pub(super) const RIDER_RADIUS: f32 = 14.0;
 const MIN_SEGMENT: f32 = 0.01;
 /// World-space Y offset of the name label above the rider.
 const NAME_Y_OFFSET: f32 = 26.0;
-/// World-space font size; small relative to the 14-unit rider radius.
-const NAME_FONT_SIZE: f32 = 20.0;
+/// World height of a name tag's cell (twice its width); small relative to the
+/// 14-unit rider radius.
+const NAME_CELL_H: f32 = 20.0;
 /// Fallback label when `DisplayName` is missing or empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
 
-/// Local-only label entity tracking its rider.
+/// Local-only name tag entity tracking its rider.
 #[derive(Component)]
 pub struct NameLabel {
     rider: Entity,
@@ -87,13 +92,16 @@ pub fn draw_players(
     }
 }
 
-/// Spawn/update one world-space `Text2d` label per rider.
+/// Spawn/update one world-space name tag (a floating [`Panel`]) per rider.
 ///
-/// Local-only: labels are never replicated. Text comes from the replicated
+/// Local-only: tags are never replicated. Text comes from the replicated
 /// `DisplayName` (server-set; the chosen name for humans, the build's name for
-/// bots) with a hardcoded `"Player"` fallback while it is missing.
+/// bots) with a hardcoded `"Player"` fallback while it is missing. A tag is
+/// repainted only when its cells change; a new name of another width gets a
+/// new panel.
 pub fn sync_name_labels(
     mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
     riders: Query<
         (
             Entity,
@@ -108,14 +116,14 @@ pub fn sync_name_labels(
         Entity,
         &NameLabel,
         &mut Transform,
-        &mut Text2d,
-        &mut TextColor,
+        &mut Panel,
+        &mut Sprite,
         &mut Visibility,
     )>,
 ) {
     // Index existing labels by rider.
     let mut by_rider = bevy::platform::collections::HashMap::new();
-    for (entity, label, _, _, _, _) in &labels {
+    for (entity, label, ..) in &labels {
         by_rider.insert(label.rider, entity);
     }
 
@@ -127,35 +135,42 @@ pub fn sync_name_labels(
                 name.0.as_str()
             }
         });
+        let tint = Rgb::from_u32(color.0).into();
         let translation = Vec3::new(rendered.head.x, rendered.head.y + NAME_Y_OFFSET, Z_LABEL);
-        let tint = TextColor(Color::srgb_u32(color.0));
         let visibility = if alive.0 {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        let cols = Line::from(text).width().max(1) as u16;
 
         if let Some(label_entity) = by_rider.remove(&rider) {
-            let Ok((_, _, mut transform, mut text2d, mut text_color, mut vis)) =
+            let Ok((_, _, mut transform, mut panel, mut sprite, mut vis)) =
                 labels.get_mut(label_entity)
             else {
                 continue;
             };
-            if text2d.0 != text {
-                text2d.0 = text.to_string();
+            if panel.cols() != cols {
+                *panel = Panel::new(cols, 1, &mut images);
+                sprite.image = panel.image.clone();
+                sprite.custom_size = Some(tag_size(cols));
             }
+            draw_name(&mut panel.buf, text, tint);
+            panel.flush(&mut images);
             transform.translation = translation;
-            *text_color = tint;
             *vis = visibility;
         } else {
+            let mut panel = Panel::new(cols, 1, &mut images);
+            draw_name(&mut panel.buf, text, tint);
+            panel.flush(&mut images);
             commands.spawn((
                 NameLabel { rider },
-                Text2d::new(text),
-                TextFont {
-                    font_size: FontSize::Px(NAME_FONT_SIZE),
+                Sprite {
+                    image: panel.image.clone(),
+                    custom_size: Some(tag_size(cols)),
                     ..default()
                 },
-                tint,
+                panel,
                 Transform::from_translation(translation),
                 visibility,
             ));
@@ -168,9 +183,30 @@ pub fn sync_name_labels(
     }
 }
 
+/// World size of a tag `cols` cells wide.
+fn tag_size(cols: u16) -> Vec2 {
+    Vec2::new(f32::from(cols) * NAME_CELL_H / 2.0, NAME_CELL_H)
+}
+
+/// The name in the tag's single row.
+fn draw_name(buf: &mut Buffer, text: &str, color: Tint) {
+    buf.reset();
+    buf.set_string(0, 0, text, Style::new().fg(color));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_fills_the_tag_in_its_colour() {
+        let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 3, 1));
+        buf.set_string(0, 0, "old", Style::new());
+        draw_name(&mut buf, "jh", Tint::Rgb(1, 2, 3));
+        assert_eq!(buf[(0, 0)].symbol(), "j");
+        assert_eq!(buf[(1, 0)].fg, Tint::Rgb(1, 2, 3));
+        assert_eq!(buf[(2, 0)].symbol(), " ");
+    }
 
     #[test]
     fn coincident_points_are_dropped_but_corners_stay() {

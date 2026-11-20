@@ -13,6 +13,7 @@
 
 pub mod focus;
 pub mod grid;
+pub mod panel;
 pub mod raster;
 pub mod widgets;
 
@@ -127,7 +128,7 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 /// A transparent image the grid is painted into. Both worlds keep the data:
 /// it is edited on the CPU and uploaded whole when it changes.
-fn blank(w: u32, h: u32) -> Image {
+pub(crate) fn blank(w: u32, h: u32) -> Image {
     let mut image = Image::new_fill(
         Extent3d {
             width: w,

@@ -15,7 +15,7 @@ pub const CAMERA_FAR: f32 = CAMERA_Z - MIN_VISIBLE_Z;
 /// Arena grid, behind every gizmo.
 pub const Z_GRID: f32 = -5.0;
 
-/// Rider name labels (`Text2d`). Still drawn before gizmos, so under trails.
+/// Rider name labels (floating panels). Still drawn before gizmos, so under trails.
 pub const Z_LABEL: f32 = 10.0;
 
 const _: () = assert!(
