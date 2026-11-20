@@ -5,7 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Widget};
+use ratatui::widgets::{Block, Clear, Widget};
 
 use super::raster::BACKING;
 use crate::theme::{Rgb, Theme};
@@ -72,12 +72,14 @@ pub fn stack(
     }
 }
 
-/// An opaque boxed panel (menus, banners). Returns the area inside the border.
+/// An opaque boxed panel (menus, banners), wiping what was drawn under it.
+/// Returns the area inside the border.
 pub fn panel(buf: &mut Buffer, area: Rect, theme: &Theme) -> Rect {
     let block = Block::bordered()
         .border_style(Style::new().fg(theme.panel_edge.into()))
         .style(Style::new().bg(theme.panel_fill.into()));
     let inner = block.inner(area);
+    Clear.render(area, buf);
     block.render(area, buf);
     inner
 }

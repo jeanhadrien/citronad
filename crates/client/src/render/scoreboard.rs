@@ -1,19 +1,34 @@
 //! Scoreboard overlay: every rider's match record (kills, deaths, round wins)
 //! and humans' ping, as the server replicates them. Shown while Tab is held,
-//! and on its own on the end screen of a match.
+//! and on its own on the end screen of a match. Drawn into the terminal grid.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
 use lightyear::prelude::Predicted;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Margin};
+use ratatui::style::Style;
+use ratatui::text::Line;
+use ratatui::widgets::{Cell, Row as TableRow, Table, Widget};
 use shared::{DisplayName, MatchPhase, MatchStatus, Player, RoundTrip, Score};
 
 use crate::chat::ChatState;
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
 use crate::theme::Theme;
+use crate::tui::widgets::panel;
+use crate::tui::{Tui, TuiSet};
 
 /// Key held to show the scoreboard.
 const KEY: KeyCode = KeyCode::Tab;
+
+/// Widest name column, in cells (longer names are cut).
+const NAME_MAX: u16 = 20;
+/// Fixed columns: kills, deaths, wins, ping.
+const KILLS_W: u16 = 5;
+const DEATHS_W: u16 = 6;
+const WINS_W: u16 = 4;
+const PING_W: u16 = 7;
+const GAP: u16 = 2;
 
 /// Whether the scoreboard is up this frame; the death panel stays out of its way.
 #[derive(Resource, Default)]
@@ -55,8 +70,8 @@ pub fn visible(
     phase == ConnectionPhase::Playing && !menu_open && !typing && (held || over)
 }
 
-pub fn scoreboard_ui(
-    mut contexts: EguiContexts,
+pub fn draw_scoreboard(
+    mut tui: ResMut<Tui>,
     session: Res<Session>,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
@@ -85,9 +100,6 @@ pub fn scoreboard_ui(
     if !shown.0 {
         return;
     }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
     let mut rows: Vec<Row> = riders
         .iter()
         .map(|(name, score, ping, me)| Row {
@@ -100,50 +112,67 @@ pub fn scoreboard_ui(
         .collect();
     sort(&mut rows);
     let wins = status.is_some_and(|s| s.rounds > 1);
+    draw_board(&mut tui.buf, &theme, &rows, wins);
+}
 
-    egui::Area::new("scoreboard".into())
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .interactable(false)
-        .show(ctx, |ui| {
-            theme.panel_frame().show(ui, |ui| {
-                ui.set_min_width(384.0);
-                egui::Grid::new("scoreboard_rows")
-                    .num_columns(if wins { 5 } else { 4 })
-                    .spacing([24.0, 6.0])
-                    .show(ui, |ui| {
-                        let head = |ui: &mut egui::Ui, text: &str| {
-                            ui.label(egui::RichText::new(text).size(14.0).color(theme.dim()));
-                        };
-                        head(ui, "PLAYER");
-                        head(ui, "KILLS");
-                        head(ui, "DEATHS");
-                        if wins {
-                            head(ui, "WINS");
-                        }
-                        head(ui, "PING");
-                        ui.end_row();
-                        for row in &rows {
-                            let color = if row.me {
-                                theme.accent.egui()
-                            } else {
-                                theme.body.egui()
-                            };
-                            let cell = |ui: &mut egui::Ui, text: String| {
-                                let text = egui::RichText::new(text).size(16.0).color(color);
-                                ui.label(if row.me { text.strong() } else { text });
-                            };
-                            cell(ui, row.name.clone());
-                            cell(ui, row.score.kills.to_string());
-                            cell(ui, row.score.deaths.to_string());
-                            if wins {
-                                cell(ui, row.score.wins.to_string());
-                            }
-                            cell(ui, row.ping.map_or(String::new(), |ms| format!("{ms} ms")));
-                            ui.end_row();
-                        }
-                    });
-            });
-        });
+/// The boxed table, centred. Rows past the bottom of the grid are cut.
+fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool) {
+    let name_w = rows
+        .iter()
+        .map(|r| r.name.chars().count() as u16)
+        .max()
+        .unwrap_or(0)
+        .clamp(6, NAME_MAX);
+    let mut widths = vec![name_w, KILLS_W, DEATHS_W];
+    if wins {
+        widths.push(WINS_W);
+    }
+    widths.push(PING_W);
+    let inner_w = widths.iter().sum::<u16>() + GAP * (widths.len() as u16 - 1);
+    let area = buf.area.centered(
+        Constraint::Length(inner_w + 4),
+        Constraint::Length(rows.len() as u16 + 3),
+    );
+    let inner = panel(buf, area, theme).inner(Margin::new(1, 0));
+
+    let right = |s: String| Cell::from(Line::from(s).right_aligned());
+    let mut head = vec![
+        Cell::from("PLAYER"),
+        right("KILLS".into()),
+        right("DEATHS".into()),
+    ];
+    if wins {
+        head.push(right("WINS".into()));
+    }
+    head.push(right("PING".into()));
+    let body = rows.iter().map(|r| {
+        let mut cells = vec![
+            Cell::from(r.name.clone()),
+            right(r.score.kills.to_string()),
+            right(r.score.deaths.to_string()),
+        ];
+        if wins {
+            cells.push(right(r.score.wins.to_string()));
+        }
+        cells.push(right(r.ping.map_or(String::new(), |ms| format!("{ms} ms"))));
+        let color = if r.me { theme.accent } else { theme.body };
+        TableRow::new(cells).style(Style::new().fg(color.into()))
+    });
+    Table::new(body, widths.iter().map(|w| Constraint::Length(*w)))
+        .column_spacing(GAP)
+        .header(TableRow::new(head).style(Style::new().fg(theme.text.into())))
+        .render(inner, buf);
+}
+
+pub fn add_scoreboard(app: &mut App) {
+    app.init_resource::<ScoreboardShown>();
+    app.add_systems(
+        Update,
+        // Over the round banner of the end screen.
+        draw_scoreboard
+            .in_set(TuiSet::Draw)
+            .after(super::round::draw_round),
+    );
 }
 
 #[cfg(test)]
@@ -161,6 +190,36 @@ mod tests {
             ping: None,
             me: false,
         }
+    }
+
+    #[test]
+    fn the_board_is_a_centred_box_with_a_wins_column_only_for_several_rounds() {
+        use crate::tui::widgets::row_text;
+        let theme = Theme::default();
+        let mut mine = row("Ann", 2, 5, 1);
+        mine.ping = Some(31);
+        mine.me = true;
+        let rows = [mine, row("Bob", 0, 1, 4)];
+        let draw = |wins| {
+            let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 60, 20));
+            draw_board(&mut buf, &theme, &rows, wins);
+            buf
+        };
+        let buf = draw(true);
+        // Header, two riders, borders: 5 rows around the middle.
+        let top = (0..20)
+            .find(|y| row_text(&buf, *y).contains('\u{250c}'))
+            .unwrap();
+        assert!((7..=8).contains(&top));
+        assert!(row_text(&buf, top + 1).contains("WINS"));
+        assert!(row_text(&buf, top + 2).contains("Ann"));
+        assert!(row_text(&buf, top + 2).contains("31 ms"));
+        assert!(row_text(&buf, top + 3).contains("Bob"));
+        assert!(!row_text(&draw(false), top + 1).contains("WINS"));
+        // Own row in the accent colour.
+        let line: Vec<char> = row_text(&buf, top + 2).chars().collect();
+        let x = line.iter().position(|c| *c == 'A').unwrap() as u16;
+        assert_eq!(buf[(x, top + 2)].fg, theme.accent.into());
     }
 
     #[test]

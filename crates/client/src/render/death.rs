@@ -1,20 +1,26 @@
-//! Centered death prompt drawn with egui, reusing the menu panel style.
+//! Centered death prompt, a boxed panel in the terminal grid.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, ControlledBy, Predicted};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Alignment, Constraint};
+use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
 use shared::{IsAlive, MatchPhase, MatchStatus, Player, PlayerInput};
 
-use super::scoreboard::ScoreboardShown;
+use super::scoreboard::{ScoreboardShown, draw_scoreboard};
 use crate::connection::{ConnectionPhase, Session};
 use crate::input::RespawnUi;
 use crate::menu::MenuState;
 use crate::theme::Theme;
+use crate::tui::widgets::{panel, stack, text};
+use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialState;
 
-// Pure text logic; unchanged from the Bevy-UI version.
+/// Narrowest panel, in cells.
+const MIN_WIDTH: u16 = 40;
+
 pub fn prompt(alive: bool, respawn: &RespawnUi) -> &'static str {
     if alive {
         ""
@@ -34,7 +40,7 @@ pub fn prompt(alive: bool, respawn: &RespawnUi) -> &'static str {
 
 const WAIT_TEXT: &str = "Waiting for the next round...";
 
-// Visibility + text in one pure helper so tests skip the egui context:
+// Visibility + text in one pure helper so tests skip the ECS:
 // hidden while the menu is open or outside Playing, else the prompt above.
 // When the match forbids respawning the dead wait for the next round, and the
 // round banner replaces this panel between rounds.
@@ -71,8 +77,24 @@ fn title(round: Option<&MatchStatus>) -> &'static str {
     }
 }
 
-pub fn death_ui(
-    mut contexts: EguiContexts,
+/// A centred box: the headline in the danger colour, then the prompt.
+fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str) {
+    let lines = vec![
+        Line::from(text(head, theme.danger)),
+        Line::default(),
+        Line::from(text(msg, theme.body)),
+    ];
+    let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
+    let area = buf.area.centered(
+        Constraint::Length(wide.max(MIN_WIDTH)),
+        Constraint::Length(lines.len() as u16 + 2),
+    );
+    let inner = panel(buf, area, theme);
+    stack(buf, inner, Alignment::Center, false, lines);
+}
+
+pub fn draw_death(
+    mut tui: ResMut<Tui>,
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
@@ -101,42 +123,24 @@ pub fn death_ui(
             .iter()
             .find(|(_, controlled)| controlled.is_none_or(|c| c.owner == client))
     });
-    let text = death_message(
+    let msg = death_message(
         session.phase(),
         menu.open,
         local.map(|(alive, _)| alive.0),
         &respawn,
         round,
     );
-    if text.is_empty() {
-        return;
+    if !msg.is_empty() {
+        draw_panel(&mut tui.buf, &theme, title(round), msg);
     }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    // Same panel look as the menu; default Middle order plus the menu's
-    // own visibility rule (menu.open hides this) keeps the menu on top.
-    egui::Area::new("death_prompt".into())
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .interactable(false)
-        .show(ctx, |ui| {
-            theme.panel_frame().show(ui, |ui| {
-                ui.set_min_width(384.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(title(round))
-                            .size(36.0)
-                            .strong()
-                            .color(theme.danger.egui()),
-                    );
-                    ui.label(
-                        egui::RichText::new(text)
-                            .size(18.0)
-                            .color(theme.body.egui()),
-                    );
-                });
-            });
-        });
+}
+
+pub fn add_death(app: &mut App) {
+    // After the scoreboard, which decides whether it is up.
+    app.add_systems(
+        Update,
+        draw_death.in_set(TuiSet::Draw).after(draw_scoreboard),
+    );
 }
 
 #[cfg(test)]
@@ -144,6 +148,22 @@ mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use lightyear::prelude::{Controlled, PeerId, RemoteId};
+
+    #[test]
+    fn the_panel_is_a_centred_box_with_headline_and_prompt() {
+        use crate::tui::widgets::row_text;
+        use ratatui::layout::Rect;
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+        draw_panel(
+            &mut buf,
+            &Theme::default(),
+            "YOU DIED",
+            "Press Space to respawn",
+        );
+        assert!(row_text(&buf, 11).contains("YOU DIED"));
+        assert!(row_text(&buf, 13).contains("Press Space to respawn"));
+        assert_eq!(buf[(20, 10)].symbol(), "\u{250c}");
+    }
 
     #[test]
     fn death_panel_tracks_life_menu_and_disconnect() {
@@ -235,7 +255,7 @@ mod tests {
         assert!(prompt(false, &refused).contains("next round"));
     }
 
-    // Mirrors death_ui's lookup + visibility without an egui context.
+    // Mirrors draw_death's lookup + visibility without a frame.
     #[derive(Resource, Default)]
     struct Probe(String);
 

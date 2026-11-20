@@ -91,27 +91,20 @@ fn main() {
             .after(connection::monitor_connection)
             .before(input::buffer_keyboard_input),
     );
-    app.init_resource::<render::ScoreboardShown>();
-    // The terminal grid (`tui/`) draws the HUD, round bar and tutorial panel;
-    // the rest is still egui, on a camera above it. One pass, ordered so the
-    // menu stays above death/chat on any same-order tie (menu.open also hides
-    // both outright).
+    // The terminal grid (`tui/`) draws the HUD, round bar, tutorial panel,
+    // scoreboard, death panel and chat; the menu and the debug panel are still
+    // egui, on a camera above it (menu.open also hides the in-game panels).
     tui::add_tui(&mut app);
     render::add_hud(&mut app);
     render::add_round(&mut app);
+    render::add_scoreboard(&mut app);
+    render::add_death(&mut app);
+    chat::add_chat(&mut app);
     app.add_systems(
         EguiPrimaryContextPass,
         (
             theme::apply_egui_theme,
-            (
-                // Decides first whether the board is up: the death panel
-                // makes room for it.
-                render::scoreboard_ui.before(render::death_ui),
-                render::death_ui,
-                render::debug_panel_ui,
-                chat::chat_ui,
-                menu::menu_ui,
-            ),
+            (render::debug_panel_ui, menu::menu_ui),
         )
             .chain(),
     );

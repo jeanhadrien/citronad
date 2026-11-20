@@ -1,5 +1,5 @@
 //! The client's design tokens: one [`Theme`] drives the UI (terminal grid, egui
-//! menu, death prompt) *and* the world (clear color, grid, walls, line width).
+//! menu) *and* the world (clear color, grid, walls, line width).
 //!
 //! Themes are plain data. [`ThemeId`] is what gets saved in the preferences;
 //! [`Theme::from_id`] turns it into the full token set. Adding a theme means
@@ -240,7 +240,7 @@ impl Theme {
             .inner_margin(egui::Margin::same(margin))
     }
 
-    /// Centered dialog frame (menu + death prompt).
+    /// Centered dialog frame (menu).
     pub fn panel_frame(&self) -> egui::Frame {
         self.frame(self.panel_radius, 28)
     }

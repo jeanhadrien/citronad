@@ -14,12 +14,12 @@ pub mod smooth;
 
 pub use arena::{apply_world_theme, draw_arena, spawn_grid};
 pub use camera::{follow_player, setup_camera};
-pub use death::death_ui;
+pub use death::add_death;
 pub use debug::{DebugOverlay, debug_panel_ui, draw_bot_debug};
 pub use fog::add_fog;
 pub use fx::{FxSettings, add_fx};
 pub use hud::add_hud;
 pub use player::{draw_players, draw_trails, sync_name_labels};
 pub use round::add_round;
-pub use scoreboard::{ScoreboardShown, scoreboard_ui};
+pub use scoreboard::add_scoreboard;
 pub use smooth::{RenderSet, add_smoothing};
