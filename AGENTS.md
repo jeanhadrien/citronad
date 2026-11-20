@@ -77,7 +77,7 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `EXPLORATION.md` (Armagetron ideas), `BOT-AI-EXPLORATION.md` (bot research) — not committed work.
 - `TODO.md` — things to do later, per scope (bot ideas, audio, spectator mode).
 - `plans/telemetry.md` — observability plan (OTLP from servers and clients; draft, not implemented).
-- `plans/menu.md` — terminal-style UI redesign of every client screen (ratatui via soft_ratatui, tachyonfx effects; phases 1-3 done: grid, HUD, in-game panels, menu; floating name tags, effects and kill feed are draft).
+- `plans/menu.md` — terminal-style UI of every client screen (ratatui via soft_ratatui, tachyonfx effects): implemented, phases 0-6 (grid, HUD, in-game panels, menu, name tags, effects, kill feed); open items listed in its findings.
 
 # Agent (you)
 

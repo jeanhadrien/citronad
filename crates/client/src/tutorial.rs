@@ -101,7 +101,16 @@ pub fn add_tutorial(app: &mut App) {
     {
         app.add_systems(PreUpdate, poll_tutorial);
         app.add_systems(Update, draw_goal.in_set(crate::render::RenderSet::Draw));
-        app.add_systems(Update, native::draw_panel.in_set(crate::tui::TuiSet::Draw));
+        // Same cells as the chat and the status badge: draw after them.
+        app.add_systems(
+            Update,
+            native::draw_panel
+                .in_set(crate::tui::TuiSet::Draw)
+                .after(crate::chat::draw_chat)
+                .after(crate::render::round::draw_round)
+                .after(crate::render::hud::draw_status_badge)
+                .before(crate::render::scoreboard::draw_scoreboard),
+        );
         app.add_systems(Last, stop_tutorial_on_exit);
     }
 }

@@ -28,6 +28,7 @@ use crate::theme::{Rgb, Theme};
 use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, stack, text};
 use crate::tui::{Tui, TuiSet};
+use crate::tutorial::TutorialState;
 
 /// Lines kept in memory.
 const LOG_CAP: usize = 50;
@@ -200,6 +201,7 @@ pub fn chat_controls(
 /// Move arriving chat lines and kill notices into the log.
 pub fn receive_chat(
     time: Res<Time<Real>>,
+    tutorial: Res<TutorialState>,
     mut clients: Query<
         (
             &mut MessageReceiver<ChatLine>,
@@ -220,7 +222,11 @@ pub fn receive_chat(
                 system: false,
             });
         }
+        // The tutorial server sends a kill line on every failed attempt.
         for kill in kills.receive() {
+            if tutorial.active() {
+                continue;
+            }
             log.push(ChatEntry {
                 name: String::new(),
                 text: kill_text(&kill),

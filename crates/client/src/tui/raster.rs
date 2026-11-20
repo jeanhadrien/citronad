@@ -39,11 +39,8 @@ fn font() -> Font<'static> {
     Font::try_from_bytes(FONT).expect("embedded font parses")
 }
 
-/// Native cell (pixels) of the font at scale 1.
-pub fn native_cell() -> (u32, u32) {
-    let b = SoftBackend::<EmbeddedTTF>::new(1, 1, FONT_PX, font(), None, None);
-    (b.char_width as u32, b.char_height as u32)
-}
+/// Native cell (pixels) of the font at scale 1; a test checks the font agrees.
+pub const NATIVE_CELL: (u32, u32) = (8, 16);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fill {
@@ -213,7 +210,7 @@ mod tests {
             cols,
             rows,
             k: 1,
-            cell: native_cell(),
+            cell: NATIVE_CELL,
             margin: (0, 0),
         });
         let (w, h) = raster.size_px();
@@ -222,7 +219,8 @@ mod tests {
 
     #[test]
     fn the_font_cell_is_eight_by_sixteen_at_every_scale() {
-        assert_eq!(native_cell(), (8, 16));
+        let b = SoftBackend::<EmbeddedTTF>::new(1, 1, FONT_PX, font(), None, None);
+        assert_eq!((b.char_width as u32, b.char_height as u32), NATIVE_CELL);
         for k in 1..=3 {
             let b = SoftBackend::<EmbeddedTTF>::new(1, 1, FONT_PX * k, font(), None, None);
             assert_eq!((b.char_width as u32, b.char_height as u32), (8 * k, 16 * k));

@@ -35,7 +35,7 @@ bevy = { workspace = true, features = [
 lightyear = { workspace = true, features = ["raw_connection", "input_native"] }
 # Only for `TransportSystems` (ordering the simulated uplink delay); same version as lightyear.
 lightyear_transport.workspace = true
-bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_clipboard"] }
+bevy_egui = { workspace = true, features = ["render", "default_fonts"] }
 # Terminal-style UI: ratatui buffers rasterised on the CPU into a Bevy image
 # (`tui/`). No crossterm; ratatui is only used for layout and widgets.
 ratatui = { version = "0.30", default-features = false }
@@ -46,7 +46,7 @@ base64 = "0.22"
 rand.workspace = true
 serde.workspace = true
 serde_json = "1"
-tachyonfx = { version = "0.25", default-features = false, features = ["std", "std-duration", "sendable"] }
+tachyonfx = { version = "0.25", default-features = false, features = ["std", "wasm", "sendable"] }
 
 # Native: raw UDP and a config file in the platform config dir.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

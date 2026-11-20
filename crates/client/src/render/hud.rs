@@ -20,6 +20,8 @@ use crate::tui::{Tui, TuiSet};
 
 /// The ping is re-read this often: a live value would redraw every frame.
 const PING_REFRESH_SECS: f64 = 1.0;
+/// The `SPD` number is re-read this often (about 4 Hz) for the same reason.
+const SPEED_REFRESH_SECS: f64 = 0.25;
 
 // Same visibility rule as the old retained HUD.
 pub fn hud_visible(phase: ConnectionPhase, menu_open: bool, alive: Option<bool>) -> bool {
@@ -99,7 +101,9 @@ pub fn draw_hud(
         ),
     >,
     mut fx: ResMut<Effects>,
+    time: Res<Time<Real>>,
     mut was_red: Local<bool>,
+    mut readout: Local<(f64, f32)>,
 ) {
     let local = clients.single().ok().and_then(|client| {
         players
@@ -117,6 +121,10 @@ pub fn draw_hud(
         return;
     };
     let fraction = rubber_fraction(rubber.0);
+    let now = time.elapsed_secs_f64();
+    if now - readout.0 >= SPEED_REFRESH_SECS {
+        *readout = (now, speed.0);
+    }
     let lines = vec![
         gauge(
             "RUB",
@@ -128,7 +136,7 @@ pub fn draw_hud(
         gauge(
             "SPD",
             speed.0 / MAX_SPEED_MULT,
-            &format!("{:.1}x", speed.0),
+            &format!("{:.1}x", readout.1),
             theme.accent,
             &theme,
         ),
@@ -150,7 +158,14 @@ pub fn draw_hud(
 }
 
 pub fn add_hud(app: &mut App) {
-    app.add_systems(Update, (draw_hud, draw_status_badge).in_set(TuiSet::Draw));
+    // After the round bar (it wins on a narrow grid), before the scoreboard.
+    app.add_systems(
+        Update,
+        (draw_hud, draw_status_badge)
+            .in_set(TuiSet::Draw)
+            .after(super::round::draw_round)
+            .before(super::scoreboard::draw_scoreboard),
+    );
 }
 
 #[cfg(test)]

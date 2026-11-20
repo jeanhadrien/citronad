@@ -767,6 +767,11 @@ pub fn menu_frame(
         memory.screen = None;
         memory.capturing = false;
         focus.editing = false;
+        // Keep the cursor current, so the first open frame is not "movement".
+        focus.cursor = window
+            .single()
+            .ok()
+            .and_then(|w| w.cursor_position().map(|p| p * w.scale_factor()));
         return;
     }
     let now = time.elapsed_secs_f64();

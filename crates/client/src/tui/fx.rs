@@ -13,6 +13,11 @@ use tachyonfx::{Effect, EffectManager, Interpolation, Motion};
 use super::Tui;
 use crate::render::FxSettings;
 
+// Rgb on purpose: the raster paints any other colour as the default text
+// colour, and `Color::Black` as the translucent backing (`raster.rs`).
+const WHITE: Color = Color::Rgb(255, 255, 255);
+const BLACK: Color = Color::Rgb(0, 0, 0);
+
 /// What an effect is for; starting one replaces the running one of the same
 /// kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,7 +56,7 @@ fn effect(kind: Slot) -> Effect {
         Slot::Death => fx::parallel(&[
             fx::coalesce(300),
             fx::with_duration(
-                std::time::Duration::from_millis(400),
+                tachyonfx::Duration::from_millis(400),
                 Effect::new(
                     Glitch::builder()
                         .cell_glitch_ratio(0.15)
@@ -62,15 +67,15 @@ fn effect(kind: Slot) -> Effect {
             ),
         ]),
         // The gauge flashes white and settles to its colour.
-        Slot::Rubber => fx::fade_from_fg(Color::White, (400, Interpolation::SineOut)),
+        Slot::Rubber => fx::fade_from_fg(WHITE, (400, Interpolation::SineOut)),
         Slot::Banner => fx::sweep_in(
             Motion::LeftToRight,
             8,
             0,
-            Color::Black,
+            BLACK,
             (300, Interpolation::QuadOut),
         ),
-        Slot::Chat => fx::fade_from_fg(Color::Black, (250, Interpolation::Linear)),
+        Slot::Chat => fx::fade_from_fg(BLACK, (250, Interpolation::Linear)),
     }
 }
 
@@ -88,7 +93,7 @@ pub fn run(
     }
     if manager.is_running() {
         let area = tui.area();
-        manager.process_effects(time.delta(), &mut tui.buf, area);
+        manager.process_effects(time.delta().into(), &mut tui.buf, area);
     }
 }
 
@@ -96,7 +101,7 @@ pub fn run(
 mod tests {
     use super::*;
     use ratatui::buffer::Buffer;
-    use std::time::Duration;
+    use tachyonfx::Duration;
 
     const AREA: Rect = Rect::new(0, 0, 20, 4);
 

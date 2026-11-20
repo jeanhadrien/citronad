@@ -149,8 +149,9 @@ pub(crate) fn blank(w: u32, h: u32) -> Image {
     image
 }
 
-/// Follow the window: rebuild the grid, image and sprite when its size (or
-/// scale factor) changes, then clear the frame.
+/// Follow the window: rebuild the grid and image when the grid changes, and
+/// place the sprite whenever the window size or scale factor does (a 1 px
+/// resize keeps the grid but moves the margin), then clear the frame.
 fn begin(
     mut tui: ResMut<Tui>,
     window: Query<&Window, With<PrimaryWindow>>,
@@ -161,18 +162,22 @@ fn begin(
         return;
     };
     let win = (window.physical_width(), window.physical_height());
-    let grid = Grid::fit(win, raster::native_cell());
-    if grid != tui.grid {
+    let scale = window.scale_factor();
+    let grid = Grid::fit(win, raster::NATIVE_CELL);
+    let rebuilt = grid != tui.grid;
+    if rebuilt || (win, scale) != (tui.win, tui.scale) {
         let Ok((mut sprite, mut at, mut visibility)) = sprite.single_mut() else {
             return;
         };
-        tui.grid = grid;
         tui.win = win;
-        tui.scale = window.scale_factor();
-        tui.raster = grid.as_ref().map(Raster::new);
-        tui.buf = grid.map_or_else(Buffer::default, |g| {
-            Buffer::empty(Rect::new(0, 0, g.cols, g.rows))
-        });
+        tui.scale = scale;
+        if rebuilt {
+            tui.grid = grid;
+            tui.raster = grid.as_ref().map(Raster::new);
+            tui.buf = grid.map_or_else(Buffer::default, |g| {
+                Buffer::empty(Rect::new(0, 0, g.cols, g.rows))
+            });
+        }
         *visibility = if grid.is_some() {
             Visibility::Inherited
         } else {
@@ -180,9 +185,7 @@ fn begin(
         };
         if let (Some(grid), Some(raster)) = (grid, &tui.raster) {
             let (w, h) = raster.size_px();
-            let scale = window.scale_factor();
-            let id = sprite.image.id();
-            if let Some(mut image) = images.get_mut(id) {
+            if rebuilt && let Some(mut image) = images.get_mut(sprite.image.id()) {
                 *image = blank(w as u32, h as u32);
             }
             // Pixel-exact: the top-left corner lands on a whole window pixel.
