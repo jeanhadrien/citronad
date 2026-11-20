@@ -23,6 +23,9 @@ bevy = { workspace = true, features = [
     "bevy_mesh",
     "bevy_shader",
     "bevy_material",
+    # Not used by us, but lightyear's `metrics` (enabled by the server) pulls
+    # bevy_text in, whose text2d systems then need TextPlugin's font assets.
+    "bevy_text",
     "bevy_window",
     "bevy_winit",
     "bevy_sprite",
