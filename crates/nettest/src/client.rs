@@ -416,14 +416,27 @@ impl TestClient {
         self.app.update();
     }
 
-    /// Chat lines received so far as `name: text`, oldest first.
+    /// Player chat lines received so far as `name: text`, oldest first.
     pub fn chat_lines(&self) -> Vec<String> {
         self.app
             .world()
             .resource::<tc::chat::ChatLog>()
             .0
             .iter()
+            .filter(|entry| !entry.system)
             .map(|entry| format!("{}: {}", entry.name, entry.text))
+            .collect()
+    }
+
+    /// Kill-feed lines received so far, oldest first.
+    pub fn kill_lines(&self) -> Vec<String> {
+        self.app
+            .world()
+            .resource::<tc::chat::ChatLog>()
+            .0
+            .iter()
+            .filter(|entry| entry.system)
+            .map(|entry| entry.text.clone())
             .collect()
     }
 
@@ -434,6 +447,7 @@ impl TestClient {
             .resource::<tc::chat::ChatLog>()
             .0
             .iter()
+            .filter(|entry| !entry.system)
             .map(|entry| entry.color)
             .collect()
     }

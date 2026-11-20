@@ -56,7 +56,7 @@ reconciliation only. A trail is one `Trail(Vec<Vec2>)` of corners, sent on
 turns. Turns are sequenced `TurnCommand`s resent in each tick's `TurnBatch`
 (<= 16 commands, 48 ticks), decided once by the server within a 12-tick late
 window. The first message of a link is `SessionHello`; nothing replicates
-before admission.
+before admission. Chat and the kill feed (`KillLine`, one per death) are server-to-client messages on `ChatChannel`.
 
 ## Test
 

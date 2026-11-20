@@ -1,15 +1,43 @@
 //! Player chat: receive lines from admitted clients, label them with the
 //! server-known name of the sender and broadcast them to everyone admitted.
+//! Also the kill feed: each death goes out the same way.
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
-use shared::protocol::{ChatChannel, ChatLine, ChatSend, sanitize_chat};
-use shared::{DisplayName, PlayerColor};
+use shared::protocol::{ChatChannel, ChatLine, ChatSend, KillCause, KillLine, sanitize_chat};
+use shared::{DeathCause, DeathLog, DisplayName, PlayerColor};
 
 use crate::admission::AwaitingHello;
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
 use crate::systems::Human;
+
+/// Tell every admitted link about this tick's deaths (the kill feed). Reads
+/// the death log without draining it; names are the riders' display names.
+pub fn broadcast_kills(
+    deaths: Res<DeathLog>,
+    names: Query<&DisplayName>,
+    mut outgoing: Query<&mut MessageSender<KillLine>, (With<Connected>, Without<AwaitingHello>)>,
+) {
+    let name = |e: Entity| names.get(e).ok().map(|n| n.0.clone());
+    for record in &deaths.0 {
+        let Some(victim) = name(record.victim) else {
+            continue;
+        };
+        let cause = match record.cause {
+            DeathCause::Wall => KillCause::Wall,
+            DeathCause::OwnTrail => KillCause::OwnTrail,
+            DeathCause::Trail(killer) => match name(killer) {
+                Some(killer) => KillCause::Trail(killer),
+                None => continue,
+            },
+        };
+        let line = KillLine { victim, cause };
+        for mut sender in &mut outgoing {
+            sender.send::<ChatChannel>(line.clone());
+        }
+    }
+}
 
 /// Collect this frame's chat lines from all admitted links and broadcast them.
 ///

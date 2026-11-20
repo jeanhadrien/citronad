@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 14;
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -285,6 +285,22 @@ pub struct ChatLine {
     pub color: u32,
 }
 
+/// What a rider died against, with the killer's name when another rider's
+/// trail did it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KillCause {
+    Wall,
+    OwnTrail,
+    Trail(String),
+}
+
+/// Server -> every admitted client: `victim` (a display name) died.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KillLine {
+    pub victim: String,
+    pub cause: KillCause,
+}
+
 /// Client -> server: the rider look the player chose. Sent on
 /// [`SessionChannel`] (ordered), so the newest value always wins. The server
 /// stores it per link; it applies to whichever rider the link owns.
@@ -295,7 +311,7 @@ pub struct SetLook {
     pub shape: RiderShape,
 }
 
-/// Ordered-reliable channel for [`ChatSend`] and [`ChatLine`].
+/// Ordered-reliable channel for [`ChatSend`], [`ChatLine`] and [`KillLine`].
 pub struct ChatChannel;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -512,6 +528,9 @@ pub fn register_protocol(app: &mut App) {
     // Registered last on purpose, like the ticket: appending keeps earlier ids stable.
     app.register_message::<SetLook>()
         .add_direction(NetworkDirection::ClientToServer);
+    // Appended after `SetLook` for the same reason.
+    app.register_message::<KillLine>()
+        .add_direction(NetworkDirection::ServerToClient);
     // --- Input ---
     app.add_plugins(InputPlugin::<PlayerInput>::default());
 

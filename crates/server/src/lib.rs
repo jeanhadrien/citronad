@@ -147,6 +147,8 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
             shared::simulate_players,
             // Reads the death log before `resolve_deaths` drains it.
             game::count_scores,
+            // Same: reads the log before it is drained.
+            chat::broadcast_kills,
             // Reads the end-of-tick state before anything is despawned.
             elimination::resolve_deaths,
             // Only ranked servers report results (see `ranked`).

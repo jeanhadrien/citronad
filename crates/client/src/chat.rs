@@ -17,7 +17,8 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::text::{Line, Span};
 use shared::protocol::{
-    ChatChannel, ChatLine, ChatSend, MAX_CHAT_CHARS, is_chat_char, sanitize_chat,
+    ChatChannel, ChatLine, ChatSend, KillCause, KillLine, MAX_CHAT_CHARS, is_chat_char,
+    sanitize_chat,
 };
 
 use crate::connection::{ConnectionPhase, Session};
@@ -70,6 +71,19 @@ pub struct ChatEntry {
     /// Sender color (packed RGB).
     pub color: u32,
     pub at: f64,
+    /// A server notice (kill feed): `text` is the whole line, drawn in the
+    /// warn colour with no sender.
+    pub system: bool,
+}
+
+/// The shell-log line of a death: `> escher derezzed by jh`.
+fn kill_text(kill: &KillLine) -> String {
+    let victim = &kill.victim;
+    match &kill.cause {
+        KillCause::Wall => format!("> {victim} hit a wall"),
+        KillCause::OwnTrail => format!("> {victim} hit their own trail"),
+        KillCause::Trail(killer) => format!("> {victim} derezzed by {killer}"),
+    }
 }
 
 #[derive(Resource, Default)]
@@ -183,19 +197,36 @@ pub fn chat_controls(
     }
 }
 
-/// Move arriving chat lines into the log.
+/// Move arriving chat lines and kill notices into the log.
 pub fn receive_chat(
     time: Res<Time<Real>>,
-    mut clients: Query<&mut MessageReceiver<ChatLine>, (With<Client>, With<Connected>)>,
+    mut clients: Query<
+        (
+            &mut MessageReceiver<ChatLine>,
+            &mut MessageReceiver<KillLine>,
+        ),
+        (With<Client>, With<Connected>),
+    >,
     mut log: ResMut<ChatLog>,
 ) {
-    for mut receiver in &mut clients {
-        for line in receiver.receive() {
+    let at = time.elapsed_secs_f64();
+    for (mut chat, mut kills) in &mut clients {
+        for line in chat.receive() {
             log.push(ChatEntry {
                 name: line.name,
                 text: line.text,
                 color: line.color,
-                at: time.elapsed_secs_f64(),
+                at,
+                system: false,
+            });
+        }
+        for kill in kills.receive() {
+            log.push(ChatEntry {
+                name: String::new(),
+                text: kill_text(&kill),
+                color: 0,
+                at,
+                system: true,
             });
         }
     }
@@ -257,16 +288,18 @@ fn draw_lines(
     let wrapped: Vec<Vec<Line<'static>>> = entries
         .iter()
         .map(|(entry, alpha)| {
-            wrap(
+            let spans = if entry.system {
+                vec![text(entry.text.clone(), faded(theme.warn, *alpha))]
+            } else {
                 vec![
                     text(
                         format!("{}: ", entry.name),
                         faded(Rgb::from_u32(entry.color), *alpha),
                     ),
                     text(entry.text.clone(), faded(theme.body, *alpha)),
-                ],
-                area.width,
-            )
+                ]
+            };
+            wrap(spans, area.width)
         })
         .collect();
     let last_len = wrapped.last().map_or(0, Vec::len);
@@ -418,9 +451,26 @@ mod tests {
                 text: i.to_string(),
                 color: 0,
                 at: *at,
+                system: false,
             });
         }
         log
+    }
+
+    #[test]
+    fn kill_lines_read_like_a_shell_log() {
+        let kill = |cause| {
+            kill_text(&KillLine {
+                victim: "jh".into(),
+                cause,
+            })
+        };
+        assert_eq!(kill(KillCause::Wall), "> jh hit a wall");
+        assert_eq!(kill(KillCause::OwnTrail), "> jh hit their own trail");
+        assert_eq!(
+            kill(KillCause::Trail("escher".into())),
+            "> jh derezzed by escher"
+        );
     }
 
     #[test]
