@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use tachyonfx::fx::{self, Glitch};
-use tachyonfx::{Effect, EffectManager, Interpolation, Motion};
+use tachyonfx::{Duration, Effect, EffectManager, Interpolation, Motion};
 
 use super::Tui;
 use crate::render::FxSettings;
@@ -31,11 +31,13 @@ pub enum Slot {
 }
 
 #[derive(Resource)]
-pub struct Effects(SyncCell<EffectManager<Slot>>);
+/// The manager, and the part of a millisecond not yet fed to it (tachyonfx counts
+/// whole milliseconds).
+pub struct Effects(SyncCell<EffectManager<Slot>>, std::time::Duration);
 
 impl Default for Effects {
     fn default() -> Self {
-        Effects(SyncCell::new(EffectManager::default()))
+        Effects(SyncCell::new(EffectManager::default()), Default::default())
     }
 }
 
@@ -56,7 +58,7 @@ fn effect(kind: Slot) -> Effect {
         Slot::Death => fx::parallel(&[
             fx::coalesce(300),
             fx::with_duration(
-                tachyonfx::Duration::from_millis(400),
+                Duration::from_millis(400),
                 Effect::new(
                     Glitch::builder()
                         .cell_glitch_ratio(0.15)
@@ -86,14 +88,19 @@ pub fn run(
     time: Res<Time<Real>>,
     settings: Res<FxSettings>,
 ) {
-    let manager = effects.0.get();
     if !settings.enabled {
-        *manager = EffectManager::default();
+        *effects.0.get() = EffectManager::default();
         return;
     }
-    if manager.is_running() {
+    if effects.0.get().is_running() {
+        let total = effects.1 + time.delta();
+        let ms = total.as_millis() as u32;
+        effects.1 = total - std::time::Duration::from_millis(ms.into());
         let area = tui.area();
-        manager.process_effects(time.delta().into(), &mut tui.buf, area);
+        effects
+            .0
+            .get()
+            .process_effects(Duration::from_millis(ms), &mut tui.buf, area);
     }
 }
 

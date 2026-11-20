@@ -47,6 +47,8 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.init_resource::<input::RespawnUi>();
     app.init_resource::<chat::ChatState>();
     app.init_resource::<chat::ChatLog>();
+    // receive_chat reads it; the real app also inits it in `add_tutorial`.
+    app.init_resource::<tutorial::TutorialState>();
     app.add_systems(
         PreUpdate,
         (
