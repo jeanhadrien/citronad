@@ -127,14 +127,20 @@ pub fn draw_screen(
         Constraint::Length((fixed + rows.len() as u16 + 2).min(area.height)),
     );
     let inner = panel(buf, rect, theme).inner(Margin::new(1, 0));
+    focus.hole = None;
+    focus.hits = vec![Rect::ZERO; rows.len()];
+    if inner.is_empty() {
+        return;
+    }
 
     let mut y = inner.y;
     for line in &screen.head {
         put(buf, inner, y, line);
         y += 1;
     }
-    focus.hole = (screen.hole > 0).then(|| Rect::new(inner.x, y, inner.width, screen.hole));
-    if let Some(hole) = focus.hole {
+    let hole = Rect::new(inner.x, y, inner.width, screen.hole).intersection(inner);
+    if !hole.is_empty() {
+        focus.hole = Some(hole);
         buf.set_style(hole, Style::new().bg(theme.track.into()));
     }
     y += screen.hole;
@@ -146,7 +152,6 @@ pub fn draw_screen(
         focus.scroll = focus.sel + 1 - vis;
     }
     focus.scroll = focus.scroll.min(rows.len().saturating_sub(vis));
-    focus.hits = vec![Rect::ZERO; rows.len()];
     let rows_y = y;
     for (i, row) in rows.iter().enumerate().skip(focus.scroll).take(vis) {
         let at = Rect::new(inner.x, y, inner.width, 1);
@@ -156,16 +161,17 @@ pub fn draw_screen(
         y += 1;
     }
     let arrow = Style::new().fg(theme.body.into());
-    if focus.scroll > 0 {
+    if vis > 0 && focus.scroll > 0 {
         buf.set_string(inner.right() - 1, rows_y, "\u{2191}", arrow);
     }
-    if focus.scroll + vis < rows.len() {
+    if vis > 0 && focus.scroll + vis < rows.len() {
         buf.set_string(inner.right() - 1, y - 1, "\u{2193}", arrow);
     }
     if let Some(note) = rows
         .get(focus.sel)
         .filter(|r| r.enabled)
         .and_then(|r| r.note.as_deref())
+        && y < inner.bottom()
     {
         let style = Style::new().fg(theme.danger.into());
         buf.set_stringn(inner.x, y, note, inner.width.into(), style);
@@ -339,6 +345,35 @@ mod tests {
         assert_eq!(focus.hits[0], Rect::ZERO);
         assert_eq!(buf[(last.x + 3, last.y)].bg, theme.accent.into());
         assert_eq!(buf[(first.x + 3, first.y)].bg, theme.panel_fill.into());
+    }
+
+    #[test]
+    fn a_screen_never_draws_outside_a_small_grid() {
+        let theme = Theme::default();
+        let tall = Screen {
+            head: (0..8).map(|i| Line::from(format!("head {i}"))).collect(),
+            ..list(9)
+        };
+        let holed = Screen {
+            hole: 7,
+            rows: vec![Row::action("a").note("because")],
+            ..list(1)
+        };
+        for area in [Rect::ZERO, Rect::new(0, 0, 40, 5), Rect::new(0, 0, 3, 3)] {
+            for screen in [&tall, &holed] {
+                let mut focus = Focus::default();
+                let mut buf = Buffer::empty(area);
+                draw_screen(&mut buf, &theme, screen, &mut focus, true);
+                assert_eq!(focus.hits.len(), screen.rows.len());
+            }
+        }
+        let mut focus = Focus::default();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 8));
+        draw_screen(&mut buf, &theme, &holed, &mut focus, true);
+        assert!(
+            focus.hole.is_some_and(|h| h.height < 7),
+            "the hole is cut to the panel"
+        );
     }
 
     #[test]
