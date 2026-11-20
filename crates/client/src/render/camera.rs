@@ -5,6 +5,7 @@ use bevy::prelude::*;
 
 use super::layers::{CAMERA_FAR, CAMERA_Z};
 use super::smooth::{OwnRider, Rendered};
+use crate::tui::UiCamera;
 
 /// Vertical world-units visible in the follow camera.
 pub(super) const CAMERA_VIEW_HEIGHT: f32 = 800.0;
@@ -39,7 +40,7 @@ pub struct RespawnEase {
 pub fn follow_player(
     time: Res<Time>,
     player: Query<(&Rendered, &OwnRider)>,
-    mut camera: Query<&mut Transform, With<Camera2d>>,
+    mut camera: Query<&mut Transform, (With<Camera2d>, Without<UiCamera>)>,
     mut ease: Local<RespawnEase>,
 ) {
     let (target, teleported) = match player.single() {

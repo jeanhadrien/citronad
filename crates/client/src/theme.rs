@@ -1,5 +1,5 @@
-//! The client's design tokens: one [`Theme`] drives the egui overlays (menu,
-//! HUD, death prompt) *and* the world (clear color, grid, walls, line width).
+//! The client's design tokens: one [`Theme`] drives the UI (terminal grid, egui
+//! menu, death prompt) *and* the world (clear color, grid, walls, line width).
 //!
 //! Themes are plain data. [`ThemeId`] is what gets saved in the preferences;
 //! [`Theme::from_id`] turns it into the full token set. Adding a theme means
@@ -42,6 +42,12 @@ impl Rgb {
 
     pub fn bevy(self) -> Color {
         Color::srgb_u8(self.0, self.1, self.2)
+    }
+}
+
+impl From<Rgb> for ratatui::style::Color {
+    fn from(rgb: Rgb) -> Self {
+        ratatui::style::Color::Rgb(rgb.0, rgb.1, rgb.2)
     }
 }
 
@@ -216,13 +222,13 @@ impl Theme {
     }
 
     /// Warning color for a rubber fraction in [0, 1]: HUD fill and numbers.
-    pub fn rubber_color(&self, fraction: f32) -> egui::Color32 {
+    pub fn rubber_color(&self, fraction: f32) -> Rgb {
         if fraction <= RUBBER_RED_MAX {
-            self.danger.egui()
+            self.danger
         } else if fraction <= RUBBER_AMBER_MAX {
-            self.warn.egui()
+            self.warn
         } else {
-            self.accent.egui()
+            self.accent
         }
     }
 
@@ -332,11 +338,11 @@ mod tests {
     #[test]
     fn rubber_warning_thresholds_are_inclusive() {
         let theme = Theme::default();
-        assert_eq!(theme.rubber_color(0.51), theme.accent.egui());
-        assert_eq!(theme.rubber_color(0.5), theme.warn.egui());
-        assert_eq!(theme.rubber_color(0.21), theme.warn.egui());
-        assert_eq!(theme.rubber_color(0.2), theme.danger.egui());
-        assert_eq!(theme.rubber_color(0.0), theme.danger.egui());
+        assert_eq!(theme.rubber_color(0.51), theme.accent);
+        assert_eq!(theme.rubber_color(0.5), theme.warn);
+        assert_eq!(theme.rubber_color(0.21), theme.warn);
+        assert_eq!(theme.rubber_color(0.2), theme.danger);
+        assert_eq!(theme.rubber_color(0.0), theme.danger);
     }
 
     #[test]

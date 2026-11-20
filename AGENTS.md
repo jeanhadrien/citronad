@@ -13,7 +13,7 @@ manually (Space). Enter opens the player chat.
 
 - **Engine/ECS:** Bevy 0.19 (`bevy_ecs`; full `bevy` on the client, `MinimalPlugins` on the server). Math via `glam::Vec2` (`f32` only in sim).
 - **Networking:** Lightyear 0.28 — server-authoritative, tick-based, client prediction + rollback, state replication. One server entity carries two transports: **raw UDP** for the desktop client (default `0.0.0.0:5000`, env `PORT`; unauthenticated, unencrypted) and **WebTransport** for browsers (UDP `WEB_PORT`, default 5001; self-signed ECDSA cert pinned by the `certHash` the server announces). Lightyear netcode connect tokens for the UDP path are planned, not wired.
-- **Client UI:** `bevy_egui` (menu, settings, server browser via `ehttp`, HUD, death overlay). Rendering is Bevy 2D.
+- **Client UI:** a terminal-style character grid (`ratatui` widgets rasterised by `soft_ratatui` with an embedded Terminus font, shown as one Bevy sprite; HUD, round bar and tutorial panel so far). `bevy_egui` still draws the menu, scoreboard, death panel, chat and the debug panel while they move over (`plans/menu.md`); server browser via `ehttp`. Rendering is Bevy 2D.
 - **Lobby:** the server announces itself over HTTP to `server-manager/` (Bun + Express, in this repo): register, heartbeat, unregister, with a per-room bearer token.
 - **Other:** `serde` + `postcard` (wire), `tracing` (never `println!` in `crates/` non-test code; a clippy lint enforces it), `rand` (bot spawns, the client's network simulator and its random first-launch rider look only, never in the sim).
 
@@ -77,6 +77,7 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `EXPLORATION.md` (Armagetron ideas), `BOT-AI-EXPLORATION.md` (bot research) — not committed work.
 - `TODO.md` — things to do later, per scope (bot ideas, audio, spectator mode).
 - `plans/telemetry.md` — observability plan (OTLP from servers and clients; draft, not implemented).
+- `plans/menu.md` — terminal-style UI redesign of every client screen (ratatui via soft_ratatui, tachyonfx effects; phase 1 done: grid, HUD, round bar, tutorial panel; the rest is draft).
 
 # Agent (you)
 

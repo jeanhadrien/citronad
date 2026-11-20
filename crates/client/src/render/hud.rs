@@ -1,33 +1,31 @@
-//! Frameless rubber meter (bottom-left) and ping badge (top-right), drawn
-//! with egui.
+//! Rubber and speed gauges (bottom-left) and ping badge (top-right), drawn
+//! into the terminal grid (`tui/`).
 //!
-//! Values come from the local predicted rider; the meter shows only while
+//! Values come from the local predicted rider; the gauges show only while
 //! Playing, menu closed, local rider alive.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Link, Predicted};
-use shared::{BASE_RUBBER, IsAlive, Player, PlayerInput, Rubber};
+use ratatui::layout::{Alignment, Margin};
+use shared::{BASE_RUBBER, IsAlive, MAX_SPEED_MULT, Player, PlayerInput, Rubber, SpeedMult};
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
 use crate::sim::NetSim;
 use crate::theme::Theme;
+use crate::tui::widgets::{backed, gauge, stack, text};
+use crate::tui::{Tui, TuiSet};
 
-// Fixed bar width. Without the max, the Area auto-sizes to content and
-// `available_width()` below is unbounded, which stretched the bar across the
-// screen.
-const BAR_WIDTH: f32 = 120.0;
-// HUD elements are drawn translucent so they stay out of the way.
-const HUD_ALPHA: f32 = 0.6;
+/// The ping is re-read this often: a live value would redraw every frame.
+const PING_REFRESH_SECS: f64 = 1.0;
 
 // Same visibility rule as the old retained HUD.
 pub fn hud_visible(phase: ConnectionPhase, menu_open: bool, alive: Option<bool>) -> bool {
     phase == ConnectionPhase::Playing && !menu_open && alive.is_some_and(|a| a)
 }
 
-// Rubber fraction clamped to [0, 1]; pure so tests skip the egui context.
+// Rubber fraction clamped to [0, 1].
 pub fn rubber_fraction(rubber: f32) -> f32 {
     (rubber / BASE_RUBBER).clamp(0.0, 1.0)
 }
@@ -41,57 +39,57 @@ pub fn format_ping(rtt: std::time::Duration) -> Option<String> {
     (!rtt.is_zero()).then(|| format!("ping {}ms", rtt.as_millis()))
 }
 
+/// The ping text and when it was read.
+#[derive(Default)]
+pub struct PingShown {
+    at: f64,
+    text: Option<String>,
+}
+
 /// Top-right badge while playing: measured ping and (loudly) whether the
 /// network is being simulated, so it is never mistaken for real conditions.
-/// Unlike the meter it stays up while dead.
-pub fn status_badge_ui(
-    mut contexts: EguiContexts,
+/// Unlike the gauges it stays up while dead.
+pub fn draw_status_badge(
+    mut tui: ResMut<Tui>,
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
+    time: Res<Time<Real>>,
     sim: Option<Res<NetSim>>,
     links: Query<&Link, With<Client>>,
+    mut shown: Local<PingShown>,
 ) {
     if session.phase() != ConnectionPhase::Playing || menu.open {
         return;
     }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    let ping = links
-        .iter()
-        .next()
-        .and_then(|link| format_ping(link.stats.rtt));
-    egui::Area::new("hud_badge".into())
-        .anchor(egui::Align2::RIGHT_TOP, [-16.0, 16.0])
-        .interactable(false)
-        .show(ctx, |ui| {
-            if let Some(ping) = ping {
-                ui.label(
-                    egui::RichText::new(ping)
-                        .size(12.0)
-                        .color(theme.body.egui().gamma_multiply(HUD_ALPHA)),
-                );
-            }
-            if let Some(sim) = sim {
-                ui.label(
-                    egui::RichText::new(sim.label())
-                        .size(12.0)
-                        .strong()
-                        .color(theme.warn.egui()),
-                );
-            }
-        });
+    let now = time.elapsed_secs_f64();
+    if now - shown.at >= PING_REFRESH_SECS {
+        shown.at = now;
+        shown.text = links
+            .iter()
+            .next()
+            .and_then(|link| format_ping(link.stats.rtt));
+    }
+    let mut lines = vec![];
+    if let Some(ping) = &shown.text {
+        lines.push(backed(vec![text(ping.clone(), theme.body)]));
+    }
+    if let Some(sim) = sim {
+        lines.push(backed(vec![text(sim.label(), theme.warn)]));
+    }
+    let area = tui.area().inner(Margin::new(1, 1));
+    stack(&mut tui.buf, area, Alignment::Right, false, lines);
 }
 
-pub fn hud_ui(
-    mut contexts: EguiContexts,
+/// The `RUB` and `SPD` gauges.
+pub fn draw_hud(
+    mut tui: ResMut<Tui>,
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     players: Query<
-        (&Rubber, &IsAlive, Option<&ControlledBy>),
+        (&Rubber, &SpeedMult, &IsAlive, Option<&ControlledBy>),
         (
             With<Player>,
             With<Controlled>,
@@ -103,49 +101,41 @@ pub fn hud_ui(
     let local = clients.single().ok().and_then(|client| {
         players
             .iter()
-            .find(|(_, _, owner)| owner.is_none_or(|owner| owner.owner == client))
+            .find(|(.., owner)| owner.is_none_or(|owner| owner.owner == client))
     });
     if !hud_visible(
         session.phase(),
         menu.open,
-        local.map(|(_, alive, _)| alive.0),
+        local.map(|(_, _, alive, _)| alive.0),
     ) {
         return;
     }
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    let Some((rubber, _, _)) = local else {
+    let Some((rubber, speed, _, _)) = local else {
         return;
     };
     let fraction = rubber_fraction(rubber.0);
-    let color = theme.rubber_color(fraction);
+    let lines = vec![
+        gauge(
+            "RUB",
+            fraction,
+            &format!("{}%", rubber_percent(fraction)),
+            theme.rubber_color(fraction),
+            &theme,
+        ),
+        gauge(
+            "SPD",
+            speed.0 / MAX_SPEED_MULT,
+            &format!("{:.1}x", speed.0),
+            theme.accent,
+            &theme,
+        ),
+    ];
+    let area = tui.area().inner(Margin::new(1, 1));
+    stack(&mut tui.buf, area, Alignment::Left, true, lines);
+}
 
-    // A small frameless meter pinned to the bottom-left corner;
-    // non-interactive so gameplay clicks pass through. Painted in the default
-    // Middle order — the menu hides the HUD outright when open, so it always
-    // wins any tie.
-    egui::Area::new("hud_rubber".into())
-        .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -16.0])
-        .interactable(false)
-        .show(ctx, |ui| {
-            ui.set_width(BAR_WIDTH);
-            ui.label(
-                egui::RichText::new(format!("{}%", rubber_percent(fraction)))
-                    .size(16.0)
-                    .color(color.gamma_multiply(HUD_ALPHA)),
-            );
-            let (rect, _) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 3.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 0.0, theme.track.egui().gamma_multiply(0.5));
-            let fill = egui::Rect::from_min_size(
-                rect.min,
-                egui::vec2(rect.width() * fraction, rect.height()),
-            );
-            ui.painter()
-                .rect_filled(fill, 0.0, color.gamma_multiply(HUD_ALPHA));
-        });
+pub fn add_hud(app: &mut App) {
+    app.add_systems(Update, (draw_hud, draw_status_badge).in_set(TuiSet::Draw));
 }
 
 #[cfg(test)]
@@ -204,6 +194,7 @@ mod tests {
                 Predicted,
                 InputMarker::<PlayerInput>::default(),
                 Rubber(BASE_RUBBER / 2.0),
+                SpeedMult(1.5),
                 IsAlive(true),
             ))
             .id();
@@ -251,7 +242,7 @@ mod tests {
         assert!(!world.resource::<Probe>().0);
     }
 
-    // Mirrors hud_ui's lookup + visibility without needing an egui context.
+    // Mirrors draw_hud's lookup + visibility without needing a frame.
     #[derive(Resource, Default)]
     struct Probe(bool, Option<u32>);
 
@@ -260,7 +251,7 @@ mod tests {
         menu: Res<MenuState>,
         clients: Query<Entity, (With<Client>, With<Connected>)>,
         players: Query<
-            (&Rubber, &IsAlive, Option<&ControlledBy>),
+            (&Rubber, &SpeedMult, &IsAlive, Option<&ControlledBy>),
             (
                 With<Player>,
                 With<Controlled>,
@@ -273,16 +264,16 @@ mod tests {
         let local = clients.single().ok().and_then(|client| {
             players
                 .iter()
-                .find(|(_, _, owner)| owner.is_none_or(|owner| owner.owner == client))
+                .find(|(.., owner)| owner.is_none_or(|owner| owner.owner == client))
         });
         let visible = hud_visible(
             session.phase(),
             menu.open,
-            local.map(|(_, alive, _)| alive.0),
+            local.map(|(_, _, alive, _)| alive.0),
         );
         let Some(mut probe) = probe else { return };
         probe.0 = visible;
-        let Some((rubber, _, _)) = local.filter(|_| visible) else {
+        let Some((rubber, _, _, _)) = local.filter(|_| visible) else {
             return;
         };
         probe.1 = Some(rubber_percent(rubber_fraction(rubber.0)));

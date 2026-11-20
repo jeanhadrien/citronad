@@ -101,13 +101,7 @@ pub fn add_tutorial(app: &mut App) {
     {
         app.add_systems(PreUpdate, poll_tutorial);
         app.add_systems(Update, draw_goal.in_set(crate::render::RenderSet::Draw));
-        // Under the menu, like the rest of the HUD.
-        app.add_systems(
-            bevy_egui::EguiPrimaryContextPass,
-            native::panel
-                .after(crate::theme::apply_egui_theme)
-                .before(crate::menu::menu_ui),
-        );
+        app.add_systems(Update, native::draw_panel.in_set(crate::tui::TuiSet::Draw));
         app.add_systems(Last, stop_tutorial_on_exit);
     }
 }
@@ -190,13 +184,15 @@ fn draw_goal(state: Res<TutorialState>, theme: Res<crate::theme::Theme>, mut giz
 
 #[cfg(not(target_family = "wasm"))]
 mod native {
-    use bevy::prelude::Res;
-    use bevy_egui::{EguiContexts, egui};
+    use bevy::prelude::{Res, ResMut};
+    use ratatui::layout::{Alignment, Margin};
     use server::embedded::{Phase, TutorialStatus};
 
     use super::TutorialState;
     use crate::menu::MenuState;
     use crate::theme::Theme;
+    use crate::tui::Tui;
+    use crate::tui::widgets::{backed, stack, text};
 
     /// Title and detail line of the panel for a status.
     pub fn lines(status: &TutorialStatus) -> (String, String) {
@@ -224,9 +220,9 @@ mod native {
         }
     }
 
-    /// The tutorial panel at the top of the screen, hidden under the menu.
-    pub fn panel(
-        mut contexts: EguiContexts,
+    /// The tutorial lines at the top of the screen, hidden under the menu.
+    pub fn draw_panel(
+        mut tui: ResMut<Tui>,
         state: Res<TutorialState>,
         menu: Res<MenuState>,
         theme: Res<Theme>,
@@ -237,31 +233,13 @@ mod native {
         if menu.open {
             return;
         }
-        let Ok(ctx) = contexts.ctx_mut() else {
-            return;
-        };
         let (title, detail) = lines(status);
-        egui::Area::new("tutorial_panel".into())
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 12.0])
-            .interactable(false)
-            .show(ctx, |ui| {
-                theme.panel_frame().show(ui, |ui| {
-                    ui.set_min_width(384.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new(title)
-                                .size(22.0)
-                                .strong()
-                                .color(theme.accent.egui()),
-                        );
-                        ui.label(
-                            egui::RichText::new(detail)
-                                .size(16.0)
-                                .color(theme.body.egui()),
-                        );
-                    });
-                });
-            });
+        let area = tui.area().inner(Margin::new(1, 1));
+        let lines = vec![
+            backed(vec![text(title, theme.accent)]),
+            backed(vec![text(detail, theme.body)]),
+        ];
+        stack(&mut tui.buf, area, Alignment::Center, false, lines);
     }
 
     #[cfg(test)]

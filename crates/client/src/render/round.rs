@@ -3,18 +3,23 @@
 //! server runs a match; a single-round one shows only its clock.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Alignment, Margin, Rect};
+use ratatui::text::Line;
 use shared::{MatchPhase, MatchStatus};
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
 use crate::theme::Theme;
+use crate::tui::widgets::{backed, panel, stack, text};
+use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialState;
 
-// The bar is drawn translucent like the rest of the HUD.
-const HUD_ALPHA: f32 = 0.7;
-/// Banner distance from the top: above the centered scoreboard of the end screen.
-const BANNER_TOP: f32 = 96.0;
+/// Banner row: below the round bar, above the centered scoreboard of the end
+/// screen.
+const BANNER_TOP: u16 = 4;
+/// Narrowest banner, in cells.
+const BANNER_MIN_WIDTH: u16 = 40;
 
 /// The top bar: "ROUND 2 / 5   1:12", only the clock for a single-round
 /// match, "WAITING FOR PLAYERS" while no match runs.
@@ -75,8 +80,8 @@ fn match_result(status: &MatchStatus) -> String {
     }
 }
 
-pub fn round_ui(
-    mut contexts: EguiContexts,
+pub fn draw_round(
+    mut tui: ResMut<Tui>,
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
@@ -90,54 +95,39 @@ pub fn round_ui(
     let Some(status) = status else {
         return;
     };
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    let head = header(&status);
+    draw_match(&mut tui.buf, &theme, &status);
+}
+
+/// The round bar and, between rounds, the banner box.
+fn draw_match(buf: &mut Buffer, theme: &Theme, status: &MatchStatus) {
+    let area = buf.area.inner(Margin::new(1, 1));
+    let head = header(status);
     if !head.is_empty() {
-        egui::Area::new("round_bar".into())
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 12.0])
-            .interactable(false)
-            .show(ctx, |ui| {
-                let size = if status.phase == MatchPhase::Free {
-                    13.0
-                } else {
-                    16.0
-                };
-                ui.label(
-                    egui::RichText::new(head)
-                        .size(size)
-                        .strong()
-                        .color(theme.body.egui().gamma_multiply(HUD_ALPHA)),
-                );
-            });
+        let line = backed(vec![text(head, theme.body)]);
+        stack(buf, area, Alignment::Center, false, vec![line]);
     }
-    let Some((title, subtitle)) = banner(&status) else {
+    let Some((title, subtitle)) = banner(status) else {
         return;
     };
-    egui::Area::new("round_banner".into())
-        .anchor(egui::Align2::CENTER_TOP, [0.0, BANNER_TOP])
-        .interactable(false)
-        .show(ctx, |ui| {
-            theme.panel_frame().show(ui, |ui| {
-                ui.set_min_width(384.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(title)
-                            .size(30.0)
-                            .strong()
-                            .color(theme.accent.egui()),
-                    );
-                    if !subtitle.is_empty() {
-                        ui.label(
-                            egui::RichText::new(subtitle)
-                                .size(18.0)
-                                .color(theme.body.egui()),
-                        );
-                    }
-                });
-            });
-        });
+    let mut lines: Vec<Line<'static>> = vec![Line::from(text(title, theme.accent))];
+    if !subtitle.is_empty() {
+        lines.push(Line::from(text(subtitle, theme.body)));
+    }
+    let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
+    let w = wide.max(BANNER_MIN_WIDTH).min(area.width);
+    let box_area = Rect::new(
+        area.x + (area.width - w) / 2,
+        BANNER_TOP,
+        w,
+        lines.len() as u16 + 2,
+    )
+    .intersection(buf.area);
+    let inner = panel(buf, box_area, theme);
+    stack(buf, inner, Alignment::Center, false, lines);
+}
+
+pub fn add_round(app: &mut App) {
+    app.add_systems(Update, draw_round.in_set(TuiSet::Draw));
 }
 
 #[cfg(test)]
@@ -185,6 +175,27 @@ mod tests {
         let (title, sub) = banner(&status(5, MatchPhase::MatchOver, Some("Ann"))).unwrap();
         assert_eq!(title, "ROUND 2 WON BY ANN");
         assert_eq!(sub, "Final standings - new match in 72");
+    }
+
+    #[test]
+    fn the_bar_is_centred_and_the_banner_is_boxed_below_it() {
+        use crate::tui::widgets::row_text;
+        let theme = Theme::default();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+        draw_match(
+            &mut buf,
+            &theme,
+            &status(5, MatchPhase::Intermission, Some("Ann")),
+        );
+        assert_eq!(row_text(&buf, 1).trim(), "ROUND 2 / 5   1:12");
+        assert_eq!(buf[(40, BANNER_TOP)].symbol(), "\u{2500}");
+        assert!(row_text(&buf, BANNER_TOP + 1).contains("ROUND 2 WON BY ANN"));
+        assert!(row_text(&buf, BANNER_TOP + 2).contains("Next round in 72"));
+
+        // No banner while playing.
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+        draw_match(&mut buf, &theme, &status(5, MatchPhase::Playing, None));
+        assert_eq!(row_text(&buf, BANNER_TOP).trim(), "");
     }
 
     #[test]

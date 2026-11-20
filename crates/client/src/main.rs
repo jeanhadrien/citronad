@@ -8,7 +8,7 @@ use bevy::window::WindowCloseRequested;
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use tron_zero_client::{
     account, add_input_and_prediction, add_network, browser, chat, config, connection, host, input,
-    local_scan, menu, render, settings, sim, theme, tutorial,
+    local_scan, menu, render, settings, sim, theme, tui, tutorial,
 };
 
 fn main() {
@@ -92,20 +92,22 @@ fn main() {
             .before(input::buffer_keyboard_input),
     );
     app.init_resource::<render::ScoreboardShown>();
-    // egui overlays share one pass; order keeps the menu above HUD/death on
-    // any same-order tie (menu.open also hides both outright).
+    // The terminal grid (`tui/`) draws the HUD, round bar and tutorial panel;
+    // the rest is still egui, on a camera above it. One pass, ordered so the
+    // menu stays above death/chat on any same-order tie (menu.open also hides
+    // both outright).
+    tui::add_tui(&mut app);
+    render::add_hud(&mut app);
+    render::add_round(&mut app);
     app.add_systems(
         EguiPrimaryContextPass,
         (
             theme::apply_egui_theme,
             (
-                render::hud_ui,
-                render::status_badge_ui,
                 // Decides first whether the board is up: the death panel
                 // makes room for it.
                 render::scoreboard_ui.before(render::death_ui),
                 render::death_ui,
-                render::round_ui,
                 render::debug_panel_ui,
                 chat::chat_ui,
                 menu::menu_ui,
