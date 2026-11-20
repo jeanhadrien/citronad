@@ -11,6 +11,7 @@ use shared::{MatchPhase, MatchStatus};
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
 use crate::theme::Theme;
+use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, panel, stack, text};
 use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialState;
@@ -87,6 +88,8 @@ pub fn draw_round(
     theme: Res<Theme>,
     status: Option<Single<&MatchStatus>>,
     tutorial: Res<TutorialState>,
+    mut fx: ResMut<Effects>,
+    mut last: Local<Option<(String, String)>>,
 ) {
     // A tutorial has no rounds: its own panel takes the top of the screen.
     if session.phase() != ConnectionPhase::Playing || menu.open || tutorial.active() {
@@ -95,20 +98,25 @@ pub fn draw_round(
     let Some(status) = status else {
         return;
     };
-    draw_match(&mut tui.buf, &theme, &status);
+    let area = draw_match(&mut tui.buf, &theme, &status);
+    let shown = banner(&status);
+    if let Some(area) = area
+        && shown != *last
+    {
+        fx.start(Slot::Banner, area);
+    }
+    *last = shown;
 }
 
-/// The round bar and, between rounds, the banner box.
-fn draw_match(buf: &mut Buffer, theme: &Theme, status: &MatchStatus) {
+/// The round bar and, between rounds, the banner box (its area).
+fn draw_match(buf: &mut Buffer, theme: &Theme, status: &MatchStatus) -> Option<Rect> {
     let area = buf.area.inner(Margin::new(1, 1));
     let head = header(status);
     if !head.is_empty() {
         let line = backed(vec![text(head, theme.body)]);
         stack(buf, area, Alignment::Center, false, vec![line]);
     }
-    let Some((title, subtitle)) = banner(status) else {
-        return;
-    };
+    let (title, subtitle) = banner(status)?;
     let mut lines: Vec<Line<'static>> = vec![Line::from(text(title, theme.accent))];
     if !subtitle.is_empty() {
         lines.push(Line::from(text(subtitle, theme.body)));
@@ -124,6 +132,7 @@ fn draw_match(buf: &mut Buffer, theme: &Theme, status: &MatchStatus) {
     .intersection(buf.area);
     let inner = panel(buf, box_area, theme);
     stack(buf, inner, Alignment::Center, false, lines);
+    Some(box_area)
 }
 
 pub fn add_round(app: &mut App) {

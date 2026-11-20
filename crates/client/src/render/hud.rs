@@ -7,13 +7,14 @@
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Link, Predicted};
-use ratatui::layout::{Alignment, Margin};
+use ratatui::layout::{Alignment, Margin, Rect};
 use shared::{BASE_RUBBER, IsAlive, MAX_SPEED_MULT, Player, PlayerInput, Rubber, SpeedMult};
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
 use crate::sim::NetSim;
-use crate::theme::Theme;
+use crate::theme::{RUBBER_RED_MAX, Theme};
+use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, gauge, stack, text};
 use crate::tui::{Tui, TuiSet};
 
@@ -97,6 +98,8 @@ pub fn draw_hud(
             With<InputMarker<PlayerInput>>,
         ),
     >,
+    mut fx: ResMut<Effects>,
+    mut was_red: Local<bool>,
 ) {
     let local = clients.single().ok().and_then(|client| {
         players
@@ -131,7 +134,19 @@ pub fn draw_hud(
         ),
     ];
     let area = tui.area().inner(Margin::new(1, 1));
+    let rub = Rect::new(
+        area.x,
+        area.bottom().saturating_sub(2),
+        lines[0].width() as u16,
+        1,
+    );
     stack(&mut tui.buf, area, Alignment::Left, true, lines);
+    // The gauge flashes when rubber drops into the red band.
+    let red = fraction <= RUBBER_RED_MAX;
+    if red && !*was_red {
+        fx.start(Slot::Rubber, rub);
+    }
+    *was_red = red;
 }
 
 pub fn add_hud(app: &mut App) {

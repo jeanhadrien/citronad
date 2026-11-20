@@ -33,6 +33,7 @@ use crate::settings::{
 };
 use crate::theme::{Rgb, Theme, ThemeId};
 use crate::tui::focus::{Act, Focus, Kind, Nav, Opt, Row, Screen};
+use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{dimmed, draw_screen, text};
 use crate::tui::{OVERLAY_LAYER, Tui, TuiSet};
 use crate::tutorial::TutorialState;
@@ -750,6 +751,7 @@ pub fn menu_frame(
     mut ctx: Ctx,
     mut focus: ResMut<Focus>,
     mut tui: ResMut<Tui>,
+    mut fx: ResMut<Effects>,
     mut key_events: MessageReader<KeyboardInput>,
     mouse: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
@@ -777,6 +779,7 @@ pub fn menu_frame(
     if *seen != Some(menu.screen) {
         focus.reset(screen.start);
         *seen = Some(menu.screen);
+        fx.start(Slot::Screen, tui.area());
     }
     focus.settle(&screen.rows);
     if ctx.session.phase() != ConnectionPhase::Offline {
@@ -861,6 +864,7 @@ pub fn menu_frame(
     if *seen != Some(menu.screen) {
         focus.reset(screen.start);
         *seen = Some(menu.screen);
+        fx.start(Slot::Screen, tui.area());
     }
     focus.settle(&screen.rows);
     let blink = ((now * 4.0) as u64).is_multiple_of(2);

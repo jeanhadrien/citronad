@@ -3,7 +3,8 @@
 //!
 //! Each frame, in [`TuiSet`] order: `Begin` follows the window size and clears
 //! the frame, draw systems write their cells into [`Tui::buf`] (pure
-//! `draw_*` functions on a `Buffer`), `Raster` paints only the cells that
+//! `draw_*` functions on a `Buffer`), `Fx` applies the running effects
+//! (`fx.rs`), `Raster` paints only the cells that
 //! changed and uploads the image when something did.
 //!
 //! Cameras (back to front): fog -2/-1, main 0, the overlay camera here (1,
@@ -12,6 +13,7 @@
 //! must exclude it.
 
 pub mod focus;
+pub mod fx;
 pub mod grid;
 pub mod panel;
 pub mod raster;
@@ -45,6 +47,7 @@ pub struct UiCamera;
 pub enum TuiSet {
     Begin,
     Draw,
+    Fx,
     Raster,
 }
 
@@ -87,9 +90,11 @@ pub fn add_tui(app: &mut App) {
         ..default()
     });
     app.init_resource::<Tui>();
+    app.init_resource::<fx::Effects>();
+    app.add_systems(Update, fx::run.in_set(TuiSet::Fx));
     app.configure_sets(
         Update,
-        (TuiSet::Begin, TuiSet::Draw, TuiSet::Raster).chain(),
+        (TuiSet::Begin, TuiSet::Draw, TuiSet::Fx, TuiSet::Raster).chain(),
     );
     app.add_systems(Startup, spawn_cameras);
     app.add_systems(Update, begin.in_set(TuiSet::Begin));

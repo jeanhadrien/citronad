@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, ControlledBy, Predicted};
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Constraint};
+use ratatui::layout::{Alignment, Constraint, Rect};
 use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
 use shared::{IsAlive, MatchPhase, MatchStatus, Player, PlayerInput};
@@ -14,6 +14,7 @@ use crate::connection::{ConnectionPhase, Session};
 use crate::input::RespawnUi;
 use crate::menu::MenuState;
 use crate::theme::Theme;
+use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{panel, stack, text};
 use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialState;
@@ -78,7 +79,7 @@ fn title(round: Option<&MatchStatus>) -> &'static str {
 }
 
 /// A centred box: the headline in the danger colour, then the prompt.
-fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str) {
+fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str) -> Rect {
     let lines = vec![
         Line::from(text(head, theme.danger)),
         Line::default(),
@@ -91,6 +92,7 @@ fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str) {
     );
     let inner = panel(buf, area, theme);
     stack(buf, inner, Alignment::Center, false, lines);
+    area
 }
 
 pub fn draw_death(
@@ -111,6 +113,8 @@ pub fn draw_death(
     round: Option<Single<&MatchStatus>>,
     scoreboard: Res<ScoreboardShown>,
     tutorial: Res<TutorialState>,
+    mut fx: ResMut<Effects>,
+    mut was_up: Local<bool>,
 ) {
     // The scoreboard takes the middle of the screen while it is up; in a
     // tutorial the server restarts the step, nobody respawns.
@@ -131,8 +135,12 @@ pub fn draw_death(
         round,
     );
     if !msg.is_empty() {
-        draw_panel(&mut tui.buf, &theme, title(round), msg);
+        let area = draw_panel(&mut tui.buf, &theme, title(round), msg);
+        if !*was_up {
+            fx.start(Slot::Death, area);
+        }
     }
+    *was_up = !msg.is_empty();
 }
 
 pub fn add_death(app: &mut App) {

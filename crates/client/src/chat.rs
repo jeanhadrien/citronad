@@ -24,6 +24,7 @@ use crate::connection::{ConnectionPhase, Session};
 use crate::look::Look;
 use crate::menu::MenuState;
 use crate::theme::{Rgb, Theme};
+use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, stack, text};
 use crate::tui::{Tui, TuiSet};
 
@@ -213,6 +214,8 @@ pub fn draw_chat(
     chat: Res<ChatState>,
     log: Res<ChatLog>,
     look: Res<Look>,
+    mut fx: ResMut<Effects>,
+    mut newest: Local<f64>,
 ) {
     if session.phase() != ConnectionPhase::Playing || menu.open {
         return;
@@ -229,22 +232,31 @@ pub fn draw_chat(
         return;
     }
     let area = tui.area().inner(Margin::new(1, 1));
-    draw_lines(&mut tui.buf, area, &theme, &lines, prompt);
+    let last = draw_lines(&mut tui.buf, area, &theme, &lines, prompt);
+    // A line that arrived since the last frame fades in.
+    let at = lines.last().map_or(0.0, |(entry, _)| entry.at);
+    if let Some(last) = last
+        && at > *newest
+    {
+        fx.start(Slot::Chat, last);
+    }
+    *newest = at;
 }
 
 /// Wrap the entries and the typing prompt to [`WIDTH`] cells and stack them
 /// from the top of `area`; when they do not all fit, the oldest are dropped.
+/// Returns where the newest entry went.
 fn draw_lines(
     buf: &mut Buffer,
     area: Rect,
     theme: &Theme,
     entries: &[(&ChatEntry, f32)],
     prompt: Option<(&str, Rgb, &str)>,
-) {
+) -> Option<Rect> {
     let area = Rect::new(area.x, area.y, area.width.min(WIDTH), area.height);
-    let mut lines: Vec<Line<'static>> = entries
+    let wrapped: Vec<Vec<Line<'static>>> = entries
         .iter()
-        .flat_map(|(entry, alpha)| {
+        .map(|(entry, alpha)| {
             wrap(
                 vec![
                     text(
@@ -257,6 +269,10 @@ fn draw_lines(
             )
         })
         .collect();
+    let last_len = wrapped.last().map_or(0, Vec::len);
+    let mut lines: Vec<Line<'static>> = wrapped.into_iter().flatten().collect();
+    // The newest entry ends where the prompt starts.
+    let prompt_at = lines.len();
     if let Some((name, color, typed)) = prompt {
         lines.extend(wrap(
             vec![
@@ -273,6 +289,16 @@ fn draw_lines(
         .map(|line| backed(line.spans))
         .collect();
     stack(buf, area, Alignment::Left, false, lines);
+    let end = prompt_at.saturating_sub(skip);
+    let start = end.saturating_sub(last_len);
+    (end > start).then(|| {
+        Rect::new(
+            area.x,
+            area.y + start as u16,
+            area.width,
+            (end - start) as u16,
+        )
+    })
 }
 
 /// A colour dimmed to the current step of a fade: [`FADE_STEPS`] distinct
@@ -372,7 +398,7 @@ mod tests {
         let entries = visible_lines(&log, 4.0, false);
         let mut buf = Buffer::empty(Rect::new(0, 0, 30, 3));
         let area = buf.area;
-        draw_lines(
+        let newest = draw_lines(
             &mut buf,
             area,
             &theme,
@@ -381,6 +407,7 @@ mod tests {
         );
         // Three rows for four lines and a prompt: the newest are kept.
         assert_eq!(rows(&buf), ["a: 2", "a: 3", "me: hi\u{258c}"]);
+        assert_eq!(newest, Some(Rect::new(0, 1, 30, 1)));
     }
 
     fn log_with(arrivals: &[f64]) -> ChatLog {
