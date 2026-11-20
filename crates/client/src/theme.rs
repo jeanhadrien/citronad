@@ -1,5 +1,5 @@
-//! The client's design tokens: one [`Theme`] drives the UI (terminal grid, egui
-//! menu) *and* the world (clear color, grid, walls, line width).
+//! The client's design tokens: one [`Theme`] drives the UI (terminal grid)
+//! *and* the world (clear color, grid, walls, line width).
 //!
 //! Themes are plain data. [`ThemeId`] is what gets saved in the preferences;
 //! [`Theme::from_id`] turns it into the full token set. Adding a theme means
@@ -9,20 +9,14 @@
 //! (`PlayerColor`, see `look`), and they must stay recognizable whatever the
 //! theme, so no theme restyles them.
 
-use bevy::prelude::{Color, DetectChanges, Local, Res, Resource};
-use bevy_egui::{EguiContexts, egui};
+use bevy::prelude::{Color, Resource};
 use serde::{Deserialize, Serialize};
 
 // Inclusive upper bounds of the rubber warning bands (fraction of base).
 pub const RUBBER_RED_MAX: f32 = 0.2;
 pub const RUBBER_AMBER_MAX: f32 = 0.5;
 
-/// Opacity of dialog and card fills (out of 255).
-const PANEL_ALPHA: u8 = 245;
-/// Opacity of the fullscreen backdrop behind the menu (out of 255).
-const DIM_ALPHA: u8 = 184;
-
-/// An sRGB color usable by both Bevy (world) and egui (UI).
+/// An sRGB color usable by Bevy (world) and ratatui (UI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
@@ -30,14 +24,6 @@ impl Rgb {
     /// From packed `0xRRGGBB` (the high byte is ignored).
     pub fn from_u32(packed: u32) -> Self {
         Self((packed >> 16) as u8, (packed >> 8) as u8, packed as u8)
-    }
-
-    pub fn egui(self) -> egui::Color32 {
-        egui::Color32::from_rgb(self.0, self.1, self.2)
-    }
-
-    pub fn egui_alpha(self, alpha: u8) -> egui::Color32 {
-        egui::Color32::from_rgba_unmultiplied(self.0, self.1, self.2, alpha)
     }
 
     pub fn bevy(self) -> Color {
@@ -54,7 +40,7 @@ impl From<Rgb> for ratatui::style::Color {
 /// Which built-in theme is selected; this is what the preferences store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeId {
-    /// The original look: rounded teal panels on a grey backdrop.
+    /// The original look: teal panels on a grey backdrop.
     #[default]
     Classic,
     /// 1982: black void, thin pale-cyan vectors, square corners.
@@ -96,21 +82,14 @@ pub struct Theme {
     pub accent: Rgb,
     /// Secondary text.
     pub body: Rgb,
-    /// Text on buttons and other widgets.
+    /// Text of menu rows.
     pub text: Rgb,
     pub panel_fill: Rgb,
     pub panel_edge: Rgb,
-    pub dim: Rgb,
-    pub button: Rgb,
-    pub button_hover: Rgb,
-    pub button_down: Rgb,
     /// Empty part of a meter, text-field background.
     pub track: Rgb,
     pub danger: Rgb,
     pub warn: Rgb,
-    pub panel_radius: u8,
-    pub card_radius: u8,
-    pub widget_radius: u8,
 }
 
 impl Default for Theme {
@@ -143,16 +122,9 @@ impl Theme {
             text: Rgb(180, 190, 200),
             panel_fill: Rgb(8, 15, 23),
             panel_edge: Rgb(20, 60, 66),
-            dim: Rgb(3, 5, 10),
-            button: Rgb(15, 56, 66),
-            button_hover: Rgb(20, 87, 97),
-            button_down: Rgb(26, 128, 122),
             track: Rgb(31, 46, 56),
             danger: Rgb(255, 77, 77),
             warn: Rgb(255, 191, 64),
-            panel_radius: 12,
-            card_radius: 8,
-            widget_radius: 8,
         }
     }
 
@@ -171,16 +143,9 @@ impl Theme {
             text: Rgb(210, 240, 255),
             panel_fill: Rgb(0, 6, 12),
             panel_edge: Rgb(0, 130, 160),
-            dim: Rgb(0, 0, 0),
-            button: Rgb(0, 28, 42),
-            button_hover: Rgb(0, 68, 92),
-            button_down: Rgb(0, 112, 142),
             track: Rgb(8, 24, 34),
             danger: Rgb(255, 60, 40),
             warn: Rgb(255, 170, 0),
-            panel_radius: 0,
-            card_radius: 0,
-            widget_radius: 0,
         }
     }
 
@@ -199,26 +164,10 @@ impl Theme {
             text: Rgb(245, 235, 255),
             panel_fill: Rgb(20, 8, 40),
             panel_edge: Rgb(255, 64, 200),
-            dim: Rgb(8, 2, 16),
-            button: Rgb(60, 20, 90),
-            button_hover: Rgb(100, 30, 130),
-            button_down: Rgb(150, 40, 170),
             track: Rgb(36, 16, 60),
             danger: Rgb(255, 60, 80),
             warn: Rgb(255, 160, 0),
-            panel_radius: 0,
-            card_radius: 0,
-            widget_radius: 0,
         }
-    }
-
-    /// Fullscreen backdrop behind the menu.
-    pub fn dim(&self) -> egui::Color32 {
-        self.dim.egui_alpha(DIM_ALPHA)
-    }
-
-    pub fn panel(&self) -> egui::Color32 {
-        self.panel_fill.egui_alpha(PANEL_ALPHA)
     }
 
     /// Warning color for a rubber fraction in [0, 1]: HUD fill and numbers.
@@ -231,97 +180,6 @@ impl Theme {
             self.accent
         }
     }
-
-    fn frame(&self, radius: u8, margin: i8) -> egui::Frame {
-        egui::Frame::default()
-            .fill(self.panel())
-            .stroke(egui::Stroke::new(1.0, self.panel_edge.egui()))
-            .corner_radius(egui::CornerRadius::same(radius))
-            .inner_margin(egui::Margin::same(margin))
-    }
-
-    /// Centered dialog frame (menu).
-    pub fn panel_frame(&self) -> egui::Frame {
-        self.frame(self.panel_radius, 28)
-    }
-
-    /// Smaller sibling for the HUD meter cards.
-    pub fn card_frame(&self) -> egui::Frame {
-        self.frame(self.card_radius, 16)
-    }
-
-    /// Make this theme the egui-wide style: every widget, in every overlay,
-    /// picks its colors and corners from here without per-panel overrides.
-    pub fn apply_to_egui(&self, ctx: &egui::Context) {
-        let radius = egui::CornerRadius::same(self.widget_radius);
-        let edge = egui::Stroke::new(1.0, self.panel_edge.egui());
-        let mut visuals = egui::Visuals::dark();
-
-        visuals.window_fill = self.panel();
-        visuals.panel_fill = self.panel();
-        visuals.window_stroke = edge;
-        visuals.window_corner_radius = egui::CornerRadius::same(self.panel_radius);
-        visuals.menu_corner_radius = radius;
-        visuals.window_shadow = egui::Shadow::NONE;
-        visuals.popup_shadow = egui::Shadow::NONE;
-        visuals.extreme_bg_color = self.track.egui();
-        visuals.faint_bg_color = self.track.egui();
-        visuals.hyperlink_color = self.accent.egui();
-        visuals.warn_fg_color = self.warn.egui();
-        visuals.error_fg_color = self.danger.egui();
-        visuals.selection.bg_fill = self.button_down.egui();
-        visuals.selection.stroke = egui::Stroke::new(1.0, self.accent.egui());
-
-        let widgets = &mut visuals.widgets;
-        widgets.noninteractive.bg_fill = self.panel();
-        widgets.noninteractive.bg_stroke = edge;
-        widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, self.body.egui());
-        widgets.noninteractive.corner_radius = radius;
-        for (state, fill, fg) in [
-            (&mut widgets.inactive, self.button, self.text),
-            (&mut widgets.hovered, self.button_hover, self.accent),
-            (&mut widgets.active, self.button_down, self.text),
-            (&mut widgets.open, self.button, self.text),
-        ] {
-            state.bg_fill = fill.egui();
-            state.weak_bg_fill = fill.egui();
-            state.bg_stroke = egui::Stroke::NONE;
-            state.fg_stroke = egui::Stroke::new(1.0, fg.egui());
-            state.corner_radius = radius;
-            state.expansion = 0.0;
-        }
-        // A hovered button keeps a visible outline: with square corners the
-        // fill change alone is easy to miss.
-        widgets.hovered.bg_stroke = egui::Stroke::new(1.0, self.accent.egui());
-
-        ctx.set_visuals(visuals);
-    }
-}
-
-/// Keep egui's global style in sync with the theme. Runs before the overlays;
-/// retries each frame until egui has a context (the first frame has none).
-pub fn apply_egui_theme(mut contexts: EguiContexts, theme: Res<Theme>, mut applied: Local<bool>) {
-    if *applied && !theme.is_changed() {
-        return;
-    }
-    if let Ok(ctx) = contexts.ctx_mut() {
-        theme.apply_to_egui(ctx);
-        *applied = true;
-    }
-}
-
-/// Airy rows for the dialog panels (menu); colors come from the global style.
-pub fn panel_spacing(ui: &mut egui::Ui) {
-    ui.style_mut().spacing.item_spacing = egui::vec2(8.0, 14.0);
-}
-
-/// Full-width 44px action button (the old menu's uniform buttons).
-pub fn action_button(ui: &mut egui::Ui, caption: &str) -> egui::Response {
-    let width = ui.available_width();
-    ui.add_sized(
-        [width, 44.0],
-        egui::Button::new(egui::RichText::new(caption).size(20.0)),
-    )
 }
 
 #[cfg(test)]
@@ -343,23 +201,6 @@ mod tests {
         assert_eq!(theme.rubber_color(0.21), theme.warn);
         assert_eq!(theme.rubber_color(0.2), theme.danger);
         assert_eq!(theme.rubber_color(0.0), theme.danger);
-    }
-
-    #[test]
-    fn egui_style_comes_from_the_theme() {
-        for id in ThemeId::ALL {
-            let theme = Theme::from_id(id);
-            let ctx = egui::Context::default();
-            theme.apply_to_egui(&ctx);
-            let visuals = ctx.global_style().visuals.clone();
-            assert_eq!(visuals.widgets.inactive.bg_fill, theme.button.egui());
-            assert_eq!(visuals.widgets.hovered.bg_fill, theme.button_hover.egui());
-            assert_eq!(visuals.window_fill, theme.panel());
-            assert_eq!(
-                visuals.widgets.inactive.corner_radius,
-                egui::CornerRadius::same(theme.widget_radius)
-            );
-        }
     }
 
     #[test]

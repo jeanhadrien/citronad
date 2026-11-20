@@ -7,10 +7,11 @@
 //! changed and uploads the image when something did.
 //!
 //! Cameras (back to front): fog -2/-1, main 0, the overlay camera here (1,
-//! [`OVERLAY_LAYER`]) and an egui camera (2) so the debug panel and the menu
-//! stay above the grid. Both are [`UiCamera`]: queries over "the" world camera
+//! [`OVERLAY_LAYER`]) and an egui camera (2) so the debug panel stays
+//! above the grid. Both are [`UiCamera`]: queries over "the" world camera
 //! must exclude it.
 
+pub mod focus;
 pub mod grid;
 pub mod raster;
 pub mod widgets;
@@ -53,12 +54,25 @@ pub struct Tui {
     pub buf: Buffer,
     grid: Option<Grid>,
     raster: Option<Raster>,
+    /// Window size (physical pixels) and scale factor the grid was fitted to.
+    win: (u32, u32),
+    scale: f32,
 }
 
 impl Tui {
     /// The drawable area (the whole grid).
     pub fn area(&self) -> Rect {
         self.buf.area
+    }
+
+    /// The cell under a cursor or touch position (physical window pixels).
+    pub fn cell_at(&self, px: Vec2) -> Option<(u16, u16)> {
+        self.grid?.cell_at(px)
+    }
+
+    /// Centre and size of `r` in camera space (see [`Grid::world_rect`]).
+    pub fn world_rect(&self, r: Rect) -> Option<(Vec2, Vec2)> {
+        Some(self.grid?.world_rect(self.win, self.scale, r))
     }
 }
 
@@ -147,6 +161,8 @@ fn begin(
             return;
         };
         tui.grid = grid;
+        tui.win = win;
+        tui.scale = window.scale_factor();
         tui.raster = grid.as_ref().map(Raster::new);
         tui.buf = grid.map_or_else(Buffer::default, |g| {
             Buffer::empty(Rect::new(0, 0, g.cols, g.rows))

@@ -7,6 +7,9 @@
 //! blurry scaling. The leftover pixels (less than one cell) become a margin
 //! that centres the grid.
 
+use bevy::math::Vec2;
+use ratatui::layout::Rect;
+
 /// Smallest grid every screen must fit in.
 pub const MIN_COLS: u32 = 80;
 pub const MIN_ROWS: u32 = 24;
@@ -48,6 +51,31 @@ impl Grid {
         })
     }
 
+    /// The cell under a window pixel (physical, y down), `None` in the margin.
+    pub fn cell_at(&self, px: Vec2) -> Option<(u16, u16)> {
+        let x = (px.x - self.margin.0 as f32) / self.cell.0 as f32;
+        let y = (px.y - self.margin.1 as f32) / self.cell.1 as f32;
+        let inside = x >= 0.0 && y >= 0.0 && x < f32::from(self.cols) && y < f32::from(self.rows);
+        inside.then_some((x as u16, y as u16))
+    }
+
+    /// Where `r` lies in camera space for a window of `win` physical pixels at
+    /// `scale`: centre and size in logical units, y up, origin at the window
+    /// centre (the default 2D camera). Used to put Bevy drawing into a hole of
+    /// the grid.
+    pub fn world_rect(&self, win: (u32, u32), scale: f32, r: Rect) -> (Vec2, Vec2) {
+        let size = Vec2::new(
+            f32::from(r.width) * self.cell.0 as f32,
+            f32::from(r.height) * self.cell.1 as f32,
+        );
+        let top_left = Vec2::new(
+            self.margin.0 as f32 + f32::from(r.x) * self.cell.0 as f32,
+            self.margin.1 as f32 + f32::from(r.y) * self.cell.1 as f32,
+        );
+        let centre = top_left + size / 2.0 - Vec2::new(win.0 as f32, win.1 as f32) / 2.0;
+        (Vec2::new(centre.x, -centre.y) / scale, size / scale)
+    }
+
     /// Size in pixels of the area the grid covers.
     pub fn size_px(&self) -> (u32, u32) {
         (
@@ -84,6 +112,38 @@ mod tests {
         assert_eq!((g.k, g.cols, g.rows), (1, 62, 18));
         assert_eq!(Grid::fit((7, 300), NATIVE), None);
         assert_eq!(Grid::fit((0, 0), NATIVE), None);
+    }
+
+    #[test]
+    fn pixels_map_to_cells_and_the_margin_to_none() {
+        let g = Grid::fit((1920, 1080), NATIVE).unwrap();
+        // 16x32 cells, 12 px margin above and below.
+        assert_eq!(g.cell_at(Vec2::new(0.0, 11.0)), None);
+        assert_eq!(g.cell_at(Vec2::new(0.0, 12.0)), Some((0, 0)));
+        assert_eq!(g.cell_at(Vec2::new(31.9, 12.0 + 64.0)), Some((1, 2)));
+        assert_eq!(
+            g.cell_at(Vec2::new(1919.0, 12.0 + 33.0 * 32.0 - 1.0)),
+            Some((119, 32))
+        );
+        assert_eq!(g.cell_at(Vec2::new(1920.0, 100.0)), None);
+        assert_eq!(g.cell_at(Vec2::new(-1.0, 100.0)), None);
+        assert_eq!(g.cell_at(Vec2::new(5.0, 12.0 + 33.0 * 32.0)), None);
+    }
+
+    #[test]
+    fn a_cell_rect_lands_in_camera_space() {
+        let g = Grid::fit((1920, 1080), NATIVE).unwrap();
+        // The whole grid is centred on the window centre.
+        let all = Rect::new(0, 0, g.cols, g.rows);
+        let (c, s) = g.world_rect((1920, 1080), 1.0, all);
+        assert_eq!((c, s), (Vec2::ZERO, Vec2::new(1920.0, 1056.0)));
+        // One cell at the top-left corner, on a 2x display.
+        let (c, s) = g.world_rect((1920, 1080), 2.0, Rect::new(0, 0, 1, 1));
+        assert_eq!(s, Vec2::new(8.0, 16.0));
+        assert_eq!(
+            c,
+            Vec2::new((8.0 - 960.0) / 2.0, (540.0 - 12.0 - 16.0) / 2.0)
+        );
     }
 
     #[test]

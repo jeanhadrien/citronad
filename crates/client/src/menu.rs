@@ -1,8 +1,23 @@
-//! egui overlay menu; opening it captures controls but never pauses the server.
+//! The menu on the terminal grid: its state, the Esc rule, and the screens
+//! (`plans/menu.md` §5 and §7). Opening it captures controls but never pauses
+//! the server.
+//!
+//! Each frame `menu_frame` builds the open screen as a list of rows from the
+//! game state ([`build`]), feeds keys, mouse and touch to the shared selection
+//! (`tui::focus`), turns what they ask for into a [`UiAction`] and applies it,
+//! then draws the rebuilt screen. The look preview is drawn by Bevy into the
+//! empty window the Look screen leaves in the grid.
 
+use bevy::camera::visibility::RenderLayers;
+use bevy::color::{Alpha, Hsva, Srgba};
+use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
+use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::touch::Touches;
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
+use bevy::window::PrimaryWindow;
+use ratatui::text::Line;
 
 use crate::account::{Accounts, RankedJoin, Standing};
 use crate::browser::{self, BrowserRow, BrowserState, FetchStatus, ManagerConfig};
@@ -12,15 +27,17 @@ use crate::host::{HostAction, HostPanel, HostState};
 use crate::input::PendingInput;
 use crate::local_scan::LocalServers;
 use crate::look::{Look, random_look};
-use crate::render::FxSettings;
-use crate::render::shape;
+use crate::render::{FxSettings, shape};
 use crate::settings::{
     MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
 };
-use crate::theme::{self, Rgb, Theme, ThemeId};
+use crate::theme::{Rgb, Theme, ThemeId};
+use crate::tui::focus::{Act, Focus, Kind, Nav, Opt, Row, Screen};
+use crate::tui::widgets::{dimmed, draw_screen, text};
+use crate::tui::{OVERLAY_LAYER, Tui, TuiSet};
 use crate::tutorial::TutorialState;
 use shared::RiderShape;
-use shared::protocol::{MAX_NAME_CHARS, sanitize_name};
+use shared::protocol::{DEFAULT_NAME, MAX_NAME_CHARS, sanitize_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MenuScreen {
@@ -30,6 +47,8 @@ pub enum MenuScreen {
     /// Color and shape of the player's rider, reached from Settings.
     Look,
     Rooms,
+    /// Ranked standings.
+    Leaderboard,
 }
 
 #[derive(Resource)]
@@ -53,14 +72,32 @@ impl MenuState {
     pub fn captures_input(&self) -> bool {
         self.open || self.block_this_frame
     }
+
+    /// Escape with nothing to cancel: one screen back. From the main screen it
+    /// closes the menu during a match and does nothing otherwise; a closed
+    /// menu opens on the main screen.
+    fn back(&mut self, phase: ConnectionPhase) {
+        if !self.open {
+            self.open = true;
+            self.screen = MenuScreen::Main;
+            return;
+        }
+        match self.screen {
+            MenuScreen::Look => self.screen = MenuScreen::Settings,
+            MenuScreen::Settings | MenuScreen::Rooms | MenuScreen::Leaderboard => {
+                self.screen = MenuScreen::Main;
+            }
+            MenuScreen::Main => self.open = phase != ConnectionPhase::Playing,
+        }
+    }
 }
 
 pub fn begin_input_frame(mut menu: ResMut<MenuState>) {
     menu.block_this_frame = false;
 }
 
-// Escape only (Tab+Enter focus activation replaces the old global Enter
-// shortcut). A capture in progress eats the Escape instead of toggling.
+// Escape only; the rest of the keys are `menu_frame`'s. A rebind capture or a
+// text edit in progress eats the Escape instead of leaving the screen.
 pub fn menu_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut menu: ResMut<MenuState>,
@@ -68,6 +105,7 @@ pub fn menu_controls(
     mut rebind: ResMut<RebindState>,
     mut pending: ResMut<PendingInput>,
     chat: Res<ChatState>,
+    mut focus: ResMut<Focus>,
 ) {
     // Escape takes precedence over other same-frame actions, except that it
     // cancels an open chat box instead (see `chat_controls`).
@@ -75,17 +113,10 @@ pub fn menu_controls(
         if rebind.capturing.is_some() {
             rebind.capturing = None;
             rebind.error = None;
+        } else if focus.editing {
+            focus.editing = false;
         } else {
-            if menu.screen == MenuScreen::Look {
-                // A sub-screen of Settings: Escape is its Back.
-                menu.screen = MenuScreen::Settings;
-            } else {
-                // Escape converges: in a match it closes the menu from any
-                // other screen; offline it returns to the main screen. Either
-                // way the menu reopens on the main screen.
-                menu.open = session.phase() != ConnectionPhase::Playing || !menu.open;
-                menu.screen = MenuScreen::Main;
-            }
+            menu.back(session.phase());
         }
         menu.block_this_frame = true;
     }
@@ -94,7 +125,8 @@ pub fn menu_controls(
     }
 }
 
-// Deferred UI action so binding lists can be read while drawing their buttons.
+// Deferred UI action so the screen's rows can be read while it is resolved.
+#[derive(Clone)]
 enum UiAction {
     None,
     CancelConnect,
@@ -103,11 +135,13 @@ enum UiAction {
     GotoSettings,
     GotoRooms,
     GotoLook,
+    GotoLeaderboard,
     BackToSettings,
     SetLookColor(u32),
+    SetLookHsv(Hsva),
     SetLookShape(RiderShape),
     RandomizeLook,
-    /// Re-fetch the leaderboard panel.
+    /// Re-fetch the leaderboard.
     RefreshBoard,
     /// Play now: the manager picks a ranked room.
     PlayRanked,
@@ -133,62 +167,167 @@ impl UiAction {
     fn is_none(&self) -> bool {
         matches!(self, UiAction::None)
     }
+}
 
-    /// Records `next` unless a widget already claimed this frame's action.
-    fn set_once(&mut self, next: UiAction) {
-        if self.is_none() {
-            *self = next;
-        }
+/// What a row of the built screen stands for.
+enum Cmd {
+    /// Nothing happens (a list entry).
+    Inert,
+    Do(UiAction),
+    Name,
+    Theme,
+    Effects,
+    Keys(TurnSide),
+    /// Hue, saturation or value (0 to 2).
+    Hsv(usize),
+    Preset,
+    Shape,
+}
+
+/// Panel width of the small screens and of the ones with wide rows (cells).
+const NARROW: u16 = 62;
+const WIDE: u16 = 78;
+/// Height of the look preview window (rows).
+const PREVIEW_ROWS: u16 = 7;
+/// Colour swatches of the Look screen.
+const PRESETS: [u32; 9] = [
+    0xFF2D2D, 0xFF8A1F, 0xFFE81F, 0x3CFF3C, 0x00FFCC, 0x2D8CFF, 0xB04BFF, 0xFF4BC8, 0xFFFFFF,
+];
+
+const GLYPHS: [(char, [&str; 5]); 6] = [
+    ('T', ["█████", "  █  ", "  █  ", "  █  ", "  █  "]),
+    ('R', ["████ ", "█   █", "████ ", "█  █ ", "█   █"]),
+    ('O', [" ███ ", "█   █", "█   █", "█   █", " ███ "]),
+    ('N', ["█   █", "██  █", "█ █ █", "█  ██", "█   █"]),
+    ('Z', ["█████", "   █ ", "  █  ", " █   ", "█████"]),
+    ('E', ["█████", "█    ", "████ ", "█    ", "█████"]),
+];
+
+/// Block-letter banner (a placeholder until there is a real logo): the five
+/// lines of `word`, letters from [`GLYPHS`], anything else a gap.
+fn logo(word: &str) -> Vec<String> {
+    (0..5)
+        .map(|row| {
+            word.chars()
+                .map(|c| {
+                    GLYPHS
+                        .iter()
+                        .find(|(g, _)| *g == c)
+                        .map_or("   ", |(_, lines)| lines[row])
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+/// Everything a screen shows, borrowed from the game state.
+struct View<'a> {
+    theme: &'a Theme,
+    phase: ConnectionPhase,
+    status: &'a str,
+    name: &'a str,
+    host: &'a HostPanel,
+    tutorial_error: Option<&'a str>,
+    /// A room may be joined now.
+    joinable: bool,
+    standing: &'a Standing,
+    browser: &'a BrowserState,
+    rooms: &'a [BrowserRow],
+    config: &'a ManagerConfig,
+    effects: bool,
+    bindings: &'a TurnBindings,
+    rebind: &'a RebindState,
+    look: Look,
+    hsv: Hsva,
+    now: f64,
+}
+
+/// A screen's rows and what each one does, built together.
+#[derive(Default)]
+struct Rows {
+    rows: Vec<Row>,
+    cmds: Vec<Cmd>,
+}
+
+impl Rows {
+    fn add(&mut self, row: Row, cmd: Cmd) {
+        self.rows.push(row);
+        self.cmds.push(cmd);
+    }
+
+    fn action(&mut self, label: &str, action: UiAction) {
+        self.add(Row::action(label), Cmd::Do(action));
+    }
+
+    fn done(
+        self,
+        width: u16,
+        head: Vec<Line<'static>>,
+        hole: u16,
+        foot: Vec<Line<'static>>,
+        start: usize,
+    ) -> (Screen, Vec<Cmd>) {
+        let screen = Screen {
+            width,
+            head,
+            hole,
+            rows: self.rows,
+            foot,
+            start,
+        };
+        (screen, self.cmds)
     }
 }
 
-// Theme lives in `crate::theme` so menu, HUD, and death prompt share one
-// palette: near-black navy panel over a dimmed fullscreen backdrop, cyan
-// headings, teal full-width action buttons.
-
-fn heading(ui: &mut egui::Ui, theme: &Theme, text: &str, size: f32) {
-    ui.label(
-        egui::RichText::new(text)
-            .size(size)
-            .strong()
-            .color(theme.accent.egui()),
-    );
+fn centered(s: impl Into<String>, color: Rgb) -> Line<'static> {
+    Line::from(text(s, color)).centered()
 }
 
-fn body_label(ui: &mut egui::Ui, theme: &Theme, text: impl Into<String>, size: f32) {
-    ui.label(
-        egui::RichText::new(text)
-            .size(size)
-            .color(theme.body.egui()),
-    );
+fn build(screen: MenuScreen, v: &View) -> (Screen, Vec<Cmd>) {
+    match screen {
+        MenuScreen::Main => main_screen(v),
+        MenuScreen::Settings => settings_screen(v),
+        MenuScreen::Look => look_screen(v),
+        MenuScreen::Rooms => rooms_screen(v),
+        MenuScreen::Leaderboard => leaderboard_screen(v),
+    }
 }
 
-fn main_screen(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    phase: ConnectionPhase,
-    status: &str,
-    name_edit: &mut String,
-    host: &HostPanel,
-    tutorial_error: Option<&str>,
-    action: &mut UiAction,
-) {
-    heading(ui, theme, "TRON ZERO", 34.0);
-    body_label(ui, theme, status, 16.0);
-    ui.separator();
-    ui.horizontal(|ui| {
-        body_label(ui, theme, "Name", 16.0);
-        ui.add_enabled(
-            phase == ConnectionPhase::Offline,
-            egui::TextEdit::singleline(name_edit)
-                .char_limit(MAX_NAME_CHARS)
-                .hint_text(shared::protocol::DEFAULT_NAME)
-                .desired_width(f32::INFINITY),
-        );
-    });
-    // The first button follows the connection: play, cancel the attempt, or
+fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
+    let t = v.theme;
+    let offline = v.phase == ConnectionPhase::Offline;
+    let mut head: Vec<Line<'static>> = logo("TRON ZERO")
+        .into_iter()
+        .map(|l| centered(l, t.accent))
+        .collect();
+    head.push(Line::default());
+    head.push(centered(v.status, t.body));
+    if crate::platform::CAN_HOST {
+        if let Some(line) = &v.host.line {
+            head.push(centered(line.as_str(), t.body));
+        }
+        if let Some(error) = v.tutorial_error {
+            head.push(centered(format!("Tutorial failed: {error}"), t.danger));
+        }
+    }
+    head.push(Line::default());
+
+    let mut b = Rows::default();
+    b.add(
+        Row::new(
+            "Name",
+            Kind::Text {
+                value: v.name.to_owned(),
+                hint: DEFAULT_NAME.to_owned(),
+            },
+        )
+        .enabled(offline),
+        Cmd::Name,
+    );
+    // The first action follows the connection: play, cancel the attempt, or
     // leave the match (Escape returns to the game).
-    let (caption, next) = match phase {
+    let (caption, next) = match v.phase {
         ConnectionPhase::Offline => ("Play (ranked)", UiAction::PlayRanked),
         ConnectionPhase::Connecting | ConnectionPhase::Synchronizing => {
             ("Cancel", UiAction::CancelConnect)
@@ -196,654 +335,592 @@ fn main_screen(
         ConnectionPhase::Playing => ("Disconnect", UiAction::Disconnect),
         ConnectionPhase::Disconnecting => ("Disconnecting...", UiAction::None),
     };
-    let enabled = phase != ConnectionPhase::Disconnecting;
-    if ui
-        .add_enabled_ui(enabled, |ui| theme::action_button(ui, caption))
-        .inner
-        .clicked()
-    {
-        action.set_once(next);
-    }
-    if theme::action_button(ui, "Server browser").clicked() {
-        action.set_once(UiAction::GotoRooms);
-    }
+    let enabled = v.phase != ConnectionPhase::Disconnecting;
+    b.add(Row::action(caption).enabled(enabled), Cmd::Do(next));
+    b.action("Server browser", UiAction::GotoRooms);
+    b.action("Leaderboard", UiAction::GotoLeaderboard);
     if crate::platform::CAN_HOST {
-        if phase == ConnectionPhase::Offline && theme::action_button(ui, "Tutorial").clicked() {
-            action.set_once(UiAction::Tutorial);
+        if offline {
+            b.action("Tutorial", UiAction::Tutorial);
         }
-        if let Some(error) = tutorial_error {
-            ui.colored_label(theme.danger.egui(), format!("Tutorial failed: {error}"));
-        }
-        host_buttons(ui, theme, phase, host, action);
-    }
-    if theme::action_button(ui, "Settings").clicked() {
-        action.set_once(UiAction::GotoSettings);
-    }
-    if crate::platform::CAN_QUIT && theme::action_button(ui, "Quit game").clicked() {
-        action.set_once(UiAction::Quit);
-    }
-}
-
-/// "Host a server" / "Stop server", its status line and "Join my server".
-fn host_buttons(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    phase: ConnectionPhase,
-    host: &HostPanel,
-    action: &mut UiAction,
-) {
-    let host_click = ui
-        .add_enabled_ui(host.action.is_some(), |ui| {
-            theme::action_button(ui, host.caption)
-        })
-        .inner
-        .clicked();
-    if let (true, Some(next)) = (host_click, host.action) {
-        action.set_once(UiAction::Host(next));
-    }
-    if let Some(line) = &host.line {
-        body_label(ui, theme, line, 14.0);
-    }
-    if let Some(port) = host.join_port
-        && phase == ConnectionPhase::Offline
-        && theme::action_button(ui, "Join my server").clicked()
-    {
-        action.set_once(UiAction::JoinMine(port));
-    }
-}
-
-fn settings_screen(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    effects: bool,
-    bindings: &TurnBindings,
-    rebind: &RebindState,
-    action: &mut UiAction,
-) {
-    heading(ui, theme, "SETTINGS", 26.0);
-    ui.separator();
-    ui.label(
-        egui::RichText::new("Theme")
-            .size(16.0)
-            .strong()
-            .color(theme.body.egui()),
-    );
-    ui.horizontal_wrapped(|ui| {
-        for id in ThemeId::ALL {
-            if ui.selectable_label(theme.id == id, id.label()).clicked() {
-                action.set_once(UiAction::SetTheme(id));
-            }
-        }
-    });
-    let mut effects_on = effects;
-    if ui.checkbox(&mut effects_on, "Particle effects").changed() {
-        action.set_once(UiAction::SetEffects(effects_on));
-    }
-    ui.separator();
-    for (side, title) in [(TurnSide::Left, "Left"), (TurnSide::Right, "Right")] {
-        ui.label(
-            egui::RichText::new(title)
-                .size(16.0)
-                .strong()
-                .color(theme.body.egui()),
+        let host = Row::action(v.host.caption).enabled(v.host.action.is_some());
+        b.add(
+            host,
+            Cmd::Do(v.host.action.map_or(UiAction::None, UiAction::Host)),
         );
-        ui.horizontal_wrapped(|ui| {
-            for (index, binding) in bindings.keys(side).iter().enumerate() {
-                let label = if rebind.capturing == Some((side, index)) {
-                    "press key...".to_owned()
-                } else {
-                    key_label(binding).to_owned()
-                };
-                let key_button = egui::RichText::new(label)
-                    .family(egui::FontFamily::Monospace)
-                    .size(18.0);
-                if ui.button(key_button).clicked() {
-                    action.set_once(UiAction::StartCapture(side, index));
-                }
-                if ui.small_button("x").clicked() {
-                    action.set_once(UiAction::RemoveKey(side, index));
-                }
-            }
-        });
-        let len = bindings.keys(side).len();
-        if rebind.capturing == Some((side, len)) {
-            ui.label(
-                egui::RichText::new(format!("Press a key for {title}...")).color(theme.body.egui()),
-            );
-        } else if ui
-            .add_enabled(len < MAX_KEYS_PER_SIDE, egui::Button::new("Add key"))
-            .clicked()
+        if let Some(port) = v.host.join_port
+            && offline
         {
-            action.set_once(UiAction::StartCapture(side, len));
+            b.action("Join my server", UiAction::JoinMine(port));
         }
     }
-    if let Some(error) = &rebind.error {
-        ui.colored_label(theme.danger.egui(), error.as_str());
+    b.action("Settings", UiAction::GotoSettings);
+    if crate::platform::CAN_QUIT {
+        b.action("Quit game", UiAction::Quit);
     }
-    ui.separator();
-    if theme::action_button(ui, "Rider look").clicked() {
-        action.set_once(UiAction::GotoLook);
-    }
-    if theme::action_button(ui, "Reset defaults").clicked() {
-        action.set_once(UiAction::ResetBindings);
-    }
-    if theme::action_button(ui, "Back").clicked() {
-        action.set_once(UiAction::Back);
-    }
+    b.done(NARROW, head, 0, vec![], 1)
 }
 
-/// Preview box size (points).
-const PREVIEW_SIZE: egui::Vec2 = egui::vec2(360.0, 150.0);
-/// Half-width and half-height of the figure eight the preview rider rides (points).
-const PREVIEW_RADIUS_X: f32 = 140.0;
-const PREVIEW_RADIUS_Y: f32 = 45.0;
-/// Rider radius in the preview and in a shape cell (points).
-const PREVIEW_RADIUS: f32 = 16.0;
-const CELL_SIZE: f32 = 52.0;
-/// Trail samples behind the preview rider, and the time between them (s).
-const PREVIEW_TRAIL_POINTS: usize = 28;
-const PREVIEW_TRAIL_STEP: f32 = 0.035;
-
-/// Position and unit heading of the preview rider at time `t` (seconds) in a
-/// y-up frame centered on the preview box: a figure eight, so it turns both
-/// ways. Client render only, hence the trig.
-fn preview_pose(t: f32) -> (Vec2, Vec2) {
-    let position = Vec2::new(
-        PREVIEW_RADIUS_X * t.sin(),
-        PREVIEW_RADIUS_Y * (2.0 * t).sin(),
-    );
-    // Derivative of the path; never zero (cos t and cos 2t share no root).
-    let heading = Vec2::new(
-        PREVIEW_RADIUS_X * t.cos(),
-        2.0 * PREVIEW_RADIUS_Y * (2.0 * t).cos(),
-    )
-    .normalize();
-    (position, heading)
-}
-
-/// A y-up point around `center` on the y-down egui screen.
-fn to_screen(center: egui::Pos2, p: Vec2) -> egui::Pos2 {
-    egui::pos2(center.x + p.x, center.y - p.y)
-}
-
-/// A shape outline as a closed egui line at `center`, facing `heading` (y-up).
-fn shape_line(
-    shape: RiderShape,
-    center: egui::Pos2,
-    heading: Vec2,
-    color: egui::Color32,
-) -> egui::Shape {
-    let points = shape::placed(shape, Vec2::ZERO, heading, PREVIEW_RADIUS)
-        .map(|p| to_screen(center, p))
+fn keys_row(side: TurnSide, title: &str, v: &View) -> Row {
+    let keys = v.bindings.keys(side);
+    let capture = |index: usize, idle: &str| {
+        if v.rebind.capturing == Some((side, index)) {
+            Opt::new("press key...")
+        } else {
+            Opt::new(idle)
+        }
+    };
+    let mut chips: Vec<Opt> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, binding)| capture(i, key_label(binding)))
         .collect();
-    egui::Shape::line(points, egui::Stroke::new(2.5, color))
+    if keys.len() < MAX_KEYS_PER_SIDE {
+        chips.push(capture(keys.len(), "+"));
+    }
+    Row::new(
+        format!("{title} keys"),
+        Kind::Chips {
+            chips,
+            keys: keys.len(),
+        },
+    )
 }
 
-/// The moving preview: the chosen shape on a short fading trail.
-fn look_preview(ui: &mut egui::Ui, look: Look, now: f64) {
-    let (rect, _) = ui.allocate_exact_size(PREVIEW_SIZE, egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(110));
-    let color = Rgb::from_u32(look.color).egui();
-    let t = now as f32;
-    let mut previous = None;
-    for k in 0..PREVIEW_TRAIL_POINTS {
-        let (p, _) = preview_pose(t - k as f32 * PREVIEW_TRAIL_STEP);
-        let p = to_screen(rect.center(), p);
-        if let Some(last) = previous {
-            let fade = 1.0 - k as f32 / PREVIEW_TRAIL_POINTS as f32;
-            painter.line_segment(
-                [last, p],
-                egui::Stroke::new(3.0, color.gamma_multiply(fade * 0.8)),
-            );
-        }
-        previous = Some(p);
-    }
-    let (position, heading) = preview_pose(t);
-    painter.add(shape_line(
-        look.shape,
-        to_screen(rect.center(), position),
-        heading,
-        color,
-    ));
+fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
+    let t = v.theme;
+    let mut b = Rows::default();
+    let themes = ThemeId::ALL.map(|id| Opt::new(id.label())).into();
+    let cur = ThemeId::ALL.iter().position(|id| *id == t.id).unwrap_or(0);
+    b.add(
+        Row::new("Theme", Kind::Choice { opts: themes, cur }),
+        Cmd::Theme,
+    );
+    b.add(
+        Row::new(
+            "Particle effects",
+            Kind::Choice {
+                opts: vec![Opt::new("Off"), Opt::new("On")],
+                cur: usize::from(v.effects),
+            },
+        ),
+        Cmd::Effects,
+    );
+    b.add(
+        keys_row(TurnSide::Left, "Left", v),
+        Cmd::Keys(TurnSide::Left),
+    );
+    b.add(
+        keys_row(TurnSide::Right, "Right", v),
+        Cmd::Keys(TurnSide::Right),
+    );
+    b.action("Rider look", UiAction::GotoLook);
+    b.action("Reset defaults", UiAction::ResetBindings);
+    b.action("Back", UiAction::Back);
+    let head = vec![centered("SETTINGS", t.accent), Line::default()];
+    let foot = v
+        .rebind
+        .error
+        .iter()
+        .map(|e| Line::from(text(e.as_str(), t.danger)))
+        .collect();
+    b.done(WIDE, head, 0, foot, 0)
 }
 
-/// The six shapes in a row, each drawn in the current color.
-fn shape_grid(ui: &mut egui::Ui, theme: &Theme, look: Look, action: &mut UiAction) {
-    let color = Rgb::from_u32(look.color).egui();
-    ui.horizontal(|ui| {
-        for shape in RiderShape::ALL {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(CELL_SIZE, CELL_SIZE), egui::Sense::click());
-            let painter = ui.painter_at(rect);
-            if look.shape == shape || response.hovered() {
-                painter.rect_filled(rect, 4.0, egui::Color32::from_white_alpha(18));
-            }
-            if look.shape == shape {
-                painter.rect_stroke(
-                    rect,
-                    4.0,
-                    egui::Stroke::new(2.0, theme.accent.egui()),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            painter.add(shape_line(shape, rect.center(), Vec2::X, color));
-            if response.on_hover_text(shape.label()).clicked() {
-                action.set_once(UiAction::SetLookShape(shape));
-            }
-        }
-    });
+fn look_screen(v: &View) -> (Screen, Vec<Cmd>) {
+    let t = v.theme;
+    let mut b = Rows::default();
+    let hsv = v.hsv;
+    let slider = |label: &str, frac: f32, shown: f32, unit: &str| {
+        Row::new(
+            label,
+            Kind::Slider {
+                frac: frac.clamp(0.0, 1.0),
+                text: format!("{shown:.0}{unit}"),
+            },
+        )
+    };
+    b.add(slider("Hue", hsv.hue / 360.0, hsv.hue, ""), Cmd::Hsv(0));
+    b.add(
+        slider("Saturation", hsv.saturation, hsv.saturation * 100.0, "%"),
+        Cmd::Hsv(1),
+    );
+    b.add(
+        slider("Value", hsv.value, hsv.value * 100.0, "%"),
+        Cmd::Hsv(2),
+    );
+    let swatches = PRESETS.map(|c| Opt::colored("██", Rgb::from_u32(c))).into();
+    // A colour that is no preset leaves no swatch marked (`cur` out of range).
+    let cur = PRESETS
+        .iter()
+        .position(|c| *c == v.look.color)
+        .unwrap_or(usize::MAX);
+    b.add(
+        Row::new(
+            "Colour",
+            Kind::Choice {
+                opts: swatches,
+                cur,
+            },
+        ),
+        Cmd::Preset,
+    );
+    let shapes = RiderShape::ALL.map(|s| Opt::new(s.label())).into();
+    let cur = RiderShape::ALL
+        .iter()
+        .position(|s| *s == v.look.shape)
+        .unwrap_or(0);
+    b.add(
+        Row::new("Shape", Kind::Choice { opts: shapes, cur }),
+        Cmd::Shape,
+    );
+    b.action("Randomize", UiAction::RandomizeLook);
+    b.action("Back", UiAction::BackToSettings);
+    let head = vec![centered("RIDER LOOK", t.accent), Line::default()];
+    b.done(WIDE, head, PREVIEW_ROWS, vec![], 0)
 }
 
-fn look_screen(ui: &mut egui::Ui, theme: &Theme, look: Look, now: f64, action: &mut UiAction) {
-    heading(ui, theme, "RIDER LOOK", 26.0);
-    ui.separator();
-    look_preview(ui, look, now);
-    let mut picked = Rgb::from_u32(look.color).egui();
-    if egui::color_picker::color_picker_color32(ui, &mut picked, egui::color_picker::Alpha::Opaque)
-    {
-        action.set_once(UiAction::SetLookColor(
-            u32::from(picked.r()) << 16 | u32::from(picked.g()) << 8 | u32::from(picked.b()),
-        ));
-    }
-    ui.separator();
-    shape_grid(ui, theme, look, action);
-    ui.separator();
-    if theme::action_button(ui, "Randomize").clicked() {
-        action.set_once(UiAction::RandomizeLook);
-    }
-    if theme::action_button(ui, "Back").clicked() {
-        action.set_once(UiAction::BackToSettings);
-    }
-}
-
-// One parameter per piece of state the screen draws; grouping them would only
-// add a struct used in a single place.
-fn rooms_screen(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    browser: &BrowserState,
-    rows: &[BrowserRow],
-    config: &ManagerConfig,
-    joinable: bool,
-    now: f64,
-    action: &mut UiAction,
-) {
-    heading(ui, theme, "SERVERS", 26.0);
-    body_label(ui, theme, config.base_url.as_str(), 14.0);
-    match browser.status {
-        FetchStatus::Loading => body_label(ui, theme, "Loading rooms...", 14.0),
+fn rooms_screen(v: &View) -> (Screen, Vec<Cmd>) {
+    let t = v.theme;
+    let mut head = vec![
+        centered("SERVERS", t.accent),
+        centered(v.config.base_url.as_str(), t.body),
+    ];
+    match v.browser.status {
+        FetchStatus::Loading => head.push(centered("Loading rooms...", t.body)),
         FetchStatus::Loaded => {
-            let count = browser.rows.len();
+            let count = v.browser.rows.len();
             let noun = if count == 1 { "room" } else { "rooms" };
-            let line = match browser.last_updated {
+            let line = match v.browser.last_updated {
                 Some(updated) => format!(
                     "{count} {noun} - updated {:.0}s ago",
-                    (now - updated).max(0.0)
+                    (v.now - updated).max(0.0)
                 ),
                 None => format!("{count} {noun}"),
             };
-            body_label(ui, theme, line, 14.0);
+            head.push(centered(line, t.body));
         }
-        FetchStatus::Failed => {
-            ui.colored_label(
-                theme.danger.egui(),
-                browser.error.as_deref().unwrap_or("Room fetch failed."),
-            );
-        }
+        FetchStatus::Failed => head.push(centered(
+            v.browser.error.as_deref().unwrap_or("Room fetch failed."),
+            t.danger,
+        )),
     }
-    if ui
-        .add_enabled(
-            browser.status != FetchStatus::Loading,
-            egui::Button::new("Refresh"),
-        )
-        .clicked()
-    {
-        action.set_once(UiAction::Refresh);
-    }
-    egui::ScrollArea::vertical()
-        .max_height(320.0)
-        .show(ui, |ui| {
-            if browser.status == FetchStatus::Loaded && rows.iter().all(|row| row.is_local) {
-                // Local-only rows mean either an empty manager or one holding
-                // just our own server (deduped): say which, so registration
-                // reads as success.
-                let empty = if browser.manager_total == 0 {
-                    "No rooms found. Start a server or check the manager URL."
-                } else {
-                    "Your server is registered - it is listed above as Localhost."
-                };
-                body_label(ui, theme, empty, 14.0);
-            }
-            for row in rows {
-                room_card(ui, theme, row, joinable, action);
-            }
-        });
-    if theme::action_button(ui, "Back").clicked() {
-        action.set_once(UiAction::Back);
-    }
-}
-
-fn room_card(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    row: &BrowserRow,
-    joinable: bool,
-    action: &mut UiAction,
-) {
-    theme.card_frame().show(ui, |ui| {
-        // Pinned local row reads as the preselected default; connecting still
-        // takes one explicit click.
-        let name_color = if row.is_local {
-            theme.accent
+    if v.browser.status == FetchStatus::Loaded && v.rooms.iter().all(|row| row.is_local) {
+        // Local-only rows mean either an empty manager or one holding just our
+        // own server (deduped): say which, so registration reads as success.
+        let empty = if v.browser.manager_total == 0 {
+            "No rooms found. Start a server or check the manager URL."
         } else {
-            theme.body
+            "Your server is registered - it is listed below as Localhost."
         };
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(row.room.display_name.as_str())
-                    .size(18.0)
-                    .strong()
-                    .color(name_color.egui()),
-            );
-            if row.room.ranked {
-                ui.label(
-                    egui::RichText::new("RANKED")
-                        .size(12.0)
-                        .strong()
-                        .color(theme.accent.egui()),
-                );
-            }
-        });
-        let bots = match row.room.bot_count {
-            0 => String::new(),
-            n => format!(" (+{n} bots)"),
-        };
-        body_label(
-            ui,
-            theme,
-            format!(
-                "{}/{} players{} - {}:{}",
-                row.room.player_count,
-                row.room.max_players,
-                bots,
-                row.room.host,
-                row.play_port()
-            ),
-            14.0,
-        );
-        if let Some(problem) = &row.problem {
-            ui.colored_label(theme.danger.egui(), problem.as_str());
-        }
-        let full = row.room.is_full();
-        let can_connect = row.endpoint.is_some() && joinable && !full;
-        let caption = if full { "Full" } else { "Connect" };
-        if ui
-            .add_enabled(can_connect, egui::Button::new(caption))
-            .clicked()
-            && let Some(endpoint) = &row.endpoint
-        {
-            action.set_once(if row.room.ranked {
-                UiAction::ConnectRanked(endpoint.clone(), row.room.id.clone())
-            } else {
-                UiAction::ConnectRoom(endpoint.clone())
-            });
-        }
-    });
-}
+        head.push(centered(empty, t.body));
+    }
+    head.push(Line::default());
 
-/// Window width (points) from which the leaderboard sits beside the centered
-/// 404-wide menu without overlapping it; narrower windows stack it below.
-const MIN_WIDTH_FOR_SIDE_PANEL: f32 = 1040.0;
-
-/// The ranked leaderboard: a side panel next to the main menu, or stacked
-/// below it in narrow windows.
-fn leaderboard_panel(
-    ui: &mut egui::Ui,
-    theme: &Theme,
-    standing: &Standing,
-    rating: Option<&str>,
-    action: &mut UiAction,
-) {
-    ui.set_width(260.0);
-    heading(ui, theme, "LEADERBOARD", 26.0);
-    body_label(
-        ui,
-        theme,
-        rating.unwrap_or("Play a ranked server to get a rating."),
-        14.0,
+    let mut b = Rows::default();
+    b.add(
+        Row::action("Refresh").enabled(v.browser.status != FetchStatus::Loading),
+        Cmd::Do(UiAction::Refresh),
     );
-    if let Some(error) = &standing.error {
-        ui.colored_label(theme.danger.egui(), error.as_str());
-    } else if standing.loading() {
-        body_label(ui, theme, "Loading...", 14.0);
+    b.action("Back", UiAction::Back);
+    let mut start = 0;
+    for row in v.rooms {
+        let room = &row.room;
+        let full = room.is_full();
+        let bots = match room.bot_count {
+            0 => String::new(),
+            n => format!("+{n} bots"),
+        };
+        let label = format!(
+            "{:<18.18} {:<6} {:>2}/{:<2} {:<9} {}:{}",
+            room.display_name,
+            if room.ranked { "RANKED" } else { "" },
+            room.player_count,
+            room.max_players,
+            bots,
+            room.host,
+            row.play_port()
+        );
+        // Pinned local row reads as the default; connecting still takes one
+        // explicit Enter. A room that cannot be joined stays selectable so its
+        // reason shows under the list, but does nothing.
+        let (reason, cmd) = match (&row.endpoint, &row.problem) {
+            (_, Some(problem)) => (Some(problem.as_str()), Cmd::Inert),
+            (None, None) => (Some("No address to connect to."), Cmd::Inert),
+            (Some(_), None) if full => (Some("Room is full."), Cmd::Inert),
+            (Some(_), None) if !v.joinable => (Some("Not available now."), Cmd::Inert),
+            (Some(endpoint), None) => (
+                None,
+                Cmd::Do(if room.ranked {
+                    UiAction::ConnectRanked(endpoint.clone(), room.id.clone())
+                } else {
+                    UiAction::ConnectRoom(endpoint.clone())
+                }),
+            ),
+        };
+        let mut item = Row::action(label);
+        item = match reason {
+            Some(reason) => item.color(dimmed(t.body, t.panel_fill)).note(reason),
+            None if row.is_local => item.color(t.accent),
+            None => item,
+        };
+        if start == 0 && reason.is_none() {
+            start = b.rows.len();
+        }
+        b.add(item, cmd);
     }
-    if ui
-        .add_enabled(!standing.loading(), egui::Button::new("Refresh"))
-        .clicked()
-    {
-        action.set_once(UiAction::RefreshBoard);
-    }
-    egui::ScrollArea::vertical()
-        .max_height(320.0)
-        .show(ui, |ui| {
-            for row in &standing.board {
-                let bot = if row.kind == "bot" { " (bot)" } else { "" };
-                body_label(
-                    ui,
-                    theme,
-                    format!(
-                        "#{:<3} {:>5.0}  {}{bot}",
-                        row.rank, row.rating, row.display_name
-                    ),
-                    15.0,
-                );
-            }
-        });
+    b.done(WIDE, head, 0, vec![], start)
 }
 
-/// The servers this client runs itself: the hosted one and the tutorial
-/// (grouped to stay under Bevy's system parameter limit).
+fn leaderboard_screen(v: &View) -> (Screen, Vec<Cmd>) {
+    let t = v.theme;
+    let standing = v.standing;
+    let rating = standing.me.as_ref().map(|me| me.summary());
+    let mut head = vec![
+        centered("LEADERBOARD", t.accent),
+        centered(
+            rating
+                .as_deref()
+                .unwrap_or("Play a ranked server to get a rating."),
+            t.body,
+        ),
+    ];
+    if let Some(error) = &standing.error {
+        head.push(centered(error.as_str(), t.danger));
+    } else if standing.loading() {
+        head.push(centered("Loading...", t.body));
+    }
+    head.push(Line::default());
+    let mut b = Rows::default();
+    b.add(
+        Row::action("Refresh").enabled(!standing.loading()),
+        Cmd::Do(UiAction::RefreshBoard),
+    );
+    b.action("Back", UiAction::Back);
+    for row in &standing.board {
+        let bot = if row.kind == "bot" { " (bot)" } else { "" };
+        let label = format!(
+            "#{:<3} {:>5.0}  {}{bot}",
+            row.rank, row.rating, row.display_name
+        );
+        b.add(Row::action(label).color(t.body), Cmd::Inert);
+    }
+    b.done(NARROW, head, 0, vec![], 0)
+}
+
+/// The change an [`Act`] on row `cmd` asks for.
+fn resolve(cmd: &Cmd, act: Act, hsv: Hsva) -> UiAction {
+    match (cmd, act) {
+        (Cmd::Do(action), Act::Press(..)) => action.clone(),
+        (Cmd::Keys(side), Act::Press(_, chip)) => UiAction::StartCapture(*side, chip),
+        (Cmd::Keys(side), Act::Remove(_, chip)) => UiAction::RemoveKey(*side, chip),
+        (Cmd::Theme, Act::Pick(_, k)) => UiAction::SetTheme(ThemeId::ALL[k]),
+        (Cmd::Effects, Act::Pick(_, k)) => UiAction::SetEffects(k == 1),
+        (Cmd::Preset, Act::Pick(_, k)) => UiAction::SetLookColor(PRESETS[k]),
+        (Cmd::Shape, Act::Pick(_, k)) => UiAction::SetLookShape(RiderShape::ALL[k]),
+        (Cmd::Hsv(part), Act::Slide(_, f)) => {
+            let mut hsv = hsv;
+            match part {
+                0 => hsv.hue = f * 360.0,
+                1 => hsv.saturation = f,
+                _ => hsv.value = f,
+            }
+            UiAction::SetLookHsv(hsv)
+        }
+        _ => UiAction::None,
+    }
+}
+
+fn pack(hsv: Hsva) -> u32 {
+    let [r, g, b, _] = Srgba::from(hsv).to_u8_array();
+    u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+}
+
+/// The colour as hue, saturation and value. The sliders keep their own copy,
+/// because a grey or black colour has no hue to give back: it is only taken
+/// from the colour when something else (a swatch, Randomize) changed it.
+fn sync_hsv(kept: &mut Option<Hsva>, color: u32) -> Hsva {
+    match kept {
+        Some(hsv) if pack(*hsv) == color => *hsv,
+        _ => {
+            let [r, g, b] = [16, 8, 0].map(|shift| (color >> shift & 0xFF) as u8);
+            *kept.insert(Hsva::from(Srgba::rgb_u8(r, g, b)))
+        }
+    }
+}
+
+/// A typed key into the name: `true` when it ends the edit.
+fn type_into(name: &mut String, key: &Key, typed: Option<&str>) -> bool {
+    match key {
+        Key::Enter => return true,
+        Key::Backspace => {
+            name.pop();
+        }
+        _ => {
+            for c in typed.unwrap_or_default().chars() {
+                if !c.is_control() && name.chars().count() < MAX_NAME_CHARS {
+                    name.push(c);
+                }
+            }
+        }
+    }
+    false
+}
+
+fn nav_of(key: &Key) -> Option<Nav> {
+    Some(match key {
+        Key::ArrowUp => Nav::Up,
+        Key::ArrowDown => Nav::Down,
+        Key::ArrowLeft => Nav::Left,
+        Key::ArrowRight => Nav::Right,
+        Key::Enter => Nav::Enter,
+        Key::Delete | Key::Backspace => Nav::Delete,
+        _ => return None,
+    })
+}
+
+/// The state the menu reads and changes (grouped to stay under Bevy's system
+/// parameter limit).
 #[derive(SystemParam)]
-pub struct Hosting<'w> {
+pub struct Ctx<'w> {
+    session: ResMut<'w, Session>,
+    bindings: ResMut<'w, TurnBindings>,
+    name: ResMut<'w, PlayerName>,
+    rebind: ResMut<'w, RebindState>,
+    theme: ResMut<'w, Theme>,
+    fx: ResMut<'w, FxSettings>,
+    look: ResMut<'w, Look>,
+    browser: ResMut<'w, BrowserState>,
+    config: Res<'w, ManagerConfig>,
+    servers: Res<'w, LocalServers>,
     host: ResMut<'w, HostState>,
     tutorial: ResMut<'w, TutorialState>,
-}
-
-/// The ranked-play resources the menu reads and starts joins with (grouped to
-/// stay under Bevy's system parameter limit).
-#[derive(SystemParam)]
-pub struct RankedUi<'w> {
-    join: ResMut<'w, RankedJoin>,
+    ranked: ResMut<'w, RankedJoin>,
     standing: ResMut<'w, Standing>,
     accounts: Res<'w, Accounts>,
 }
 
-/// What the player customizes: theme, effects and rider look (grouped to stay
-/// under Bevy's system parameter limit).
-#[derive(SystemParam)]
-pub struct Appearance<'w> {
-    theme: ResMut<'w, Theme>,
-    fx: ResMut<'w, FxSettings>,
-    look: ResMut<'w, Look>,
+/// What `menu_frame` remembers between frames.
+#[derive(Default)]
+pub struct Memory {
+    /// The screen the selection belongs to; `None` while the menu is closed.
+    screen: Option<MenuScreen>,
+    hsv: Option<Hsva>,
+    /// A rebind capture was on last frame, so this frame's keys were its own.
+    capturing: bool,
 }
 
+impl Ctx<'_> {
+    fn build(&self, screen: MenuScreen, hsv: &mut Option<Hsva>, now: f64) -> (Screen, Vec<Cmd>) {
+        let phase = self.session.phase();
+        let rooms = if screen == MenuScreen::Rooms {
+            browser::merge_rows(browser::local_rows(&self.servers), &self.browser.rows)
+        } else {
+            Vec::new()
+        };
+        let host = self.host.view().panel();
+        let view = View {
+            theme: &self.theme,
+            phase,
+            status: &self.session.status,
+            name: &self.name.0,
+            host: &host,
+            tutorial_error: self.tutorial.error(),
+            joinable: phase == ConnectionPhase::Offline && !self.ranked.busy(),
+            standing: &self.standing,
+            browser: &self.browser,
+            rooms: &rooms,
+            config: &self.config,
+            effects: self.fx.enabled,
+            bindings: &self.bindings,
+            rebind: &self.rebind,
+            look: *self.look,
+            hsv: sync_hsv(hsv, self.look.color),
+            now,
+        };
+        build(screen, &view)
+    }
+}
+
+/// Keys, pointer and drawing of the open menu.
 // Bevy injects each resource as its own parameter; the count is structural.
-pub fn menu_ui(
-    mut contexts: EguiContexts,
+pub fn menu_frame(
     mut commands: Commands,
     mut menu: ResMut<MenuState>,
-    mut session: ResMut<Session>,
-    mut bindings: ResMut<TurnBindings>,
-    mut player_name: ResMut<PlayerName>,
-    mut auto: Option<ResMut<AutoConnect>>,
-    mut rebind: ResMut<RebindState>,
-    appearance: Appearance,
-    mut browser: ResMut<BrowserState>,
-    ranked_ui: RankedUi,
-    config: Res<ManagerConfig>,
-    servers: Res<LocalServers>,
-    hosting: Hosting,
+    mut ctx: Ctx,
+    mut focus: ResMut<Focus>,
+    mut tui: ResMut<Tui>,
+    mut key_events: MessageReader<KeyboardInput>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    window: Query<&Window, With<PrimaryWindow>>,
     time: Res<Time<Real>>,
+    mut auto: Option<ResMut<AutoConnect>>,
+    mut memory: Local<Memory>,
 ) {
+    // Read even when closed, so old keys do not pile up for the next opening.
+    let events: Vec<KeyboardInput> = key_events.read().cloned().collect();
+    focus.hole = None;
+    if !menu.open {
+        memory.screen = None;
+        memory.capturing = false;
+        focus.editing = false;
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let Memory {
+        screen: seen,
+        hsv,
+        capturing,
+    } = &mut *memory;
+    let (screen, cmds) = ctx.build(menu.screen, hsv, now);
+    if *seen != Some(menu.screen) {
+        focus.reset(screen.start);
+        *seen = Some(menu.screen);
+    }
+    focus.settle(&screen.rows);
+    if ctx.session.phase() != ConnectionPhase::Offline {
+        focus.editing = false;
+    }
+
+    let mut acts = Vec::new();
+    // The key that ends a rebind capture is that capture's, not the menu's.
+    if !(ctx.rebind.capturing.is_some() || *capturing) {
+        for ev in events.iter().filter(|e| e.state.is_pressed()) {
+            if focus.editing {
+                let mut name = ctx.name.0.clone();
+                if type_into(&mut name, &ev.logical_key, ev.text.as_deref()) {
+                    focus.editing = false;
+                }
+                if name != ctx.name.0 {
+                    ctx.name.0 = name;
+                }
+            } else if let Some(nav) = nav_of(&ev.logical_key) {
+                if !(ev.repeat && nav == Nav::Enter) {
+                    acts.push(focus.key(&screen.rows, nav));
+                }
+            } else if let Some(typed) = ev
+                .text
+                .as_deref()
+                .filter(|t| t.chars().all(|c| !c.is_control()))
+            {
+                // A printable key on the name field starts the edit.
+                let on_text = screen
+                    .rows
+                    .get(focus.sel)
+                    .is_some_and(|r| r.enabled && matches!(r.kind, Kind::Text { .. }));
+                if on_text && !typed.is_empty() {
+                    focus.editing = true;
+                    let mut name = ctx.name.0.clone();
+                    type_into(&mut name, &ev.logical_key, Some(typed));
+                    if name != ctx.name.0 {
+                        ctx.name.0 = name;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(window) = window.single() {
+        let tap = touches.iter_just_pressed().next().map(|t| t.position());
+        let cursor = tap
+            .or(window.cursor_position())
+            .map(|p| p * window.scale_factor());
+        let moved = cursor != focus.cursor;
+        focus.cursor = cursor;
+        let click = mouse.just_pressed(MouseButton::Left) || tap.is_some();
+        let held = mouse.pressed(MouseButton::Left);
+        let cell = cursor.and_then(|px| tui.cell_at(px));
+        acts.push(focus.pointer(&screen.rows, cell, moved, click, held));
+    }
+
+    for act in acts {
+        let Some(cmd) = act.row().and_then(|row| cmds.get(row)) else {
+            continue;
+        };
+        let action = resolve(cmd, act, sync_hsv(hsv, ctx.look.color));
+        if action.is_none() {
+            continue;
+        }
+        // Whatever the player does by hand takes over from TRON_AUTOCONNECT.
+        if let Some(auto) = auto.as_mut() {
+            auto.disarm();
+        }
+        let before = menu.screen;
+        apply(action, &mut ctx, &mut menu, &mut commands, hsv, now);
+        if menu.screen != before || !menu.open {
+            break;
+        }
+    }
+
+    *capturing = ctx.rebind.capturing.is_some();
     if !menu.open {
         return;
     }
-    let Hosting {
-        mut host,
-        mut tutorial,
-    } = hosting;
-    let Appearance {
-        mut theme,
-        mut fx,
-        mut look,
-    } = appearance;
-    let RankedUi {
-        join: mut ranked,
-        mut standing,
-        accounts,
-    } = ranked_ui;
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    // Snapshot what the panel reads; mutations apply after `show` returns.
-    let screen = menu.screen;
-    let phase = session.phase();
-    let status = session.status.clone();
-    let now = time.elapsed_secs_f64();
-    let mut action = UiAction::None;
-    let joinable = phase == ConnectionPhase::Offline && !ranked.busy();
-    let host_panel = host.view().panel();
-    let rating = standing.me.as_ref().map(|me| me.summary());
-    // Detected local servers are pinned above the manager's rooms.
-    let rows = if screen == MenuScreen::Rooms {
-        browser::merge_rows(browser::local_rows(&servers), &browser.rows)
-    } else {
-        Vec::new()
-    };
-    // Edited on a copy so the resource is only marked changed (and saved)
-    // when the text really differs.
-    let mut name_edit = player_name.0.clone();
-    // Fullscreen dim backdrop, then a borderless panel centered on screen.
-    let viewport = ctx.viewport_rect();
-    let side_panel = viewport.width() >= MIN_WIDTH_FOR_SIDE_PANEL;
-    egui::Area::new("menu_dim".into())
-        .order(egui::Order::Background)
-        .fixed_pos(viewport.min)
-        .interactable(false)
-        .show(ctx, |ui| {
-            ui.painter().rect_filled(viewport, 0.0, theme.dim());
-        });
-    egui::Area::new("menu_panel".into())
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            theme.panel_frame().show(ui, |ui| {
-                ui.set_min_width(404.0);
-                theme::panel_spacing(ui);
-                ui.vertical_centered(|ui| match screen {
-                    MenuScreen::Main => {
-                        main_screen(
-                            ui,
-                            &theme,
-                            phase,
-                            &status,
-                            &mut name_edit,
-                            &host_panel,
-                            tutorial.error(),
-                            &mut action,
-                        );
-                        if !side_panel {
-                            // Too narrow for a panel beside the menu: stack it below.
-                            ui.separator();
-                            leaderboard_panel(
-                                ui,
-                                &theme,
-                                &standing,
-                                rating.as_deref(),
-                                &mut action,
-                            );
-                        }
-                    }
-                    MenuScreen::Settings => {
-                        settings_screen(ui, &theme, fx.enabled, &bindings, &rebind, &mut action)
-                    }
-                    MenuScreen::Look => look_screen(ui, &theme, *look, now, &mut action),
-                    MenuScreen::Rooms => rooms_screen(
-                        ui,
-                        &theme,
-                        &browser,
-                        &rows,
-                        &config,
-                        joinable,
-                        now,
-                        &mut action,
-                    ),
-                });
-            });
-        });
-    // The leaderboard sits beside the main screen only.
-    if screen == MenuScreen::Main && side_panel {
-        egui::Area::new("menu_leaderboard".into())
-            .anchor(egui::Align2::RIGHT_CENTER, [-24.0, 0.0])
-            .show(ctx, |ui| {
-                theme.panel_frame().show(ui, |ui| {
-                    theme::panel_spacing(ui);
-                    leaderboard_panel(ui, &theme, &standing, rating.as_deref(), &mut action);
-                });
-            });
+    let (screen, _) = ctx.build(menu.screen, hsv, now);
+    if *seen != Some(menu.screen) {
+        focus.reset(screen.start);
+        *seen = Some(menu.screen);
     }
-    if name_edit != player_name.0 {
-        player_name.0 = name_edit;
-    }
-    // Whatever the player does by hand takes over from TRON_AUTOCONNECT.
-    if !action.is_none()
-        && let Some(auto) = auto.as_mut()
-    {
-        auto.disarm();
-    }
-    let join_name = sanitize_name(&player_name.0);
+    focus.settle(&screen.rows);
+    let blink = ((now * 4.0) as u64).is_multiple_of(2);
+    draw_screen(&mut tui.buf, &ctx.theme, &screen, &mut focus, blink);
+}
+
+fn apply(
+    action: UiAction,
+    ctx: &mut Ctx,
+    menu: &mut MenuState,
+    commands: &mut Commands,
+    hsv: &mut Option<Hsva>,
+    now: f64,
+) {
+    let phase = ctx.session.phase();
+    let joinable = phase == ConnectionPhase::Offline && !ctx.ranked.busy();
+    let join_name = sanitize_name(&ctx.name.0);
     match action {
         UiAction::None => {}
         UiAction::CancelConnect => {
             menu.block_this_frame = true;
-            session.disconnect(IDLE_STATUS);
+            ctx.session.disconnect(IDLE_STATUS);
         }
         UiAction::Disconnect => {
             menu.block_this_frame = true;
-            session.disconnect("Disconnected from server.");
+            ctx.session.disconnect("Disconnected from server.");
         }
-        UiAction::Quit => session.request_quit(now),
+        UiAction::Quit => ctx.session.request_quit(now),
         UiAction::GotoSettings => menu.screen = MenuScreen::Settings,
         UiAction::GotoRooms => {
             menu.screen = MenuScreen::Rooms;
-            browser.request_refresh(&config);
+            ctx.browser.request_refresh(&ctx.config);
         }
-        UiAction::RefreshBoard => standing.refresh(&config, &accounts),
-        UiAction::Refresh => browser.request_refresh(&config),
+        UiAction::GotoLeaderboard => menu.screen = MenuScreen::Leaderboard,
+        UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
+        UiAction::Refresh => ctx.browser.request_refresh(&ctx.config),
         UiAction::ConnectRoom(endpoint) => {
-            if session.phase() == ConnectionPhase::Offline {
+            if phase == ConnectionPhase::Offline {
                 menu.screen = MenuScreen::Main;
                 menu.block_this_frame = true;
-                session.connect(endpoint, &join_name, now, &mut commands);
+                ctx.session.connect(endpoint, &join_name, now, commands);
             }
         }
-        UiAction::Host(HostAction::Start) => host.start(),
-        UiAction::Host(HostAction::Stop) => host.stop(&mut session),
+        UiAction::Host(HostAction::Start) => ctx.host.start(),
+        UiAction::Host(HostAction::Stop) => ctx.host.stop(&mut ctx.session),
         UiAction::JoinMine(port) => {
-            if session.phase() == ConnectionPhase::Offline {
+            if phase == ConnectionPhase::Offline {
                 menu.screen = MenuScreen::Main;
                 menu.block_this_frame = true;
-                host.joined_own();
+                ctx.host.joined_own();
                 let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
-                session.connect(addr, &join_name, now, &mut commands);
+                ctx.session.connect(addr, &join_name, now, commands);
             }
         }
         UiAction::Tutorial => {
-            if session.phase() == ConnectionPhase::Offline {
+            if phase == ConnectionPhase::Offline {
                 menu.block_this_frame = true;
-                tutorial.start();
-                if tutorial.error().is_none() {
-                    session.status = "Starting the tutorial...".into();
+                ctx.tutorial.start();
+                if ctx.tutorial.error().is_none() {
+                    ctx.session.status = "Starting the tutorial...".into();
                 }
             }
         }
@@ -851,21 +928,29 @@ pub fn menu_ui(
             if joinable {
                 menu.screen = MenuScreen::Main;
                 menu.block_this_frame = true;
-                session.status = "Signing in to the ranked server...".into();
-                ranked.start(endpoint, room_id, join_name, &config, &accounts, now);
+                ctx.session.status = "Signing in to the ranked server...".into();
+                ctx.ranked.start(
+                    endpoint,
+                    room_id,
+                    join_name,
+                    &ctx.config,
+                    &ctx.accounts,
+                    now,
+                );
             }
         }
         UiAction::PlayRanked => {
             if joinable {
                 menu.block_this_frame = true;
                 // After a refusal (full, bad ticket), ask for a different room.
-                let exclude = if session.join_rejected() {
-                    ranked.last_placed.iter().cloned().collect()
+                let exclude = if ctx.session.join_rejected() {
+                    ctx.ranked.last_placed.iter().cloned().collect()
                 } else {
                     Vec::new()
                 };
-                session.status = "Finding a ranked server...".into();
-                ranked.start_play(exclude, join_name, &config, &accounts, now);
+                ctx.session.status = "Finding a ranked server...".into();
+                ctx.ranked
+                    .start_play(exclude, join_name, &ctx.config, &ctx.accounts, now);
             }
         }
         UiAction::Back => menu.screen = MenuScreen::Main,
@@ -873,35 +958,119 @@ pub fn menu_ui(
         UiAction::BackToSettings => menu.screen = MenuScreen::Settings,
         // Equality guards: a write marks `Look` changed, which sends and saves.
         UiAction::SetLookColor(color) => {
-            look.set_if_neq(Look { color, ..*look });
+            ctx.look.set_if_neq(Look { color, ..*ctx.look });
+        }
+        UiAction::SetLookHsv(next) => {
+            *hsv = Some(next);
+            let color = pack(next);
+            ctx.look.set_if_neq(Look { color, ..*ctx.look });
         }
         UiAction::SetLookShape(shape) => {
-            look.set_if_neq(Look { shape, ..*look });
+            ctx.look.set_if_neq(Look { shape, ..*ctx.look });
         }
         UiAction::RandomizeLook => {
-            look.set_if_neq(random_look());
+            ctx.look.set_if_neq(random_look());
         }
         UiAction::StartCapture(side, index) => {
-            rebind.capturing = Some((side, index));
-            rebind.error = None;
+            ctx.rebind.capturing = Some((side, index));
+            ctx.rebind.error = None;
         }
         UiAction::RemoveKey(side, index) => {
-            rebind.error = bindings.remove_key(side, index).err().map(str::to_owned);
+            ctx.rebind.error = ctx
+                .bindings
+                .remove_key(side, index)
+                .err()
+                .map(str::to_owned);
         }
         UiAction::SetTheme(id) => {
-            // Skip a re-click on the active theme: replacing the resource
-            // would re-apply the style and rewrite the config for nothing.
-            if theme.id != id {
-                *theme = Theme::from_id(id);
+            // Skip a re-pick of the active theme: replacing the resource would
+            // re-apply the world style and rewrite the config for nothing.
+            if ctx.theme.id != id {
+                *ctx.theme = Theme::from_id(id);
             }
         }
-        UiAction::SetEffects(enabled) => fx.enabled = enabled,
+        UiAction::SetEffects(enabled) => {
+            if ctx.fx.enabled != enabled {
+                ctx.fx.enabled = enabled;
+            }
+        }
         UiAction::ResetBindings => {
-            bindings.reset();
-            rebind.capturing = None;
-            rebind.error = None;
+            ctx.bindings.reset();
+            ctx.rebind.capturing = None;
+            ctx.rebind.error = None;
         }
     }
+}
+
+/// Gizmos for the look preview: on the overlay camera's layer, so they draw
+/// over the grid (Bevy draws gizmos after sprites) inside the hole the Look
+/// screen leaves.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct LookGizmos;
+
+/// Width in pixels of the preview's lines.
+const PREVIEW_LINE: f32 = 3.0;
+/// Trail samples behind the preview rider, and the time between them (s).
+const PREVIEW_TRAIL_POINTS: usize = 28;
+const PREVIEW_TRAIL_STEP: f32 = 0.035;
+
+/// Position and unit heading of the preview rider at time `t` (seconds) in a
+/// y-up frame centred on the preview window: a figure eight of half-width and
+/// half-height `r`, so it turns both ways. Client render only, hence the trig.
+fn preview_pose(t: f32, r: Vec2) -> (Vec2, Vec2) {
+    let position = Vec2::new(r.x * t.sin(), r.y * (2.0 * t).sin());
+    // Derivative of the path; never zero (cos t and cos 2t share no root).
+    let heading = Vec2::new(r.x * t.cos(), 2.0 * r.y * (2.0 * t).cos()).normalize();
+    (position, heading)
+}
+
+/// The moving preview: the chosen shape on a short fading trail.
+fn draw_look_preview(
+    focus: Res<Focus>,
+    tui: Res<Tui>,
+    look: Res<Look>,
+    time: Res<Time<Real>>,
+    mut gizmos: Gizmos<LookGizmos>,
+) {
+    let Some((centre, size)) = focus.hole.and_then(|hole| tui.world_rect(hole)) else {
+        return;
+    };
+    let r = size * Vec2::new(0.4, 0.3);
+    let radius = size.y * 0.12;
+    let color = Rgb::from_u32(look.color).bevy();
+    let t = time.elapsed_secs();
+    let mut previous = None;
+    for k in 0..PREVIEW_TRAIL_POINTS {
+        let p = centre + preview_pose(t - k as f32 * PREVIEW_TRAIL_STEP, r).0;
+        if let Some(last) = previous {
+            let fade = 1.0 - k as f32 / PREVIEW_TRAIL_POINTS as f32;
+            gizmos.line_2d(last, p, color.with_alpha(fade * 0.8));
+        }
+        previous = Some(p);
+    }
+    let (position, heading) = preview_pose(t, r);
+    gizmos.linestrip_2d(
+        shape::placed(look.shape, centre + position, heading, radius),
+        color,
+    );
+}
+
+pub fn add_menu(app: &mut App) {
+    app.init_resource::<Focus>();
+    app.init_gizmo_group::<LookGizmos>();
+    let mut store = app.world_mut().resource_mut::<GizmoConfigStore>();
+    let config = &mut store.config_mut::<LookGizmos>().0;
+    config.render_layers = RenderLayers::layer(OVERLAY_LAYER);
+    config.line.width = PREVIEW_LINE;
+    app.add_systems(
+        Update,
+        (
+            // Last of the grid's draws: it wipes them while the menu is open.
+            menu_frame.after(crate::render::death::draw_death),
+            draw_look_preview.after(menu_frame),
+        )
+            .in_set(TuiSet::Draw),
+    );
 }
 
 #[cfg(test)]
@@ -919,6 +1088,7 @@ mod tests {
         world.init_resource::<Session>();
         world.init_resource::<RebindState>();
         world.init_resource::<ChatState>();
+        world.init_resource::<Focus>();
         world.init_resource::<Time<Real>>();
         world.init_resource::<ButtonInput<KeyCode>>();
         world.insert_resource(PendingInput(
@@ -929,6 +1099,22 @@ mod tests {
             .into(),
         ));
         world
+    }
+
+    /// Escape pressed in the given menu state and phase.
+    fn escape(open: bool, screen: MenuScreen, phase: ConnectionPhase) -> MenuState {
+        let mut world = test_world();
+        world.resource_mut::<Session>().force_phase(phase);
+        *world.resource_mut::<MenuState>() = MenuState {
+            open,
+            block_this_frame: false,
+            screen,
+        };
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        world.run_system_once(menu_controls).unwrap();
+        world.remove_resource::<MenuState>().unwrap()
     }
 
     #[test]
@@ -952,51 +1138,66 @@ mod tests {
     }
 
     #[test]
-    fn escape_from_a_sub_screen_returns_to_the_game_and_resets_the_screen() {
-        let mut world = test_world();
-        world
-            .resource_mut::<Session>()
-            .force_phase(ConnectionPhase::Playing);
-        world.resource_mut::<MenuState>().open = true;
-        world.resource_mut::<MenuState>().screen = MenuScreen::Settings;
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        world.run_system_once(menu_controls).unwrap();
-        assert!(!world.resource::<MenuState>().open);
-        assert_eq!(world.resource::<MenuState>().screen, MenuScreen::Main);
+    fn escape_goes_back_one_screen_everywhere() {
+        for phase in [ConnectionPhase::Playing, ConnectionPhase::Offline] {
+            for screen in [
+                MenuScreen::Settings,
+                MenuScreen::Rooms,
+                MenuScreen::Leaderboard,
+            ] {
+                let menu = escape(true, screen, phase);
+                assert!(menu.open, "{screen:?} stays open");
+                assert_eq!(menu.screen, MenuScreen::Main);
+            }
+            let menu = escape(true, MenuScreen::Look, phase);
+            assert!(menu.open, "stays open");
+            assert_eq!(menu.screen, MenuScreen::Settings);
+        }
     }
 
     #[test]
-    fn escape_from_the_look_screen_goes_back_to_settings() {
+    fn escape_at_the_main_screen_closes_the_menu_only_during_a_match() {
+        let menu = escape(true, MenuScreen::Main, ConnectionPhase::Playing);
+        assert!(!menu.open);
+        assert!(menu.captures_input(), "the closing frame stays captured");
+        for phase in [ConnectionPhase::Offline, ConnectionPhase::Connecting] {
+            assert!(escape(true, MenuScreen::Main, phase).open);
+        }
+    }
+
+    #[test]
+    fn escape_opens_a_closed_menu_on_the_main_screen() {
+        let menu = escape(false, MenuScreen::Look, ConnectionPhase::Playing);
+        assert!(menu.open);
+        assert_eq!(menu.screen, MenuScreen::Main);
+    }
+
+    #[test]
+    fn escape_ends_a_text_edit_instead_of_leaving_the_screen() {
         let mut world = test_world();
         world.resource_mut::<MenuState>().open = true;
-        world.resource_mut::<MenuState>().screen = MenuScreen::Look;
+        world.resource_mut::<MenuState>().screen = MenuScreen::Settings;
+        world.resource_mut::<Focus>().editing = true;
         world
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Escape);
         world.run_system_once(menu_controls).unwrap();
-        assert!(world.resource::<MenuState>().open, "stays open");
+        assert!(!world.resource::<Focus>().editing);
         assert_eq!(world.resource::<MenuState>().screen, MenuScreen::Settings);
     }
 
     #[test]
     fn preview_rider_stays_in_bounds_facing_its_direction_of_travel() {
-        let mut previous = preview_pose(0.0).0;
+        let r = Vec2::new(140.0, 45.0);
+        let mut previous = preview_pose(0.0, r).0;
         for i in 1..400 {
             let t = i as f32 * 0.02;
-            let (position, heading) = preview_pose(t);
+            let (position, heading) = preview_pose(t, r);
             assert!((heading.length() - 1.0).abs() < 1e-4);
-            assert!(position.x.abs() <= PREVIEW_RADIUS_X && position.y.abs() <= PREVIEW_RADIUS_Y);
+            assert!(position.x.abs() <= r.x && position.y.abs() <= r.y);
             assert!((position - previous).dot(heading) > 0.0, "t = {t}");
             previous = position;
         }
-    }
-
-    #[test]
-    fn egui_points_flip_the_y_axis() {
-        let p = to_screen(egui::pos2(10.0, 20.0), Vec2::new(3.0, 4.0));
-        assert_eq!(p, egui::pos2(13.0, 16.0));
     }
 
     #[test]
@@ -1030,5 +1231,181 @@ mod tests {
         assert!(world.resource::<RebindState>().error.is_none());
         assert!(!world.resource::<MenuState>().open);
         assert!(world.resource::<MenuState>().captures_input());
+    }
+
+    /// A screen over default state, for the row tests.
+    fn built(
+        screen: MenuScreen,
+        phase: ConnectionPhase,
+        rebind: RebindState,
+    ) -> (Screen, Vec<Cmd>) {
+        let theme = Theme::default();
+        let host = HostPanel {
+            caption: "Host a server",
+            action: Some(HostAction::Start),
+            join_port: None,
+            line: None,
+        };
+        let (standing, browser, config) = (
+            Standing::default(),
+            BrowserState::default(),
+            ManagerConfig::new("http://manager"),
+        );
+        let bindings = TurnBindings::default();
+        let view = View {
+            theme: &theme,
+            phase,
+            status: "",
+            name: "jh",
+            host: &host,
+            tutorial_error: None,
+            joinable: phase == ConnectionPhase::Offline,
+            standing: &standing,
+            browser: &browser,
+            rooms: &[],
+            config: &config,
+            effects: true,
+            bindings: &bindings,
+            rebind: &rebind,
+            look: Look::default(),
+            hsv: Hsva::new(120.0, 1.0, 1.0, 1.0),
+            now: 0.0,
+        };
+        build(screen, &view)
+    }
+
+    fn labels(screen: &Screen) -> Vec<&str> {
+        screen.rows.iter().map(|r| r.label.as_str()).collect()
+    }
+
+    #[test]
+    fn the_main_screen_follows_the_connection_and_starts_on_the_first_action() {
+        let (offline, cmds) = built(
+            MenuScreen::Main,
+            ConnectionPhase::Offline,
+            RebindState::default(),
+        );
+        assert_eq!(
+            labels(&offline)[..4],
+            ["Name", "Play (ranked)", "Server browser", "Leaderboard"]
+        );
+        assert_eq!(offline.start, 1);
+        assert!(offline.rows[0].enabled, "the name is editable offline");
+        assert!(matches!(cmds[1], Cmd::Do(UiAction::PlayRanked)));
+
+        let (playing, cmds) = built(
+            MenuScreen::Main,
+            ConnectionPhase::Playing,
+            RebindState::default(),
+        );
+        assert!(!playing.rows[0].enabled, "and only offline");
+        assert_eq!(playing.rows[1].label, "Disconnect");
+        assert!(matches!(cmds[1], Cmd::Do(UiAction::Disconnect)));
+        assert!(!labels(&playing).contains(&"Tutorial"));
+
+        let (closing, _) = built(
+            MenuScreen::Main,
+            ConnectionPhase::Disconnecting,
+            RebindState::default(),
+        );
+        assert!(!closing.rows[1].enabled);
+    }
+
+    #[test]
+    fn key_chips_end_with_a_plus_until_the_side_is_full() {
+        let capturing = RebindState {
+            capturing: Some((TurnSide::Right, 1)),
+            error: None,
+        };
+        let (settings, cmds) = built(MenuScreen::Settings, ConnectionPhase::Offline, capturing);
+        let texts = |row: &Row| match &row.kind {
+            Kind::Chips { chips, keys } => (
+                chips.iter().map(|c| c.text.clone()).collect::<Vec<_>>(),
+                *keys,
+            ),
+            _ => panic!("a chip row"),
+        };
+        let (left, keys) = texts(&settings.rows[2]);
+        assert_eq!((left.len(), keys), (5, 4), "four keys and the +");
+        assert_eq!(left.last().unwrap(), "+");
+        let (right, _) = texts(&settings.rows[3]);
+        assert_eq!(right[1], "press key...");
+        assert!(matches!(cmds[2], Cmd::Keys(TurnSide::Left)));
+    }
+
+    #[test]
+    fn picks_and_slides_become_the_changes_they_name() {
+        let hsv = Hsva::new(120.0, 1.0, 0.5, 1.0);
+        assert!(matches!(
+            resolve(&Cmd::Theme, Act::Pick(0, 1), hsv),
+            UiAction::SetTheme(ThemeId::Grid82)
+        ));
+        assert!(matches!(
+            resolve(&Cmd::Effects, Act::Pick(1, 0), hsv),
+            UiAction::SetEffects(false)
+        ));
+        assert!(matches!(
+            resolve(&Cmd::Keys(TurnSide::Left), Act::Remove(2, 1), hsv),
+            UiAction::RemoveKey(TurnSide::Left, 1)
+        ));
+        assert!(matches!(
+            resolve(&Cmd::Inert, Act::Press(0, 0), hsv),
+            UiAction::None
+        ));
+        let UiAction::SetLookHsv(next) = resolve(&Cmd::Hsv(2), Act::Slide(2, 1.0), hsv) else {
+            panic!("a slide sets the colour");
+        };
+        assert_eq!((next.hue, next.saturation, next.value), (120.0, 1.0, 1.0));
+        assert_eq!(pack(next), 0x00FF00);
+    }
+
+    #[test]
+    fn a_grey_keeps_its_hue_while_the_sliders_are_dragged() {
+        let mut kept = None;
+        let green = sync_hsv(&mut kept, 0x00FF00);
+        let grey = Hsva {
+            saturation: 0.0,
+            ..green
+        };
+        assert_eq!(pack(grey), 0xFFFFFF);
+        kept = Some(grey);
+        assert_eq!(sync_hsv(&mut kept, 0xFFFFFF).hue, green.hue);
+        // Another source (a swatch) changed the colour: take it from there.
+        assert_eq!(pack(sync_hsv(&mut kept, 0xFF0000)), 0xFF0000);
+    }
+
+    #[test]
+    fn the_name_takes_printable_text_up_to_the_limit() {
+        let mut name = String::from("ab");
+        assert!(!type_into(
+            &mut name,
+            &Key::Character("c".into()),
+            Some("c")
+        ));
+        assert!(
+            !type_into(&mut name, &Key::Tab, Some("\t")),
+            "control keys are ignored"
+        );
+        assert_eq!(name, "abc");
+        type_into(&mut name, &Key::Backspace, Some("\u{8}"));
+        assert_eq!(name, "ab");
+        type_into(
+            &mut name,
+            &Key::Character("x".into()),
+            Some(&"x".repeat(40)),
+        );
+        assert_eq!(name.chars().count(), MAX_NAME_CHARS);
+        assert!(type_into(&mut name, &Key::Enter, Some("\r")));
+    }
+
+    #[test]
+    fn the_logo_is_five_lines_of_one_width() {
+        let lines = logo("TRON ZERO");
+        assert_eq!(lines.len(), 5);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.chars().count() == lines[0].chars().count())
+        );
     }
 }
