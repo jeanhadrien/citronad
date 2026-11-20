@@ -72,19 +72,34 @@ pub struct ChatEntry {
     /// Sender color (packed RGB).
     pub color: u32,
     pub at: f64,
-    /// A server notice (kill feed): `text` is the whole line, drawn in the
-    /// warn colour with no sender.
+    /// A server notice (kill feed): `parts` is the whole line, drawn with no
+    /// sender; `text` is the same line as plain text.
     pub system: bool,
+    /// Pieces of a system line: `Some(rgb)` is a rider's name in its color,
+    /// `None` is plain notice text in the warn colour.
+    pub parts: Vec<(String, Option<u32>)>,
 }
 
-/// The shell-log line of a death: `> escher derezzed by jh`.
-fn kill_text(kill: &KillLine) -> String {
-    let victim = &kill.victim;
+/// The shell-log line of a death, in pieces: `> escher derezzed by jh`, the
+/// names carrying their rider's color.
+fn kill_parts(kill: &KillLine) -> Vec<(String, Option<u32>)> {
+    let plain = |s: &str| (s.to_owned(), None);
+    let victim = (kill.victim.clone(), Some(kill.victim_color));
     match &kill.cause {
-        KillCause::Wall => format!("> {victim} hit a wall"),
-        KillCause::OwnTrail => format!("> {victim} hit their own trail"),
-        KillCause::Trail(killer) => format!("> {victim} derezzed by {killer}"),
+        KillCause::Wall => vec![plain("> "), victim, plain(" hit a wall")],
+        KillCause::OwnTrail => vec![plain("> "), victim, plain(" hit their own trail")],
+        KillCause::Trail { killer, color } => vec![
+            plain("> "),
+            victim,
+            plain(" derezzed by "),
+            (killer.clone(), Some(*color)),
+        ],
     }
+}
+
+/// The line of [`kill_parts`] as plain text.
+pub(crate) fn kill_text(kill: &KillLine) -> String {
+    kill_parts(kill).into_iter().map(|(s, _)| s).collect()
 }
 
 #[derive(Resource, Default)]
@@ -220,6 +235,7 @@ pub fn receive_chat(
                 color: line.color,
                 at,
                 system: false,
+                parts: Vec::new(),
             });
         }
         // The tutorial server sends a kill line on every failed attempt.
@@ -233,6 +249,7 @@ pub fn receive_chat(
                 color: 0,
                 at,
                 system: true,
+                parts: kill_parts(&kill),
             });
         }
     }
@@ -295,7 +312,14 @@ fn draw_lines(
         .iter()
         .map(|(entry, alpha)| {
             let spans = if entry.system {
-                vec![text(entry.text.clone(), faded(theme.warn, *alpha))]
+                entry
+                    .parts
+                    .iter()
+                    .map(|(piece, rider)| {
+                        let color = rider.map_or(theme.warn, Rgb::from_u32);
+                        text(piece.clone(), faded(color, *alpha))
+                    })
+                    .collect()
             } else {
                 vec![
                     text(
@@ -458,6 +482,7 @@ mod tests {
                 color: 0,
                 at: *at,
                 system: false,
+                parts: Vec::new(),
             });
         }
         log
@@ -468,15 +493,51 @@ mod tests {
         let kill = |cause| {
             kill_text(&KillLine {
                 victim: "jh".into(),
+                victim_color: 0x11_22_33,
                 cause,
             })
         };
         assert_eq!(kill(KillCause::Wall), "> jh hit a wall");
         assert_eq!(kill(KillCause::OwnTrail), "> jh hit their own trail");
         assert_eq!(
-            kill(KillCause::Trail("escher".into())),
+            kill(KillCause::Trail {
+                killer: "escher".into(),
+                color: 0x44_55_66
+            }),
             "> jh derezzed by escher"
         );
+    }
+
+    #[test]
+    fn kill_line_names_carry_their_rider_color() {
+        let parts = kill_parts(&KillLine {
+            victim: "jh".into(),
+            victim_color: 0x11_22_33,
+            cause: KillCause::Trail {
+                killer: "escher".into(),
+                color: 0x44_55_66,
+            },
+        });
+        let colors: Vec<_> = parts.iter().map(|(_, c)| *c).collect();
+        assert_eq!(colors, [None, Some(0x11_22_33), None, Some(0x44_55_66)]);
+
+        // Drawn: the names get their colors, the rest the warn colour.
+        let theme = Theme::default();
+        let entry = ChatEntry {
+            name: String::new(),
+            text: String::new(),
+            color: 0,
+            at: 0.0,
+            system: true,
+            parts,
+        };
+        let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
+        let area = buf.area;
+        draw_lines(&mut buf, area, &theme, &[(&entry, 1.0)], None);
+        let fg = |x| buf[(x, 0)].fg;
+        assert_eq!(fg(0), theme.warn.into());
+        assert_eq!(fg(2), Rgb::from_u32(0x11_22_33).into());
+        assert_eq!(fg(17), Rgb::from_u32(0x44_55_66).into());
     }
 
     #[test]

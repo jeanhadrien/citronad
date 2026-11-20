@@ -16,23 +16,27 @@ use crate::systems::Human;
 /// the death log without draining it; names are the riders' display names.
 pub fn broadcast_kills(
     deaths: Res<DeathLog>,
-    names: Query<&DisplayName>,
+    names: Query<(&DisplayName, &PlayerColor)>,
     mut outgoing: Query<&mut MessageSender<KillLine>, (With<Connected>, Without<AwaitingHello>)>,
 ) {
-    let name = |e: Entity| names.get(e).ok().map(|n| n.0.clone());
+    let name = |e: Entity| names.get(e).ok().map(|(n, c)| (n.0.clone(), c.0));
     for record in &deaths.0 {
-        let Some(victim) = name(record.victim) else {
+        let Some((victim, victim_color)) = name(record.victim) else {
             continue;
         };
         let cause = match record.cause {
             DeathCause::Wall => KillCause::Wall,
             DeathCause::OwnTrail => KillCause::OwnTrail,
             DeathCause::Trail(killer) => match name(killer) {
-                Some(killer) => KillCause::Trail(killer),
+                Some((killer, color)) => KillCause::Trail { killer, color },
                 None => continue,
             },
         };
-        let line = KillLine { victim, cause };
+        let line = KillLine {
+            victim,
+            victim_color,
+            cause,
+        };
         for mut sender in &mut outgoing {
             sender.send::<ChatChannel>(line.clone());
         }

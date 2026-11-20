@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -286,19 +286,21 @@ pub struct ChatLine {
     pub color: u32,
 }
 
-/// What a rider died against, with the killer's name when another rider's
-/// trail did it.
+/// What a rider died against, with the killer's name and color (packed RGB)
+/// when another rider's trail did it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KillCause {
     Wall,
     OwnTrail,
-    Trail(String),
+    Trail { killer: String, color: u32 },
 }
 
-/// Server -> every admitted client: `victim` (a display name) died.
+/// Server -> every admitted client: `victim` (a display name, with its packed
+/// RGB color) died.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KillLine {
     pub victim: String,
+    pub victim_color: u32,
     pub cause: KillCause,
 }
 

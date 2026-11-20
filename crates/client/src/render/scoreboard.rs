@@ -7,14 +7,14 @@ use lightyear::prelude::Predicted;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Margin};
 use ratatui::style::Style;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row as TableRow, Table, Widget};
-use shared::{DisplayName, MatchPhase, MatchStatus, Player, RoundTrip, Score};
+use shared::{DisplayName, MatchPhase, MatchStatus, Player, PlayerColor, RoundTrip, Score};
 
 use crate::chat::ChatState;
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
-use crate::theme::Theme;
+use crate::theme::{Rgb, Theme};
 use crate::tui::widgets::panel;
 use crate::tui::{Tui, TuiSet};
 
@@ -38,6 +38,8 @@ pub struct ScoreboardShown(pub bool);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub name: String,
+    /// The rider's color (packed RGB), the name is drawn in it.
+    pub color: u32,
     pub score: Score,
     /// `None` for a bot.
     pub ping: Option<u16>,
@@ -81,6 +83,7 @@ pub fn draw_scoreboard(
     riders: Query<
         (
             &DisplayName,
+            Option<&PlayerColor>,
             Option<&Score>,
             Option<&RoundTrip>,
             Has<Predicted>,
@@ -102,8 +105,9 @@ pub fn draw_scoreboard(
     }
     let mut rows: Vec<Row> = riders
         .iter()
-        .map(|(name, score, ping, me)| Row {
+        .map(|(name, color, score, ping, me)| Row {
             name: name.0.clone(),
+            color: color.copied().unwrap_or_default().0,
             score: score.copied().unwrap_or_default(),
             // No sample yet reads 0: show nothing, like the HUD.
             ping: ping.map(|p| p.0).filter(|ms| *ms > 0),
@@ -147,7 +151,10 @@ fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool) {
     head.push(right("PING".into()));
     let body = rows.iter().map(|r| {
         let mut cells = vec![
-            Cell::from(r.name.clone()),
+            Cell::from(Span::styled(
+                r.name.clone(),
+                Style::new().fg(Rgb::from_u32(r.color).into()),
+            )),
             right(r.score.kills.to_string()),
             right(r.score.deaths.to_string()),
         ];
@@ -182,6 +189,7 @@ mod tests {
     fn row(name: &str, wins: u32, kills: u32, deaths: u32) -> Row {
         Row {
             name: name.to_owned(),
+            color: 0x10_20_30,
             score: Score {
                 kills,
                 deaths,
@@ -216,9 +224,11 @@ mod tests {
         assert!(row_text(&buf, top + 2).contains("31 ms"));
         assert!(row_text(&buf, top + 3).contains("Bob"));
         assert!(!row_text(&draw(false), top + 1).contains("WINS"));
-        // Own row in the accent colour.
+        // Names in the rider's color, own row's figures in the accent colour.
         let line: Vec<char> = row_text(&buf, top + 2).chars().collect();
         let x = line.iter().position(|c| *c == 'A').unwrap() as u16;
+        assert_eq!(buf[(x, top + 2)].fg, Rgb::from_u32(0x10_20_30).into());
+        let x = line.iter().position(|c| *c == '5').unwrap() as u16;
         assert_eq!(buf[(x, top + 2)].fg, theme.accent.into());
     }
 
