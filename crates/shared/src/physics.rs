@@ -228,6 +228,23 @@ pub struct RiderState {
     pub direction: Vec2,
     pub target_speed: f32,
     pub rubber: f32,
+    /// Ticks before a turn may execute again (`TurnCooldown`); 0 = ready.
+    pub cooldown: u16,
+    /// Shortest gap between two executed turns, in ticks (`TurnInterval`).
+    pub interval: u16,
+}
+
+impl RiderState {
+    /// The cooldown after a tick: a new one when the tick executed a turn,
+    /// one tick less otherwise. A turn on tick `t` allows the next on
+    /// `t + interval` at the earliest; an interval of 1 means one per tick.
+    pub fn cooldown_after(&self, turned: bool) -> u16 {
+        if turned {
+            self.interval.saturating_sub(1)
+        } else {
+            self.cooldown.saturating_sub(1)
+        }
+    }
 }
 
 /// The resulting state and collision flags after one tick.
@@ -237,6 +254,8 @@ pub struct StepOutcome {
     pub target_speed: f32,
     pub speed: f32,
     pub rubber: f32,
+    /// Ticks before the next turn may execute ([`RiderState::cooldown`]).
+    pub cooldown: u16,
     pub step: f32,
     /// What each side sensor grinds, `[left, right]`; `None` on a side
     /// that earns nothing.
@@ -266,10 +285,19 @@ pub(crate) fn step_rider(
         mut direction,
         mut target_speed,
         rubber,
+        cooldown,
+        ..
     } = state;
     if trail.0.is_empty() {
         *trail = Trail::new(position);
     }
+    // A turn inside the cooldown is not executed (minimum turn interval).
+    let turn = if cooldown > 0 {
+        PlayerInput::None
+    } else {
+        turn
+    };
+    let cooldown = state.cooldown_after(turn != PlayerInput::None);
     match turn {
         PlayerInput::None => {}
         PlayerInput::TurnLeft | PlayerInput::TurnLeftFor(_) => {
@@ -306,6 +334,7 @@ pub(crate) fn step_rider(
             target_speed: 0.0,
             speed: 0.0,
             rubber: 0.0,
+            cooldown,
             step: 0.0,
             grind: [None; 2],
             colliding: false,
@@ -334,6 +363,7 @@ pub(crate) fn step_rider(
         target_speed,
         speed,
         rubber,
+        cooldown,
         step,
         grind: [left_contact, right_contact],
         colliding,

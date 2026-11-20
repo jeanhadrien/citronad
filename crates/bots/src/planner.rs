@@ -392,6 +392,7 @@ pub fn reflex(
             .unwrap_or_else(Maneuver::hold),
         None => current.unwrap_or_else(Maneuver::hold),
     };
+    let maneuver = feasible(cx.rider, maneuver);
     let line = evaluate(&cx, 0, &maneuver, scratch);
     if line.path.blocked || line.reach < 0.999 || (line.area as f32) < params.tuning.room.need_cells
     {
@@ -755,11 +756,10 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
         horizon: cx.params.horizon,
     };
     let straight = Maneuver::hold();
-    let replies = std::iter::once(straight).chain(
-        REPLIES
-            .iter()
-            .map(|&(at, action)| Maneuver::new(Kind::Turn, &[Turn { at, action }])),
-    );
+    let replies =
+        std::iter::once(straight).chain(REPLIES.iter().map(|&(at, action)| {
+            feasible(rider, Maneuver::new(Kind::Turn, &[Turn { at, action }]))
+        }));
     let mut best: Option<u32> = None;
     for reply in replies {
         let path = ride.trace(&reply);
@@ -894,12 +894,18 @@ fn candidates(cx: &Context, current: Option<Maneuver>, scratch: &mut Scratch) ->
     } else {
         Vec::new()
     };
-    let u_gaps: &[u32] = match params.variety {
+    // Gaps between the two turns of a reversal, as ticks beyond the minimum
+    // turn interval: the tightest one is as tight as the sim allows, and the
+    // widths stay distinct whatever the interval.
+    let beyond: &[u32] = match params.variety {
         1 => &[],
-        2 => &[10, 30],
-        _ => &[2, 8, 20, 45],
+        2 => &[9, 29],
+        _ => &[1, 7, 19, 44],
     };
-    let dodge_gaps: &[u32] = if params.variety >= 3 { &[6, 16] } else { &[] };
+    let dodge_beyond: &[u32] = if params.variety >= 3 { &[5, 15] } else { &[] };
+    let interval = u32::from(cx.rider.interval.max(1));
+    let u_gaps: Vec<u32> = beyond.iter().map(|b| interval + b).collect();
+    let dodge_gaps: Vec<u32> = dodge_beyond.iter().map(|b| interval + b).collect();
 
     let mut list: Vec<Maneuver> = current.into_iter().collect();
     list.push(Maneuver::hold());
@@ -937,7 +943,23 @@ fn candidates(cx: &Context, current: Option<Maneuver>, scratch: &mut Scratch) ->
     if let Some((figure, progress)) = cx.figure {
         list.extend(figure.candidates(progress, cx.step, horizon));
     }
-    list
+    // Only what the sim lets the bot ride: turns pushed past its cooldown and
+    // the minimum interval; a pushed one past the horizon or equal to an
+    // earlier candidate is dropped (one that needed no push stays as it is).
+    let mut fit: Vec<Maneuver> = Vec::with_capacity(list.len());
+    for maneuver in list {
+        let spaced = feasible(cx.rider, maneuver);
+        if spaced != maneuver && (spaced.span() >= horizon || fit.contains(&spaced)) {
+            continue;
+        }
+        fit.push(spaced);
+    }
+    fit
+}
+
+/// `maneuver` as `rider` can ride it from now (`Maneuver::spaced`).
+fn feasible(rider: &RiderSnapshot, maneuver: Maneuver) -> Maneuver {
+    maneuver.spaced(u32::from(rider.cooldown), u32::from(rider.interval))
 }
 
 /// Maneuvers aimed at the surroundings, to ride close beside something: a turn
@@ -999,6 +1021,9 @@ fn lanes(cx: &Context, scratch: &mut Scratch) -> Vec<Maneuver> {
             ));
         }
     }
+    // Each is aimed at a spot: one the sim would make it ride later (cooldown,
+    // minimum interval) lands elsewhere, so it is left out.
+    list.retain(|maneuver| feasible(cx.rider, *maneuver) == *maneuver);
     list
 }
 
@@ -1275,6 +1300,8 @@ mod tests {
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,
             target_speed_mult: 1.0,
+            cooldown: 0,
+            interval: shared::TurnInterval::default().0,
         }
     }
 

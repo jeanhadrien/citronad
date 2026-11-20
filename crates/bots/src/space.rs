@@ -811,6 +811,8 @@ mod tests {
                     direction: dir,
                     target_speed: 1.0,
                     rubber: BASE_RUBBER,
+                    cooldown: 0,
+                    interval: 1,
                 },
                 turn: Action::Hold.to_input(),
                 trail: Trail::new(pos),

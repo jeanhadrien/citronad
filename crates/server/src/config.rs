@@ -20,6 +20,8 @@
 //! last_standing = true        # needs respawn = "next_round"
 //! end_without_humans = true   # optional, true by default
 //! end_without_humans_secs = 4 # optional, 4 by default: bots ride on this long
+//! turn_interval_secs = 0.04   # optional, 0.04 by default: shortest gap between
+//!                             # two turns of a rider, in (0, 1]
 //!
 //! [bots]
 //! roster = "builtin"          # or a roster file, relative to this file
@@ -40,7 +42,7 @@ use std::path::{Path, PathBuf};
 use bots::config::BotBuild;
 use serde::Deserialize;
 use shared::match_rules::secs_to_ticks;
-use shared::{EndRules, FogRules, MatchRules, Respawn};
+use shared::{EndRules, FogRules, MatchRules, Respawn, TurnInterval};
 
 /// Env var naming the config file.
 pub const CONFIG_ENV: &str = "SERVER_CONFIG";
@@ -89,7 +91,17 @@ pub struct Round {
     /// Seconds the bots keep riding after the last human is out.
     #[serde(default = "no_human_delay_secs")]
     pub end_without_humans_secs: u32,
+    /// Shortest time between two executed turns of one rider.
+    #[serde(default = "turn_interval_secs")]
+    pub turn_interval_secs: f64,
 }
+
+fn turn_interval_secs() -> f64 {
+    shared::MIN_TURN_INTERVAL_SECS
+}
+
+/// Longest `round.turn_interval_secs` accepted.
+const MAX_TURN_INTERVAL_SECS: f64 = 1.0;
 
 /// Default of `round.end_without_humans_secs`.
 const NO_HUMAN_DELAY_SECS: u32 = 4;
@@ -206,6 +218,17 @@ impl ServerConfig {
         Ok(rules)
     }
 
+    /// The room's minimum turn interval, in ticks (rounded up).
+    pub fn turn_interval(&self) -> Result<TurnInterval, String> {
+        let secs = self.round.turn_interval_secs;
+        if !(secs > 0.0 && secs <= MAX_TURN_INTERVAL_SECS) {
+            return Err(format!(
+                "round.turn_interval_secs must be in (0, {MAX_TURN_INTERVAL_SECS}], not {secs}"
+            ));
+        }
+        Ok(TurnInterval::from_secs(secs))
+    }
+
     /// The fog rules to replicate; `None` without a `[fog]` table or when it
     /// is not enabled.
     pub fn fog(&self) -> Result<Option<FogRules>, String> {
@@ -273,6 +296,28 @@ mod tests {
         assert!(file(&bad).unwrap().rules().is_err());
         assert!(file("secs = 90").is_err());
         assert!(file(&rounds.replace("next_round", "sometimes")).is_err());
+    }
+
+    #[test]
+    fn the_turn_interval_defaults_to_the_shared_one_and_is_bounded() {
+        let file = |extra: &str| {
+            let text = format!(
+                "[server]\nname = \"t\"\nmax_players = 4\n\
+                 [match]\nrounds = 1\nintermission_secs = 3\nend_screen_secs = 8\n\
+                 [round]\nsecs = 0\nrespawn = \"next_round\"\nlast_standing = true\n{extra}\n\
+                 [bots]\nroster = \"builtin\"\n"
+            );
+            ServerConfig::parse(&text, Path::new("")).unwrap()
+        };
+        assert_eq!(file("").turn_interval(), Ok(TurnInterval::default()));
+        assert_eq!(
+            file("turn_interval_secs = 0.25").turn_interval(),
+            Ok(TurnInterval::from_secs(0.25))
+        );
+        for bad in ["0", "-0.1", "1.5", "nan"] {
+            let config = file(&format!("turn_interval_secs = {bad}"));
+            assert!(config.turn_interval().is_err(), "{bad} accepted");
+        }
     }
 
     #[test]

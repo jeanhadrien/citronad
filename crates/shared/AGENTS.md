@@ -21,7 +21,7 @@ build on it.
 ## Map
 
 - `systems/` — `simulate_players` at 120 Hz (`TICK_HZ`): turn → sense → move → rubber. The order is load-bearing.
-- `physics.rs` — `step_rider`, pure; `step_riders` is the whole tick, and `step_riders_into` the same without allocating (caller-held `StepBuffers`, for the bots' rollouts); `step_riders_sensing` lets rider `i` sense only `sensed(i)` (a forecaster that culls per rider). `Contact<Id>` (in `components/player.rs`: a wall or the trail of rider `Id`; physics uses an opaque `u64`, entity bits in the sim and an index in the bots) names what the front ray and each side grind touched; the sim turns it into `DeathCause` and the replicated `Grinding` (`Contact<Entity>` per side, entity-mapped). `constants.rs` — every gameplay number.
+- `physics.rs` — `step_rider`, pure (`RiderState` carries the turn `cooldown` and `interval`); `step_riders` is the whole tick, and `step_riders_into` the same without allocating (caller-held `StepBuffers`, for the bots' rollouts); `step_riders_sensing` lets rider `i` sense only `sensed(i)` (a forecaster that culls per rider). `Contact<Id>` (in `components/player.rs`: a wall or the trail of rider `Id`; physics uses an opaque `u64`, entity bits in the sim and an index in the bots) names what the front ray and each side grind touched; the sim turns it into `DeathCause` and the replicated `Grinding` (`Contact<Entity>` per side, entity-mapped). `constants.rs` — every gameplay number.
 - `components/` — incl. `trail.rs` (the rollbackable trail of corners) and `round.rs` (replicated `MatchStatus`, `Score` and its credits from the death log).
 - `spawn.rs` — safe-spawn search, `SpawnField` (spawn inputs), `placed_at` (a rider placed with a `Start`: pose, speed, rubber, laid trail) and `placed` (its fresh-life case). `math.rs` — rotations, arena walls, seeded spawn.
 - `match_rules.rs` — `MatchRules` (respawn, end conditions, rounds, start condition), `Roster` (what the flow sees) and `MatchFlow`, the pure match state machine, incl. `may_spawn`. Outside the sim: not read by `simulate_players`, not in `PROTOCOL_ID`.
@@ -40,7 +40,10 @@ build on it.
 
 ## Gameplay invariants (summary)
 
-120 ticks/s, base speed 360 u/s, 2000x2000 arena, one turn per tick (each costs
+120 ticks/s, base speed 360 u/s, 2000x2000 arena, at most one turn per tick and
+two turns of a rider at least its `TurnInterval` apart (the room's
+`turn_interval_secs`, default `MIN_TURN_INTERVAL_SECS` 0.04 s = 5 ticks, rounded
+up; a turn inside the predicted `TurnCooldown` is not executed; each turn costs
 5% of cruise speed, floored at 0.8x), trail cap `TRAIL_MAX_LENGTH` (2400),
 rubber max 120 (about 22 ticks to die at base speed, 14 at the cap, above the
 12-tick late window), speed capped at `MAX_SPEED_MULT` 3.0 and earned by

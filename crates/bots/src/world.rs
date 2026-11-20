@@ -13,7 +13,7 @@ use glam::Vec2;
 use shared::physics::Segment;
 use shared::{
     Arena, Direction, IsAlive, Player, Position, Rubber, SpeedMult, TargetSpeedMult, Trail,
-    WallSegments,
+    TurnCooldown, TurnInterval, WallSegments,
 };
 
 #[derive(Clone, Debug)]
@@ -28,6 +28,24 @@ pub struct RiderSnapshot {
     pub rubber: f32,
     pub speed_mult: f32,
     pub target_speed_mult: f32,
+    /// Ticks before this rider may turn again (`TurnCooldown`); 0 = ready.
+    pub cooldown: u16,
+    /// Shortest gap between two of its turns, in ticks (`TurnInterval`).
+    pub interval: u16,
+}
+
+impl RiderSnapshot {
+    /// The kinematic state the physics steps this rider from.
+    pub fn state(&self) -> shared::physics::RiderState {
+        shared::physics::RiderState {
+            position: self.pos,
+            direction: self.dir,
+            target_speed: self.target_speed_mult,
+            rubber: self.rubber,
+            cooldown: self.cooldown,
+            interval: self.interval,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -72,7 +90,7 @@ impl WorldSnapshot {
 }
 
 /// Builds a snapshot from the live ECS. Reads `Position/Direction/Trail/IsAlive/
-/// Rubber/SpeedMult/TargetSpeedMult` and `WallSegments`; the target multiplier
+/// Rubber/SpeedMult/TargetSpeedMult/TurnCooldown/TurnInterval` and `WallSegments`; the target multiplier
 /// is required so forecasting matches the sim's step exactly.
 #[derive(SystemParam)]
 pub struct WorldSnapshotBuilder<'w, 's> {
@@ -89,6 +107,8 @@ pub struct WorldSnapshotBuilder<'w, 's> {
             &'static Rubber,
             &'static SpeedMult,
             &'static TargetSpeedMult,
+            &'static TurnCooldown,
+            &'static TurnInterval,
         ),
         With<Player>,
     >,
@@ -107,7 +127,18 @@ impl WorldSnapshotBuilder<'_, '_> {
             .riders
             .iter()
             .map(
-                |(entity, position, direction, trail, alive, rubber, speed, target)| {
+                |(
+                    entity,
+                    position,
+                    direction,
+                    trail,
+                    alive,
+                    rubber,
+                    speed,
+                    target,
+                    cooldown,
+                    interval,
+                )| {
                     RiderSnapshot {
                         id: entity.to_bits(),
                         pos: position.0,
@@ -117,6 +148,8 @@ impl WorldSnapshotBuilder<'_, '_> {
                         rubber: rubber.0,
                         speed_mult: speed.0,
                         target_speed_mult: target.0,
+                        cooldown: cooldown.0,
+                        interval: interval.0,
                     }
                 },
             )

@@ -8,6 +8,13 @@
 //! where ActionState is set every new tick. Rollback replays historical input
 //! without consuming the live queue.
 //!
+//! MINIMUM TURN INTERVAL: every press is kept, but one only leaves the queue
+//! on a tick the predicted rider's `TurnCooldown` is over (the room's
+//! `TurnInterval`, set by the server and replicated with the rider). Four
+//! presses in 20 ms become four turns one interval apart, each stamped with
+//! the tick it runs on, so the server (which rejects closer stamps as
+//! `TooSoon`) agrees with the prediction.
+//!
 //! ONE-SHOT TURN CONTRACT: the native `ActionState` path above drives
 //! prediction (and rollback replay). The turn itself reaches the server as a
 //! sequenced `TurnCommand`, created in the same place the press is popped into
@@ -51,7 +58,7 @@ use shared::protocol::{
 };
 
 use super::outbox::TurnOutbox;
-use shared::{IsAlive, LifeGeneration};
+use shared::{IsAlive, LifeGeneration, TurnCooldown};
 
 /// One queued physical press, tagged with the life it was pressed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -375,6 +382,7 @@ pub fn read_keyboard(
             &mut ActionState<PlayerInput>,
             Option<&LifeGeneration>,
             Option<&ControlledBy>,
+            Option<&TurnCooldown>,
         ),
         (
             With<InputMarker<PlayerInput>>,
@@ -385,8 +393,8 @@ pub fn read_keyboard(
     // Match Lightyear's buffering prerequisites: otherwise a press can be
     // consumed without ever entering the network input history.
     let (client_entity, input_timeline) = client.into_inner();
-    let Some((entity, mut action, life, _)) =
-        players.iter_mut().find(|(_, _, _, controlled_by)| {
+    let Some((entity, mut action, life, _, cooldown)) =
+        players.iter_mut().find(|(_, _, _, controlled_by, _)| {
             controlled_by.is_none_or(|controlled_by| controlled_by.owner == client_entity)
         })
     else {
@@ -395,6 +403,13 @@ pub fn read_keyboard(
     lifecycle.observe(Some((entity, life.map(|l| l.0))), &mut pending);
     if menu.captures_input() || chat.captures_input() {
         pending.0.clear();
+    }
+    // Inside the minimum turn interval the sim would not execute a turn:
+    // the press waits in the queue for the first tick that allows one. The
+    // cooldown read here is the one this tick's simulation starts from.
+    if cooldown.is_some_and(|c| c.0 > 0) {
+        action.0 = PlayerInput::None;
+        return;
     }
     // Always set the value for this tick so lightyear can buffer it and
     // apply_turn reads the correct input. None means "no turn this tick",
@@ -981,6 +996,41 @@ mod tests {
             vec![0, 1, 2]
         );
         assert!(sent.commands.iter().all(|c| c.generation == 9));
+    }
+
+    #[test]
+    fn presses_wait_in_the_queue_while_the_rider_is_in_its_cooldown() {
+        let (mut world, _, player) = setup();
+        world.entity_mut(player).insert(TurnCooldown(0));
+        for _ in 0..4 {
+            world
+                .resource_mut::<PendingInput>()
+                .0
+                .push_back(queued(PlayerInput::TurnLeft));
+        }
+        let interval = shared::TurnInterval::default().0;
+        let mut popped = Vec::new();
+        for tick in 0..4 * u32::from(interval) {
+            world.run_system_once(read_keyboard).unwrap();
+            // Stand-in for the sim: a turn starts the cooldown, ticks end it.
+            let turned =
+                world.get::<ActionState<PlayerInput>>(player).unwrap().0 != PlayerInput::None;
+            let mut cooldown = world.get_mut::<TurnCooldown>(player).unwrap();
+            cooldown.0 = if turned {
+                popped.push(tick);
+                interval - 1
+            } else {
+                cooldown.0.saturating_sub(1)
+            };
+        }
+        let n = u32::from(interval);
+        assert_eq!(
+            popped,
+            [0, n, 2 * n, 3 * n],
+            "no press lost, one per interval"
+        );
+        assert!(world.resource::<PendingInput>().0.is_empty());
+        assert_eq!(world.resource::<TurnSeq>().0, 4);
     }
 
     #[test]

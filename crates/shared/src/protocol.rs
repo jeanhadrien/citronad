@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -76,6 +76,7 @@ sim_constants! {
     SPEED_RECOVER: f32,
     TURN_SPEED_FACTOR: f32,
     MIN_SPEED_MULT: f32,
+    MIN_TURN_INTERVAL_SECS: f64,
     RUBBER_APPROACH: f32,
     RUBBER_COST: f32,
     RUBBER_REGEN_FLOOR: f32,
@@ -449,6 +450,10 @@ pub enum TurnRejectReason {
     /// intended tick.
     TooLate,
     NotEligible,
+    /// Stamped so close after the previous turn of the same life that the
+    /// rider's `TurnInterval` would push it more than
+    /// [`TURN_LATE_WINDOW_TICKS`] past its intended tick.
+    TooSoon,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -598,6 +603,9 @@ pub fn register_protocol(app: &mut App) {
     app.component::<IsColliding>().replicate().predict();
     app.component::<ShouldHandleDeath>().replicate().predict();
     app.component::<LifeGeneration>().replicate().predict();
+    // Re-simulated turns must meet the same minimum interval. Changes only in
+    // the ticks after a turn (`set_if_neq`), so it is sent rarely.
+    app.component::<TurnCooldown>().replicate().predict();
     // Corners only: the head is `Position` and the tail is derived, so this
     // changes (and is sent) on turns and prunes, not every tick. Collision
     // pairs it with `Position` from the confirmed histories; the renderer
@@ -610,6 +618,10 @@ pub fn register_protocol(app: &mut App) {
     // --- Replicated-only (no prediction needed) ---
     app.component::<BotDebug>().replicate();
     app.component::<Player>().replicate_once();
+    // The room's turn rule, read by the sim: it comes with the rider, so the
+    // prediction knows it from the first tick. Constant for a server's life,
+    // plain replication rather than once so it never goes stale.
+    app.component::<TurnInterval>().replicate();
     app.component::<PlayerId>().replicate_once();
     // Final at spawn: the server admits a player (fixing the name) before
     // spawning the rider, so late joiners get it with the initial state.

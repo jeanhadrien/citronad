@@ -34,6 +34,8 @@ pub struct Cycle {
     colliding: &'static mut IsColliding,
     death: &'static mut ShouldHandleDeath,
     trail: &'static mut Trail,
+    cooldown: &'static mut TurnCooldown,
+    interval: &'static TurnInterval,
     input: &'static ActionState<PlayerInput>,
     life: Option<&'static LifeGeneration>,
     predicted: Has<Predicted>,
@@ -162,6 +164,8 @@ pub fn simulate_players(
                 direction: player.direction.0,
                 target_speed: player.target.0,
                 rubber: player.rubber.0,
+                cooldown: player.cooldown.0,
+                interval: player.interval.0,
             },
             turn: player.input.0.eligible_turn(player.life),
             trail: std::mem::take(player.trail.bypass_change_detection()),
@@ -198,6 +202,7 @@ pub fn simulate_players(
         }
         player.colliding.set_if_neq(IsColliding(outcome.colliding));
         player.rubber.set_if_neq(Rubber(outcome.rubber));
+        player.cooldown.set_if_neq(TurnCooldown(outcome.cooldown));
         let [left, right] = outcome
             .grind
             .map(|side| side.map(|c| c.map(Entity::from_bits)));
@@ -233,6 +238,7 @@ fn disable(player: &mut CycleItem<'_, '_>) {
     player.rubber.set_if_neq(Rubber(0.0));
     player.grinding.set_if_neq(Grinding::default());
     player.colliding.set_if_neq(IsColliding(false));
+    player.cooldown.set_if_neq(TurnCooldown(0));
     player.trail.set_if_neq(Trail::default());
 }
 

@@ -79,6 +79,8 @@ fn human_turns_are_scoped_to_the_life_being_simulated() {
     assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::Y);
     // Rewound life state accepts its own historical input, not a future life.
     world.get_mut::<LifeGeneration>(entity).unwrap().0 = 1;
+    // Out of the turn interval, so only the life decides below.
+    world.get_mut::<TurnCooldown>(entity).unwrap().0 = 0;
     world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnRightFor(2);
     schedule.run(&mut world);
     assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::Y);
@@ -308,8 +310,10 @@ fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
         world.get::<SpeedMult>(entity).unwrap().0,
         2.0 * TURN_SPEED_FACTOR,
     );
-    // Turn spam settles at the floor instead of stalling the rider.
+    // Turn spam settles at the floor instead of stalling the rider, even in a
+    // room that allows a turn every tick.
     world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 1.0;
+    world.entity_mut(entity).insert(TurnInterval(1));
     for i in 0..100 {
         let turn = if i % 2 == 0 {
             PlayerInput::TurnRight
@@ -636,15 +640,85 @@ fn restoring_trail_snapshot_replays_turn_without_duplicate_geometry() {
     let direction = *world.get::<Direction>(entity).unwrap();
     let target = *world.get::<TargetSpeedMult>(entity).unwrap();
     let rubber = *world.get::<Rubber>(entity).unwrap();
+    let cooldown = *world.get::<TurnCooldown>(entity).unwrap();
     world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
     schedule.run(&mut world);
     let result = world.get::<Trail>(entity).unwrap().clone();
     world
         .entity_mut(entity)
-        .insert((trail, position, direction, target, rubber));
+        .insert((trail, position, direction, target, rubber, cooldown));
     schedule.run(&mut world);
     assert_eq!(*world.get::<Trail>(entity).unwrap(), result);
     assert_eq!(sim_entities(&mut world), 2);
+}
+
+#[test]
+fn a_turn_inside_the_interval_is_not_executed() {
+    let (mut world, mut schedule) = setup();
+    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let interval = TurnInterval::default().0;
+    assert_eq!(interval, 5, "0.04 s at 120 Hz, rounded up");
+    let mut turned = Vec::new();
+    for tick in 0..3 * u32::from(interval) {
+        world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+        let before = world.get::<Direction>(entity).unwrap().0;
+        schedule.run(&mut world);
+        if world.get::<Direction>(entity).unwrap().0 != before {
+            turned.push(tick);
+        }
+    }
+    let n = u32::from(interval);
+    assert_eq!(
+        turned,
+        [0, n, 2 * n],
+        "one turn per interval, on its first tick"
+    );
+    // Turn spam pays one penalty per executed turn only.
+    let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
+    assert!(target > TURN_SPEED_FACTOR * TURN_SPEED_FACTOR, "{target}");
+}
+
+#[test]
+fn an_interval_of_one_tick_allows_a_turn_every_tick() {
+    let (mut world, mut schedule) = setup();
+    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    world.entity_mut(entity).insert(TurnInterval(1));
+    for expected in [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X] {
+        world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+        schedule.run(&mut world);
+        assert_eq!(world.get::<Direction>(entity).unwrap().0, expected);
+        assert_eq!(world.get::<TurnCooldown>(entity).unwrap().0, 0);
+    }
+}
+
+#[test]
+fn turn_intervals_round_up_to_whole_ticks() {
+    assert_eq!(TurnInterval::from_secs(0.1), TurnInterval(12));
+    assert_eq!(TurnInterval::from_secs(0.105), TurnInterval(13));
+    assert_eq!(TurnInterval::from_secs(0.001), TurnInterval(1));
+    assert_eq!(TurnInterval::from_secs(0.0), TurnInterval(1));
+    assert_eq!(TurnInterval::from_secs(1.0), TurnInterval(120));
+}
+
+#[test]
+fn death_and_a_new_placement_clear_the_cooldown() {
+    let (mut world, mut schedule) = setup();
+    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+    schedule.run(&mut world);
+    assert!(world.get::<TurnCooldown>(entity).unwrap().0 > 0);
+    world.get_mut::<IsAlive>(entity).unwrap().0 = false;
+    schedule.run(&mut world);
+    assert_eq!(world.get::<TurnCooldown>(entity).unwrap().0, 0);
+    world.entity_mut(entity).insert(TurnCooldown(5));
+    let spawn = crate::spawn::SafeSpawn {
+        position: Vec2::ZERO,
+        direction: Vec2::X,
+    };
+    world
+        .entity_mut(entity)
+        .insert(crate::spawn::placed(&spawn));
+    assert_eq!(world.get::<TurnCooldown>(entity).unwrap().0, 0);
 }
 
 #[test]

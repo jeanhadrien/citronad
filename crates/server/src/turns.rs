@@ -15,8 +15,18 @@
 //!   client deliberately gave `n` up (it was far too old to run). Waiting for
 //!   such a seq would only delay the later ones, so it is skipped. Commands in
 //!   a batch are processed in ascending seq regardless of wire order.
-//! - **schedules.** Execution tick = `max(intended, previous turn's tick + 1)`:
-//!   in order, at most one turn per rider per tick, early commands wait.
+//! - **schedules.** Execution tick = `max(intended, previous turn's tick +
+//!   interval)`: in order, never closer than the rider's `TurnInterval`,
+//!   early commands wait. A due turn whose rider is still in its
+//!   `TurnCooldown` (the previous one ran late) waits too, so the sim never
+//!   drops a turn the server let through.
+//! - **rejects what cannot be spaced.** A command the interval would push
+//!   more than `TURN_LATE_WINDOW_TICKS` past its stamp is rejected
+//!   (`TooSoon`). The client holds a press until its predicted cooldown is
+//!   over, so its stamps are an interval apart; a resync that relabels them
+//!   by a few ticks only delays a turn (corrected by rollback), it never
+//!   loses one. A client that stamps closer gains nothing: the floor spaces
+//!   its turns anyway.
 //! - **bounds lateness.** A turn that is late but within
 //!   `TURN_LATE_WINDOW_TICKS` runs on the first tick it can; older ones are
 //!   rejected (`TooLate`), never silently dropped. Intended ticks beyond
@@ -43,7 +53,9 @@ use shared::protocol::{
     TurnAckChannel, TurnBatch, TurnCommand, TurnDirection, TurnOutcome, TurnRejectReason,
     TurnVerdict,
 };
-use shared::{ActionState, IsAlive, LifeGeneration, PlayerInput};
+use shared::{
+    ActionState, IsAlive, LifeGeneration, Player, PlayerInput, TurnCooldown, TurnInterval,
+};
 
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
@@ -64,6 +76,8 @@ pub struct ScheduledTurn {
 pub struct RiderView {
     pub alive: bool,
     pub generation: u128,
+    /// The rider's minimum turn interval, in ticks.
+    pub interval: u16,
 }
 
 /// What became of a newly decided command.
@@ -89,7 +103,7 @@ pub struct TurnQueue {
     /// connection (they do not restart with a new life).
     next_seq: u64,
     /// Generation and execution tick of the newest queued turn: the
-    /// one-turn-per-tick floor, which a new life starts afresh.
+    /// interval floor, which a new life starts afresh.
     floor: Option<(u128, u32)>,
     /// A batch arrived (or a verdict is new) since the last ack went out.
     ack_due: bool,
@@ -163,17 +177,21 @@ impl TurnQueue {
         if ticks_between(cmd.tick, now) > i64::from(TURN_MAX_LEAD_TICKS) {
             return Err(TurnRejectReason::TooFarAhead);
         }
-        if self.pending.len() >= TURN_QUEUE_CAP {
-            return Err(TurnRejectReason::QueueFull);
-        }
+        let interval = u32::from(rider.interval.max(1));
         let earliest = self
             .floor
             .filter(|(generation, _)| *generation == cmd.generation)
-            .map(|(_, due)| due.wrapping_add(1));
+            .map(|(_, due)| due.wrapping_add(interval));
         let due = match earliest {
             Some(earliest) if ticks_between(cmd.tick, earliest) < 0 => earliest,
             _ => cmd.tick,
         };
+        if ticks_between(due, cmd.tick) > i64::from(TURN_LATE_WINDOW_TICKS) {
+            return Err(TurnRejectReason::TooSoon);
+        }
+        if self.pending.len() >= TURN_QUEUE_CAP {
+            return Err(TurnRejectReason::QueueFull);
+        }
         let turn = ScheduledTurn {
             seq: cmd.seq,
             direction: cmd.direction,
@@ -202,6 +220,19 @@ impl TurnQueue {
             }
         }
         (expired, None)
+    }
+
+    /// Put back a turn [`Self::poll`] gave out that cannot run yet (its rider
+    /// is still in its cooldown): it stays first and keeps its late window.
+    pub fn hold(&mut self, turn: ScheduledTurn) {
+        self.pending.push_front(turn);
+    }
+
+    /// A queued turn was rejected after all (and has left the queue): the
+    /// floor falls back to the newest turn still queued. One that already ran
+    /// spaces the next by the rider's cooldown instead.
+    fn forget(&mut self) {
+        self.floor = self.pending.back().map(|turn| (turn.generation, turn.due));
     }
 
     /// Remove turns the current rider state can no longer execute: all of them
@@ -284,6 +315,7 @@ fn outcome_label(kind: TurnEventKind) -> &'static str {
             TurnRejectReason::TooFarAhead => "too_far_ahead",
             TurnRejectReason::TooLate => "too_late",
             TurnRejectReason::NotEligible => "not_eligible",
+            TurnRejectReason::TooSoon => "too_soon",
         },
     }
 }
@@ -322,13 +354,35 @@ fn reject_queued(
 ) {
     debug!(?link, seq, server_tick, ?reason, "Turn rejected");
     note(log, link, seq, server_tick, TurnEventKind::Rejected(reason));
+    queue.forget();
     queue.note_verdict(seq, TurnOutcome::Rejected { reason });
 }
 
-fn rider_view(alive: &IsAlive, generation: &LifeGeneration) -> RiderView {
+fn rider_view(alive: &IsAlive, generation: &LifeGeneration, interval: &TurnInterval) -> RiderView {
     RiderView {
         alive: alive.0,
         generation: generation.0,
+        interval: interval.0,
+    }
+}
+
+/// The room's minimum turn interval, stamped on every rider when it is
+/// spawned ([`stamp_turn_interval`]). `add_game` sets it from the config;
+/// servers without one (tests, the tutorial) keep the shared default.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct TurnRules {
+    pub interval: TurnInterval,
+}
+
+/// Give a new rider the room's turn interval. It replicates with the rider,
+/// so the client predicts with the server's value from its first tick.
+pub fn stamp_turn_interval(
+    add: On<Add, Player>,
+    rules: Res<TurnRules>,
+    mut riders: Query<&mut TurnInterval>,
+) {
+    if let Ok(mut interval) = riders.get_mut(add.entity) {
+        interval.set_if_neq(rules.interval);
     }
 }
 
@@ -352,7 +406,7 @@ pub fn collect_turn_commands(
         ),
         With<Connected>,
     >,
-    riders: Query<(&ControlledBy, &IsAlive, &LifeGeneration), With<Human>>,
+    riders: Query<(&ControlledBy, &IsAlive, &LifeGeneration, &TurnInterval), With<Human>>,
     mut log: Option<ResMut<TurnLog>>,
 ) {
     let now = timeline.tick().0;
@@ -361,7 +415,7 @@ pub fn collect_turn_commands(
         let rider = riders
             .iter()
             .find(|(controlled, ..)| controlled.owner == link)
-            .map(|(_, alive, generation)| rider_view(alive, generation));
+            .map(|(_, alive, generation, interval)| rider_view(alive, generation, interval));
         for mut batch in receiver.receive() {
             let oversized = batch.commands.len() > TURN_BATCH_MAX;
             if oversized || !budget.spend(Meter::TurnBatches, 1, clock) {
@@ -420,6 +474,8 @@ pub fn apply_turn_commands(
             &ControlledBy,
             &IsAlive,
             &LifeGeneration,
+            &TurnInterval,
+            &TurnCooldown,
             &mut ActionState<PlayerInput>,
         ),
         With<Human>,
@@ -427,13 +483,13 @@ pub fn apply_turn_commands(
     mut log: Option<ResMut<TurnLog>>,
 ) {
     let now = timeline.tick().0;
-    for (controlled, alive, generation, mut action) in &mut riders {
+    for (controlled, alive, generation, interval, cooldown, mut action) in &mut riders {
         action.0 = PlayerInput::None;
         let link = controlled.owner;
         let Ok(mut queue) = links.get_mut(link) else {
             continue;
         };
-        let view = rider_view(alive, generation);
+        let view = rider_view(alive, generation, interval);
         for (turn, reason) in queue.remove_invalid(view) {
             reject_queued(&mut log, &mut queue, link, turn.seq, now, reason);
         }
@@ -443,6 +499,11 @@ pub fn apply_turn_commands(
             reject_queued(&mut log, &mut queue, link, turn.seq, now, reason);
         }
         if let Some(turn) = due {
+            if cooldown.0 > 0 {
+                // The previous turn ran late: this one waits for the sim.
+                queue.hold(turn);
+                continue;
+            }
             action.0 = turn.direction.to_input(turn.generation);
             debug!(?link, seq = turn.seq, due = turn.due, now, "Turn applied");
             note(
@@ -472,9 +533,17 @@ mod tests {
     use super::*;
 
     const GEN: u128 = 7;
+    /// A rider in a room that allows a turn every tick: the queue mechanics
+    /// without the interval.
     const ALIVE: RiderView = RiderView {
         alive: true,
         generation: GEN,
+        interval: 1,
+    };
+    /// The default room: 12 ticks between turns.
+    const SPACED: RiderView = RiderView {
+        interval: 12,
+        ..ALIVE
     };
 
     fn cmd(seq: u64, tick: u32) -> TurnCommand {
@@ -494,7 +563,17 @@ mod tests {
         tick: u32,
         now: u32,
     ) -> Result<u32, Option<TurnRejectReason>> {
-        match queue.receive(cmd(seq, tick), now, Some(ALIVE)) {
+        admit_for(queue, seq, tick, now, ALIVE)
+    }
+
+    fn admit_for(
+        queue: &mut TurnQueue,
+        seq: u64,
+        tick: u32,
+        now: u32,
+        rider: RiderView,
+    ) -> Result<u32, Option<TurnRejectReason>> {
+        match queue.receive(cmd(seq, tick), now, Some(rider)) {
             Some(Decision::Queued { turn, .. }) => Ok(turn.due),
             Some(Decision::Rejected { reason, .. }) => Err(Some(reason)),
             None => Err(None),
@@ -515,15 +594,76 @@ mod tests {
     }
 
     #[test]
-    fn same_tick_burst_runs_in_order_one_per_tick() {
+    fn spaced_commands_run_in_order_one_per_interval() {
         let mut queue = TurnQueue::default();
         for seq in 0..3 {
-            assert_eq!(admit(&mut queue, seq, 110, 100), Ok(110 + seq as u32));
+            let tick = 110 + 12 * seq as u32;
+            assert_eq!(admit_for(&mut queue, seq, tick, 100, SPACED), Ok(tick));
         }
-        for (i, now) in (110..113).enumerate() {
-            let (_, due) = queue.poll(now);
-            assert_eq!(due.map(|t| t.seq), Some(i as u64));
-        }
+        let ran: Vec<(u32, u64)> = (100..150)
+            .filter_map(|now| queue.poll(now).1.map(|t| (now, t.seq)))
+            .collect();
+        assert_eq!(ran, [(110, 0), (122, 1), (134, 2)]);
+    }
+
+    #[test]
+    fn close_stamps_are_spaced_and_those_too_close_rejected() {
+        let mut queue = TurnQueue::default();
+        assert_eq!(admit_for(&mut queue, 0, 110, 100, SPACED), Ok(110));
+        // Pushed a whole interval: just within the late window.
+        assert_eq!(admit_for(&mut queue, 1, 110, 100, SPACED), Ok(122));
+        // Would run 23 ticks after its stamp: rejected, the floor stays.
+        assert_eq!(
+            admit_for(&mut queue, 2, 111, 100, SPACED),
+            Err(Some(TurnRejectReason::TooSoon))
+        );
+        assert_eq!(admit_for(&mut queue, 3, 134, 100, SPACED), Ok(134));
+        // A turn every tick: a same-tick burst runs on consecutive ticks.
+        let mut queue = TurnQueue::default();
+        assert_eq!(admit(&mut queue, 0, 110, 100), Ok(110));
+        assert_eq!(admit(&mut queue, 1, 110, 100), Ok(111));
+        assert_eq!(admit(&mut queue, 2, 110, 100), Ok(112));
+    }
+
+    #[test]
+    fn a_resync_that_relabels_stamps_delays_a_turn_but_never_loses_it() {
+        // An honest press made one interval after turn 0, its stamp moved 11
+        // ticks back by a timeline resync on the client.
+        let mut queue = TurnQueue::default();
+        assert_eq!(admit_for(&mut queue, 0, 1000, 990, SPACED), Ok(1000));
+        assert_eq!(admit_for(&mut queue, 1, 1001, 990, SPACED), Ok(1012));
+    }
+
+    #[test]
+    fn a_late_turn_pushes_the_next_one_by_the_interval() {
+        let mut queue = TurnQueue::default();
+        // Intended 110 but arriving at 118: it runs on 119. The queue spaces
+        // the next one from 110; the rider's cooldown (see
+        // `a_due_turn_waits_while_the_rider_is_in_its_cooldown`) then holds it
+        // until one interval after 119.
+        assert_eq!(admit_for(&mut queue, 0, 110, 118, SPACED), Ok(110));
+        assert_eq!(queue.poll(119).1.map(|t| t.seq), Some(0));
+        assert_eq!(admit_for(&mut queue, 1, 122, 119, SPACED), Ok(122));
+        assert_eq!(queue.poll(122).1.map(|t| t.seq), Some(1));
+    }
+
+    #[test]
+    fn a_turn_rejected_after_receipt_does_not_make_the_next_too_soon() {
+        let mut queue = TurnQueue::default();
+        assert_eq!(admit_for(&mut queue, 0, 110, 100, SPACED), Ok(110));
+        let link = Entity::PLACEHOLDER;
+        let (expired, _) = queue.poll(110 + TURN_LATE_WINDOW_TICKS + 1);
+        assert_eq!(expired.len(), 1);
+        reject_queued(
+            &mut None,
+            &mut queue,
+            link,
+            0,
+            123,
+            TurnRejectReason::TooLate,
+        );
+        // The client's correction lets it turn again sooner than 122.
+        assert_eq!(admit_for(&mut queue, 1, 115, 100, SPACED), Ok(115));
     }
 
     #[test]
@@ -577,8 +717,8 @@ mod tests {
         // seq 2; the server decides in ascending order whatever the wire order.
         let mut queue = TurnQueue::default();
         assert_eq!(admit(&mut queue, 0, 110, 100), Ok(110));
-        assert_eq!(admit(&mut queue, 1, 110, 100), Ok(111));
-        assert_eq!(admit(&mut queue, 2, 110, 100), Ok(112));
+        assert_eq!(admit(&mut queue, 1, 111, 100), Ok(111));
+        assert_eq!(admit(&mut queue, 2, 112, 100), Ok(112));
         // Seq 3 and 4 were given up by the client; 5 still runs normally.
         assert_eq!(admit(&mut queue, 5, 120, 100), Ok(120));
         assert_eq!(queue.received_below(), 6);
@@ -647,11 +787,15 @@ mod tests {
         let at = |ahead: u32| now.wrapping_add(ahead);
         // Intended 3 ticks ahead, past the wrap: not "far in the past".
         assert_eq!(admit(&mut queue, 0, at(3), now), Ok(at(3)));
-        // The one-turn-per-tick floor also works across the wrap.
-        assert_eq!(admit(&mut queue, 1, at(3), now), Ok(at(4)));
+        // The interval check and floor also work across the wrap.
+        assert_eq!(admit_for(&mut queue, 1, at(8), now, SPACED), Ok(at(15)));
+        assert_eq!(
+            admit_for(&mut queue, 2, at(9), now, SPACED),
+            Err(Some(TurnRejectReason::TooSoon))
+        );
         assert_eq!(queue.poll(at(2)), (vec![], None));
         assert_eq!(queue.poll(at(3)).1.map(|t| t.seq), Some(0));
-        assert_eq!(queue.poll(at(4)).1.map(|t| t.seq), Some(1));
+        assert_eq!(queue.poll(at(15)).1.map(|t| t.seq), Some(1));
     }
 
     #[test]
@@ -717,7 +861,7 @@ mod tests {
             assert!(admit(&mut queue, seq, 100 + seq as u32, 100).is_ok());
         }
         assert_eq!(
-            admit(&mut queue, 99, 110, 100),
+            admit(&mut queue, 99, 100 + TURN_QUEUE_CAP as u32, 100),
             Err(Some(TurnRejectReason::QueueFull))
         );
         assert_eq!(queue.len(), TURN_QUEUE_CAP);
@@ -739,6 +883,8 @@ mod tests {
                 },
                 IsAlive(true),
                 LifeGeneration(GEN),
+                TurnInterval(1),
+                TurnCooldown(0),
                 // Lightyear's last-input fallback has just repeated a turn.
                 ActionState(PlayerInput::TurnLeftFor(GEN)),
             ))
@@ -791,6 +937,59 @@ mod tests {
                 .unwrap()
                 .0,
             PlayerInput::None
+        );
+    }
+
+    #[test]
+    fn a_due_turn_waits_while_the_rider_is_in_its_cooldown() {
+        let mut app = App::new();
+        app.init_resource::<LocalTimeline>();
+        app.add_systems(Update, apply_turn_commands);
+        let link = app.world_mut().spawn(TurnQueue::default()).id();
+        let rider = app
+            .world_mut()
+            .spawn((
+                Human,
+                ControlledBy {
+                    owner: link,
+                    lifetime: Lifetime::SessionBased,
+                },
+                IsAlive(true),
+                LifeGeneration(GEN),
+                TurnInterval(12),
+                // The previous turn ran late: two ticks of cooldown are left.
+                TurnCooldown(2),
+                ActionState(PlayerInput::None),
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(110);
+        let mut queue = app.world_mut().get_mut::<TurnQueue>(link).unwrap();
+        queue.receive(cmd(0, 111), 110, Some(SPACED)).unwrap();
+        let mut inputs = Vec::new();
+        for _ in 0..3 {
+            app.world_mut()
+                .resource_mut::<LocalTimeline>()
+                .apply_delta(1);
+            app.update();
+            inputs.push(
+                app.world()
+                    .get::<ActionState<PlayerInput>>(rider)
+                    .unwrap()
+                    .0,
+            );
+            // The sim counts the cooldown down.
+            let mut cooldown = app.world_mut().get_mut::<TurnCooldown>(rider).unwrap();
+            cooldown.0 = cooldown.0.saturating_sub(1);
+        }
+        assert_eq!(
+            inputs,
+            [
+                PlayerInput::None,
+                PlayerInput::None,
+                PlayerInput::TurnLeftFor(GEN)
+            ]
         );
     }
 }

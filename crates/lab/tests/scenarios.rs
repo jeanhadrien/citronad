@@ -394,9 +394,10 @@ fn peak_target(name: &str, rider: &str) -> f32 {
 
 #[test]
 fn own_trail_grinds_but_not_the_leg_a_double_tap_uturn_leaves() {
-    // Riding back along the outbound leg 3 u away is a free ride in open
-    // space: that leg is too close to the head in trail order to pay.
-    assert_eq!(peak_target_until("self_grind", "a", 380), 1.0);
+    // Riding back along the outbound leg one turn interval away is a free
+    // ride in open space: that leg is too close to the head in trail order to
+    // pay.
+    assert_eq!(peak_target_until("self_grind", "a", 430), 1.0);
     // The second U-turn rides along the outbound leg again, now an older leg.
     assert!(peak_target("self_grind", "a") > 1.2);
 }

@@ -334,8 +334,9 @@ impl RawRider {
 }
 
 /// Parse `"<time> <action>"` entries, times in `time`, into one action per
-/// tick. The sim applies at most one turn per tick, so two entries on a tick
-/// (after rounding) is an error.
+/// tick. Two entries on a tick (after rounding) is an error, and so are two
+/// turns of one life closer than the default minimum turn interval
+/// (`shared::TurnInterval`): the sim would not execute the second.
 pub fn parse_script(
     name: &str,
     entries: &[String],
@@ -365,6 +366,23 @@ pub fn parse_script(
         };
         if script.insert(tick, action).is_some() {
             return Err(format!("{name}: two actions on the same tick ({entry:?})"));
+        }
+    }
+    let interval = u32::from(shared::TurnInterval::default().0);
+    let mut last_turn: Option<u32> = None;
+    for (&tick, action) in &script {
+        match action {
+            // A new life may turn at once.
+            Action::Respawn => last_turn = None,
+            Action::Left | Action::Right => {
+                if let Some(last) = last_turn.filter(|&last| tick - last < interval) {
+                    return Err(format!(
+                        "{name}: turns on ticks {last} and {tick} are closer than the \
+                         minimum turn interval ({interval} ticks)"
+                    ));
+                }
+                last_turn = Some(tick);
+            }
         }
     }
     Ok(script)
@@ -441,5 +459,17 @@ script = [\"0.001 left\", \"0.004 right\"]";
             Scene::parse(close, Time::Seconds).is_err(),
             "same tick once rounded"
         );
+    }
+
+    #[test]
+    fn turns_closer_than_the_turn_interval_are_refused_except_across_a_respawn() {
+        let script = |entries: &[&str]| {
+            let entries: Vec<String> = entries.iter().map(|e| e.to_string()).collect();
+            parse_script("a", &entries, Time::Ticks)
+        };
+        let n = u32::from(shared::TurnInterval::default().0);
+        assert!(script(&["10 left", &format!("{} left", 10 + n - 1)]).is_err());
+        assert!(script(&["10 left", &format!("{} left", 10 + n)]).is_ok());
+        assert!(script(&["10 left", "12 respawn", "13 right"]).is_ok());
     }
 }

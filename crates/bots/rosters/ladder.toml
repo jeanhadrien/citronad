@@ -157,9 +157,9 @@ waypoint = 1.2
 name = "Drifter (Easy)"
 personality = "trapper"
 [build.knobs]
-horizon_ticks = 19
-noise = 0.76
-reaction_ticks = 29
+horizon_ticks = 14
+noise = 0.86
+reaction_ticks = 33
 variety = 1
 [build.weights]
 clear = 0.8
@@ -185,9 +185,9 @@ waypoint = 1.2
 name = "Warden (Medium)"
 personality = "trapper"
 [build.knobs]
-horizon_ticks = 30
-noise = 0.57
-reaction_ticks = 22
+horizon_ticks = 25
+noise = 0.67
+reaction_ticks = 26
 variety = 2
 [build.weights]
 clear = 0.8
@@ -213,9 +213,9 @@ waypoint = 1.2
 name = "Raptor (Hard)"
 personality = "trapper"
 [build.knobs]
-horizon_ticks = 47
-noise = 0.285
-reaction_ticks = 12
+horizon_ticks = 36
+noise = 0.47
+reaction_ticks = 19
 variety = 2
 [build.weights]
 clear = 0.8

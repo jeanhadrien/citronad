@@ -62,6 +62,9 @@ pub fn add_game(
     tracing::info!(?rules, "Match rules");
     app.insert_resource(admission::MaxPlayers(config.server.max_players));
     let fog = config.fog()?;
+    let interval = config.turn_interval()?;
+    tracing::info!(ticks = interval.0, "Minimum turn interval");
+    app.insert_resource(turns::TurnRules { interval });
     add_core(app, bind, Director::Match(rules));
     app.world_mut().resource_mut::<game::MatchState>().fog = fog;
     tracing::info!(roster = %config.bots.roster, bots = roster.len(), "Bot roster");
@@ -96,6 +99,9 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     app.init_resource::<systems::PendingRespawns>();
     // `add_game` inserts the configured cap first; the default only serves tests.
     app.init_resource::<admission::MaxPlayers>();
+    // Likewise the turn interval; every rider is stamped with it at spawn.
+    app.init_resource::<turns::TurnRules>();
+    app.add_observer(turns::stamp_turn_interval);
     // Discovery probes are answered before the transport parses them as packets.
     app.add_systems(
         PreUpdate,

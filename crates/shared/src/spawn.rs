@@ -177,6 +177,8 @@ pub fn placed_at(start: &Start) -> impl Bundle + use<> {
         ShouldHandleDeath(true),
         Grinding::default(),
         IsColliding(false),
+        // A new life may turn at once.
+        crate::TurnCooldown(0),
         crate::ActionState(PlayerInput::None),
     )
 }

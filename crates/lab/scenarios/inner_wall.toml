@@ -31,10 +31,10 @@ heading = "-y"
 name = "w1_back"
 at = [-400, -600]
 heading = "+y"
-script = ["205 right", "208 left"]
+script = ["205 right", "217 left"]
 
 [[rider]]
 name = "w2_back"
 at = [400, 600]
 heading = "-y"
-script = ["205 right", "208 left"]
+script = ["205 right", "217 left"]

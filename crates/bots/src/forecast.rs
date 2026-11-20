@@ -158,12 +158,7 @@ impl Rollout {
                 let rider = &world.riders[i];
                 RiderStep {
                     owner: Some(i as u64),
-                    state: RiderState {
-                        position: rider.pos,
-                        direction: rider.dir,
-                        target_speed: rider.target_speed_mult,
-                        rubber: rider.rubber,
-                    },
+                    state: rider.state(),
                     turn: Action::Hold.to_input(),
                     trail: rider.trail.clone(),
                 }
@@ -371,6 +366,8 @@ impl Rollout {
                 direction: outcome.direction,
                 target_speed: outcome.target_speed,
                 rubber: outcome.rubber,
+                cooldown: outcome.cooldown,
+                interval: step.state.interval,
             };
         }
         // A neighbour that died leaves the rollout, highest index first.
@@ -446,6 +443,8 @@ mod tests {
                     rubber: world.get::<Rubber>(*entity).unwrap().0,
                     speed_mult: world.get::<SpeedMult>(*entity).unwrap().0,
                     target_speed_mult: world.get::<TargetSpeedMult>(*entity).unwrap().0,
+                    cooldown: world.get::<shared::TurnCooldown>(*entity).unwrap().0,
+                    interval: world.get::<shared::TurnInterval>(*entity).unwrap().0,
                 }
             })
             .collect();

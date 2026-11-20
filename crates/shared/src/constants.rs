@@ -74,6 +74,10 @@ pub const SPEED_RECOVER: f32 = SPEED_RECOVER_PER_SEC * TICK_SECS;
 pub const TURN_SPEED_FACTOR: f32 = 0.95;
 /// Floor of the turn penalty, so spamming turns cannot stall a rider.
 pub const MIN_SPEED_MULT: f32 = 0.8;
+/// Default shortest time between two executed turns of one rider. A room may
+/// set another; riders carry it in ticks (`TurnInterval::from_secs`, rounded
+/// up, so it holds whatever `TICK_HZ` is).
+pub const MIN_TURN_INTERVAL_SECS: f64 = 0.04;
 
 // --- Rubber: a scarce panic buffer ----------------------------------------
 

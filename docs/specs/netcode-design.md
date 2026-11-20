@@ -282,8 +282,13 @@ reliable channel.
   per-link `TurnQueue`; `apply_turn_commands` (FixedUpdate, before
   `simulate_players`) writes every human rider's `ActionState` each tick:
   `None`, or the one turn due. Execution tick = `max(intended, previous turn's
-  tick + 1)`, so turns run in order, at most one per rider per tick, and a
-  turn that arrives early waits for its tick.
+  tick + interval)` (the rider's replicated `TurnInterval`), so turns run in
+  order, never closer than the minimum turn interval, and a turn that arrives
+  early waits for its tick. A command the interval would push more than the
+  late window past its stamp is rejected `TooSoon`; a due turn whose rider is
+  still in its predicted `TurnCooldown` (the previous one ran late) waits. The
+  client takes a press off its queue only once the predicted cooldown is over,
+  so its stamps are an interval apart and agree with the prediction.
 - **Exactly once, gaps, reordering.** `next_seq` is the dedup watermark: every
   seq below it is *decided* (queued or rejected, rejections included, so the
   client stops resending them). A resent copy of a decided command is dropped

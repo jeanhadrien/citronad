@@ -7,7 +7,7 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::ActionState;
-use crate::constants::BASE_RUBBER;
+use crate::constants::{BASE_RUBBER, MIN_TURN_INTERVAL_SECS, TICK_HZ};
 
 /// Marker for a player entity (the lightcycle).
 #[derive(Component, Default, Serialize, Deserialize, Reflect)]
@@ -25,10 +25,52 @@ use crate::constants::BASE_RUBBER;
     Grinding,
     IsColliding,
     ShouldHandleDeath,
+    TurnInterval,
+    TurnCooldown,
     super::trail::Trail,
     ActionState<PlayerInput>
 )]
 pub struct Player;
+
+/// Shortest gap between two executed turns of this rider, in ticks (at least
+/// 1). The room's rule, set by whoever runs the game and replicated with the
+/// rider so a prediction knows it from its first tick.
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Reflect)]
+pub struct TurnInterval(pub u16);
+
+impl TurnInterval {
+    /// `secs` in ticks, rounded up (a turn never comes sooner than `secs`),
+    /// at least one tick.
+    pub const fn from_secs(secs: f64) -> Self {
+        let exact = secs * TICK_HZ;
+        let whole = if exact > 0.0 { exact as u64 } else { 0 };
+        // Rounded up, with slack for `0.1 * 120.0` landing a hair above 12.
+        let ticks = if (whole as f64) < exact - 1e-9 {
+            whole + 1
+        } else {
+            whole
+        };
+        let ticks = if ticks < 1 { 1 } else { ticks };
+        Self(if ticks > u16::MAX as u64 {
+            u16::MAX
+        } else {
+            ticks as u16
+        })
+    }
+}
+
+impl Default for TurnInterval {
+    fn default() -> Self {
+        Self::from_secs(MIN_TURN_INTERVAL_SECS)
+    }
+}
+
+/// Ticks before this rider may execute its next turn; 0 = ready. A turn
+/// inside it is not executed. Predicted (it rolls back with the turns).
+#[derive(
+    Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Reflect,
+)]
+pub struct TurnCooldown(pub u16);
 
 /// Stable identity across respawns.
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize, Reflect)]

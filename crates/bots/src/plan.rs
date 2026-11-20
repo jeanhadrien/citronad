@@ -54,7 +54,8 @@ pub struct Turn {
 }
 
 /// A candidate: a few turns at given offsets, then straight on. Turns are
-/// sorted by offset and sit on different ticks (the sim takes one per tick).
+/// sorted by offset and sit on different ticks; [`Maneuver::spaced`] makes
+/// them meet the sim's minimum turn interval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Maneuver {
     pub kind: Kind,
@@ -97,6 +98,19 @@ impl Maneuver {
     /// Offset of the last turn (0 when there is none).
     pub fn span(&self) -> u32 {
         self.turns().last().map_or(0, |turn| turn.at)
+    }
+
+    /// The maneuver as the sim lets a rider ride it: no turn before `ready`
+    /// ticks from now (the cooldown left) and each turn at least `interval`
+    /// ticks after the one before (the minimum turn interval). Turns are
+    /// pushed later, never dropped.
+    pub fn spaced(mut self, ready: u32, interval: u32) -> Self {
+        let mut earliest = ready;
+        for turn in &mut self.turns[..self.len] {
+            turn.at = turn.at.max(earliest);
+            earliest = turn.at + interval.max(1);
+        }
+        self
     }
 
     /// Action of the first turn when it is due right away, else `Hold`.
@@ -176,6 +190,20 @@ mod tests {
                 },
             ],
         )
+    }
+
+    #[test]
+    fn spacing_pushes_turns_past_the_cooldown_and_the_interval() {
+        let at = |m: Maneuver| m.turns().iter().map(|t| t.at).collect::<Vec<_>>();
+        assert_eq!(at(u_turn(5).spaced(0, 12)), [3, 15]);
+        assert_eq!(at(u_turn(20).spaced(0, 12)), [3, 23], "already spaced");
+        assert_eq!(
+            at(u_turn(5).spaced(7, 12)),
+            [7, 19],
+            "waits for the cooldown"
+        );
+        assert_eq!(at(u_turn(5).spaced(0, 1)), [3, 8], "one per tick");
+        assert_eq!(Maneuver::hold().spaced(7, 12), Maneuver::hold());
     }
 
     #[test]

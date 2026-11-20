@@ -769,7 +769,8 @@ rollback. Local prediction adds no configured input-delay ticks.
   entity is placed again after 240 ticks (4 s) with a fresh brain.
 - Queue several turns just before dying; press turn keys while dead, then
   respawn. No pre-death/dead-state turns should execute in the new life. Fresh
-  turns after respawn still execute one per tick in OS event order. Disconnect
+  turns after respawn still all execute, one turn interval apart (0.04 s by
+  default), in OS event order. Disconnect
   and reconnect: there must be no carried-over turn queue, extra camera, overlay,
   or controlled rider.
 - Approach an arena wall without turning. The rider should slow before contact,

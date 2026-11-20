@@ -1,10 +1,11 @@
-# Open-space self-grind: ride, then U-turn (two lefts one tick apart) and ride back along own trail:
-# the outbound leg is too close in trail order to pay, the second U-turn rides an older leg.
+# Open-space self-grind: ride, then U-turn (two lefts one turn interval apart) and ride back along
+# own trail: the outbound leg is too close in trail order to pay. Past the start, a second U-turn
+# the same way brings the rider back beside the outbound leg, now an older leg, which pays.
 arena = [2000, 2000]
-until = 520
+until = 600
 
 [[rider]]
 name = "a"
 at = [-600, 0]
 heading = "+x"
-script = ["200 left", "201 left", "380 right", "381 right"]
+script = ["200 left", "212 left", "430 left", "446 left"]
