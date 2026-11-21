@@ -49,6 +49,14 @@ misleading timeout). What the hello compares is `PROTOCOL_ID`: the hand-bumped
 `constants.rs` and the turn timing constants, so a physics retune changes the
 id by itself (a test fails if a constant is missing from `SIM_CONSTANTS`; a
 change to gameplay *logic* with unchanged constants still needs a manual bump).
+The id covers the **compiled defaults** only. A room may run other values (its
+config's `[physics]`, `[arena]`, `[net]`, or a hosted room's tuning, applied
+between rounds): the server is authoritative and replicates them as `SimParams`,
+`NetParams` and `ArenaSize` on the arena entity, so the prediction reads the
+values the server uses, never its own. They change only while every rider is
+retired (a break with at least 60 ticks left), so no re-simulated tick sees
+other values than the server did; a client that joins mid-match gets the
+current values with the arena (covered by `nettest/tests/tuned.rs`).
 Admission also refreshes the link's `ClientVisibility` (`admission.rs`):
 Lightyear computes the Predicted/Interpolated/Controlled visibility of a rider
 only for links that already have a `ReplicationSender`, so a link still waiting

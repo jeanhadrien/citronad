@@ -10,7 +10,7 @@
 
 use bevy::gizmos::config::{DefaultGizmoConfigGroup, GizmoConfigStore, GizmoLineJoint};
 use bevy::prelude::*;
-use shared::{ARENA_HEIGHT, ARENA_WIDTH, Arena, WallSegments};
+use shared::{Arena, ArenaSize, WallSegments};
 
 use super::fog::FogGizmos;
 use super::layers::Z_GRID;
@@ -22,6 +22,9 @@ pub const GRID_STEP: f32 = 100.0;
 pub const GRID_THICKNESS: f32 = 1.5;
 /// Smallest grid step the spawn accepts (a smaller one is raised to it).
 const MIN_GRID_STEP: f32 = 1.0;
+/// Most grid lines per axis: a huge arena or a tiny step grows the spacing
+/// instead of spawning millions of sprites.
+const GRID_LINES_MAX: f32 = 400.0;
 
 /// The arena grid's numbers, as a resource so the workbench can edit them. A
 /// change respawns the grid sprites (and updates the fog shader's copy).
@@ -43,6 +46,7 @@ impl Default for ArenaLookParams {
 /// Register [`ArenaLookParams`], the grid spawn and its respawn on change.
 pub fn add_arena(app: &mut App) {
     app.init_resource::<ArenaLookParams>();
+    app.init_resource::<GridDrawn>();
     app.add_systems(Startup, spawn_grid);
     app.add_systems(Update, respawn_grid);
 }
@@ -51,28 +55,60 @@ pub fn add_arena(app: &mut App) {
 #[derive(Component)]
 pub struct GridLine;
 
-/// The grid is made once; new numbers replace it.
+/// The arena size the grid sprites were made for.
+#[derive(Resource, Default)]
+struct GridDrawn(ArenaSize);
+
+/// The grid is made for one arena size and one set of numbers; a new size
+/// (the room's tuning replicates it) or new numbers replace it.
 fn respawn_grid(
     mut commands: Commands,
     params: Res<ArenaLookParams>,
     theme: Res<Theme>,
+    arena: Query<&ArenaSize, With<Arena>>,
+    mut drawn: ResMut<GridDrawn>,
     lines: Query<Entity, With<GridLine>>,
 ) {
-    if !params.is_changed() || params.is_added() {
+    let size = arena.single().copied().unwrap_or(drawn.0);
+    let params_changed = params.is_changed() && !params.is_added();
+    if !params_changed && size == drawn.0 {
         return;
     }
+    drawn.0 = size;
     for line in &lines {
         commands.entity(line).despawn();
     }
-    spawn_grid(commands, params, theme);
+    spawn_lines(&mut commands, &params, &theme, size);
 }
 
-/// Spawn the grid as thin sprites covering the arena.
+/// Spawn the grid as thin sprites covering the default arena (the room's own
+/// size replaces it when it arrives).
 pub fn spawn_grid(mut commands: Commands, params: Res<ArenaLookParams>, theme: Res<Theme>) {
-    let (half_w, half_h) = (ARENA_WIDTH * 0.5, ARENA_HEIGHT * 0.5);
+    spawn_lines(&mut commands, &params, &theme, ArenaSize::default());
+}
+
+/// The spacing of at most `GRID_LINES_MAX` lines over `extent`, at least `step`.
+fn spacing(step: f32, extent: f32) -> f32 {
+    let step = step.max(MIN_GRID_STEP);
+    if extent.is_finite() {
+        step.max(extent / GRID_LINES_MAX)
+    } else {
+        step
+    }
+}
+
+fn spawn_lines(commands: &mut Commands, params: &ArenaLookParams, theme: &Theme, size: ArenaSize) {
+    let (half_w, half_h) = (size.width * 0.5, size.height * 0.5);
     let color = theme.grid.bevy();
     // A step of zero would never leave the loop below.
-    let step = params.grid_step.max(MIN_GRID_STEP);
+    let (step_x, step_y) = (
+        spacing(params.grid_step, size.width),
+        spacing(params.grid_step, size.height),
+    );
+    // A non-finite or negative size draws no grid.
+    if !(half_w.is_finite() && half_h.is_finite() && half_w >= 0.0 && half_h >= 0.0) {
+        return;
+    }
     let line = |center: Vec2, size: Vec2| {
         (
             GridLine,
@@ -84,17 +120,17 @@ pub fn spawn_grid(mut commands: Commands, params: Res<ArenaLookParams>, theme: R
     while x <= half_w + 0.01 {
         commands.spawn(line(
             Vec2::new(x, 0.0),
-            Vec2::new(params.grid_thickness, ARENA_HEIGHT),
+            Vec2::new(params.grid_thickness, size.height),
         ));
-        x += step;
+        x += step_x;
     }
     let mut y = -half_h;
     while y <= half_h + 0.01 {
         commands.spawn(line(
             Vec2::new(0.0, y),
-            Vec2::new(ARENA_WIDTH, params.grid_thickness),
+            Vec2::new(size.width, params.grid_thickness),
         ));
-        y += step;
+        y += step_y;
     }
 }
 
@@ -135,5 +171,60 @@ pub fn draw_arena(
     let color = theme.wall.bevy();
     for seg in &segments.0 {
         gizmos.line_2d(Vec2::new(seg[0], seg[1]), Vec2::new(seg[2], seg[3]), color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lines drawn along one axis for `extent` at `step`.
+    fn lines(step: f32, extent: f32) -> usize {
+        let spacing = spacing(step, extent);
+        (extent / spacing).floor() as usize + 1
+    }
+
+    #[test]
+    fn the_default_arena_keeps_its_hundred_unit_grid() {
+        assert_eq!(spacing(GRID_STEP, 2000.0), GRID_STEP);
+        assert_eq!(lines(GRID_STEP, 2000.0), 21);
+    }
+
+    #[test]
+    fn a_huge_arena_or_a_tiny_step_is_capped_to_a_line_count() {
+        assert!(lines(GRID_STEP, 1.0e7) as f32 <= GRID_LINES_MAX + 1.0);
+        assert!(lines(0.0, 2000.0) as f32 <= GRID_LINES_MAX + 1.0);
+        assert!(lines(f32::NAN, 2000.0) as f32 <= GRID_LINES_MAX + 1.0);
+        assert_eq!(spacing(GRID_STEP, f32::INFINITY), GRID_STEP);
+    }
+
+    fn lines_in(world: &mut World) -> usize {
+        world.query::<&GridLine>().iter(world).count()
+    }
+
+    /// The grid follows the replicated arena size: a new size replaces it, an
+    /// unchanged one leaves it alone.
+    #[test]
+    fn the_grid_is_remade_when_the_arena_size_changes() {
+        let mut world = World::new();
+        world.init_resource::<ArenaLookParams>();
+        world.init_resource::<GridDrawn>();
+        world.init_resource::<Theme>();
+        let arena = world.spawn((Arena, ArenaSize::default())).id();
+        world.run_system_cached(spawn_grid).unwrap();
+        let first = lines_in(&mut world);
+        assert_eq!(first, 42, "21 lines each way on 2000 x 2000 at step 100");
+        world.run_system_cached(respawn_grid).unwrap();
+        assert_eq!(lines_in(&mut world), first);
+
+        *world.get_mut::<ArenaSize>(arena).unwrap() = ArenaSize {
+            width: 1000.0,
+            height: 500.0,
+        };
+        world.run_system_cached(respawn_grid).unwrap();
+        // 11 vertical lines over 1000 and 6 horizontal over 500.
+        assert_eq!(lines_in(&mut world), 17);
+        world.run_system_cached(respawn_grid).unwrap();
+        assert_eq!(lines_in(&mut world), 17);
     }
 }

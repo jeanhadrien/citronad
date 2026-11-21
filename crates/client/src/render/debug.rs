@@ -10,7 +10,8 @@ use bevy_egui::{EguiContexts, egui};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Predicted};
 use shared::{
-    ARENA_WIDTH, BotDebug, Direction, DisplayName, IsAlive, Player, PlayerInput, TickParams,
+    ARENA_WIDTH, Arena, BotDebug, Direction, DisplayName, IsAlive, Player, PlayerInput, SimParams,
+    TICK_SECS, TickParams,
 };
 
 use crate::connection::{ConnectionPhase, Session};
@@ -18,6 +19,7 @@ use crate::menu::MenuState;
 use crate::tui::UiCamera;
 
 use super::fog::FogGizmos;
+use super::hud::room_physics;
 use super::smooth::Rendered;
 
 /// Env var gating the overlay (mirrors the server writer).
@@ -133,8 +135,8 @@ pub fn cell_center(gx: usize, gy: usize) -> Vec2 {
 }
 
 /// The three one-step fork positions: Hold / Left / Right.
-pub fn fork_positions(pos: Vec2, dir: Vec2) -> [Vec2; 3] {
-    let step = TickParams::DEFAULT.base_step;
+/// `step` is one tick at the room's base speed (`TickParams::base_step`).
+pub fn fork_positions(pos: Vec2, dir: Vec2, step: f32) -> [Vec2; 3] {
     [
         pos + dir * step,
         pos + shared::rotate_left(dir) * step,
@@ -174,6 +176,7 @@ type DebugBot = (With<Player>, With<BotDebug>);
 pub fn draw_bot_debug(
     overlay: Res<DebugOverlay>,
     params: Res<DebugDrawParams>,
+    arena: Query<&SimParams, With<Arena>>,
     locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
@@ -198,7 +201,8 @@ pub fn draw_bot_debug(
     draw_rays(&mut gizmos, pos.head, dir.0, dbg, params.ray_cap);
     draw_enemy_link(&mut gizmos, pos.head, dbg, params.foe_heading_len);
     draw_rings(&mut gizmos, pos.head, dbg, &params);
-    draw_forks(&mut gizmos, pos.head, dir.0, dbg);
+    let step = TickParams::from(&room_physics(&arena), TICK_SECS).base_step;
+    draw_forks(&mut gizmos, pos.head, dir.0, dbg, step);
     draw_cells(&mut gizmos, pos.head, dbg);
     draw_ray_cells(&mut gizmos, pos.head, dir.0, dbg, params.ray_cap);
 }
@@ -271,8 +275,8 @@ fn draw_rings(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug, p: &Deb
 }
 
 /// One-step fork markers: circles for Hold/Left/Right, a red X on the worst.
-fn draw_forks(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
-    let forks = fork_positions(pos, dir);
+fn draw_forks(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug, step: f32) {
+    let forks = fork_positions(pos, dir, step);
     let mut worst = 0;
     for i in 1..3 {
         if dbg.scores[i] < dbg.scores[worst] {
@@ -495,8 +499,8 @@ mod tests {
 
     #[test]
     fn forks_step_off_heading() {
-        let forks = fork_positions(Vec2::ZERO, Vec2::X);
         let step = TickParams::DEFAULT.base_step;
+        let forks = fork_positions(Vec2::ZERO, Vec2::X, step);
         assert_eq!(forks[0], Vec2::new(step, 0.0));
         assert_eq!(forks[1], Vec2::new(0.0, step));
         assert_eq!(forks[2], Vec2::new(0.0, -step));

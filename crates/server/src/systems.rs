@@ -5,7 +5,7 @@ use core::net::SocketAddr;
 use lightyear::prelude::server::*;
 use lightyear::prelude::*;
 use shared::protocol::{RespawnChannel, RespawnOutcome, RespawnReply, RespawnRequest};
-use shared::spawn::{SpawnField, placed};
+use shared::spawn::SpawnField;
 
 use crate::admission::{AwaitingHello, MAX_UNADMITTED_LINKS};
 use crate::budget::{LinkBudget, Meter};
@@ -64,13 +64,21 @@ pub fn collect_respawn_requests(
 pub fn spawn_server_arena_and_start(
     bind: Res<UdpBind>,
     web: Option<Res<crate::web::WebEndpoint>>,
+    tuning: Option<Res<crate::tuning::Tuning>>,
     mut commands: Commands,
 ) {
-    // Arena — replicated to all clients; a director may change its walls.
-    let size = shared::ArenaSize::default();
+    // Arena: replicated to all clients; a director or the room's tuning may
+    // change its values and walls, only while every rider is retired. Spawned
+    // with what the room plays now (the config's values; the defaults without
+    // a tuning source).
+    let applied = tuning.map(|t| crate::tuning::lock(&t.0.state()).applied.clone());
+    let (size, physics, net) =
+        applied.map_or_else(Default::default, |t| (t.arena, t.physics, t.net));
     commands.spawn((
         shared::Arena,
         size,
+        physics,
+        net,
         shared::WallSegments(shared::arena_walls(size.width, size.height)),
         Replicate::to_clients(NetworkTarget::All),
     ));
@@ -280,7 +288,9 @@ fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> Res
     let Some(spawn) = field.place(owner.to_bits().wrapping_add(generation as u64)) else {
         return RespawnOutcome::NoSafeSpace;
     };
-    world.entity_mut(entity).insert((placed(&spawn), next_life));
+    world
+        .entity_mut(entity)
+        .insert((field.placed(&spawn), next_life));
     RespawnOutcome::Accepted
 }
 

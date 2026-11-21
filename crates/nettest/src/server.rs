@@ -49,6 +49,17 @@ impl TestServer {
         Self::build(port, None, rules, impairment)
     }
 
+    /// A server playing matches by `rules` in a room tuned by `tuning`: its
+    /// physics, arena and turn timing as the config would set them.
+    pub fn with_tuning(
+        port: u16,
+        rules: shared::MatchRules,
+        tuning: ts::tuning::MatchTuning,
+        impairment: Impairment,
+    ) -> Self {
+        Self::build_tuned(port, None, rules, Some(tuning), impairment)
+    }
+
     /// A server that also accepts WebTransport sessions on `web_port`, with a
     /// fresh self-signed certificate (its digest is `endpoint.cert_hash`).
     pub fn with_web(port: u16, web: ts::web::WebEndpoint, impairment: Impairment) -> Self {
@@ -74,8 +85,23 @@ impl TestServer {
         rules: shared::MatchRules,
         impairment: Impairment,
     ) -> Self {
+        Self::build_tuned(port, web, rules, None, impairment)
+    }
+
+    fn build_tuned(
+        port: u16,
+        web: Option<ts::web::WebEndpoint>,
+        rules: shared::MatchRules,
+        tuning: Option<ts::tuning::MatchTuning>,
+        impairment: Impairment,
+    ) -> Self {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
+        if let Some(tuning) = tuning {
+            // As `add_game` does: before the core, so the arena is spawned
+            // with the room's values.
+            ts::tuning::install(&mut app, ts::tuning::TuningSource::cell(tuning));
+        }
         ts::add_core(
             &mut app,
             ([0, 0, 0, 0], port).into(),
@@ -102,6 +128,18 @@ impl TestServer {
         app.cleanup();
         app.update();
         Self { app }
+    }
+
+    /// The arena's physics, size and turn timing as the server has them.
+    pub fn arena_values(&mut self) -> (shared::SimParams, shared::ArenaSize, shared::NetParams) {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(
+            &shared::SimParams,
+            &shared::ArenaSize,
+            &shared::NetParams,
+        ), With<shared::Arena>>();
+        let (sim, size, net) = query.single(world).expect("one arena");
+        (*sim, *size, *net)
     }
 
     /// The server's last simulated tick.

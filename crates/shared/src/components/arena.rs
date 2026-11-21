@@ -5,15 +5,15 @@ use bevy_reflect::Reflect;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{ARENA_HEIGHT, ARENA_WIDTH};
-use crate::params::SimParams;
+use crate::params::{NetParams, SimParams};
 
 /// Marker for the single arena entity.
 #[derive(Component, Default, Serialize, Deserialize, Reflect)]
-#[require(ArenaSize, WallSegments, SimParams)]
+#[require(ArenaSize, WallSegments, SimParams, NetParams)]
 pub struct Arena;
 
 /// Arena dimensions in world units.
-#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, Reflect)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct ArenaSize {
     pub width: f32,
     pub height: f32,

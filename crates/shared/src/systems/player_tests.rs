@@ -62,6 +62,28 @@ fn cardinal_velocity_preserves_360_units_per_second() {
     );
 }
 
+/// The Arena's `SimParams` is what the sim reads: a faster base speed moves a
+/// rider further per tick, and a shorter trail cap caps the trail at it.
+#[test]
+fn a_non_default_sim_params_on_the_arena_changes_the_sim() {
+    let (mut world, mut schedule) = setup();
+    let mut arena = world.query_filtered::<&mut SimParams, With<Arena>>();
+    {
+        let mut params = arena.single_mut(&mut world).unwrap();
+        params.base_speed = 720.0;
+        params.trail_max_length = 5.0;
+    }
+    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    for _ in 0..3 {
+        schedule.run(&mut world);
+    }
+    // 720 u/s over 3 ticks is 18 units, against 9 at the default.
+    near(world.get::<Position>(entity).unwrap().0.x, 18.0);
+    let head = world.get::<Position>(entity).unwrap().0;
+    let trail = world.get::<Trail>(entity).unwrap();
+    near(crate::polyline::length(&trail.points(head, 5.0)), 5.0);
+}
+
 #[test]
 fn human_turns_are_scoped_to_the_life_being_simulated() {
     let (mut world, mut schedule) = setup();

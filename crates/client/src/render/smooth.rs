@@ -23,11 +23,7 @@ use lightyear::prelude::{
     RollbackSystems, SyncEvent, Tick, interpolation_fraction,
 };
 use shared::polyline::{arc_to_end, interpolate_trail, truncate_back};
-use shared::{IsAlive, LifeGeneration, Player, PlayerInput, Position, TickParams, Trail};
-
-/// The trail cap of the drawn geometry: the compiled default, until this reads
-/// the replicated `SimParams`.
-const TRAIL_CAP: f32 = TickParams::DEFAULT.trail_max_length;
+use shared::{Arena, IsAlive, LifeGeneration, Player, PlayerInput, Position, SimParams, Trail};
 
 /// Time constant of the rollback-correction catch-up (4x it is about 100 ms).
 const LAG_DECAY_SECS: f32 = 0.025;
@@ -99,9 +95,9 @@ impl Rendered {
 
     /// The sim trail as is, with the rider at `head` (snaps, opponents'
     /// fallback). Fills the existing buffer.
-    fn snap(&mut self, trail: &Trail, head: Vec2) {
+    fn snap(&mut self, trail: &Trail, head: Vec2, cap: f32) {
         self.head = head;
-        trail.points_into(head, TRAIL_CAP, &mut self.trail);
+        trail.points_into(head, cap, &mut self.trail);
     }
 }
 
@@ -141,6 +137,15 @@ impl OwnRider {
 /// How far the corrected head moved ahead of where the head was predicted at
 /// the same tick, measured along the corrected trail. `None` when the
 /// predicted head is no longer on the trail or sits ahead of it: snap.
+/// The trail cap of the round: the replicated `SimParams` of the arena (it
+/// changes only while every trail is empty), the compiled default before the
+/// arena has arrived.
+fn trail_cap(arena: &Query<&SimParams, With<Arena>>) -> f32 {
+    arena
+        .single()
+        .map_or(SimParams::DEFAULT.trail_max_length, |p| p.trail_max_length)
+}
+
 fn correction_lag(corrected_trail: &[Vec2], predicted: Vec2, p: &SmoothParams) -> Option<f32> {
     arc_to_end(corrected_trail, predicted, p.on_trail_tolerance)
         .map(|arc| if arc < p.lag_epsilon { 0.0 } else { arc })
@@ -221,10 +226,12 @@ fn capture_predicted_head(mut riders: Query<&mut OwnRider>) {
 /// tick the prediction had reached, so the difference is the correction alone.
 fn measure_correction(
     params: Res<SmoothParams>,
+    arena: Query<&SimParams, With<Arena>>,
     mut riders: Query<(&Trail, &Position, &mut OwnRider)>,
 ) {
+    let cap = trail_cap(&arena);
     for (trail, position, mut own) in &mut riders {
-        let corrected = trail.points(position.0, TRAIL_CAP);
+        let corrected = trail.points(position.0, cap);
         own.lag = match correction_lag(&corrected, own.predicted_before_rollback, &params) {
             Some(correction) => (own.lag + correction).min(params.max_lag),
             None => 0.0,
@@ -244,6 +251,7 @@ fn update_own_riders(
     mut commands: Commands,
     fixed: Res<Time<Fixed>>,
     params: Res<SmoothParams>,
+    arena: Query<&SimParams, With<Arena>>,
     mut riders: Query<
         (
             Entity,
@@ -257,11 +265,12 @@ fn update_own_riders(
         LocalPlayer,
     >,
 ) {
+    let cap = trail_cap(&arena);
     for (entity, position, trail, generation, alive, own, rendered) in &mut riders {
         let life = (*generation, alive.0);
         let (Some(mut own), Some(mut rendered)) = (own, rendered) else {
             let mut first = Rendered::default();
-            first.snap(trail, position.0);
+            first.snap(trail, position.0, cap);
             commands
                 .entity(entity)
                 .insert((OwnRider::new(position.0, life), first));
@@ -273,13 +282,13 @@ fn update_own_riders(
         if own.life != life || !alive.0 {
             *own = OwnRider::new(position.0, life);
             own.teleported = teleported;
-            rendered.snap(trail, position.0);
+            rendered.snap(trail, position.0, cap);
             continue;
         }
         own.teleported = false;
 
         let head = own.prev.lerp(own.curr, fixed.overstep_fraction());
-        trail.points_into(position.0, TRAIL_CAP, &mut rendered.trail);
+        trail.points_into(position.0, cap, &mut rendered.trail);
         rendered.head = draw_head(&mut rendered.trail, head, own.lag);
     }
 }
@@ -287,6 +296,7 @@ fn update_own_riders(
 fn update_other_riders(
     mut commands: Commands,
     timeline: Query<&InterpolationTimeline>,
+    arena: Query<&SimParams, With<Arena>>,
     mut riders: Query<
         (
             Entity,
@@ -303,10 +313,11 @@ fn update_other_riders(
         .single()
         .ok()
         .map(|timeline| (timeline.tick(), timeline.overstep().to_f32()));
+    let cap = trail_cap(&arena);
     for (entity, position, trail, heads, trails, rendered) in &mut riders {
         let interpolated = match (now, heads, trails) {
             (Some((tick, overstep)), Some(heads), Some(trails)) => {
-                interpolated_points(heads, trails, tick, overstep)
+                interpolated_points(heads, trails, tick, overstep, cap)
             }
             _ => None,
         };
@@ -320,7 +331,7 @@ fn update_other_riders(
                 rendered.head = points.last().copied().unwrap_or(position.0);
                 rendered.trail = points;
             }
-            None => rendered.snap(trail, position.0),
+            None => rendered.snap(trail, position.0, cap),
         }
         if let Some(fresh) = fresh {
             commands.entity(entity).insert(fresh);
@@ -338,18 +349,17 @@ fn interpolated_points(
     trails: &ConfirmedHistory<Trail>,
     tick: Tick,
     overstep: f32,
+    cap: f32,
 ) -> Option<Vec<Vec2>> {
     let before = (0..heads.len())
         .take_while(|&i| heads.get_nth_tick(i).is_some_and(|t| t <= tick))
         .last()?;
     let (start_tick, start_head) = heads.get_nth_present(before)?;
-    let start = trails
-        .get_present(start_tick)?
-        .points(start_head.0, TRAIL_CAP);
+    let start = trails.get_present(start_tick)?.points(start_head.0, cap);
     let end = heads
         .get_nth_present(before + 1)
         .and_then(|(end_tick, end_head)| {
-            let end = trails.get_present(end_tick)?.points(end_head.0, TRAIL_CAP);
+            let end = trails.get_present(end_tick)?.points(end_head.0, cap);
             Some((end_tick, end))
         });
     let Some((end_tick, end)) = end else {
@@ -363,6 +373,7 @@ fn interpolated_points(
 mod tests {
     use super::*;
     use lightyear::prelude::HistoryState;
+    const CAP: f32 = SimParams::DEFAULT.trail_max_length;
 
     fn trail() -> Vec<Vec2> {
         vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0)]
@@ -392,17 +403,17 @@ mod tests {
             ),
         ]);
         // 6 units travelled; half of it undone leaves the head at (10, 1).
-        let points = interpolated_points(&heads, &trails, Tick(10), 0.5).unwrap();
+        let points = interpolated_points(&heads, &trails, Tick(10), 0.5, CAP).unwrap();
         assert_eq!(points.len(), 3);
         assert!(points[2].distance(Vec2::new(10.0, 1.0)) < 1e-3);
-        let end = interpolated_points(&heads, &trails, Tick(11), 0.0).unwrap();
+        let end = interpolated_points(&heads, &trails, Tick(11), 0.0, CAP).unwrap();
         assert_eq!(
             end,
             trails
                 .newest_present()
                 .unwrap()
                 .1
-                .points(Vec2::new(10.0, 4.0), TRAIL_CAP)
+                .points(Vec2::new(10.0, 4.0), CAP)
         );
     }
 
@@ -414,15 +425,18 @@ mod tests {
             (11, vec![Vec2::splat(500.0)], Vec2::splat(500.0)),
         ]);
         assert_eq!(
-            interpolated_points(&heads, &trails, Tick(10), 0.9),
+            interpolated_points(&heads, &trails, Tick(10), 0.9, CAP),
             Some(start.clone())
         );
         let (heads, trails) = histories(&[(10, vec![Vec2::ZERO], Vec2::new(8.0, 0.0))]);
         assert_eq!(
-            interpolated_points(&heads, &trails, Tick(12), 0.5),
+            interpolated_points(&heads, &trails, Tick(12), 0.5, CAP),
             Some(start)
         );
-        assert_eq!(interpolated_points(&heads, &trails, Tick(9), 0.5), None);
+        assert_eq!(
+            interpolated_points(&heads, &trails, Tick(9), 0.5, CAP),
+            None
+        );
     }
 
     #[test]

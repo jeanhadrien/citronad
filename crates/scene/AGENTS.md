@@ -26,9 +26,9 @@ The lab wraps a scene in its scenario files; the tutorial's step file
   `lab::tutorial`). Runners never judge on their own.
 - Times: the reader picks the unit (`Time`). Lab scenarios use ticks (goldens
   need exact turns), step files use seconds.
-- `Scene::from_table` checks what every runner needs; `Scene::check_limits`
-  is for hosted scenes (caps, bounds, trails the game could have laid, no
-  respawn). The lab does not call `check_limits`: its files use custom arenas.
+- `Scene::from_table` checks what every runner needs; `Scene::check_limits(size, &SimParams)`
+  is for hosted scenes (caps, bounds, trails the game could have laid within the params' trail cap, speed and rubber against them, no
+  respawn). It checks authored files, not tuned values: the tutorial passes `SimParams::DEFAULT` and never reads a tuning source. The lab does not call `check_limits`: its files use custom arenas.
 - The file format becomes a public contract once community servers load it:
   keep keys stable, add rather than rename.
 

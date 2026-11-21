@@ -13,8 +13,8 @@ use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::*;
 use shared::protocol::{ChatChannel, ChatSend, TurnBatch, TurnChannel};
 use shared::{
-    ActionState, Direction, DisplayName, IsAlive, LifeGeneration, Player, PlayerColor, PlayerId,
-    PlayerInput, Position, RiderShape,
+    ActionState, Arena, ArenaSize, Direction, DisplayName, IsAlive, LifeGeneration, NetParams,
+    Player, PlayerColor, PlayerId, PlayerInput, Position, RiderShape, SimParams,
 };
 use tc::connection::{ConnectionPhase, Session};
 use tc::input::{PendingInput, TurnAckState};
@@ -69,6 +69,25 @@ impl ClientTrace {
     }
 }
 
+/// The room values the client's sim read, each distinct set once, in order of
+/// first use: a value the server never had (the `#[require]` default before
+/// replication wrote the real one) would show up here.
+#[derive(Resource, Default)]
+pub struct ArenaSeen(pub Vec<(SimParams, ArenaSize, NetParams)>);
+
+fn record_arena_values(
+    arena: Query<(&SimParams, &ArenaSize, &NetParams), With<Arena>>,
+    mut seen: ResMut<ArenaSeen>,
+) {
+    let Ok((sim, size, net)) = arena.single() else {
+        return;
+    };
+    let values = (*sim, *size, *net);
+    if seen.0.last() != Some(&values) {
+        seen.0.push(values);
+    }
+}
+
 /// A scripted physical press: injected once the client timeline reaches `tick`.
 #[derive(Clone, Copy, Debug)]
 struct ScriptedPress {
@@ -104,7 +123,10 @@ impl TestClient {
         );
         tc::add_input_and_prediction(&mut app);
         app.init_resource::<ClientTrace>();
+        app.init_resource::<ArenaSeen>();
         app.add_systems(FixedLast, record_client_tick);
+        // First in the tick, where the sim reads them.
+        app.add_systems(FixedFirst, record_arena_values);
         app.add_observer(follow_timeline_resync);
         install_conditioner(&mut app, impairment);
         app.finish();
@@ -339,6 +361,11 @@ impl TestClient {
         let mut query =
             world.query_filtered::<&shared::Position, (With<Predicted>, With<Controlled>)>();
         query.iter(world).next().map(|p| p.0)
+    }
+
+    /// Every distinct set of room values this client's sim ran with, in order.
+    pub fn arena_seen(&self) -> &[(SimParams, ArenaSize, NetParams)] {
+        &self.app.world().resource::<ArenaSeen>().0
     }
 
     /// The arena's wall segments as this client has them.

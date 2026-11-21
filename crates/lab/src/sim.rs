@@ -14,7 +14,7 @@ use bots::world::WorldSnapshotBuilder;
 use glam::Vec2;
 use scene::brain_seed;
 use serde::Serialize;
-use shared::spawn::{SpawnField, placed, placed_at};
+use shared::spawn::{SpawnField, placed_at};
 use shared::*;
 
 use crate::decisions::DecisionHash;
@@ -210,6 +210,8 @@ pub struct Lab {
     scheduler: SchedulerConfig,
     riders: Vec<LabRider>,
     size: ArenaSize,
+    /// The arena's physics, as spawned (the defaults until a scenario sets them).
+    params: SimParams,
     walls: Vec<[f32; 4]>,
     tick: u32,
     events: Vec<Event>,
@@ -254,7 +256,8 @@ impl Lab {
         let mut world = World::new();
         world.insert_resource(SimulationRole::Server);
         world.insert_resource(DeathLog::default());
-        world.spawn((Arena, size, WallSegments(walls.clone())));
+        let params = SimParams::DEFAULT;
+        world.spawn((Arena, size, params, WallSegments(walls.clone())));
         let mut schedule = Schedule::default();
         schedule.add_systems(simulate_players);
 
@@ -304,6 +307,7 @@ impl Lab {
             scheduler: SchedulerConfig::default(),
             riders,
             size,
+            params,
             walls,
             tick: 0,
             events: Vec::new(),
@@ -408,6 +412,12 @@ impl Lab {
         self.size
     }
 
+    /// The physics of the run: the arena's `SimParams` (the defaults until a
+    /// scenario can set them).
+    pub fn params(&self) -> SimParams {
+        self.params
+    }
+
     /// Every death on a wall or a rider's own trail, with who forced it.
     pub fn forced(&self) -> &[ForcedDeath] {
         &self.forced
@@ -444,7 +454,7 @@ impl Lab {
             colliding: w.get::<IsColliding>(e).unwrap().0,
             trail: w.get::<Trail>(e).unwrap().points(
                 w.get::<Position>(e).unwrap().0,
-                shared::TickParams::DEFAULT.trail_max_length,
+                self.params().trail_max_length,
             ),
             deaths: rider.deaths.clone(),
             is_bot: rider.bot.is_some(),
@@ -696,7 +706,9 @@ impl Lab {
             rider.was_sliding = false;
             rider.prev_nearest = None;
             rider.life_start = Some(self.tick);
-            self.world.entity_mut(rider.entity).insert(placed(&spawn));
+            self.world
+                .entity_mut(rider.entity)
+                .insert(field.placed(&spawn));
         }
         self.push_match(EventKind::RoundStart { round });
     }
@@ -900,7 +912,7 @@ impl Lab {
             return;
         };
         self.riders[index].life_start = Some(self.tick);
-        self.world.entity_mut(entity).insert(placed(&spawn));
+        self.world.entity_mut(entity).insert(field.placed(&spawn));
         self.push(
             index,
             EventKind::Respawn {

@@ -20,6 +20,7 @@ pub mod ranked;
 pub mod session;
 pub mod stats;
 pub mod systems;
+pub mod tuning;
 pub mod turns;
 pub mod tutorial;
 pub mod web;
@@ -51,13 +52,15 @@ pub fn new_app() -> App {
 /// with the config's rules and player cap, and `roster` (empty: no bots) driven
 /// by [`bot::add_bots`]. Shared by the server binary and the hosted server of
 /// the client; each adds what only it has (announce, ranked, web, signals).
+/// Returns the room's tuning cell (`tuning`): what plays now, and where a
+/// proposal for the next break goes.
 pub fn add_game(
     app: &mut App,
     config: &config::ServerConfig,
     bind: core::net::SocketAddr,
     roster: Vec<bots::config::BotBuild>,
     debug: bot::BotDebugConfig,
-) -> Result<(), String> {
+) -> Result<tuning::TuningCell, String> {
     let rules = config.rules()?;
     tracing::info!(?rules, "Match rules");
     app.insert_resource(admission::MaxPlayers(config.server.max_players));
@@ -65,11 +68,15 @@ pub fn add_game(
     let interval = config.turn_interval()?;
     tracing::info!(ticks = interval.0, "Minimum turn interval");
     app.insert_resource(turns::TurnRules { interval });
+    // Before `add_core`: the arena is spawned at startup from the tuning.
+    let source = tuning::TuningSource::cell(config.tuning()?);
+    let cell = source.state();
+    tuning::install(app, source);
     add_core(app, bind, Director::Match(rules));
     app.world_mut().resource_mut::<game::MatchState>().fog = fog;
     tracing::info!(roster = %config.bots.roster, bots = roster.len(), "Bot roster");
     bot::add_bots(app, roster, debug);
-    Ok(())
+    Ok(cell)
 }
 
 /// What decides who rides when: a match of rounds, or the tutorial's steps.

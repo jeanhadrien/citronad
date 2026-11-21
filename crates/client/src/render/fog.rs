@@ -35,8 +35,8 @@ use shared::visibility::{
     clip_to_circle, visibility_polygon, visible_parts,
 };
 use shared::{
-    ARENA_HEIGHT, ARENA_WIDTH, Arena, Contact, Direction, FogRules, Grinding, IsAlive, Player,
-    PlayerColor,
+    Arena, ArenaSize, Contact, Direction, FogRules, Grinding, IsAlive, Player, PlayerColor,
+    SimParams, TICK_SECS, TickParams,
 };
 
 use super::arena::ArenaLookParams;
@@ -123,6 +123,17 @@ struct FogMaterial {
     mask: Handle<Image>,
 }
 
+/// The shader's arena uniform: half width, half height, grid step, line
+/// thickness.
+fn arena_vec(size: ArenaSize, look: &ArenaLookParams) -> Vec4 {
+    Vec4::new(
+        size.width * 0.5,
+        size.height * 0.5,
+        look.grid_step,
+        look.grid_thickness,
+    )
+}
+
 impl Material2d for FogMaterial {
     fn fragment_shader() -> ShaderRef {
         "embedded://tron_zero_client/render/fog.wgsl".into()
@@ -163,6 +174,7 @@ fn toggle_debug_off(keys: Res<ButtonInput<KeyCode>>, mut off: ResMut<FogDebugOff
 fn fog_lifecycle(
     mut commands: Commands,
     rules: Query<(), With<FogRules>>,
+    arena: Query<&ArenaSize, With<Arena>>,
     tutorial: Res<TutorialState>,
     off: Res<FogDebugOff>,
     view: Res<FogViewParams>,
@@ -206,12 +218,7 @@ fn fog_lifecycle(
     let material = materials.add(FogMaterial {
         floor: LinearRgba::BLACK,
         grid: LinearRgba::BLACK,
-        arena: Vec4::new(
-            ARENA_WIDTH * 0.5,
-            ARENA_HEIGHT * 0.5,
-            look.grid_step,
-            look.grid_thickness,
-        ),
+        arena: arena_vec(arena.single().copied().unwrap_or_default(), &look),
         mask: mask.clone(),
     });
     let mut initial = Mesh::new(
@@ -289,7 +296,7 @@ fn update_fog(
     rules: Query<&FogRules>,
     own: Query<(Entity, &Rendered, &Direction, &IsAlive), (With<Player>, With<OwnRider>)>,
     riders: Query<(Entity, &Rendered, &Grinding, &IsAlive, &PlayerColor), With<Player>>,
-    walls: Query<&WallSegments, With<Arena>>,
+    arena: Query<(&WallSegments, &ArenaSize, &SimParams), With<Arena>>,
     mut ghosts: Gizmos<FogGizmos>,
     mut quad: Query<&mut Transform, With<FogQuad>>,
     scene: Option<ResMut<FogScene>>,
@@ -323,18 +330,23 @@ fn update_fog(
         quad_at.scale = scale;
     }
 
-    if (theme.is_changed() || look.is_changed() || scene.is_added())
+    // The shader's grid is the arena's: it follows the room's size (a new
+    // size replicates between rounds) and the workbench too.
+    let (size, sim) = arena
+        .single()
+        .map_or((ArenaSize::default(), SimParams::DEFAULT), |(_, s, p)| {
+            (*s, *p)
+        });
+    let arena_now = arena_vec(size, &look);
+    let arena_moved = materials
+        .get(&scene.material)
+        .is_some_and(|material| material.arena != arena_now);
+    if (theme.is_changed() || look.is_changed() || scene.is_added() || arena_moved)
         && let Some(mut material) = materials.get_mut(&scene.material)
     {
         material.floor = theme.background.bevy().to_linear();
         material.grid = theme.grid.bevy().to_linear();
-        // The shader's grid is the arena's: it follows the workbench too.
-        material.arena = Vec4::new(
-            ARENA_WIDTH * 0.5,
-            ARENA_HEIGHT * 0.5,
-            look.grid_step,
-            look.grid_thickness,
-        );
+        material.arena = arena_now;
     }
 
     // The dead and the waiting keep the last pose they rode with.
@@ -362,12 +374,19 @@ fn update_fog(
         }));
     }
     let trail_legs = segments.len();
-    if let Ok(walls) = walls.single() {
+    if let Ok((walls, ..)) = arena.single() {
         segments.extend(Segment::walls(&walls.0));
     }
 
     let polygon = pose.map_or_else(Vec::new, |(eye, heading)| {
-        visibility_polygon(eye, heading, rules.cone_angle, rules.cone_range, &segments)
+        visibility_polygon(
+            &TickParams::from(&sim, TICK_SECS),
+            eye,
+            heading,
+            rules.cone_angle,
+            rules.cone_range,
+            &segments,
+        )
     });
     let mut mask = Mask::new(view.circle_sides);
     if let Some((eye, _)) = pose {

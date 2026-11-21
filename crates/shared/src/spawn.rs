@@ -5,7 +5,7 @@ use glam::Vec2;
 
 use crate::{
     Arena, ArenaSize, Direction, Grinding, IsAlive, IsColliding, PlayerInput, Position, Rubber,
-    ShouldHandleDeath, SpeedMult, TargetSpeedMult, TickParams, Trail, WallSegments,
+    ShouldHandleDeath, SimParams, SpeedMult, TargetSpeedMult, Trail, WallSegments,
 };
 
 /// A rider (radius 14) starts well outside rubber/sliding range.
@@ -16,6 +16,47 @@ pub const SPAWN_FORWARD_SECS: f32 = 1.0;
 /// One second of base-speed forward space, with clearance along the full path.
 pub const SPAWN_FORWARD: f32 = crate::BASE_SPEED * SPAWN_FORWARD_SECS;
 pub const SPAWN_WALL_MARGIN: f32 = 100.0;
+
+/// Most clearance-spaced columns or rows the fallback grid tries. A clearance
+/// of zero, a negative one or a huge arena would otherwise make the loop
+/// billions of steps long; the spacing grows instead.
+const FALLBACK_GRID_SIDE_MAX: u32 = 512;
+
+/// The spawn inputs of a room (the spawn fields of [`SimParams`]): what a
+/// spawn must clear, how far forward it must see, how far from the walls it
+/// may stand and the rubber a life starts with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnRules {
+    pub clearance: f32,
+    pub forward: f32,
+    pub wall_margin: f32,
+    pub rubber: f32,
+}
+
+impl SpawnRules {
+    /// The compiled defaults.
+    pub const DEFAULT: Self = Self {
+        clearance: SPAWN_CLEARANCE,
+        forward: SPAWN_FORWARD,
+        wall_margin: SPAWN_WALL_MARGIN,
+        rubber: crate::BASE_RUBBER,
+    };
+
+    pub fn from_sim(p: &SimParams) -> Self {
+        Self {
+            clearance: p.spawn_clearance,
+            forward: p.base_speed * p.spawn_forward_secs,
+            wall_margin: p.spawn_wall_margin,
+            rubber: p.base_rubber,
+        }
+    }
+}
+
+impl Default for SpawnRules {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SafeSpawn {
@@ -51,12 +92,13 @@ fn segment_distance_squared(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f32 {
 }
 
 pub fn spawn_is_safe(
+    rules: &SpawnRules,
     spawn: SafeSpawn,
     size: ArenaSize,
     segments: &[[Vec2; 2]],
     riders: &[Vec2],
 ) -> bool {
-    let end = spawn.position + spawn.direction * SPAWN_FORWARD;
+    let end = spawn.position + spawn.direction * rules.forward;
     let half = Vec2::new(size.width, size.height) * 0.5;
     if !half.is_finite()
         || !spawn.position.is_finite()
@@ -65,13 +107,13 @@ pub fn spawn_is_safe(
         || spawn
             .position
             .abs()
-            .cmpgt(half - Vec2::splat(SPAWN_WALL_MARGIN))
+            .cmpgt(half - Vec2::splat(rules.wall_margin))
             .any()
-        || end.abs().cmpgt(half - Vec2::splat(SPAWN_CLEARANCE)).any()
+        || end.abs().cmpgt(half - Vec2::splat(rules.clearance)).any()
     {
         return false;
     }
-    let clearance_squared = SPAWN_CLEARANCE * SPAWN_CLEARANCE;
+    let clearance_squared = rules.clearance * rules.clearance;
     segments.iter().all(|[a, b]| {
         a.is_finite()
             && b.is_finite()
@@ -84,12 +126,13 @@ pub fn spawn_is_safe(
 /// Try seeded candidates, then a deterministic clearance-spaced grid. Failure
 /// means no safe candidate was found, never permission to use an unsafe fallback.
 pub fn find_safe_spawn(
+    rules: &SpawnRules,
     size: ArenaSize,
     segments: &[[Vec2; 2]],
     riders: &[Vec2],
     mut seed: u64,
 ) -> Option<SafeSpawn> {
-    let extent = Vec2::new(size.width, size.height) - Vec2::splat(2.0 * SPAWN_WALL_MARGIN);
+    let extent = Vec2::new(size.width, size.height) - Vec2::splat(2.0 * rules.wall_margin);
     if !extent.is_finite() || extent.min_element() < 0.0 {
         return None;
     }
@@ -109,26 +152,34 @@ pub fn find_safe_spawn(
                 position,
                 direction: directions[(first + offset) % 4],
             };
-            if spawn_is_safe(spawn, size, segments, riders) {
+            if spawn_is_safe(rules, spawn, size, segments, riders) {
                 return Some(spawn);
             }
         }
     }
-    let columns = (extent.x / SPAWN_CLEARANCE).ceil() as u32;
-    let rows = (extent.y / SPAWN_CLEARANCE).ceil() as u32;
+    // Guard: a clearance of zero (or below, or NaN) must not make the grid
+    // endless. The spacing is at least the side over `FALLBACK_GRID_SIDE_MAX`.
+    let side_max = FALLBACK_GRID_SIDE_MAX as f32;
+    let spacing = Vec2::new(
+        rules.clearance.max(extent.x / side_max),
+        rules.clearance.max(extent.y / side_max),
+    );
+    let spacing = Vec2::select(spacing.cmpgt(Vec2::ZERO), spacing, Vec2::ONE);
+    let columns = ((extent.x / spacing.x).ceil() as u32).min(FALLBACK_GRID_SIDE_MAX);
+    let rows = ((extent.y / spacing.y).ceil() as u32).min(FALLBACK_GRID_SIDE_MAX);
     for y in 0..=rows {
         for x in 0..=columns {
             let position = -extent * 0.5
                 + Vec2::new(
-                    (x as f32 * SPAWN_CLEARANCE).min(extent.x),
-                    (y as f32 * SPAWN_CLEARANCE).min(extent.y),
+                    (x as f32 * spacing.x).min(extent.x),
+                    (y as f32 * spacing.y).min(extent.y),
                 );
             for direction in directions {
                 let spawn = SafeSpawn {
                     position,
                     direction,
                 };
-                if spawn_is_safe(spawn, size, segments, riders) {
+                if spawn_is_safe(rules, spawn, size, segments, riders) {
                     return Some(spawn);
                 }
             }
@@ -149,12 +200,12 @@ pub struct Start {
 }
 
 impl Start {
-    /// Base speed, full rubber, no trail yet.
-    pub fn fresh(spawn: SafeSpawn) -> Self {
+    /// Base speed, full rubber (`rubber`, the room's `base_rubber`), no trail yet.
+    pub fn fresh(spawn: SafeSpawn, rubber: f32) -> Self {
         Self {
             spawn,
             speed: SpeedMult::base().0,
-            rubber: Rubber::default().0,
+            rubber,
             trail: Vec::new(),
         }
     }
@@ -186,14 +237,17 @@ pub fn placed_at(start: &Start) -> impl Bundle + use<> {
     )
 }
 
-/// Components of a rider placed at `spawn` for a fresh life. For respawns and
-/// round starts alike.
+/// Components of a rider placed at `spawn` for a fresh life with the default
+/// rubber. Production code places through [`SpawnField::placed`], which uses
+/// the room's rubber.
 pub fn placed(spawn: &SafeSpawn) -> impl Bundle + use<> {
-    placed_at(&Start::fresh(*spawn))
+    placed_at(&Start::fresh(*spawn, SpawnRules::DEFAULT.rubber))
 }
 
 /// What a new spawn must stay clear of, gathered from the world.
 pub struct SpawnField {
+    rules: SpawnRules,
+    trail_cap: f32,
     size: ArenaSize,
     segments: Vec<[Vec2; 2]>,
     heads: Vec<Vec2>,
@@ -203,11 +257,13 @@ impl SpawnField {
     /// The arena walls only: for placing every rider on a cleared arena. `None`
     /// without an arena.
     pub fn walls(world: &mut World) -> Option<Self> {
-        let (size, walls) = world
-            .query_filtered::<(&ArenaSize, &WallSegments), With<Arena>>()
+        let (size, walls, params) = world
+            .query_filtered::<(&ArenaSize, &WallSegments, &SimParams), With<Arena>>()
             .single(world)
             .ok()?;
         Some(Self {
+            rules: SpawnRules::from_sim(params),
+            trail_cap: params.trail_max_length,
             size: *size,
             segments: walls
                 .0
@@ -228,7 +284,7 @@ impl SpawnField {
         {
             if alive.0 {
                 field.heads.push(position.0);
-                field.occupy_trail(&trail.points(position.0, TickParams::DEFAULT.trail_max_length));
+                field.occupy_trail(&trail.points(position.0, field.trail_cap));
             }
         }
         Some(field)
@@ -247,15 +303,28 @@ impl SpawnField {
 
     /// A safe spawn for `seed`. The spot is kept: the next one stays clear of it.
     pub fn place(&mut self, seed: u64) -> Option<SafeSpawn> {
-        let spawn = find_safe_spawn(self.size, &self.segments, &self.heads, seed)?;
+        let spawn = find_safe_spawn(&self.rules, self.size, &self.segments, &self.heads, seed)?;
         self.heads.push(spawn.position);
         Some(spawn)
+    }
+
+    /// The room's spawn inputs this field was gathered with.
+    pub fn rules(&self) -> &SpawnRules {
+        &self.rules
+    }
+
+    /// Components of a rider placed at `spawn` for a fresh life, with the
+    /// room's rubber.
+    pub fn placed(&self, spawn: &SafeSpawn) -> impl Bundle + use<> {
+        placed_at(&Start::fresh(*spawn, self.rules.rubber))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const R: SpawnRules = SpawnRules::DEFAULT;
 
     #[test]
     fn forward_corridor_rejects_walls_trails_and_riders() {
@@ -264,16 +333,23 @@ mod tests {
             position: Vec2::ZERO,
             direction: Vec2::X,
         };
-        assert!(spawn_is_safe(spawn, size, &[], &[]));
+        assert!(spawn_is_safe(&R, spawn, size, &[], &[]));
         for segment in [
             [Vec2::new(200.0, -10.0), Vec2::new(200.0, 10.0)],
             [Vec2::new(100.0, 79.0), Vec2::new(300.0, 79.0)],
             [Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0)],
         ] {
-            assert!(!spawn_is_safe(spawn, size, &[segment], &[]));
+            assert!(!spawn_is_safe(&R, spawn, size, &[segment], &[]));
         }
-        assert!(!spawn_is_safe(spawn, size, &[], &[Vec2::new(200.0, 0.0)]));
         assert!(!spawn_is_safe(
+            &R,
+            spawn,
+            size,
+            &[],
+            &[Vec2::new(200.0, 0.0)]
+        ));
+        assert!(!spawn_is_safe(
+            &R,
             SafeSpawn {
                 position: Vec2::new(1000.0, 0.0),
                 ..spawn
@@ -282,7 +358,13 @@ mod tests {
             &[],
             &[]
         ));
-        assert!(spawn_is_safe(spawn, size, &[], &[Vec2::new(200.0, 81.0)]));
+        assert!(spawn_is_safe(
+            &R,
+            spawn,
+            size,
+            &[],
+            &[Vec2::new(200.0, 81.0)]
+        ));
     }
 
     #[test]
@@ -292,14 +374,15 @@ mod tests {
             .into_iter()
             .map(|w| [Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])])
             .collect();
-        let spawn = find_safe_spawn(size, &walls, &[Vec2::ZERO], 17).unwrap();
+        let spawn = find_safe_spawn(&R, size, &walls, &[Vec2::ZERO], 17).unwrap();
         assert_eq!(
             Some(spawn),
-            find_safe_spawn(size, &walls, &[Vec2::ZERO], 17)
+            find_safe_spawn(&R, size, &walls, &[Vec2::ZERO], 17)
         );
-        assert!(spawn_is_safe(spawn, size, &walls, &[Vec2::ZERO]));
+        assert!(spawn_is_safe(&R, spawn, size, &walls, &[Vec2::ZERO]));
         assert_eq!(
             find_safe_spawn(
+                &R,
                 ArenaSize {
                     width: 150.0,
                     height: 150.0
@@ -314,7 +397,7 @@ mod tests {
             .step_by(40)
             .map(|x| [Vec2::new(x as f32, -1200.0), Vec2::new(x as f32, 1200.0)])
             .collect();
-        assert_eq!(find_safe_spawn(size, &blocked, &[], 1), None);
+        assert_eq!(find_safe_spawn(&R, size, &blocked, &[], 1), None);
     }
 
     #[test]
@@ -349,5 +432,50 @@ mod tests {
         assert!(world.get::<IsAlive>(alive).unwrap().0);
         // Walls only: living riders do not count.
         assert!(SpawnField::walls(&mut world).unwrap().heads.is_empty());
+    }
+
+    /// A clearance of zero or below must not make the fallback grid endless.
+    #[test]
+    fn a_zero_clearance_still_ends() {
+        let size = ArenaSize::default();
+        for clearance in [0.0, -5.0, f32::NAN] {
+            let rules = SpawnRules {
+                clearance,
+                ..SpawnRules::DEFAULT
+            };
+            // Nothing is safe with a forward corridor this long, so the whole
+            // fallback grid runs; the point is that it ends.
+            let rules = SpawnRules {
+                forward: 1.0e9,
+                ..rules
+            };
+            let _ = find_safe_spawn(&rules, size, &[], &[], 1);
+        }
+    }
+
+    #[test]
+    fn rules_follow_the_room_params() {
+        let params = SimParams {
+            base_rubber: 50.0,
+            base_speed: 100.0,
+            spawn_forward_secs: 2.0,
+            spawn_clearance: 10.0,
+            spawn_wall_margin: 20.0,
+            ..SimParams::DEFAULT
+        };
+        let rules = SpawnRules::from_sim(&params);
+        assert_eq!(
+            rules,
+            SpawnRules {
+                clearance: 10.0,
+                forward: 200.0,
+                wall_margin: 20.0,
+                rubber: 50.0
+            }
+        );
+        assert_eq!(
+            SpawnRules::from_sim(&SimParams::DEFAULT),
+            SpawnRules::DEFAULT
+        );
     }
 }

@@ -19,7 +19,7 @@ the only test of the netcode end to end.
 
 - `src/server.rs`, `src/client.rs` — app harnesses, scripted key presses. `src/analysis.rs` — trace helpers.
 - `examples/idle_human.rs` — a headless human that joins a running server and idles (keeps the bots on while profiling the server binary, `scripts/profile.ps1`).
-- `tests/turns.rs`, `session.rs`, `chat.rs` (also the kill feed, fed by `TestServer::log_death`), `look.rs`, `ownership.rs`, `web.rs`, `rounds.rs`, `overlay.rs` (server figures: subscribe at `Full`, about 1 Hz, stop on unsubscribe, none for an unsubscribed link), `host.rs` (the client-hosted server, and the tutorial host: placement, step walls, scene riders replicated and re-seated per attempt) — behaviour.
+- `tests/turns.rs`, `session.rs`, `chat.rs` (also the kill feed, fed by `TestServer::log_death`), `look.rs`, `ownership.rs`, `web.rs`, `rounds.rs`, `tuned.rs` (a room with non-default physics, trail cap and arena: the client's first tick already runs the server's values, no extra rollbacks, same trail), `overlay.rs` (server figures: subscribe at `Full`, about 1 Hz, stop on unsubscribe, none for an unsubscribed link), `host.rs` (the client-hosted server, and the tutorial host: placement, step walls, scene riders replicated and re-seated per attempt) — behaviour.
 - `tests/measure.rs` — arrival and bandwidth measurements (`--ignored --nocapture`).
 
 ## Rules

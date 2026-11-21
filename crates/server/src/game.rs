@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
-use shared::spawn::{SpawnField, placed};
+use shared::spawn::SpawnField;
 use shared::{
     DeathCause, DeathLog, DisplayName, FogRules, Grinding, IsAlive, IsColliding, LifeGeneration,
     MatchFlow, MatchRules, MatchStatus, MatchStep, Player, Roster, RoundEnd, Rubber, Score,
@@ -59,6 +59,34 @@ impl MatchState {
 
     pub fn rules(&self) -> &MatchRules {
         self.flow.rules()
+    }
+
+    pub(crate) fn phase(&self) -> shared::MatchPhase {
+        self.flow.phase()
+    }
+
+    /// Ticks left of the current break (`MatchFlow::break_ticks_left`).
+    pub(crate) fn break_ticks_left(&self) -> Option<u32> {
+        self.flow.break_ticks_left()
+    }
+
+    /// How long the current break lasts in all, `None` outside a break.
+    pub(crate) fn break_len(&self) -> Option<u32> {
+        use shared::MatchPhase::{Intermission, MatchOver, Starting};
+        match self.flow.phase() {
+            Starting | Intermission => Some(self.flow.rules().intermission),
+            MatchOver => Some(self.flow.rules().final_intermission),
+            _ => None,
+        }
+    }
+
+    /// Play the next match by `rules` (a break between two matches).
+    pub(crate) fn set_rules(&mut self, rules: MatchRules) {
+        self.flow.set_rules(rules);
+    }
+
+    pub(crate) fn status_entity(&self) -> Option<Entity> {
+        self.status
     }
 
     /// Whether a dead rider may be placed now (see `MatchFlow::may_spawn`).
@@ -194,6 +222,8 @@ pub fn advance_match(world: &mut World) {
             .collect();
         retire(world, &bots);
     }
+    // A proposed tuning lands in a break, with every rider retired.
+    crate::tuning::apply_pending(world);
     // The step changes who is alive, not who is here: the roster still says
     // whether a human may respawn.
     publish_status(world, &riders);
@@ -286,7 +316,7 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
         let seed = entity.to_bits().wrapping_add(begun);
         match field.place(seed) {
             Some(spawn) => {
-                rider.insert(placed(&spawn));
+                rider.insert(field.placed(&spawn));
                 // A bot starts the round with a fresh brain: no plan, no
                 // target, and its engagement clock back at zero.
                 if let Some(mut bot) = rider.get_mut::<crate::bot::BotBrain>() {

@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Link, Predicted};
 use ratatui::layout::{Alignment, Margin, Rect};
-use shared::{BASE_RUBBER, IsAlive, MAX_SPEED_MULT, Player, PlayerInput, Rubber, SpeedMult};
+use shared::{Arena, IsAlive, Player, PlayerInput, Rubber, SimParams, SpeedMult};
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
@@ -50,9 +50,15 @@ pub fn hud_visible(phase: ConnectionPhase, menu_open: bool, alive: Option<bool>)
     phase == ConnectionPhase::Playing && !menu_open && alive.is_some_and(|a| a)
 }
 
-// Rubber fraction clamped to [0, 1].
-pub fn rubber_fraction(rubber: f32) -> f32 {
-    (rubber / BASE_RUBBER).clamp(0.0, 1.0)
+/// The room's physics as the HUD scales by it: the replicated `SimParams` of
+/// the arena, the compiled defaults before it has arrived.
+pub fn room_physics(arena: &Query<&SimParams, With<Arena>>) -> SimParams {
+    arena.single().copied().unwrap_or_default()
+}
+
+// Rubber fraction clamped to [0, 1] of the room's `base_rubber`.
+pub fn rubber_fraction(rubber: f32, base_rubber: f32) -> f32 {
+    (rubber / base_rubber).clamp(0.0, 1.0)
 }
 
 pub fn rubber_percent(fraction: f32) -> u32 {
@@ -114,6 +120,7 @@ pub fn draw_hud(
     menu: Res<MenuState>,
     theme: Res<Theme>,
     params: Res<HudParams>,
+    arena: Query<&SimParams, With<Arena>>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     players: Query<
         (&Rubber, &SpeedMult, &IsAlive, Option<&ControlledBy>),
@@ -144,7 +151,8 @@ pub fn draw_hud(
     let Some((rubber, speed, _, _)) = local else {
         return;
     };
-    let fraction = rubber_fraction(rubber.0);
+    let physics = room_physics(&arena);
+    let fraction = rubber_fraction(rubber.0, physics.base_rubber);
     let now = time.elapsed_secs_f64();
     if now - readout.0 >= params.speed_refresh_secs {
         *readout = (now, speed.0);
@@ -160,7 +168,7 @@ pub fn draw_hud(
         ),
         gauge(
             "SPD",
-            speed.0 / MAX_SPEED_MULT,
+            speed.0 / physics.max_speed_mult,
             &format!("{:.1}x", readout.1),
             theme.accent,
             &theme,
@@ -212,7 +220,9 @@ mod tests {
 
     #[test]
     fn rubber_math_matches_old_meters() {
-        assert_eq!(rubber_fraction(BASE_RUBBER / 2.0), 0.5);
+        assert_eq!(rubber_fraction(60.0, 120.0), 0.5);
+        // A room with another cap scales by it.
+        assert_eq!(rubber_fraction(60.0, 240.0), 0.25);
         assert_eq!(rubber_percent(0.5), 50);
         assert_eq!(rubber_percent(1.0), 100);
     }
@@ -250,7 +260,7 @@ mod tests {
                 Controlled,
                 Predicted,
                 InputMarker::<PlayerInput>::default(),
-                Rubber(BASE_RUBBER / 2.0),
+                Rubber(SimParams::DEFAULT.base_rubber / 2.0),
                 SpeedMult(1.5),
                 IsAlive(true),
             ))
@@ -279,7 +289,7 @@ mod tests {
 
         world
             .entity_mut(rider)
-            .insert((IsAlive(true), Rubber(BASE_RUBBER)));
+            .insert((IsAlive(true), Rubber(SimParams::DEFAULT.base_rubber)));
         world.run_system_once(update_probe).unwrap();
         let probe = world.resource::<Probe>();
         assert!(probe.0);
@@ -316,6 +326,7 @@ mod tests {
                 With<InputMarker<PlayerInput>>,
             ),
         >,
+        arena: Query<&SimParams, With<Arena>>,
         probe: Option<ResMut<Probe>>,
     ) {
         let local = clients.single().ok().and_then(|client| {
@@ -333,6 +344,9 @@ mod tests {
         let Some((rubber, _, _, _)) = local.filter(|_| visible) else {
             return;
         };
-        probe.1 = Some(rubber_percent(rubber_fraction(rubber.0)));
+        probe.1 = Some(rubber_percent(rubber_fraction(
+            rubber.0,
+            room_physics(&arena).base_rubber,
+        )));
     }
 }

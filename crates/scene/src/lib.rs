@@ -45,8 +45,8 @@ use bots::config::{BotBuild, Personality};
 use bots::spec::{BuildSpec, DEFAULT_DIFFICULTY};
 use glam::Vec2;
 use serde::Deserialize;
-use shared::ArenaSize;
 use shared::spawn::{SafeSpawn, Start};
+use shared::{ArenaSize, SimParams};
 use toml::{Table, Value};
 
 /// Hosted scene caps (`Scene::check_limits`).
@@ -219,9 +219,10 @@ impl Scene {
 
     /// What a hosted scene must hold on top of `from_table`: the caps, walls
     /// and starts inside an arena of `size`, trails the game could have laid
-    /// (cardinal legs, within `TRAIL_MAX_LENGTH`), sane speed and rubber, and
-    /// scripts that only turn.
-    pub fn check_limits(&self, size: ArenaSize) -> Result<(), String> {
+    /// (cardinal legs, within `params.trail_max_length`), sane speed and
+    /// rubber (against `params`, the room's physics), and scripts that only
+    /// turn. It checks authored scene files, never tuned values.
+    pub fn check_limits(&self, size: ArenaSize, params: &SimParams) -> Result<(), String> {
         let half = Vec2::new(size.width, size.height) * 0.5;
         let inside = |p: Vec2| p.is_finite() && p.abs().cmplt(half).all();
         if self.walls.len() > MAX_WALLS {
@@ -239,10 +240,10 @@ impl Scene {
         }
         for rider in &self.riders {
             let fail = |what: &str| Err(format!("{}: {what}", rider.name));
-            if !(rider.speed > 0.0 && rider.speed <= shared::MAX_SPEED_MULT) {
+            if !(rider.speed > 0.0 && rider.speed <= params.max_speed_mult) {
                 return fail("speed out of range");
             }
-            if !(rider.rubber > 0.0 && rider.rubber <= shared::BASE_RUBBER) {
+            if !(rider.rubber > 0.0 && rider.rubber <= params.base_rubber) {
                 return fail("rubber out of range");
             }
             if rider.script.len() > MAX_SCRIPT_ENTRIES {
@@ -269,9 +270,7 @@ impl Scene {
             {
                 return fail("a trail leg is not along x or y");
             }
-            if points.len() > 1
-                && shared::polyline::length(&points) > shared::SimParams::DEFAULT.trail_max_length
-            {
+            if points.len() > 1 && shared::polyline::length(&points) > params.trail_max_length {
                 return fail("trail longer than the trail cap");
             }
         }
@@ -399,7 +398,7 @@ mod tests {
     }
 
     fn hosted(text: &str) -> Result<(), String> {
-        parse(text)?.check_limits(ArenaSize::default())
+        parse(text)?.check_limits(ArenaSize::default(), &SimParams::DEFAULT)
     }
 
     #[test]

@@ -50,7 +50,7 @@ serves every bot. Used by the server (real games) and the lab (measurement).
 ## Known limits (do not rediscover)
 
 - The strategic map is stale by up to `cadence` ticks and sees cells, not lines: cut points exist in about 3% of the looks of a bot with the map (room geometry rarely has a chokepoint the bot owns), so the kill intent changed little: rounds still end through round heat.
-- Grids assume the default 2000-unit arena.
+- Grids assume the default 2000-unit arena. A smaller arena works (cells outside the outermost walls never free up, `space::mark_outside`); a larger one leaves the bots blind past 2000 until the grid follows `world.arena`. The snapshot carries the room's `TickParams` (`world.physics`) and `ArenaSize`; a culled rollout equals an uncut one at 720 u/s, 4x and wall grind 1.5 (`forecast` test).
 - Between evading riders kills are rare; rounds end mostly through the round
   heat making bots careless. A server-driven steering is the intended replacement.
 - The rollout radius (`rollout_reach`, units per tick) assumes 3x speed, the cap. `rollout_stepped` (2) is the costliest knob of a look in a crowded room: each stepped rider costs physics, a ghost almost nothing, but a ghost never dies or slows, so a bot can mistake a crossing a stepped rider would have blocked (strength unchanged within `--quick` noise at 2 against all).

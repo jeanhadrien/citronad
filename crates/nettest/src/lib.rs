@@ -159,6 +159,24 @@ impl Net {
         }
     }
 
+    /// Like [`Net::with_rules`], in a room tuned by `tuning`.
+    pub fn with_tuning(
+        rules: shared::MatchRules,
+        tuning: tron_zero_server::tuning::MatchTuning,
+    ) -> Self {
+        let port = free_port();
+        Self {
+            server: TestServer::with_tuning(port, rules, tuning, Impairment::NONE),
+            clients: Vec::new(),
+            port,
+            web: None,
+            impairment: Impairment::NONE,
+            last_step: Instant::now(),
+            server_wait: server_wait_from_env(),
+            last_server_update: Instant::now(),
+        }
+    }
+
     /// Like [`Net::new`], with a WebTransport listener beside the UDP one.
     pub fn new_with_web(impairment: Impairment) -> Self {
         let port = free_port();

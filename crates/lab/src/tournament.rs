@@ -268,7 +268,7 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
             name: seat_name(seat),
             at: None,
             speed: 1.0,
-            rubber: shared::BASE_RUBBER,
+            rubber: shared::SimParams::DEFAULT.base_rubber,
             trail: Vec::new(),
             script: BTreeMap::new(),
             bot: Some(suite.builds[build].clone()),
@@ -307,8 +307,7 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
                 cadence_looks,
                 quiet_looks,
                 pattern_len: patterned[seat],
-                ridden_len: stats.speed_sum * f64::from(shared::SimParams::DEFAULT.base_speed)
-                    / TICK_HZ,
+                ridden_len: stats.speed_sum * f64::from(lab.params().base_speed) / TICK_HZ,
                 build,
                 rounds: lab.rounds().len() as u32,
                 wins: lab

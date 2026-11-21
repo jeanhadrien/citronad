@@ -39,11 +39,13 @@ pub struct Vertex {
 /// sorted by angle, from the cone's right edge to its left, the eye being the
 /// fan's centre and not listed. `heading` points where the cone looks,
 /// `cone_angle` is its full width in degrees. Every segment blocks, the
-/// viewer's own trail included.
+/// viewer's own trail included. `physics` supplies the contact slack the
+/// rays share with the sim.
 ///
 /// shortcut: O(rays x segments), switch to a sorted angular sweep if
 /// `just profile client` shows it.
 pub fn visibility_polygon(
+    physics: &TickParams,
     eye: Vec2,
     heading: Vec2,
     cone_angle: f32,
@@ -86,8 +88,7 @@ pub fn visibility_polygon(
             let nearest = near
                 .iter()
                 .filter_map(|&i| {
-                    ray_hit(&TickParams::DEFAULT, eye, dir, segments[i].a, segments[i].b)
-                        .map(|d| (d, i))
+                    ray_hit(physics, eye, dir, segments[i].a, segments[i].b).map(|d| (d, i))
                 })
                 .filter(|&(d, _)| d > EYE_GAP && d < range)
                 .min_by(|x, y| x.0.total_cmp(&y.0));
@@ -157,7 +158,7 @@ mod tests {
 
     #[test]
     fn open_field_is_the_full_cone() {
-        let poly = visibility_polygon(Vec2::ZERO, Vec2::Y, 90.0, 100.0, &[]);
+        let poly = visibility_polygon(&TickParams::DEFAULT, Vec2::ZERO, Vec2::Y, 90.0, 100.0, &[]);
         assert!(poly.iter().all(|v| v.hit.is_none()));
         assert!(poly.iter().all(|v| (v.point.length() - 100.0).abs() < 1e-3));
         // Heading +Y is 90 degrees: the cone runs from 45 to 135.
@@ -170,7 +171,14 @@ mod tests {
     fn a_trail_blocks_what_is_behind_it() {
         // A vertical trail at x = 50 covers the whole 90 degree cone.
         let trail = [wall(Vec2::new(50.0, -100.0), Vec2::new(50.0, 100.0))];
-        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &trail);
+        let poly = visibility_polygon(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            90.0,
+            300.0,
+            &trail,
+        );
         assert!(poly.iter().all(|v| v.hit == Some(0)));
         assert!(poly.iter().all(|v| (v.point.x - 50.0).abs() < 1e-2));
     }
@@ -179,7 +187,14 @@ mod tests {
     fn what_is_outside_the_cone_or_range_is_not_seen() {
         let beside = wall(Vec2::new(0.0, 50.0), Vec2::new(0.0, 90.0));
         let far = wall(Vec2::new(500.0, -10.0), Vec2::new(500.0, 10.0));
-        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &[beside, far]);
+        let poly = visibility_polygon(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            90.0,
+            300.0,
+            &[beside, far],
+        );
         assert!(poly.iter().all(|v| v.hit.is_none()));
     }
 
@@ -188,7 +203,14 @@ mod tests {
         // The head leg ends on the eye; an older leg crosses the way ahead.
         let head_leg = wall(Vec2::new(-50.0, 0.0), Vec2::ZERO);
         let old_leg = wall(Vec2::new(100.0, -200.0), Vec2::new(100.0, 200.0));
-        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &[head_leg, old_leg]);
+        let poly = visibility_polygon(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            90.0,
+            300.0,
+            &[head_leg, old_leg],
+        );
         assert!(poly.iter().all(|v| v.hit == Some(1)));
     }
 
@@ -197,7 +219,14 @@ mod tests {
         // The 90 degree cone sees x = 50 from y = -50 to 50, of a segment
         // that runs from -100 to 100.
         let trail = [wall(Vec2::new(50.0, -100.0), Vec2::new(50.0, 100.0))];
-        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &trail);
+        let poly = visibility_polygon(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            90.0,
+            300.0,
+            &trail,
+        );
         let parts: Vec<_> = visible_parts(&poly).collect();
         assert!(parts.iter().all(|p| p.0 == 0));
         let seen: f32 = parts.iter().map(|p| p.1.distance(p.2)).sum();

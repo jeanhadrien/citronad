@@ -14,7 +14,7 @@
 use bevy_ecs::prelude::*;
 use glam::Vec2;
 use proptest::prelude::*;
-use tron_zero_shared::spawn::{find_safe_spawn, spawn_is_safe};
+use tron_zero_shared::spawn::{SpawnRules, find_safe_spawn, spawn_is_safe};
 use tron_zero_shared::*;
 
 const TICKS: usize = 240;
@@ -241,10 +241,10 @@ proptest! {
             .map(|w| [Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])])
             .collect();
         obstacles.extend(segments.into_iter().map(|(a, b)| [a, b]));
-        let spawn = find_safe_spawn(size, &obstacles, &riders, seed);
+        let spawn = find_safe_spawn(&SpawnRules::DEFAULT, size, &obstacles, &riders, seed);
         if let Some(spawn) = spawn {
-            prop_assert!(spawn_is_safe(spawn, size, &obstacles, &riders));
+            prop_assert!(spawn_is_safe(&SpawnRules::DEFAULT, spawn, size, &obstacles, &riders));
         }
-        prop_assert_eq!(spawn, find_safe_spawn(size, &obstacles, &riders, seed));
+        prop_assert_eq!(spawn, find_safe_spawn(&SpawnRules::DEFAULT, size, &obstacles, &riders, seed));
     }
 }

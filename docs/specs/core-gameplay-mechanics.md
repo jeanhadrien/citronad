@@ -4,6 +4,8 @@ Status: verified against `constants.rs` and `physics.rs` on 2026-11-08.
 
 This document outlines the core game mechanics. These should be respected at all times.
 
+**The numbers are defaults.** Every figure below is the compiled default in `constants.rs`. A room may set others in its server config (`[physics]`, `[arena]`, `[net]`) and the hosting client may change them between rounds; they are replicated to the clients and applied without checks (nonsense included). The rules of play hold at the defaults; remarks that relate two numbers, such as the rubber time against the late-turn window, are properties of the defaults, not guarantees of a tuned room.
+
 ## 1. Core Entity: The Player (Lightcycle)
 
 Each player controls a continuous-moving lightcycle.

@@ -12,8 +12,8 @@ Server (`tron-zero-server`). Game settings come from a TOML config file;
 deployment settings from env vars.
 
 **Config file** (`SERVER_CONFIG=path`; unset: the official config built into
-the binary, `crates/server/config/official.toml`). Every key is required; an
-invalid file stops the server (exit 2). Format in `crates/server/src/config.rs`.
+the binary, `crates/server/config/official.toml`). Every key is required unless marked optional; a
+parse error (an unknown key, a wrong type) or a failed rule check stops the server (exit 2); the optional `[physics]`, `[arena]` and `[net]` tables have no value checks. Format in `crates/server/src/config.rs`.
 
 | Key | Effect |
 |-----|--------|
@@ -21,6 +21,9 @@ invalid file stops the server (exit 2). Format in `crates/server/src/config.rs`.
 | `server.max_players` | Human capacity; the next player is rejected `ServerFull`. Bots do not count. |
 | `match.*`, `round.*` | Match and round rules: `match.rounds`, `match.intermission_secs`, `match.end_screen_secs`; `round.secs` (0: no limit), `round.respawn` (`anytime` or `next_round`), `round.last_standing`, `round.end_without_humans` (optional, true), `round.end_without_humans_secs` (optional, 4), `round.turn_interval_secs` (optional, 0.04: shortest time between two turns of a rider, in (0, 1], sent to clients with each rider; see `docs/specs/core-gameplay-mechanics.md` §2). See `docs/specs/match-rules.md`. |
 | `fog.*` | Optional `[fog]` table, no fog without it: `fog.enabled`, `fog.glow` (true), `fog.sparks` (true), `fog.cone_angle` (degrees, 120), `fog.cone_range` (units, 380). See `docs/specs/fog.md`. |
+| `physics.*` | Optional `[physics]` table, every key optional: the match physics (`shared::SimParams` field names: `base_speed`, `max_speed_mult`, `grind_range`, `base_rubber`, `trail_max_length`, `spawn_clearance`, ...); the default of each is its `constants.rs` number. Replicated to clients with the arena. Not range checked: a value applies as written, nonsense included. |
+| `arena.*` | Optional `[arena]` table: `arena.width`, `arena.height` (default 2000 each, any size). Unchecked. The bots' grids still cover 2000 x 2000 only. |
+| `net.*` | Optional `[net]` table: the turn timing in ticks (`late_window_ticks`, `max_lead_ticks`, `queue_cap`, `batch_max`, `resend_ticks`; defaults the `TURN_*` constants). Replicated to clients; the server queue and client outbox read the constants until the turn-timing phase of `plans/workbench.md`. Unchecked. |
 | `bots.roster` | `builtin` (`crates/bots/rosters/default.toml`) or a roster file path, relative to the config file. One bot per build. |
 
 The official config plays five 90-second last-standing rounds. Other files there: `local.toml` (the same rules, `just play`), `dev-cloud.toml` (`just dev-cloud`).

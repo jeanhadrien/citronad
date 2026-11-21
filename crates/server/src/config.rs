@@ -32,17 +32,35 @@
 //! sparks = true               # optional, true by default
 //! cone_angle = 120            # optional, degrees, 120 by default
 //! cone_range = 380            # optional, world units, 380 by default
+//!
+//! [physics]                   # optional table, every key optional: the match
+//! base_speed = 360.0          # physics, `shared::SimParams` (its field names;
+//! trail_max_length = 2400.0   # the defaults are the `constants.rs` numbers)
+//!
+//! [arena]                     # optional table
+//! width = 2000.0              # optional, `ARENA_WIDTH` by default
+//! height = 2000.0             # optional, `ARENA_HEIGHT` by default
+//!
+//! [net]                       # optional table, every key optional: the turn
+//! late_window_ticks = 12      # timing, `shared::NetParams` (the `TURN_*`
+//! resend_ticks = 48           # constants by default)
 //! ```
 //!
 //! Every key is required unless marked optional. An invalid file stops the
-//! server.
+//! server. `[physics]`, `[arena]` and `[net]` are parsed but never range
+//! checked: they apply as written, nonsense included (the workbench rule,
+//! `plans/workbench.md`); a wrong type or an unknown key is a parse error.
+//! The checks that remain (`turn_interval_secs`, the rules, the fog cone)
+//! guard files only.
 
 use std::path::{Path, PathBuf};
 
 use bots::config::BotBuild;
 use serde::Deserialize;
 use shared::match_rules::secs_to_ticks;
-use shared::{EndRules, FogRules, MatchRules, Respawn, TurnInterval};
+use shared::{
+    ArenaSize, EndRules, FogRules, MatchRules, NetParams, Respawn, SimParams, TurnInterval,
+};
 
 /// Env var naming the config file.
 pub const CONFIG_ENV: &str = "SERVER_CONFIG";
@@ -57,6 +75,15 @@ pub struct ServerConfig {
     pub round: Round,
     pub bots: Bots,
     pub fog: Option<Fog>,
+    /// The match physics; every key optional, no range checks.
+    #[serde(default)]
+    pub physics: SimParams,
+    /// The arena size; every key optional, no range checks.
+    #[serde(default)]
+    pub arena: Arena,
+    /// Turn timing; every key optional, no range checks.
+    #[serde(default)]
+    pub net: NetParams,
     /// Directory relative paths resolve against: the file's.
     #[serde(skip)]
     dir: PathBuf,
@@ -68,6 +95,24 @@ pub struct ServerConfig {
 pub struct Room {
     pub name: String,
     pub max_players: u32,
+}
+
+/// The arena's size in world units.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Arena {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Default for Arena {
+    fn default() -> Self {
+        let size = ArenaSize::default();
+        Self {
+            width: size.width,
+            height: size.height,
+        }
+    }
 }
 
 /// A match: its rounds and the breaks around them.
@@ -104,7 +149,7 @@ fn turn_interval_secs() -> f64 {
 const MAX_TURN_INTERVAL_SECS: f64 = 1.0;
 
 /// Default of `round.end_without_humans_secs`.
-const NO_HUMAN_DELAY_SECS: u32 = 4;
+pub(crate) const NO_HUMAN_DELAY_SECS: u32 = 4;
 
 fn no_human_delay_secs() -> u32 {
     NO_HUMAN_DELAY_SECS
@@ -218,6 +263,29 @@ impl ServerConfig {
         Ok(rules)
     }
 
+    /// The arena size as written (unchecked).
+    pub fn arena_size(&self) -> ArenaSize {
+        ArenaSize {
+            width: self.arena.width,
+            height: self.arena.height,
+        }
+    }
+
+    /// Everything a break can change, as the config gives it: the first
+    /// `applied` of a room's tuning. Runs the file checks.
+    pub fn tuning(&self) -> Result<crate::tuning::MatchTuning, String> {
+        let rules = self.rules()?;
+        self.turn_interval()?;
+        Ok(crate::tuning::MatchTuning {
+            physics: self.physics,
+            arena: self.arena_size(),
+            turn_interval_secs: self.round.turn_interval_secs,
+            rules: crate::tuning::MatchRulesDraft::from_rules(&rules),
+            fog: self.fog()?,
+            net: self.net,
+        })
+    }
+
     /// The room's minimum turn interval, in ticks (rounded up).
     pub fn turn_interval(&self) -> Result<TurnInterval, String> {
         let secs = self.round.turn_interval_secs;
@@ -268,7 +336,99 @@ mod tests {
         ] {
             let config = ServerConfig::parse(text, Path::new("")).unwrap();
             config.rules().unwrap();
+            // No shipped config sets the new tables: the compiled defaults.
+            let tuning = config.tuning().unwrap();
+            assert_eq!(tuning.physics, SimParams::DEFAULT);
+            assert_eq!(tuning.arena, ArenaSize::default());
+            assert_eq!(tuning.net, NetParams::DEFAULT);
             assert!(!config.roster().unwrap().is_empty());
+        }
+    }
+
+    fn minimal(extra: &str) -> Result<ServerConfig, String> {
+        let text = format!(
+            "[server]
+name = \"t\"
+max_players = 4
+             [match]
+rounds = 1
+intermission_secs = 3
+end_screen_secs = 8
+             [round]
+secs = 0
+respawn = \"next_round\"
+last_standing = true
+             [bots]
+roster = \"builtin\"
+{extra}"
+        );
+        ServerConfig::parse(&text, Path::new(""))
+    }
+
+    #[test]
+    fn physics_arena_and_net_default_to_the_compiled_numbers() {
+        let config = minimal("").unwrap();
+        assert_eq!(config.physics, SimParams::DEFAULT);
+        assert_eq!(config.arena_size(), ArenaSize::default());
+        assert_eq!(config.net, NetParams::DEFAULT);
+        let tuning = config.tuning().unwrap();
+        assert_eq!(tuning.physics, SimParams::DEFAULT);
+        assert_eq!(tuning.rules.to_rules(), config.rules().unwrap());
+    }
+
+    #[test]
+    fn physics_arena_and_net_tables_set_some_keys_and_take_any_value() {
+        let config = minimal(
+            "[physics]
+base_speed = 720.0
+grind_offset = 0.0
+trail_max_length = -1.0
+             [arena]
+width = 300.0
+             [net]
+late_window_ticks = 0
+resend_ticks = 0
+",
+        )
+        .unwrap();
+        assert_eq!(config.physics.base_speed, 720.0);
+        assert_eq!(config.physics.grind_offset, 0.0);
+        assert_eq!(config.physics.trail_max_length, -1.0);
+        assert_eq!(
+            config.physics.max_speed_mult,
+            SimParams::DEFAULT.max_speed_mult
+        );
+        assert_eq!(
+            config.arena_size(),
+            ArenaSize {
+                width: 300.0,
+                height: ArenaSize::default().height
+            }
+        );
+        assert_eq!(
+            (config.net.late_window_ticks, config.net.resend_ticks),
+            (0, 0)
+        );
+        assert_eq!(config.net.queue_cap, NetParams::DEFAULT.queue_cap);
+        // The file checks are not run on these values.
+        assert!(config.tuning().is_ok());
+    }
+
+    #[test]
+    fn an_unknown_key_or_a_wrong_type_in_the_new_tables_is_a_parse_error() {
+        for bad in [
+            "[physics]
+base_spede = 1.0",
+            "[physics]
+base_speed = \"fast\"",
+            "[arena]
+depth = 1.0",
+            "[net]
+late_window_ticks = 1.5",
+            "[net]
+batch = 3",
+        ] {
+            assert!(minimal(bad).is_err(), "{bad} accepted");
         }
     }
 

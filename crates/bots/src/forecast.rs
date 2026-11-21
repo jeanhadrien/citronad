@@ -426,8 +426,8 @@ mod tests {
     use glam::Vec2;
     use shared::{
         ARENA_HEIGHT, ARENA_WIDTH, ActionState, Arena, Direction, IsAlive, Player, Position,
-        Rubber, SimulationRole, SpeedMult, TargetSpeedMult, Trail, WallSegments, arena_walls,
-        simulate_players,
+        Rubber, SimParams, SimulationRole, SpeedMult, TargetSpeedMult, Trail, WallSegments,
+        arena_walls, simulate_players,
     };
 
     fn cycle(world: &mut World, position: Vec2, direction: Vec2) -> Entity {
@@ -445,6 +445,20 @@ mod tests {
     }
 
     fn rider_snapshot(world: &World, entities: &[Entity]) -> Atlas {
+        snapshot_in(
+            world,
+            entities,
+            arena_walls(ARENA_WIDTH, ARENA_HEIGHT),
+            SimParams::DEFAULT,
+        )
+    }
+
+    fn snapshot_in(
+        world: &World,
+        entities: &[Entity],
+        walls: Vec<[f32; 4]>,
+        params: SimParams,
+    ) -> Atlas {
         let riders = entities
             .iter()
             .map(|entity| {
@@ -463,11 +477,12 @@ mod tests {
                 }
             })
             .collect();
-        Atlas::new(WorldSnapshot::new(
-            std::sync::Arc::new(arena_walls(ARENA_WIDTH, ARENA_HEIGHT)),
-            riders,
-            0,
-        ))
+        Atlas::new(
+            WorldSnapshot::new(std::sync::Arc::new(walls), riders, 0).with_params(
+                TickParams::from(&params, shared::TICK_SECS),
+                shared::ArenaSize::default(),
+            ),
+        )
     }
 
     fn sim_state(world: &World, entity: Entity) -> (Vec2, Vec2, f32) {
@@ -532,6 +547,77 @@ mod tests {
             let forecast_b = rollout_state(rollout.state_of(1).unwrap());
             assert!((sim_b.0 - forecast_b.0).length() < 1e-3, "foe diverged");
         }
+    }
+
+    /// Culling obstacles to what the stepped riders can sense must not change
+    /// a rollout, at a physics far from the defaults: twice the speed, a
+    /// higher cap and arena walls that grind harder than any trail
+    /// (`TickParams::max_grind` bounds that).
+    #[test]
+    fn a_culled_rollout_equals_the_simulation_at_720_4x_and_wall_grind_1_5() {
+        let params = SimParams {
+            base_speed: 720.0,
+            max_speed_mult: 4.0,
+            arena_wall_grind: 1.5,
+            ..SimParams::DEFAULT
+        };
+        // The arena, a wall across the first rider's way, and a wall far
+        // outside every rider's reach in the rollout's ticks.
+        let mut walls = arena_walls(ARENA_WIDTH, ARENA_HEIGHT);
+        walls.push([-300.0, -300.0, -300.0, 300.0]);
+        walls.push([900.0, -400.0, 900.0, 400.0]);
+        let mut world = World::new();
+        world.insert_resource(SimulationRole::Server);
+        world.spawn((Arena, params, WallSegments(walls.clone())));
+        let a = cycle(&mut world, Vec2::new(-600.0, 0.0), Vec2::X);
+        // Along the south wall, inside its grind range, riding fast.
+        let b = cycle(&mut world, Vec2::new(0.0, -930.0), Vec2::X);
+        for (entity, speed) in [(a, 3.0), (b, 2.0)] {
+            world.get_mut::<SpeedMult>(entity).unwrap().0 = speed;
+            world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = speed;
+        }
+        let mut schedule = Schedule::default();
+        schedule.add_systems(simulate_players);
+
+        let ticks = 25;
+        let snapshot = snapshot_in(&world, &[a, b], walls.clone(), params);
+        let mut rollout = Rollout::new(&snapshot, 0, 5000.0, ticks, usize::MAX).unwrap();
+        // The cull is real: the far wall is not in the rollout.
+        let everything = snapshot.world.obstacles().len();
+        assert!(rollout.statics.len() < everything, "nothing was culled");
+        let inputs = [
+            Action::Hold,
+            Action::Hold,
+            Action::Left,
+            Action::Hold,
+            Action::Right,
+        ];
+        let mut stepped = 0;
+        for tick in 0..ticks as usize {
+            let action = inputs.get(tick).copied().unwrap_or(Action::Hold);
+            world
+                .get_mut::<ActionState<shared::PlayerInput>>(a)
+                .unwrap()
+                .0 = action.to_input();
+            schedule.run(&mut world);
+            if !rollout.step(action) {
+                break;
+            }
+            stepped += 1;
+            assert_eq!(
+                sim_state(&world, a),
+                rollout_state(rollout.me()),
+                "rider A at tick {tick}"
+            );
+            assert_eq!(
+                sim_state(&world, b),
+                rollout_state(rollout.state_of(1).unwrap()),
+                "rider B at tick {tick}"
+            );
+        }
+        assert!(stepped >= 10, "the rollout ended early: {stepped}");
+        // B was grinding the south wall the whole way.
+        assert!(world.get::<shared::Grinding>(b).unwrap().any());
     }
 
     #[test]

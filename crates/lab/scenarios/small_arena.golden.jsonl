@@ -1,0 +1,14 @@
+{"tick":0,"rider":"a","event":"sample","at":[100.0,0.0],"heading":"+x","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":0.0}
+{"tick":0,"rider":"b","event":"sample","at":[-188.649,138.875],"heading":"+x","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":0.0}
+{"tick":60,"rider":"a","event":"sample","at":[280.0,0.0],"heading":"+x","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":180.0}
+{"tick":60,"rider":"b","event":"sample","at":[-8.649,138.875],"heading":"+x","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":180.0}
+{"tick":90,"rider":"a","event":"turn","at":[370.0,0.0],"heading":"+y"}
+{"tick":90,"rider":"a","event":"slide_start","at":[370.0,2.85],"target":0.953}
+{"tick":120,"rider":"a","event":"sample","at":[370.0,88.036],"heading":"+y","speed":0.997,"target":0.998,"rubber":120.0,"sliding":true,"colliding":false,"trail":358.036}
+{"tick":120,"rider":"b","event":"sample","at":[171.351,138.875],"heading":"+x","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":360.0}
+{"tick":180,"rider":"a","event":"sample","at":[370.0,271.0],"heading":"+y","speed":1.033,"target":1.033,"rubber":120.0,"sliding":true,"colliding":false,"trail":541.0}
+{"tick":180,"rider":"b","event":"sample","at":[351.351,138.875],"heading":"+x","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":540.0}
+{"tick":183,"rider":"b","event":"enter_rubber_zone","at":[363.053,138.875],"rubber":119.783}
+{"tick":186,"rider":"a","event":"enter_rubber_zone","at":[370.0,292.523],"rubber":119.967}
+{"tick":209,"rider":"b","event":"death","at":[369.998,138.875],"cause":"trail:a"}
+{"tick":212,"rider":"a","event":"death","at":[370.0,299.998],"cause":"wall"}

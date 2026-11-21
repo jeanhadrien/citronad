@@ -43,12 +43,21 @@ fn cell_index(p: Vec2) -> usize {
     y * N + x
 }
 
-/// Cells the segment `a..b` passes through, sampled twice per cell.
+/// Most samples one segment is given: past the grid's diagonal in half cells,
+/// a longer segment is outside the grid anyway.
+const SAMPLES_MAX: usize = 4 * N;
+
+/// Cells the segment `a..b` passes through, sampled twice per cell. A segment
+/// with a non-finite end passes through none (a guard: an infinite length
+/// would be an endless loop).
 fn cells_along(a: Vec2, b: Vec2) -> impl Iterator<Item = (usize, f32)> {
-    let length = a.distance(b);
-    let samples = ((length / (CELL * 0.5)).ceil() as usize).max(1);
-    (0..=samples).map(move |i| {
-        let t = i as f32 / samples as f32;
+    let finite = a.is_finite() && b.is_finite();
+    let length = if finite { a.distance(b) } else { 0.0 };
+    let samples = ((length / (CELL * 0.5)).ceil() as usize).clamp(1, SAMPLES_MAX);
+    let samples = if finite { samples } else { 0 };
+    // `samples` 0 (non-finite): an empty range.
+    (0..=samples).filter(move |_| finite).map(move |i| {
+        let t = i as f32 / samples.max(1) as f32;
         (cell_index(a.lerp(b, t)), t)
     })
 }
@@ -61,6 +70,30 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Interim until the grid follows the arena: an arena smaller than the fixed
+/// grid leaves cells outside its walls, which are not room to ride. The
+/// outermost walls' bounding box is the arena (scene walls lie inside it), so
+/// every cell whose middle is outside it never frees up. A no-op at the
+/// default size, whose box is the whole grid, and without walls.
+fn mark_outside(grid: &mut [u16], walls: &[[f32; 4]]) {
+    let corners = walls
+        .iter()
+        .flat_map(|w| [Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])])
+        .filter(|p| p.is_finite());
+    let (lo, hi) = corners.fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+    if lo.cmpgt(hi).any() {
+        return;
+    }
+    for (index, cell) in grid.iter_mut().enumerate() {
+        let (x, y) = (index % N, index / N);
+        let middle =
+            Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * CELL - Vec2::splat(ARENA_WIDTH * 0.5);
+        if middle.cmplt(lo).any() || middle.cmpgt(hi).any() {
+            *cell = FOREVER;
+        }
+    }
+}
+
 /// The grid with only `walls` blocked.
 fn walls_grid(walls: &[[f32; 4]]) -> Vec<u16> {
     WALLS.with_borrow_mut(|memo| {
@@ -70,6 +103,7 @@ fn walls_grid(walls: &[[f32; 4]]) -> Vec<u16> {
             return grid.clone();
         }
         let mut grid = vec![0; CELLS];
+        mark_outside(&mut grid, walls);
         for w in walls {
             let (a, b) = (Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3]));
             for (cell, _) in cells_along(a, b) {
@@ -576,6 +610,35 @@ mod tests {
     use super::*;
 
     const TICK: TickParams = TickParams::DEFAULT;
+
+    /// A smaller arena than the fixed grid: what lies outside its walls is
+    /// not room. At the default size the marking changes nothing.
+    #[test]
+    fn cells_outside_a_smaller_arena_never_free_up() {
+        let small = walls_grid(&shared::arena_walls(800.0, 800.0));
+        assert_eq!(small[cell_index(Vec2::new(900.0, 0.0))], FOREVER);
+        assert_eq!(small[cell_index(Vec2::new(-500.0, 700.0))], FOREVER);
+        assert_eq!(small[cell_index(Vec2::ZERO)], 0);
+        assert_eq!(small[cell_index(Vec2::new(300.0, -300.0))], 0);
+        let default = walls_grid(&shared::arena_walls(ARENA_WIDTH, ARENA_WIDTH));
+        let mut plain = vec![0; CELLS];
+        for w in shared::arena_walls(ARENA_WIDTH, ARENA_WIDTH) {
+            for (cell, _) in cells_along(Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])) {
+                plain[cell] = FOREVER;
+            }
+        }
+        assert_eq!(default, plain);
+    }
+
+    #[test]
+    fn a_segment_with_a_non_finite_end_covers_no_cell() {
+        assert_eq!(
+            cells_along(Vec2::ZERO, Vec2::new(f32::INFINITY, 0.0)).count(),
+            0
+        );
+        assert_eq!(cells_along(Vec2::NAN, Vec2::ZERO).count(), 0);
+        assert!(cells_along(Vec2::ZERO, Vec2::new(300.0, 0.0)).count() > 10);
+    }
 
     fn walls(rect: [f32; 4]) -> Vec<[f32; 4]> {
         let [x0, y0, x1, y1] = rect;

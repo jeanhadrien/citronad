@@ -263,6 +263,26 @@ impl MatchFlow {
         &self.rules
     }
 
+    /// Replace the rules. Meant for a break that is not between two rounds of
+    /// the same match (the first `Starting`, `MatchOver`, `Free`): the clocks
+    /// keep counting, so a shorter break than the ticks already counted ends
+    /// at once.
+    pub fn set_rules(&mut self, rules: MatchRules) {
+        self.rules = rules;
+    }
+
+    /// Ticks left of the current break (`Starting`, `Intermission` or
+    /// `MatchOver`), `None` while a round is on or the match waits. Counted
+    /// after the tick's `advance`.
+    pub fn break_ticks_left(&self) -> Option<u32> {
+        match self.phase {
+            MatchPhase::Free | MatchPhase::Playing => None,
+            MatchPhase::Starting | MatchPhase::Intermission | MatchPhase::MatchOver => {
+                self.clock_len().map(|len| len.saturating_sub(self.ticks))
+            }
+        }
+    }
+
     /// Whether a match is on. When false the match waits for riders.
     pub fn is_running(&self) -> bool {
         self.phase != MatchPhase::Free
@@ -436,6 +456,34 @@ mod tests {
 
     fn end(rules: &MatchRules, elapsed: u32, riders: &[Entity]) -> Option<RoundEnd> {
         rules.round_end(elapsed, 0, &Roster::riders(riders.len(), riders))
+    }
+
+    #[test]
+    fn a_break_counts_down_and_a_round_has_none() {
+        let rules = MatchRules {
+            intermission: 5,
+            final_intermission: 7,
+            ..MatchRules::default()
+        };
+        let riders = entities(2);
+        let roster = Roster {
+            riders: 2,
+            humans: 1,
+            alive: &riders,
+            humans_alive: 1,
+        };
+        let mut flow = MatchFlow::new(rules);
+        assert_eq!(flow.break_ticks_left(), None);
+        assert_eq!(flow.advance(&roster), MatchStep::Starting);
+        assert_eq!(flow.break_ticks_left(), Some(5));
+        flow.advance(&roster);
+        flow.advance(&roster);
+        assert_eq!(flow.break_ticks_left(), Some(3));
+        for _ in 0..3 {
+            flow.advance(&roster);
+        }
+        assert_eq!(flow.phase(), MatchPhase::Playing);
+        assert_eq!(flow.break_ticks_left(), None);
     }
 
     #[test]

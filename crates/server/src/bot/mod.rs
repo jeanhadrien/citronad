@@ -19,7 +19,7 @@ use bots::schedule::Level;
 use bots::world::WorldSnapshotBuilder;
 use lightyear::prelude::*;
 use shared::match_rules::RESPAWN_DELAY_TICKS;
-use shared::spawn::{SpawnField, placed};
+use shared::spawn::SpawnField;
 use shared::{ActionState, DisplayName, IsAlive, Player, PlayerColor, PlayerInput};
 
 pub use bots::schedule::SchedulerConfig;
@@ -248,15 +248,17 @@ pub fn respawn_bots(world: &mut World) {
             world.entity_mut(entity).insert(RespawnIn(left));
             continue;
         }
-        let spawn =
-            SpawnField::with_living(world).and_then(|mut field| field.place(rand::random()));
+        let spawn = SpawnField::with_living(world).and_then(|mut field| {
+            let spawn = field.place(rand::random())?;
+            Some(field.placed(&spawn))
+        });
         let mut bot = world.entity_mut(entity);
         let Some(spawn) = spawn else {
             warn!(?entity, "Bot respawn: no safe spawn, trying again later");
             bot.insert(RespawnIn(RESPAWN_DELAY_TICKS));
             continue;
         };
-        bot.insert(placed(&spawn));
+        bot.insert(spawn);
         bot.remove::<RespawnIn>();
         if let Some(mut bot) = bot.get_mut::<BotBrain>() {
             bot.brain = bot.brain.reborn(rand::random());
@@ -324,6 +326,7 @@ mod tests {
             .map(|w| [Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])])
             .collect();
         assert!(shared::spawn::spawn_is_safe(
+            &shared::spawn::SpawnRules::DEFAULT,
             spawn,
             shared::ArenaSize::default(),
             &walls,

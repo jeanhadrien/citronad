@@ -1,0 +1,13 @@
+# A smaller, non-square arena (800 x 600): a rider rides to the east wall at
+# x = 400 and turns up the edge, another takes a safe spawn inside the walls.
+arena = [800, 600]
+until = 600
+
+[[rider]]
+name = "a"
+at = [100, 0]
+heading = "+x"
+script = ["90 left"]
+
+[[rider]]
+name = "b"

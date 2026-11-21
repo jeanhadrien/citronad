@@ -11,6 +11,9 @@ use bevy_reflect::Reflect;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::*;
+use crate::protocol::{
+    TURN_BATCH_MAX, TURN_LATE_WINDOW_TICKS, TURN_MAX_LEAD_TICKS, TURN_QUEUE_CAP, TURN_RESEND_TICKS,
+};
 use crate::spawn::{SPAWN_CLEARANCE, SPAWN_FORWARD_SECS, SPAWN_WALL_MARGIN};
 
 /// Every tunable number of the match physics, in the units of
@@ -75,6 +78,43 @@ impl SimParams {
 }
 
 impl Default for SimParams {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// The turn timing of a room, in ticks (sub-plan S4 of the workbench). A
+/// component on the arena, replicated next to [`SimParams`]. Defaults are the
+/// `TURN_*` constants. Defined, replicated and applied with the room; the
+/// server's turn queue and the client's outbox read it from P6 on, until then
+/// they read the constants.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Reflect)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetParams {
+    /// How far past its intended tick a turn may still execute.
+    pub late_window_ticks: u32,
+    /// How far ahead of the server's tick a command may be scheduled.
+    pub max_lead_ticks: i32,
+    /// Buffered turns per rider.
+    pub queue_cap: u32,
+    /// Most commands in one batch; the client's outbox size.
+    pub batch_max: u32,
+    /// The client stops repeating a command this many ticks after its stamp.
+    pub resend_ticks: u32,
+}
+
+impl NetParams {
+    /// The compiled defaults, from the `TURN_*` constants.
+    pub const DEFAULT: Self = Self {
+        late_window_ticks: TURN_LATE_WINDOW_TICKS,
+        max_lead_ticks: TURN_MAX_LEAD_TICKS,
+        queue_cap: TURN_QUEUE_CAP as u32,
+        batch_max: TURN_BATCH_MAX as u32,
+        resend_ticks: TURN_RESEND_TICKS,
+    };
+}
+
+impl Default for NetParams {
     fn default() -> Self {
         Self::DEFAULT
     }

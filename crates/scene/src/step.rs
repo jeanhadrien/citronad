@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 
 use glam::Vec2;
 use serde::Deserialize;
-use shared::ArenaSize;
+use shared::{ArenaSize, SimParams};
 use toml::Table;
 
 use crate::{Action, Scene, Time, parse_script};
@@ -295,9 +295,12 @@ pub fn parse(text: &str) -> Result<Vec<Step>, String> {
 
 impl RawStep {
     fn resolve(self) -> Result<Step, String> {
+        // The tutorial never reads a tuning source: its steps are written
+        // for the compiled defaults.
         let size = ArenaSize::default();
+        let params = SimParams::DEFAULT;
         let scene = Scene::from_table(self.scene, Time::Seconds)?;
-        scene.check_limits(size)?;
+        scene.check_limits(size, &params)?;
         let index = scene
             .riders
             .iter()
@@ -335,11 +338,11 @@ impl RawStep {
             RawGoal::RubberSpentThenAlive {} => Goal::RubberSpentThenAlive,
             RawGoal::SpeedAtLeast { speed } => {
                 let floor = player.speed.max(WALL_TERMINAL_SPEED);
-                if !(speed > floor && speed <= shared::MAX_SPEED_MULT) {
+                if !(speed > floor && speed <= params.max_speed_mult) {
                     return Err(format!(
                         "speed {speed} must be above {floor} (start speed, one wall's grind) \
                          and at most {}",
-                        shared::MAX_SPEED_MULT
+                        params.max_speed_mult
                     ));
                 }
                 Goal::SpeedAtLeast { speed }
