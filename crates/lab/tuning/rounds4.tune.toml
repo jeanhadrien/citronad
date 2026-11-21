@@ -14,7 +14,7 @@ name = "Tuned"
 bot = "duelist"
 difficulty = 2250
 
-# Any knob (reaction_ticks, horizon_ticks, variety, noise) or weight
+# Any knob (reaction_secs, horizon_secs, variety, noise) or weight
 # (space, pressure, risk, ...) by name; ranges are yours to choose.
 [[param]]
 name = "pressure"
@@ -32,9 +32,9 @@ min = 0.0
 max = 2.0
 
 [[param]]
-name = "horizon_ticks"
-min = 20
-max = 64
+name = "horizon_secs"      # seconds: 20 to 64 ticks at 120 Hz
+min = 0.166666667
+max = 0.533333333
 
 # Fitness = weighted sum of tournament metrics (see tournament::METRICS):
 # reward rounds won, penalize idling, rubber-zone time and own-fault deaths

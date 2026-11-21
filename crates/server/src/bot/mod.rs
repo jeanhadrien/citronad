@@ -110,7 +110,7 @@ pub fn setup_bots(mut commands: Commands, roster: Res<BotRoster>, debug_cfg: Res
             .spawn((
                 seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
                 BotBrain {
-                    brain: Brain::new(build.clone(), rand::random(), slot),
+                    brain: Brain::new(build.clone(), rand::random(), slot, shared::TICK_HZ),
                 },
                 RespawnIn(1),
             ))
@@ -153,7 +153,7 @@ pub(crate) fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated 
         if let Some((entity, seed)) = seats.remove(&slot) {
             let mut rider = world.entity_mut(entity);
             if let Some(mut bot) = rider.get_mut::<BotBrain>() {
-                bot.brain = Brain::new(build.clone(), seed, slot);
+                bot.brain = Brain::new(build.clone(), seed, slot, shared::TICK_HZ);
             }
             rider.insert(DisplayName(build.name.clone()));
             done.rebuilt += 1;
@@ -161,7 +161,7 @@ pub(crate) fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated 
             let mut rider = world.spawn((
                 seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
                 BotBrain {
-                    brain: Brain::new(build.clone(), rand::random(), slot),
+                    brain: Brain::new(build.clone(), rand::random(), slot, shared::TICK_HZ),
                 },
                 RespawnIn(1),
             ));
@@ -361,7 +361,7 @@ mod tests {
             .spawn((
                 Player,
                 BotBrain {
-                    brain: Brain::new(build, 1, 0),
+                    brain: Brain::new(build, 1, 0, shared::TICK_HZ),
                 },
                 IsAlive(false),
                 RespawnIn(1),

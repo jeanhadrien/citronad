@@ -391,7 +391,7 @@ fn bots_head(ui: &mut egui::Ui, world: &World, asked: &mut Vec<WorldAction>) -> 
 mod tests {
     use super::*;
 
-    const ROSTER: &str = "[tuning.search]\nrace_horizon = 400\nreply_range = 700.0\n\n\
+    const ROSTER: &str = "[tuning.search]\nrace_horizon_secs = 3.5\nreply_range = 700.0\n\n\
         [[build]]\nname = \"Moth\"\n[build.knobs]\nnoise = 0.1\nthrottle = true\n\n\
         [[build]]\nname = \"Viper\"\n[build.knobs]\nnoise = 0.2\nthrottle = false\n";
 
@@ -412,13 +412,13 @@ mod tests {
         let mut draft = seeded();
         draft.set_text(
             ROSTER
-                .replace("race_horizon = 400", "race_horizon = 500")
+                .replace("race_horizon_secs = 3.5", "race_horizon_secs = 4.5")
                 .replace("noise = 0.2", "noise = 0.25"),
         );
         assert_eq!(
             export_text(&draft),
             "# roster crates/bots/rosters/default.toml:\n\
-             # [tuning.search] race_horizon 400 -> 500\n\
+             # [tuning.search] race_horizon_secs 3.5 -> 4.5\n\
              # [[build]] name = \"Viper\": knobs.noise 0.2 -> 0.25"
         );
     }
@@ -430,7 +430,7 @@ mod tests {
         let steps = [
             Step::Key("tuning".into()),
             Step::Key("search".into()),
-            Step::Key("race_horizon".into()),
+            Step::Key("race_horizon_secs".into()),
         ];
         *get_mut(&mut tree, &steps).unwrap() = Value::Integer(500);
         let build = [
@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "[tuning.search] race_horizon 400 -> 500",
+                "[tuning.search] race_horizon_secs 3.5 -> 4.5",
                 "[[build]] name = \"Viper\": knobs.throttle false -> true",
             ]
         );
@@ -465,9 +465,9 @@ mod tests {
     fn text_that_does_not_parse_is_kept_with_its_error() {
         let mut draft = seeded();
         let tree = draft.tree.clone();
-        draft.set_text("[tuning\nrace_horizon = ".to_owned());
+        draft.set_text("[tuning\nrace_horizon_secs = ".to_owned());
         assert!(draft.error.is_some());
-        assert_eq!(draft.text, "[tuning\nrace_horizon = ");
+        assert_eq!(draft.text, "[tuning\nrace_horizon_secs = ");
         assert_eq!(draft.tree, tree, "the tree is the last text that parsed");
         assert!(draft.changes().is_empty());
         draft.set_text(ROSTER.to_owned());
@@ -484,10 +484,10 @@ mod tests {
         app.world_mut().resource_mut::<RosterDraft>().seed(ROSTER);
         app.world_mut()
             .resource_mut::<RosterDraft>()
-            .set_text(ROSTER.replace("race_horizon = 400", "race_horizon = 500"));
+            .set_text(ROSTER.replace("race_horizon_secs = 3.5", "race_horizon_secs = 4.5"));
         let text = app.world().resource::<Workbench>().export(app.world());
         assert!(
-            text.contains("# [tuning.search] race_horizon 400 -> 500"),
+            text.contains("# [tuning.search] race_horizon_secs 3.5 -> 4.5"),
             "{text}"
         );
     }

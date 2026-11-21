@@ -16,8 +16,8 @@ degrade_to = 500        # authoring preset whose budget is the weakest end
 roster = "builtin"      # the pool; "duels" does not play it
 
 [degrade]              # past the presets: a bot that blunders often
-reaction_ticks = 36
-horizon_ticks = 8
+reaction_secs = 0.3
+horizon_secs = 0.066666667
 noise = 0.95
 
 [base]

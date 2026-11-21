@@ -378,12 +378,12 @@ impl LadderReport {
         for r in &self.rungs {
             let knobs = &r.build.knobs;
             out += &format!(
-                "| {} | {} | {:.3} | reaction {} horizon {} variety {} noise {:.2} |\n",
+                "| {} | {} | {:.3} | reaction {:.3} s horizon {:.3} s variety {} noise {:.2} |\n",
                 r.build.name,
                 r.step,
                 r.strength,
-                knobs.reaction_ticks,
-                knobs.horizon_ticks,
+                knobs.reaction_secs,
+                knobs.horizon_secs,
                 knobs.variety,
                 knobs.noise
             );

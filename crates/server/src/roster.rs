@@ -27,7 +27,7 @@ pub struct RosterChange {
     /// `[tuning.search]` for a key of a table, `[[build]] name = "X":` for a
     /// key (or a whole build) of one build; empty for a top-level key.
     pub scope: String,
-    /// The key, dotted inside a build (`knobs.reaction_ticks`); empty when the
+    /// The key, dotted inside a build (`knobs.reaction_secs`); empty when the
     /// whole build was added or removed.
     pub key: String,
     /// The value as TOML text; `None` when the key was absent.
@@ -36,7 +36,7 @@ pub struct RosterChange {
 }
 
 impl fmt::Display for RosterChange {
-    /// `[tuning.search] race_horizon 400 -> 500`, `[[build]] name = "X": added`.
+    /// `[tuning.search] race_horizon_secs 3.5 -> 4.5`, `[[build]] name = "X": added`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let absent = "(absent)";
         let old = self.old.as_deref().unwrap_or(absent);
@@ -239,14 +239,14 @@ pub(crate) fn apply_roster(world: &mut World) {
 mod tests {
     use super::*;
 
-    const OLD: &str = "[tuning.search]\nrace_horizon = 400\nverify_top = 6\n\n\
+    const OLD: &str = "[tuning.search]\nrace_horizon_secs = 3.5\nverify_top = 6\n\n\
         [[build]]\nname = \"A\"\n[build.knobs]\nnoise = 0.1\n\n\
         [[build]]\nname = \"B\"\n[build.knobs]\nnoise = 0.2\n";
 
     #[test]
     fn changed_keys_are_named_by_their_table_and_build() {
         let new = OLD
-            .replace("race_horizon = 400", "race_horizon = 500")
+            .replace("race_horizon_secs = 3.5", "race_horizon_secs = 4.5")
             .replace("noise = 0.2", "noise = 0.3");
         let lines: Vec<String> = roster_changes(OLD, &new)
             .unwrap()
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "[tuning.search] race_horizon 400 -> 500",
+                "[tuning.search] race_horizon_secs 3.5 -> 4.5",
                 "[[build]] name = \"B\": knobs.noise 0.2 -> 0.3",
             ]
         );

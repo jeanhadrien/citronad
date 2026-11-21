@@ -19,7 +19,7 @@
 //! bot = "trapper"                  # a bot build (`bots::spec::BuildSpec`) instead of a script
 //! difficulty = 2500
 //! [rider.knobs]
-//! reaction_ticks = 4
+//! reaction_secs = 0.033333333    # seconds (4 ticks at 120 Hz)
 //! ```
 //!
 //! Script times are in the [`Time`] unit the file's reader chooses: ticks for

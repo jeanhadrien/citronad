@@ -12,30 +12,30 @@
 
 [tuning.room]
 need_cells = 300.0
-clear_ticks = 20.0
+clear_secs = 0.166666667
 min_cruise = 0.8
 rubber_slack = 10.0
-rollout_reach = 9.0
+rollout_reach_per_sec = 1080.0
 rollout_margin = 150.0
 rollout_stepped = 2
 
 [tuning.search]
 verify_top = 6
 race_top = 7
-race_ticks = 160.0
+race_secs = 1.333333333
 reply_top = 3
 reply_range = 700.0
 perception_range = 1500.0
 perception_foes = 5
 race_foes = 3
-race_horizon = 400
-race_max_ticks = 2048
+race_horizon_secs = 3.333333333
+race_max_secs = 17.066666667
 
 [tuning.engage]
 range = 250.0
 span = 1200.0
 steps = 3.0
-ramp = 600.0
+ramp_secs = 5.0
 max = 4.0
 pace_min = 0.5
 pace_max = 2.0
@@ -53,10 +53,10 @@ pressure = 1.0
 fade = 6.0
 
 [tuning.cut]
-min_margin = 3.0
-best_margin = 30.0
-fade = 150.0
-ticks = 450.0
+min_margin_secs = 0.025
+best_margin_secs = 0.25
+fade_secs = 1.25
+secs = 3.75
 
 [tuning.lanes]
 grind_cap = 1.5
@@ -65,7 +65,7 @@ lane_reach = 420.0
 late_gaps = [14.0, 36.0]
 
 [tuning.heat]
-span = 500.0
+span_secs = 4.166666667
 max = 3.0
 pressure = 5.0
 control = 0.5
@@ -83,17 +83,17 @@ slack = 6.0
 t1_riders = 5
 t2_riders = 8
 top_variety = 3
-full = { flood_cap = 500, max_horizon = 64, max_variety = 3 }
-t1 = { flood_cap = 400, max_horizon = 48, max_variety = 3 }
-t2 = { flood_cap = 300, max_horizon = 36, max_variety = 2 }
+full = { flood_cap = 500, max_horizon_secs = 0.533333333, max_variety = 3 }
+t1 = { flood_cap = 400, max_horizon_secs = 0.4, max_variety = 3 }
+t2 = { flood_cap = 300, max_horizon_secs = 0.3, max_variety = 2 }
 
 [tuning.replan]
 radius = 700.0
 artist_radius = 400.0
-max_stale = 24
+max_stale_secs = 0.2
 horizon_share = 0.5
-calm_ticks = 70.0
-turn_watch = 12
+calm_secs = 0.583333333
+turn_watch_secs = 0.1
 drift = 2.0
 drift_speed = 0.05
 speed_step = 0.25
@@ -101,37 +101,37 @@ heat_bands = 4.0
 
 [tuning.levels]
 fight_range = 700.0
-reflex_contact = 250.0
-reflex_contact_calm = 40.0
+reflex_contact_secs = 2.083333333
+reflex_contact_calm_secs = 0.333333333
 reflex_flood_cap = 400
 tactical_variety = 2
 full_variety = 2
 
 # Work budget per tick: a last resort, off (units = 0). A look costs the units of the level its bot
-# last planned at; over budget, cadence looks wait up to 2 ticks, due turns never.
+# last planned at; over budget, cadence looks wait up to max_defer_secs, due turns never.
 [tuning.budget]
 units = 0
 reflex = 1
 tactical = 3
 full = 8
-max_defer = 2
+max_defer_secs = 0.016666667
 
 [tuning.strategy]
-cadence = 30
-block_ticks = 150
+cadence_secs = 0.25
+block_secs = 1.25
 seal_max = 300
 seals_kept = 4
 waypoint_range = 1500.0
 arrive_cells = 2.0
-max_ticks = 1024
+max_secs = 8.533333333
 
 [[build]]
 name = "Moth (Medium)"
 personality = "adaptive"
 [build.knobs]
-horizon_ticks = 30
+horizon_secs = 0.25
 noise = 0.57
-reaction_ticks = 22
+reaction_secs = 0.183333333
 variety = 2
 [build.weights]
 clear = 0.8
@@ -154,9 +154,9 @@ turn = 0.15
 name = "Viper (Hard)"
 personality = "trapper"
 [build.knobs]
-horizon_ticks = 50
+horizon_secs = 0.416666667
 noise = 0.25
-reaction_ticks = 12
+reaction_secs = 0.1
 variety = 2
 [build.weights]
 clear = 0.8
@@ -179,9 +179,9 @@ turn = 0.12
 name = "Blade (Hard)"
 personality = "duelist"
 [build.knobs]
-horizon_ticks = 40
+horizon_secs = 0.333333333
 noise = 0.3
-reaction_ticks = 8
+reaction_secs = 0.066666667
 variety = 2
 [build.weights]
 clear = 0.6
@@ -204,9 +204,9 @@ turn = 0.1
 name = "Atlas (Hard)"
 personality = "territorialist"
 [build.knobs]
-horizon_ticks = 56
+horizon_secs = 0.466666667
 noise = 0.25
-reaction_ticks = 16
+reaction_secs = 0.133333333
 variety = 3
 [build.weights]
 clear = 0.8
@@ -229,9 +229,9 @@ turn = 0.15
 name = "Ghost (Hard)"
 personality = "survivalist"
 [build.knobs]
-horizon_ticks = 52
+horizon_secs = 0.433333333
 noise = 0.2
-reaction_ticks = 14
+reaction_secs = 0.116666667
 variety = 2
 [build.weights]
 clear = 1.1
@@ -254,9 +254,9 @@ turn = 0.2
 name = "Escher (Artist)"
 personality = "artist"
 [build.knobs]
-horizon_ticks = 55
+horizon_secs = 0.458333333
 noise = 0.07
-reaction_ticks = 3
+reaction_secs = 0.025
 variety = 3
 [build.weights]
 clear = 1.1

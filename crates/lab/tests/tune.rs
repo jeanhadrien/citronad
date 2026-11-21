@@ -44,9 +44,9 @@ name = "pressure"
 min = 0.0
 max = 4.0
 [[param]]
-name = "horizon_ticks"
-min = 20
-max = 60
+name = "horizon_secs"
+min = 0.166666667
+max = 0.5
 
 [fitness]
 win_rate = 1.0

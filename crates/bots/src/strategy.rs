@@ -573,13 +573,16 @@ mod tests {
 
     fn tuning() -> Strategic {
         Strategic {
-            cadence: 30,
-            block_ticks: 150,
+            cadence_secs: 0.25,
+            block_secs: 1.25,
             seal_max: 300,
             seals_kept: 4,
             waypoint_range: 1500.0,
-            max_ticks: 1024,
+            max_secs: 8.533333333,
             arrive_cells: 2.0,
+            cadence: 30,
+            block_ticks: 150,
+            max_ticks: 1024,
         }
     }
 

@@ -50,7 +50,11 @@ pub const PLANNER_VERSION: u32 = 9;
 /// gets a fresh brain.
 #[derive(Clone, Debug)]
 pub struct Brain {
+    /// The build with its durations in ticks of the session's rate (the files
+    /// hold seconds; see `BotBuild::at`).
     pub build: BotBuild,
+    /// Ticks per second of the session this brain plays in.
+    hz: f64,
     /// The turns still to emit.
     plan: Plan,
     /// Seeds the bot's misjudgments, so two brains with the same build and the
@@ -94,9 +98,13 @@ pub struct Decision {
 }
 
 impl Brain {
-    pub fn new(build: BotBuild, seed: u64, slot: usize) -> Self {
+    /// A brain for `build` in a session of `hz` ticks per second: every
+    /// duration of the build (seconds in the files) becomes ticks here, once,
+    /// as `(secs * hz).round()` (at least 1 where 0 would stall the planner).
+    pub fn new(build: BotBuild, seed: u64, slot: usize, hz: f64) -> Self {
         Self {
-            build,
+            build: build.at(hz),
+            hz,
             plan: Plan::default(),
             seed,
             slot,
@@ -112,6 +120,11 @@ impl Brain {
         }
     }
 
+    /// The session rate this brain's durations were converted at.
+    pub fn hz(&self) -> f64 {
+        self.hz
+    }
+
     /// The seed this brain's misjudgments come from.
     pub fn seed(&self) -> u64 {
         self.seed
@@ -124,7 +137,7 @@ impl Brain {
 
     /// The same bot for a new life: no plan, a new seed.
     pub fn reborn(&self, seed: u64) -> Self {
-        Self::new(self.build.clone(), seed, self.slot)
+        Self::new(self.build.clone(), seed, self.slot, self.hz)
     }
 
     /// The same bot for a new round of last rider standing: it grows bolder

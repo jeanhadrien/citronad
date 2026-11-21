@@ -63,6 +63,7 @@ pub fn merged<T: Serialize + DeserializeOwned>(
 impl BuildSpec {
     /// The build, with the planner tuning of the built-in roster.
     pub fn build(&self) -> Result<BotBuild, String> {
+        crate::config::reject_tick_knobs(&self.knobs).map_err(|e| format!("{}: {e}", self.name))?;
         let mut knobs: BotKnobs = merged(&Difficulty(self.difficulty).knobs(), &self.knobs, "knob")
             .map_err(|e| format!("{}: {e}", self.name))?;
         knobs.clamp();

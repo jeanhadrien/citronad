@@ -9,12 +9,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::objective::Weights;
-use crate::tuning::Tuning;
+use crate::tuning::{REFERENCE_HZ, Tuning};
 
 /// Anchors of the authoring curve. `Difficulty::knobs` interpolates between them.
 const DIFFICULTY_ANCHORS: [u32; 5] = [500, 1000, 1500, 2500, 4000];
 
 /// Budget curve sampled at `DIFFICULTY_ANCHORS`; smoothstep-eased between anchors.
+/// The curves are authored in ticks of the reference rate
+/// (`tuning::REFERENCE_HZ`) and written as seconds.
 const REACTION_TICKS: [f32; 5] = [20.0, 10.0, 7.0, 4.0, 2.0];
 const HORIZON_TICKS: [f32; 5] = [14.0, 32.0, 40.0, 52.0, 64.0];
 const VARIETY: [f32; 5] = [1.0, 1.6, 2.0, 2.7, 3.0];
@@ -48,10 +50,10 @@ pub enum Personality {
 /// The budget. Never physics values: bots drive ordinary inputs.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BotKnobs {
-    /// Ticks between two plannings: reaction time.
-    pub reaction_ticks: u32,
-    /// Ticks ahead every candidate is ridden, judged and verified.
-    pub horizon_ticks: u32,
+    /// Seconds between two plannings: reaction time.
+    pub reaction_secs: f64,
+    /// Seconds ahead every candidate is ridden, judged and verified.
+    pub horizon_secs: f64,
     /// How many kinds of maneuver are weighed: 1 turn now, 2 adds delayed
     /// turns and U-turns, 3 adds dodges and tight U-turns.
     pub variety: u32,
@@ -59,21 +61,57 @@ pub struct BotKnobs {
     /// wall as farther, or a pocket as larger, than it is; it never acts at
     /// random.
     pub noise: f32,
+    /// `reaction_secs` and `horizon_secs` in ticks of the session's rate
+    /// (`BotKnobs::at`, at least 1); not part of the file.
+    #[serde(skip)]
+    pub reaction_ticks: u32,
+    #[serde(skip)]
+    pub horizon_ticks: u32,
+}
+
+/// Old key of a knob written in ticks, and its seconds form.
+pub const RENAMED_KNOBS: [(&str, &str); 2] = [
+    ("reaction_ticks", "reaction_secs"),
+    ("horizon_ticks", "horizon_secs"),
+];
+
+/// Refuse a knob table that uses the tick-denominated names of the old
+/// format (rosters, suites, scenarios, tune and ladder files): a rename with
+/// a clear message, never a silent dual format.
+pub fn reject_tick_knobs(table: &toml::Table) -> Result<(), String> {
+    for (old, new) in RENAMED_KNOBS {
+        if table.contains_key(old) {
+            return Err(format!(
+                "knob {old} is now {new}: knob durations are written in seconds"
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl BotKnobs {
+    /// These knobs with their durations in ticks of a session running at `hz`.
+    #[must_use]
+    pub fn at(mut self, hz: f64) -> Self {
+        self.reaction_ticks = crate::tuning::secs_to_ticks(self.reaction_secs, hz, 1);
+        self.horizon_ticks = crate::tuning::secs_to_ticks(self.horizon_secs, hz, 1);
+        self
+    }
+
     /// Stable 32-bit FNV-1a hash of the personality, its weights, every knob
     /// the planner tuning and `PLANNER_VERSION`. Two builds with the same hash are the same bot,
     /// wherever they run.
     fn fingerprint(&self, personality: Personality, weights: &Weights, tuning: &Tuning) -> u32 {
         let mut tuning_bytes = Vec::new();
-        if let Ok(mut table) = toml::Table::try_from(tuning) {
+        if let Some(mut table) = crate::tuning::reference_table(tuning) {
             drop_legacy_keys(&mut table);
             tuning_words(&toml::Value::Table(table), &mut tuning_bytes);
         }
+        // Ticks of the reference rate, as before the knobs were seconds.
+        let reference = self.clone().at(crate::tuning::REFERENCE_HZ);
         let knobs = [
-            self.reaction_ticks,
-            self.horizon_ticks,
+            reference.reaction_ticks,
+            reference.horizon_ticks,
             self.variety,
             self.noise.to_bits(),
         ];
@@ -97,8 +135,8 @@ impl BotKnobs {
     }
 
     pub fn clamp(&mut self) {
-        self.reaction_ticks = self.reaction_ticks.max(1);
-        self.horizon_ticks = self.horizon_ticks.max(1);
+        self.reaction_secs = self.reaction_secs.max(0.0);
+        self.horizon_secs = self.horizon_secs.max(0.0);
         self.variety = self.variety.clamp(1, 3);
         self.noise = self.noise.clamp(0.0, 1.0);
     }
@@ -172,6 +210,16 @@ impl BotBuild {
             weights: personality.weights(),
             tuning,
         }
+        .at(crate::tuning::REFERENCE_HZ)
+    }
+
+    /// This build with its durations in ticks of a session running at `hz`
+    /// (the file holds seconds): what a brain plays with.
+    #[must_use]
+    pub fn at(mut self, hz: f64) -> Self {
+        self.knobs = self.knobs.at(hz);
+        self.tuning = self.tuning.at(hz);
+        self
     }
 
     /// A build whose budget comes from a point on the authoring curve.
@@ -284,14 +332,17 @@ impl Difficulty {
     /// adaptive difficulty drift.
     pub fn knobs(self) -> BotKnobs {
         let level = self.0;
+        let ticks = |curve: &[f32; 5]| f64::from(interp(curve, level).round()) / REFERENCE_HZ;
         let mut knobs = BotKnobs {
-            reaction_ticks: interp(&REACTION_TICKS, level).round() as u32,
-            horizon_ticks: interp(&HORIZON_TICKS, level).round() as u32,
+            reaction_secs: ticks(&REACTION_TICKS),
+            horizon_secs: ticks(&HORIZON_TICKS),
             variety: interp(&VARIETY, level).round() as u32,
             noise: interp(&NOISE, level),
+            reaction_ticks: 0,
+            horizon_ticks: 0,
         };
         knobs.clamp();
-        knobs
+        knobs.at(REFERENCE_HZ)
     }
 }
 
@@ -330,7 +381,7 @@ mod tests {
         assert_ne!(build.rating_id(), probe(Personality::Duelist).rating_id());
 
         let mut tweaked = build.clone();
-        tweaked.knobs.reaction_ticks += 1;
+        tweaked.knobs.reaction_secs += 1.0 / REFERENCE_HZ;
         assert_ne!(build.rating_id(), tweaked.rating_id());
 
         let mut retuned = build.clone();
@@ -357,10 +408,10 @@ mod tests {
         }
         // A changed horizon is a different bot.
         let mut wider = builds[0].clone();
-        wider.tuning.search.race_max_ticks *= 2;
+        wider.tuning.search.race_max_secs *= 2.0;
         assert_ne!(wider.rating_id(), builds[0].rating_id());
         wider = builds[0].clone();
-        wider.tuning.strategy.max_ticks += 1;
+        wider.tuning.strategy.max_secs += 1.0 / REFERENCE_HZ;
         assert_ne!(wider.rating_id(), builds[0].rating_id());
     }
     #[test]
@@ -381,8 +432,8 @@ mod tests {
             .map(|level| Difficulty(level).knobs())
             .collect();
         for pair in levels.windows(2) {
-            assert!(pair[1].reaction_ticks <= pair[0].reaction_ticks);
-            assert!(pair[1].horizon_ticks >= pair[0].horizon_ticks);
+            assert!(pair[1].reaction_secs <= pair[0].reaction_secs);
+            assert!(pair[1].horizon_secs >= pair[0].horizon_secs);
             assert!(pair[1].variety >= pair[0].variety);
             assert!(pair[1].noise <= pair[0].noise);
         }

@@ -17,24 +17,24 @@ name = "survivalist"
 bot = "survivalist"
 difficulty = 1000
 [rider.knobs]
-horizon_ticks = 1
-reaction_ticks = 400
+horizon_secs = 0.008333333
+reaction_secs = 3.333333333
 
 [[rider]]
 name = "adaptive"
 bot = "adaptive"
 difficulty = 1500
 [rider.knobs]
-horizon_ticks = 1
-reaction_ticks = 400
+horizon_secs = 0.008333333
+reaction_secs = 3.333333333
 
 [[rider]]
 name = "duelist"
 bot = "duelist"
 difficulty = 2250
 [rider.knobs]
-horizon_ticks = 1
-reaction_ticks = 400
+horizon_secs = 0.008333333
+reaction_secs = 3.333333333
 
 [[rider]]
 name = "trapper"

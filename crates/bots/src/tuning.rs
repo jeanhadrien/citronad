@@ -32,12 +32,13 @@ pub struct Tuning {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Strategic {
-    /// Ticks between two builds of the map (it is also rebuilt whenever the set
-    /// of riders alive changes); 0 = no map, the strategic terms read nothing.
-    pub cadence: u32,
-    /// A coarse cell still shut after this many ticks counts as wall for the
+    /// Seconds between two builds of the map (it is also rebuilt whenever the
+    /// set of riders alive changes); 0 = no map, the strategic terms read
+    /// nothing.
+    pub cadence_secs: f64,
+    /// A coarse cell still shut after this many seconds counts as wall for the
     /// chokepoints and chambers.
-    pub block_ticks: u32,
+    pub block_secs: f64,
     /// A chokepoint is a seal of a rider when closing it leaves the rider at
     /// most this many coarse cells; `seals_kept` tightest ones are kept.
     pub seal_max: u32,
@@ -47,8 +48,16 @@ pub struct Strategic {
     /// A bot closer than this many coarse cells to its cut point has arrived:
     /// the waypoint term reads nothing.
     pub arrive_cells: f32,
-    /// Ticks the arrival field spreads over (the map's horizon). A large arena
-    /// may need more; a cell nobody reaches in time is nobody's.
+    /// Seconds the arrival field spreads over (the map's horizon). A large
+    /// arena may need more; a cell nobody reaches in time is nobody's.
+    pub max_secs: f64,
+    /// `cadence_secs`, `block_secs` and `max_secs` in ticks of the session's
+    /// rate (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub cadence: u32,
+    #[serde(skip)]
+    pub block_ticks: u32,
+    #[serde(skip)]
     pub max_ticks: u32,
 }
 
@@ -65,7 +74,10 @@ pub struct Budget {
     pub reflex: u32,
     pub tactical: u32,
     pub full: u32,
-    /// Ticks the budget may hold a cadence look back, at most.
+    /// Seconds the budget may hold a cadence look back, at most.
+    pub max_defer_secs: f64,
+    /// `max_defer_secs` in ticks (`Tuning::at`); not part of the file.
+    #[serde(skip)]
     pub max_defer: u32,
 }
 
@@ -95,11 +107,11 @@ pub struct Levels {
     /// A bot that fights, with a rider within this many units, looks Full.
     pub fight_range: f32,
     /// A rider the bot can meet (distance over the two paces) no sooner than
-    /// this many ticks is far enough for a Reflex look.
-    pub reflex_contact: f32,
+    /// this many seconds is far enough for a Reflex look.
+    pub reflex_contact_secs: f64,
     /// The same for a bot that does not fight (an artist): only a rider this
     /// close takes it out of Reflex.
-    pub reflex_contact_calm: f32,
+    pub reflex_contact_calm_secs: f64,
     /// Cells the one flood of a Reflex look may cover.
     pub reflex_flood_cap: u32,
     /// Richest variety of a Tactical look.
@@ -107,6 +119,12 @@ pub struct Levels {
     /// A build needs at least this much variety to reach Full; below it,
     /// Tactical is the highest level (difficulty caps the level).
     pub full_variety: u32,
+    /// `reflex_contact_secs` and `reflex_contact_calm_secs` in ticks
+    /// (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub reflex_contact: f32,
+    #[serde(skip)]
+    pub reflex_contact_calm: f32,
 }
 
 /// Replan on news (`crate::news`): at a cadence look a bot whose world shows
@@ -121,19 +139,19 @@ pub struct Replan {
     /// The same radius for an artist: it looks every few ticks to keep its
     /// figure, so a smaller watch keeps most of those looks cheap.
     pub artist_radius: f32,
-    /// A plan this many ticks old (or older) is replaced at the next look.
-    pub max_stale: u32,
+    /// A plan this many seconds old (or older) is replaced at the next look.
+    pub max_stale_secs: f64,
     /// The look after the next must still fall within this share of the plan's
     /// horizon: a plan only vouches for the ticks it was verified over, so
     /// skipping a look is allowed while `age + period <= horizon_share * horizon`.
     pub horizon_share: f32,
-    /// Obstacles closer than this many ticks straight ahead are never a quiet
+    /// Obstacles closer than this many seconds straight ahead are never a quiet
     /// world: close quarters need every look.
-    pub calm_ticks: f32,
+    pub calm_secs: f64,
     /// An artist looks every time while its next planned turn is at most this
-    /// many ticks away: the plan times the turn from the speed it assumed, and
-    /// the figure wants the leg to the unit.
-    pub turn_watch: u32,
+    /// many seconds away: the plan times the turn from the speed it assumed,
+    /// and the figure wants the leg to the unit.
+    pub turn_watch_secs: f64,
     /// The bot's own position (units) and target speed (multiplier) may be this
     /// far off what its plan's rollout predicted.
     pub drift: f32,
@@ -142,6 +160,14 @@ pub struct Replan {
     pub speed_step: f32,
     /// Round heat bands per unit of heat: crossing one is news.
     pub heat_bands: f32,
+    /// `max_stale_secs`, `calm_secs` and `turn_watch_secs` in ticks
+    /// (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub max_stale: u32,
+    #[serde(skip)]
+    pub calm_ticks: f32,
+    #[serde(skip)]
+    pub turn_watch: u32,
 }
 
 /// Room and safety.
@@ -151,21 +177,27 @@ pub struct Room {
     /// Cells of room a bot wants around it; smaller regions are pockets. An
     /// opponent is sealed under a quarter of it (in coarse cells).
     pub need_cells: f32,
-    /// Free ticks ahead of the end pose that count as fully clear.
-    pub clear_ticks: f32,
+    /// Free seconds ahead of the end pose that count as fully clear.
+    pub clear_secs: f64,
     /// Slowest cruise assumed when tracing a line (a rider that just turned).
     pub min_cruise: f32,
     /// Rubber kept in reserve when the burn is judged against what is left.
     pub rubber_slack: f32,
-    /// Riders further than `rollout_reach` units per tick of the window, plus
-    /// `rollout_margin`, are left out of a physics check.
-    pub rollout_reach: f32,
+    /// Riders further than `rollout_reach_per_sec` units per second of the
+    /// window, plus `rollout_margin`, are left out of a physics check.
+    pub rollout_reach_per_sec: f64,
     pub rollout_margin: f32,
     /// Neighbours within that radius stepped through the physics, nearest
     /// first; the others ride straight on as ghosts (their trails grow, they
     /// stop where their road ends, never grind, turn or die). A number at
     /// least the riders in reach steps every one of them.
     pub rollout_stepped: usize,
+    /// `clear_secs` in ticks and `rollout_reach_per_sec` in units per tick
+    /// (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub clear_ticks: f32,
+    #[serde(skip)]
+    pub rollout_reach: f32,
 }
 
 /// How many candidates get the costly checks.
@@ -176,8 +208,8 @@ pub struct Search {
     pub verify_top: usize,
     /// Candidates (best first, plus riding straight) that get the territory race.
     pub race_top: usize,
-    /// Ticks ahead the race looks.
-    pub race_ticks: f32,
+    /// Seconds ahead the race looks.
+    pub race_secs: f64,
     /// Best lines whose effect on the target's replies is checked, and how
     /// close the target must be for it.
     pub reply_top: usize,
@@ -190,12 +222,20 @@ pub struct Search {
     /// The territory race is the local fight: only the `race_foes` nearest
     /// foes run in it (the far field is the strategic map's).
     pub race_foes: usize,
-    /// Latest tick at which the race still hands out a cell: what nobody
-    /// reaches sooner is left to the strategic map's far field. Cheaper the
-    /// smaller; the whole arena takes about 1000.
+    /// Latest moment (seconds ahead) at which the race still hands out a
+    /// cell: what nobody reaches sooner is left to the strategic map's far
+    /// field. Cheaper the smaller; the whole arena takes about 8 s.
+    pub race_horizon_secs: f64,
+    /// Seconds the race's buckets cover: arrivals past it are dropped and
+    /// `race_horizon_secs` is cut to it. A large arena may need more.
+    pub race_max_secs: f64,
+    /// `race_secs`, `race_horizon_secs` and `race_max_secs` in ticks
+    /// (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub race_ticks: f32,
+    #[serde(skip)]
     pub race_horizon: u32,
-    /// Ticks the race's buckets cover: arrivals past it are dropped and
-    /// `race_horizon` is cut to it. A large arena may need more.
+    #[serde(skip)]
     pub race_max_ticks: u32,
 }
 
@@ -209,8 +249,8 @@ pub struct Engage {
     pub span: f32,
     /// Headings are told apart in steps of `1 / steps` of cosine.
     pub steps: f32,
-    /// Ticks of a bot's life for engagement to count one more time over.
-    pub ramp: f32,
+    /// Seconds of a bot's life for engagement to count one more time over.
+    pub ramp_secs: f64,
     /// Engagement never counts more than this many times its weight.
     pub max: f32,
     /// How much an opponent's speed against the bot's scales engagement.
@@ -220,6 +260,9 @@ pub struct Engage {
     /// out over `contact_span` further.
     pub contact_near: f32,
     pub contact_span: f32,
+    /// `ramp_secs` in ticks (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub ramp: f32,
 }
 
 /// The choice of whom to pressure.
@@ -250,12 +293,22 @@ pub struct Bold {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cut {
-    /// Ticks to spare at least; full value up to `best_margin`, fading out
-    /// over `fade` more.
+    /// Seconds to spare at least; full value up to `best_margin_secs`, fading
+    /// out over `fade_secs` more.
+    pub min_margin_secs: f64,
+    pub best_margin_secs: f64,
+    pub fade_secs: f64,
+    /// How far ahead (seconds) the bot's line is followed when looking for a
+    /// cut.
+    pub secs: f64,
+    /// The four above in ticks (`Tuning::at`); not part of the file.
+    #[serde(skip)]
     pub min_margin: f32,
+    #[serde(skip)]
     pub best_margin: f32,
+    #[serde(skip)]
     pub fade: f32,
-    /// How far ahead (ticks) the bot's line is followed when looking for a cut.
+    #[serde(skip)]
     pub ticks: f32,
 }
 
@@ -277,8 +330,8 @@ pub struct Lanes {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Heat {
-    /// Heat is full `span` ticks after the round began, and rises to `max`.
-    pub span: f32,
+    /// Heat is full `span_secs` after the round began, and rises to `max`.
+    pub span_secs: f64,
     pub max: f32,
     /// What a full heat adds to the fight weights and the risk.
     pub pressure: f32,
@@ -290,6 +343,9 @@ pub struct Heat {
     pub wear: f32,
     pub rubber: f32,
     pub wear_at: f32,
+    /// `span_secs` in ticks (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub span: f32,
 }
 
 /// The artist's figure rating.
@@ -323,10 +379,13 @@ pub struct Tiers {
 pub struct Limits {
     /// Cells a room measurement may flood.
     pub flood_cap: u32,
-    /// Longest horizon, in ticks.
-    pub max_horizon: u32,
+    /// Longest horizon, in seconds.
+    pub max_horizon_secs: f64,
     /// Richest maneuver variety (see `BotKnobs::variety`).
     pub max_variety: u32,
+    /// `max_horizon_secs` in ticks (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub max_horizon: u32,
 }
 
 impl Tiers {
@@ -350,5 +409,283 @@ impl Tiers {
             Tier::T1 => self.t1,
             Tier::T2 => self.t2,
         }
+    }
+}
+
+/// The rate at which the file's seconds are the old tick counts (the game's
+/// default). Rating ids hash the tuning converted at this rate, so they do not
+/// depend on the rate a room runs at.
+pub const REFERENCE_HZ: f64 = shared::TICK_HZ;
+
+/// Seconds to whole ticks at `hz`, at least `min` (a value that must not be 0
+/// where 0 would stall the planner).
+pub fn secs_to_ticks(secs: f64, hz: f64, min: u32) -> u32 {
+    ((secs * hz).round().max(0.0) as u32).max(min)
+}
+
+/// Seconds to fractional ticks at `hz`.
+fn secs_to_ticks_f(secs: f64, hz: f64) -> f32 {
+    (secs * hz) as f32
+}
+
+impl Tuning {
+    /// This tuning with every duration converted from seconds to the ticks of
+    /// a session running at `hz`: the planner reads the tick fields (`race_horizon`,
+    /// `cadence`, ...), the file holds the `*_secs` ones. `rollout_reach_per_sec`
+    /// becomes units per tick.
+    #[must_use]
+    pub fn at(mut self, hz: f64) -> Self {
+        let t = |secs, min| secs_to_ticks(secs, hz, min);
+        let f = |secs| secs_to_ticks_f(secs, hz);
+        self.room.clear_ticks = f(self.room.clear_secs);
+        self.room.rollout_reach = (self.room.rollout_reach_per_sec / hz) as f32;
+        self.search.race_ticks = f(self.search.race_secs);
+        self.search.race_horizon = t(self.search.race_horizon_secs, 1);
+        self.search.race_max_ticks = t(self.search.race_max_secs, 1);
+        self.engage.ramp = f(self.engage.ramp_secs);
+        self.cut.min_margin = f(self.cut.min_margin_secs);
+        self.cut.best_margin = f(self.cut.best_margin_secs);
+        self.cut.fade = f(self.cut.fade_secs);
+        self.cut.ticks = f(self.cut.secs);
+        self.heat.span = f(self.heat.span_secs);
+        for limits in [&mut self.tiers.full, &mut self.tiers.t1, &mut self.tiers.t2] {
+            limits.max_horizon = t(limits.max_horizon_secs, 1);
+        }
+        self.replan.max_stale = t(self.replan.max_stale_secs, 0);
+        self.replan.calm_ticks = f(self.replan.calm_secs);
+        self.replan.turn_watch = t(self.replan.turn_watch_secs, 0);
+        self.levels.reflex_contact = f(self.levels.reflex_contact_secs);
+        self.levels.reflex_contact_calm = f(self.levels.reflex_contact_calm_secs);
+        self.budget.max_defer = t(self.budget.max_defer_secs, 0);
+        self.strategy.cadence = t(self.strategy.cadence_secs, 0);
+        self.strategy.block_ticks = t(self.strategy.block_secs, 1);
+        self.strategy.max_ticks = t(self.strategy.max_secs, 1);
+        self
+    }
+}
+
+/// How a key's value turns into the planner's number.
+#[derive(Clone, Copy)]
+enum Unit {
+    /// Seconds to whole ticks.
+    Ticks,
+    /// Seconds to fractional ticks.
+    TicksF,
+    /// Units per second to units per tick.
+    PerSec,
+}
+
+/// Every duration key of `[tuning]`: where it sits, its name in seconds, the
+/// name it had in ticks (rejected now, and the name the rating id hashes) and
+/// how the value converts.
+const DURATIONS: [(&[&str], &str, &str, Unit); 23] = [
+    (&["room"], "clear_secs", "clear_ticks", Unit::TicksF),
+    (
+        &["room"],
+        "rollout_reach_per_sec",
+        "rollout_reach",
+        Unit::PerSec,
+    ),
+    (&["search"], "race_secs", "race_ticks", Unit::TicksF),
+    (
+        &["search"],
+        "race_horizon_secs",
+        "race_horizon",
+        Unit::Ticks,
+    ),
+    (&["search"], "race_max_secs", "race_max_ticks", Unit::Ticks),
+    (&["engage"], "ramp_secs", "ramp", Unit::TicksF),
+    (&["cut"], "min_margin_secs", "min_margin", Unit::TicksF),
+    (&["cut"], "best_margin_secs", "best_margin", Unit::TicksF),
+    (&["cut"], "fade_secs", "fade", Unit::TicksF),
+    (&["cut"], "secs", "ticks", Unit::TicksF),
+    (&["heat"], "span_secs", "span", Unit::TicksF),
+    (
+        &["tiers", "full"],
+        "max_horizon_secs",
+        "max_horizon",
+        Unit::Ticks,
+    ),
+    (
+        &["tiers", "t1"],
+        "max_horizon_secs",
+        "max_horizon",
+        Unit::Ticks,
+    ),
+    (
+        &["tiers", "t2"],
+        "max_horizon_secs",
+        "max_horizon",
+        Unit::Ticks,
+    ),
+    (&["replan"], "max_stale_secs", "max_stale", Unit::Ticks),
+    (&["replan"], "calm_secs", "calm_ticks", Unit::TicksF),
+    (&["replan"], "turn_watch_secs", "turn_watch", Unit::Ticks),
+    (
+        &["levels"],
+        "reflex_contact_secs",
+        "reflex_contact",
+        Unit::TicksF,
+    ),
+    (
+        &["levels"],
+        "reflex_contact_calm_secs",
+        "reflex_contact_calm",
+        Unit::TicksF,
+    ),
+    (&["budget"], "max_defer_secs", "max_defer", Unit::Ticks),
+    (&["strategy"], "cadence_secs", "cadence", Unit::Ticks),
+    (&["strategy"], "block_secs", "block_ticks", Unit::Ticks),
+    (&["strategy"], "max_secs", "max_ticks", Unit::Ticks),
+];
+
+/// Refuse the tick-denominated keys of the roster format before they were
+/// seconds: a rename with a clear message, never a silent dual format. `table`
+/// is a parsed `[tuning]` table.
+pub fn reject_tick_keys(table: &toml::Table) -> Result<(), String> {
+    for (path, new, old, _) in DURATIONS.iter() {
+        let mut at = Some(table);
+        for step in *path {
+            at = at
+                .and_then(|t| t.get(*step))
+                .and_then(toml::Value::as_table);
+        }
+        if at.is_some_and(|t| t.contains_key(*old)) {
+            return Err(format!(
+                "[tuning.{}] {old} is now {new}: tuning durations are written in seconds",
+                path.join(".")
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The tuning as the table it had when every duration was written in ticks of
+/// `REFERENCE_HZ`: the shape the rating id hashes, so ids survive the move to
+/// seconds.
+pub(crate) fn reference_table(tuning: &Tuning) -> Option<toml::Table> {
+    let mut table = toml::Table::try_from(tuning).ok()?;
+    for (path, new, old, unit) in DURATIONS.iter() {
+        let mut at = Some(&mut table);
+        for step in *path {
+            at = at
+                .and_then(|t| t.get_mut(*step))
+                .and_then(toml::Value::as_table_mut);
+        }
+        let section = at?;
+        let secs = section.remove(*new)?.as_float()?;
+        let value = match unit {
+            Unit::Ticks => toml::Value::Integer(i64::from(secs_to_ticks(secs, REFERENCE_HZ, 0))),
+            Unit::TicksF => toml::Value::Float(f64::from(secs_to_ticks_f(secs, REFERENCE_HZ))),
+            Unit::PerSec => toml::Value::Float(f64::from((secs / REFERENCE_HZ) as f32)),
+        };
+        section.insert((*old).to_string(), value);
+    }
+    Some(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::BotBuild;
+
+    fn roster_tuning() -> Tuning {
+        crate::roster::builtin_tuning().unwrap()
+    }
+
+    /// The shipped seconds are the old tick counts at the reference rate.
+    #[test]
+    fn the_roster_in_seconds_is_the_old_ticks_at_120() {
+        let t = roster_tuning();
+        assert_eq!(t.search.race_horizon, 400);
+        assert_eq!(t.search.race_max_ticks, 2048);
+        assert_eq!(t.search.race_ticks, 160.0);
+        assert_eq!(t.strategy.cadence, 30);
+        assert_eq!(t.strategy.block_ticks, 150);
+        assert_eq!(t.strategy.max_ticks, 1024);
+        assert_eq!(t.replan.max_stale, 24);
+        assert_eq!(t.replan.calm_ticks, 70.0);
+        assert_eq!(t.replan.turn_watch, 12);
+        assert_eq!(t.budget.max_defer, 2);
+        assert_eq!(t.engage.ramp, 600.0);
+        assert_eq!(t.cut.ticks, 450.0);
+        assert_eq!(t.heat.span, 500.0);
+        assert_eq!(t.room.clear_ticks, 20.0);
+        assert_eq!(t.room.rollout_reach, 9.0);
+        assert_eq!(t.levels.reflex_contact, 250.0);
+        assert_eq!(t.tiers.t2.max_horizon, 36);
+    }
+
+    /// Durations scale with the rate; counts and distances do not.
+    #[test]
+    fn durations_follow_the_session_rate() {
+        let base = roster_tuning();
+        let slow = base.at(60.0);
+        assert_eq!(slow.search.race_horizon, 200);
+        assert_eq!(slow.strategy.cadence, 15);
+        assert_eq!(slow.replan.max_stale, 12);
+        assert_eq!(slow.heat.span, 250.0);
+        assert_eq!(slow.room.rollout_reach, 18.0);
+        let fast = base.at(240.0);
+        assert_eq!(fast.search.race_horizon, 800);
+        assert_eq!(fast.strategy.max_ticks, 2048);
+        assert_eq!(fast.room.rollout_reach, 4.5);
+        assert_eq!(fast.tiers.full.max_horizon, 128);
+        assert_eq!(fast.search.verify_top, base.search.verify_top);
+        assert_eq!(fast.room.rollout_margin, base.room.rollout_margin);
+        // The same file at the reference rate again.
+        assert_eq!(fast.at(REFERENCE_HZ), base);
+    }
+
+    /// A duration that would round to 0 never stalls the planner.
+    #[test]
+    fn a_duration_that_rounds_to_nothing_is_one_tick_where_zero_would_stall() {
+        let mut t = roster_tuning();
+        t.search.race_horizon_secs = 0.0001;
+        t.strategy.block_secs = 0.0;
+        t.strategy.cadence_secs = 0.0;
+        let t = t.at(120.0);
+        assert_eq!(t.search.race_horizon, 1);
+        assert_eq!(t.strategy.block_ticks, 1);
+        assert_eq!(t.strategy.cadence, 0, "0 keeps the strategic map off");
+    }
+
+    #[test]
+    fn a_brain_converts_its_build_once_at_its_rate() {
+        let build = crate::roster::builtin().unwrap().remove(0);
+        let brain = crate::Brain::new(build.clone(), 1, 0, 60.0);
+        assert_eq!(brain.hz(), 60.0);
+        assert_eq!(brain.build.knobs.reaction_ticks, 11);
+        assert_eq!(brain.build.tuning.search.race_horizon, 200);
+        // A new life keeps the rate.
+        assert_eq!(brain.reborn(2).build.knobs.reaction_ticks, 11);
+        // The file's build is untouched, in seconds.
+        assert_eq!(build.knobs.reaction_secs, brain.build.knobs.reaction_secs);
+    }
+
+    #[test]
+    fn the_rating_id_does_not_depend_on_the_rate() {
+        let build: BotBuild = crate::roster::builtin().unwrap().remove(0);
+        assert_eq!(build.rating_id(), build.clone().at(60.0).rating_id());
+        assert_eq!(build.rating_id(), build.clone().at(240.0).rating_id());
+    }
+
+    #[test]
+    fn the_tick_keys_of_the_old_format_are_refused_with_the_new_name() {
+        let text = crate::roster::BUILTIN_TEXT
+            .replace("race_horizon_secs = 3.333333333", "race_horizon = 400");
+        let err = crate::roster::parse(&text).unwrap_err();
+        assert!(
+            err.contains("race_horizon is now race_horizon_secs"),
+            "{err}"
+        );
+        let text = crate::roster::BUILTIN_TEXT
+            .replace("reaction_secs = 0.183333333", "reaction_ticks = 22");
+        let err = crate::roster::parse(&text).unwrap_err();
+        assert!(err.contains("reaction_ticks is now reaction_secs"), "{err}");
+        let spec: crate::spec::BuildSpec =
+            toml::from_str("name = \"X\"\nbot = \"duelist\"\n[knobs]\nhorizon_ticks = 9").unwrap();
+        let err = spec.build().unwrap_err();
+        assert!(err.contains("horizon_ticks is now horizon_secs"), "{err}");
     }
 }

@@ -10,8 +10,8 @@
 //! name = "Rung 1"
 //! personality = "trapper"
 //! [build.knobs]
-//! reaction_ticks = 7
-//! horizon_ticks = 40
+//! reaction_secs = 0.058333333   # durations are seconds (7 ticks at 120 Hz)
+//! horizon_secs = 0.333333333
 //! variety = 2
 //! noise = 0.28
 //! [build.weights]
@@ -22,7 +22,10 @@
 //! The default roster of the game is `rosters/default.toml` in this crate; any
 //! runner can read the same file by path.
 //!
-//! Every knob, weight and tuning value is written out, so a roster keeps
+//! Durations (`[tuning]` keys ending in `_secs`, the knobs `reaction_secs` and
+//! `horizon_secs`) are seconds, converted to ticks at the session's rate when a
+//! brain is built (`Brain::new`); the keys of the older tick-denominated format
+//! are refused with the new name. Every knob, weight and tuning value is written out, so a roster keeps
 //! playing the same after the presets change. Every build of a file shares
 //! its tuning.
 
@@ -54,7 +57,21 @@ struct Entry {
 
 /// Parse a roster; names must be unique and there must be at least one build.
 pub fn parse(text: &str) -> Result<Vec<BotBuild>, String> {
-    let file: File = toml::from_str(text).map_err(|e| e.to_string())?;
+    let raw: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(tuning) = raw.get("tuning").and_then(toml::Value::as_table) {
+        crate::tuning::reject_tick_keys(tuning)?;
+    }
+    for build in raw
+        .get("build")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(knobs) = build.get("knobs").and_then(toml::Value::as_table) {
+            crate::config::reject_tick_knobs(knobs)?;
+        }
+    }
+    let file: File = raw.try_into().map_err(|e: toml::de::Error| e.to_string())?;
     if file.build.is_empty() {
         return Err("roster has no [[build]]".into());
     }
@@ -65,12 +82,15 @@ pub fn parse(text: &str) -> Result<Vec<BotBuild>, String> {
     Ok(file
         .build
         .into_iter()
-        .map(|e| BotBuild {
-            name: e.name,
-            personality: e.personality,
-            knobs: e.knobs,
-            weights: e.weights,
-            tuning: file.tuning,
+        .map(|e| {
+            BotBuild {
+                name: e.name,
+                personality: e.personality,
+                knobs: e.knobs,
+                weights: e.weights,
+                tuning: file.tuning,
+            }
+            .at(crate::tuning::REFERENCE_HZ)
         })
         .collect())
 }

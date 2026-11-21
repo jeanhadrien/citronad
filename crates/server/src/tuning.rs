@@ -848,7 +848,7 @@ mod tests {
                 Score::default(),
                 DisplayName(build.name.clone()),
                 BotBrain {
-                    brain: bots::Brain::new(build, slot as u64 + 1, slot),
+                    brain: bots::Brain::new(build, slot as u64 + 1, slot, shared::TICK_HZ),
                 },
             ));
         }
@@ -901,7 +901,10 @@ mod tests {
             .iter(&room.world)
             .map(|b| b.brain.seed())
             .collect();
-        let text = bots::roster::BUILTIN_TEXT.replace("race_horizon = 400", "race_horizon = 555");
+        let text = bots::roster::BUILTIN_TEXT.replace(
+            "race_horizon_secs = 3.333333333",
+            "race_horizon_secs = 4.625",
+        );
         room.propose_roster(&text);
         room.tick(1);
         let after = room.bots();

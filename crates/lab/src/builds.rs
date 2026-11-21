@@ -130,11 +130,13 @@ pub fn preset_knobs(level: u32) -> Result<BTreeMap<String, Param>, String> {
 }
 
 /// Shortest decimal text of a number as stored (`f32` for weights and
-/// knobs, so `0.15` prints as `0.15`).
+/// knobs, so `0.15` prints as `0.15`; `f64` for durations in seconds, which
+/// an `f32` would round).
 fn number(value: &Value) -> String {
     match value {
         Value::Integer(v) => v.to_string(),
-        Value::Float(v) => format!("{:?}", *v as f32),
+        Value::Float(v) if f64::from(*v as f32) == *v => format!("{:?}", *v as f32),
+        Value::Float(v) => format!("{v:?}"),
         other => other.to_string(),
     }
 }

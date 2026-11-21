@@ -268,7 +268,7 @@ impl Lab {
         let mut field = SpawnField::walls(&mut world).expect("the arena was just spawned");
         let placements = scenario
             .scene
-            .place(&mut field, seed)
+            .place(&mut field, seed, shared::TICK_HZ)
             .unwrap_or_else(|e| panic!("{e}"));
         for ((spec, respawn_after), placement) in
             specs.iter().zip(&scenario.respawn_after).zip(placements)

@@ -10,8 +10,8 @@ difficulty = 500
 respawn_after = 240
 [rider.knobs]
 noise = 1.0
-horizon_ticks = 1
-reaction_ticks = 400
+horizon_secs = 0.008333333
+reaction_secs = 3.333333333
 
 [[rider]]
 name = "strong"

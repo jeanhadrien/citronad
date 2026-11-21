@@ -31,8 +31,14 @@ impl Scene {
     /// `field`. A fixed `at` is kept; the other riders take a safe spawn
     /// seeded by their name and `seed`, clear of every fixed start and laid
     /// trail wherever it comes in the file. Bots get their brain, in planning
-    /// slots by order among the bots.
-    pub fn place(&self, field: &mut SpawnField, seed: u64) -> Result<Vec<Placement>, String> {
+    /// slots by order among the bots; their brains convert the builds'
+    /// durations (seconds) at `hz`, the session's tick rate.
+    pub fn place(
+        &self,
+        field: &mut SpawnField,
+        seed: u64,
+        hz: f64,
+    ) -> Result<Vec<Placement>, String> {
         for rider in &self.riders {
             if let Some(at) = rider.at {
                 field.occupy(at.position);
@@ -57,7 +63,7 @@ impl Scene {
                 };
                 let brain = rider.bot.clone().map(|build| {
                     slot += 1;
-                    Brain::new(build, brain_seed(rider_seed, lives), slot - 1)
+                    Brain::new(build, brain_seed(rider_seed, lives), slot - 1, hz)
                 });
                 Ok(Placement {
                     start: rider.start(spawn),

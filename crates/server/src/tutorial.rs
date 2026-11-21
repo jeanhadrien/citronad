@@ -51,7 +51,7 @@ pub fn load(text: &str) -> Result<Vec<Step>, String> {
         world.spawn((Arena, size, WallSegments(step_walls(step, size))));
         let mut field = SpawnField::walls(&mut world).ok_or("no arena")?;
         step.scene
-            .place(&mut field, scene::step::SEED)
+            .place(&mut field, scene::step::SEED, shared::TICK_HZ)
             .map_err(|e| format!("step {}: {e}", i + 1))?;
     }
     Ok(steps)
@@ -333,7 +333,10 @@ fn apply_scene(world: &mut World, human: Entity) {
     world.resource_mut::<DriveTick>().0 = 0;
     let placements = SpawnField::walls(world)
         .ok_or_else(|| "no arena".to_owned())
-        .and_then(|mut field| step.scene.place(&mut field, scene::step::SEED));
+        .and_then(|mut field| {
+            step.scene
+                .place(&mut field, scene::step::SEED, shared::TICK_HZ)
+        });
     let placements = match placements {
         Ok(placements) => placements,
         // `load` placed every step already: only a broken arena gets here.
