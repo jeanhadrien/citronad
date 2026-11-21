@@ -90,7 +90,7 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
     let starts = [
         (Vec2::new(-600.0, 0.0), Vec2::X),
         (Vec2::new(-560.0, -300.0), Vec2::Y),
-        (Vec2::new(1000.0, 400.0), Vec2::X),
+        (Vec2::new(ARENA_WIDTH * 0.5, 400.0), Vec2::X),
     ];
     let riders: Vec<Entity> = starts
         .iter()

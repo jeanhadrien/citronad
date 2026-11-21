@@ -169,13 +169,10 @@ fn nearest_contact(
     best
 }
 
-/// Grind strength in `0..=1` of an obstacle `hit` units to the side: 1 at
-/// contact, 1/3 at `GRIND_OFFSET`, 0 from `GRIND_RANGE` on.
+/// Grind strength of an obstacle `hit` units to the side: 1 nearer than
+/// `grind_range`, 0 from it on. Flat: hovering pays as much as touching.
 pub fn grind_strength(tick: &TickParams, hit: f32) -> f32 {
-    if hit >= tick.grind_range {
-        return 0.0;
-    }
-    (1.0 / (hit + tick.grind_offset) - tick.grind_far) * tick.grind_norm
+    if hit < tick.grind_range { 1.0 } else { 0.0 }
 }
 
 /// Distance the rubber zone in front of a rider cruising at `cruise` reaches:
@@ -190,9 +187,8 @@ pub fn normal_step(tick: &TickParams, cruise: f32) -> f32 {
     tick.base_speed * cruise * tick.tick_secs
 }
 
-/// Grind strength in `0..=1` for one side ray: 1 touching an obstacle,
-/// falling hyperbolically (`1/(d + GRIND_OFFSET)`, Armagetron's wall
-/// acceleration profile) to 0 at `GRIND_RANGE`. The two sides are summed by
+/// Grind strength in `0..=1` for one side ray: 1 for an obstacle nearer than
+/// `GRIND_RANGE`, 0 otherwise (`grind_strength`). The two sides are summed by
 /// the caller. Rules:
 /// - the rider's own trail counts, but only from `OWN_GRIND_MIN_FROM_HEAD`
 ///   segments behind the head (see `contacts`), so a U-turn's outbound leg is
@@ -441,9 +437,10 @@ mod tests {
         assert_eq!(grind_left(&[at(20.0, Some(1))]).1, Some(Contact::Trail(1)));
         assert_eq!(grind_left(&[at(20.0, Some(4))]).1, Some(Contact::Trail(4)));
         assert_eq!(grind_left(&[at(20.0, None)]).1, Some(Contact::Wall));
-        // The nearest pays most, whatever it is.
+        // Flat strength: anything in range pays the same, so the contact goes
+        // by `Contact::rank` (a foreign trail first), not by distance.
         let own_nearer = [at(40.0, Some(4)), at(20.0, Some(1))];
-        assert_eq!(grind_left(&own_nearer).1, Some(Contact::Trail(1)));
+        assert_eq!(grind_left(&own_nearer), (1.0, Some(Contact::Trail(4))));
         // Out of reach: no strength and no contact.
         assert_eq!(
             grind_left(&[at(TICK.grind_range + 1.0, Some(4))]),

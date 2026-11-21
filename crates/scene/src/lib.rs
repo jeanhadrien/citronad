@@ -428,7 +428,7 @@ mod tests {
                 .unwrap_err()
                 .contains("along x or y")
         );
-        let long = rider("[[-990, 990], [990, 990], [990, 0]]");
+        let long = rider("[[-700, 500], [700, 500], [700, 0], [-700, 0]]");
         assert!(hosted(&long).unwrap_err().contains("longer"));
         assert!(hosted(&rider("[[-1200, 0]]")).is_err(), "outside");
     }

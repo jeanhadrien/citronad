@@ -571,7 +571,11 @@ mod tests {
         world.spawn((Arena, params, WallSegments(walls.clone())));
         let a = cycle(&mut world, Vec2::new(-600.0, 0.0), Vec2::X);
         // Along the south wall, inside its grind range, riding fast.
-        let b = cycle(&mut world, Vec2::new(0.0, -930.0), Vec2::X);
+        let b = cycle(
+            &mut world,
+            Vec2::new(0.0, -ARENA_HEIGHT * 0.5 + 20.0),
+            Vec2::X,
+        );
         for (entity, speed) in [(a, 3.0), (b, 2.0)] {
             world.get_mut::<SpeedMult>(entity).unwrap().0 = speed;
             world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = speed;
@@ -657,11 +661,15 @@ mod tests {
     fn a_rider_driving_into_a_wall_dies() {
         let mut world = World::new();
         world.spawn((Arena, WallSegments(arena_walls(ARENA_WIDTH, ARENA_HEIGHT))));
-        let a = cycle(&mut world, Vec2::new(900.0, 0.0), Vec2::X);
+        let a = cycle(
+            &mut world,
+            Vec2::new(ARENA_WIDTH * 0.5 - 100.0, 0.0),
+            Vec2::X,
+        );
         let snapshot = rider_snapshot(&world, &[a]);
         let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200, usize::MAX).unwrap();
         let alive_for = (0..200).take_while(|_| rollout.step(Action::Hold)).count();
-        // 100 units at 3 per tick, then the rubber runs out.
+        // 100 units at 2.5 per tick, then the rubber runs out.
         assert!((40..80).contains(&alive_for), "{alive_for}");
     }
 }

@@ -13,8 +13,8 @@ use bevy::prelude::{Color, Resource};
 use serde::{Deserialize, Serialize};
 
 // Inclusive upper bounds of the rubber warning bands (fraction of base).
-pub const RUBBER_RED_MAX: f32 = 0.2;
-pub const RUBBER_AMBER_MAX: f32 = 0.5;
+pub const RUBBER_RED_MAX: f32 = 0.33;
+pub const RUBBER_AMBER_MAX: f32 = 0.55;
 
 /// An sRGB color usable by Bevy (world) and ratatui (UI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,10 +197,10 @@ mod tests {
     fn rubber_warning_thresholds_are_inclusive() {
         let theme = Theme::default();
         let color = |f| theme.rubber_color(f, RUBBER_RED_MAX, RUBBER_AMBER_MAX);
-        assert_eq!(color(0.51), theme.accent);
-        assert_eq!(color(0.5), theme.warn);
-        assert_eq!(color(0.21), theme.warn);
-        assert_eq!(color(0.2), theme.danger);
+        assert_eq!(color(0.56), theme.accent);
+        assert_eq!(color(0.55), theme.warn);
+        assert_eq!(color(0.34), theme.warn);
+        assert_eq!(color(0.33), theme.danger);
         assert_eq!(color(0.0), theme.danger);
     }
 

@@ -60,11 +60,12 @@ pub enum GridNote {
 }
 
 impl Grid {
-    /// The grid of the default 2000 x 2000 arena: 100 x 100 cells.
+    /// The grid of the default 1500 x 1100 arena: 76 x 56 cells (each side
+    /// rounded up to a multiple of `COARSE`, as `Grid::for_arena` does).
     pub const DEFAULT: Self = Self::new(
         CELL,
-        (ARENA_WIDTH / CELL) as usize,
-        (ARENA_HEIGHT / CELL) as usize,
+        ((ARENA_WIDTH / CELL).ceil() as usize).next_multiple_of(COARSE),
+        ((ARENA_HEIGHT / CELL).ceil() as usize).next_multiple_of(COARSE),
         Vec2::new(-ARENA_WIDTH * 0.5, -ARENA_HEIGHT * 0.5),
     );
 
@@ -813,8 +814,11 @@ mod tests {
 
     #[test]
     fn the_grid_follows_the_arena_and_the_default_is_today_s() {
-        assert_eq!(grid_of(2000.0, 2000.0), Grid::DEFAULT);
-        assert_eq!((Grid::DEFAULT.nx, Grid::DEFAULT.ny), (100, 100));
+        assert_eq!(
+            grid_of(shared::ARENA_WIDTH, shared::ARENA_HEIGHT),
+            Grid::DEFAULT
+        );
+        assert_eq!((Grid::DEFAULT.nx, Grid::DEFAULT.ny), (76, 56));
         let wide = grid_of(3000.0, 1410.0);
         // 150 and ceil(70.5) = 71 -> 72, both multiples of the coarse side.
         assert_eq!((wide.nx, wide.ny), (150, 72));
@@ -930,7 +934,7 @@ mod tests {
         let open = [(Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0))];
         let room = space.measure(&mut scratch, &open, Foes::Off, Vec2::new(0.0, 50.0), 0, 500);
         assert_eq!(room.hug, 0.0);
-        let along = [(Vec2::new(-100.0, -270.0), Vec2::new(100.0, -270.0))];
+        let along = [(Vec2::new(-100.0, -280.0), Vec2::new(100.0, -280.0))];
         let room = space.measure(&mut scratch, &along, Foes::Off, Vec2::new(0.0, 0.0), 0, 500);
         assert!(room.hug > 0.8, "{}", room.hug);
     }
@@ -1256,7 +1260,7 @@ mod tests {
             checks += 1;
         }
         assert!(
-            checks > 800 && lives > 3 && gaps > 10 && laps > 12,
+            checks > 700 && lives > 3 && gaps > 10 && laps > 12,
             "{checks} checks, {lives} new lives, {gaps} gaps, {laps} corners"
         );
     }

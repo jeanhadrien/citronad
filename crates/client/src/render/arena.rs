@@ -17,7 +17,7 @@ use super::layers::Z_GRID;
 use crate::theme::Theme;
 
 /// Grid line spacing in world units.
-pub const GRID_STEP: f32 = 100.0;
+pub const GRID_STEP: f32 = 200.0;
 /// Grid line thickness in world units.
 pub const GRID_THICKNESS: f32 = 1.5;
 /// Smallest grid step the spawn accepts (a smaller one is raised to it).
@@ -185,9 +185,10 @@ mod tests {
     }
 
     #[test]
-    fn the_default_arena_keeps_its_hundred_unit_grid() {
-        assert_eq!(spacing(GRID_STEP, 2000.0), GRID_STEP);
-        assert_eq!(lines(GRID_STEP, 2000.0), 21);
+    fn the_default_arena_keeps_its_grid() {
+        assert_eq!(spacing(GRID_STEP, 1500.0), GRID_STEP);
+        // 1500 is 8 steps and a partial one; the lines still span the axis.
+        assert_eq!(lines(GRID_STEP, 1500.0), 9);
     }
 
     #[test]
@@ -213,7 +214,10 @@ mod tests {
         let arena = world.spawn((Arena, ArenaSize::default())).id();
         world.run_system_cached(spawn_grid).unwrap();
         let first = lines_in(&mut world);
-        assert_eq!(first, 42, "21 lines each way on 2000 x 2000 at step 100");
+        assert_eq!(
+            first, 16,
+            "9 vertical over 1500 and 7 horizontal over 1100 at step 180"
+        );
         world.run_system_cached(respawn_grid).unwrap();
         assert_eq!(lines_in(&mut world), first);
 
@@ -222,9 +226,9 @@ mod tests {
             height: 500.0,
         };
         world.run_system_cached(respawn_grid).unwrap();
-        // 11 vertical lines over 1000 and 6 horizontal over 500.
-        assert_eq!(lines_in(&mut world), 17);
+        // 6 vertical lines over 1000 and 3 horizontal over 500.
+        assert_eq!(lines_in(&mut world), 9);
         world.run_system_cached(respawn_grid).unwrap();
-        assert_eq!(lines_in(&mut world), 17);
+        assert_eq!(lines_in(&mut world), 9);
     }
 }

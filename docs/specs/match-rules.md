@@ -24,7 +24,7 @@ The `[match]` and `[round]` tables of the server config file
 | `round.last_standing` | End the round when at most one rider is alive. Needs `next_round`. |
 | `round.end_without_humans` | Optional, `true` by default. End the round when no human is left in it. |
 | `round.end_without_humans_secs` | Optional, `4` by default. Seconds the bots keep riding after the last human is out, before the round ends; `0` ends it at once. |
-| `round.turn_interval_secs` | Optional, `0.04` by default, in (0, 1]. Shortest time between two executed turns of a rider, bots included (rounded up to whole ticks). A rule of the sim, not of the match: it is stamped on every rider and replicated with it (`TurnInterval`), see `core-gameplay-mechanics.md` §2. |
+| `round.turn_interval_secs` | Optional, `0.03` by default, in (0, 1]. Shortest time between two executed turns of a rider, bots included (rounded up to whole ticks). A rule of the sim, not of the match: it is stamped on every rider and replicated with it (`TurnInterval`), see `core-gameplay-mechanics.md` §2. |
 
 A round may have no end condition (it lasts until the match is dropped), but
 only with `anytime` respawns: with `next_round` and no end condition the dead
@@ -34,7 +34,9 @@ The optional `[fog]` table is documented in `docs/specs/fog.md`.
 
 Shipped configs (`crates/server/config/`): `official.toml`, `dev-cloud.toml`
 and `local.toml` (`just play`) all play five 90 s last-standing
-rounds.
+rounds, with the bots winding down 2 s after the last human leaves
+(`end_without_humans_secs`) and the turn interval pinned at its 0.03 s
+default.
 
 ## Rules
 

@@ -36,7 +36,7 @@ const DEREZ_STREAKS: f32 = 22.0;
 /// A rider first seen with less trail than this has just spawned (as opposed
 /// to one already racing when we connected): only those get a rezz ring.
 const FRESH_SPAWN_TRAIL: f32 = 100.0;
-const RING_RADIUS_WIDE: f32 = 80.0;
+const RING_RADIUS_WIDE: f32 = 155.0;
 
 /// The world effects' numbers, as a resource so the workbench can edit them.
 /// A lower `max_particles` drops the extra live particles at once.

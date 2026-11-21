@@ -543,13 +543,13 @@ mod tests {
     fn changed_keys_name_the_fields_that_differ() {
         let new = SimParams {
             base_speed: 720.0,
-            grind_offset: f32::NAN,
+            grind_range: f32::NAN,
             ..SimParams::DEFAULT
         };
         let mut keys = Vec::new();
         changed_keys("physics", &SimParams::DEFAULT, &new, &mut keys);
         assert_eq!(keys.len(), 2, "{keys:?}");
-        assert!(keys[0].starts_with("physics.base_speed 360"));
+        assert!(keys[0].starts_with("physics.base_speed 300"));
         let mut again = Vec::new();
         changed_keys("physics", &new, &new, &mut again);
         assert!(again.is_empty());
@@ -846,7 +846,7 @@ mod tests {
         let mut room = room(rules);
         room.start();
         let mut nonsense = base(&rules);
-        nonsense.physics.grind_offset = 0.0;
+        nonsense.physics.rubber_approach = 0.0;
         nonsense.physics.spawn_clearance = 0.0;
         nonsense.arena = ArenaSize {
             width: 3000.0,
@@ -855,7 +855,7 @@ mod tests {
         room.propose(nonsense.clone());
         room.end_round();
         let (sim, size, _) = room.params();
-        assert_eq!(sim.grind_offset, 0.0);
+        assert_eq!(sim.rubber_approach, 0.0);
         assert_eq!(size, nonsense.arena);
         let notes = lock(&room.cell).notes.clone();
         assert!(

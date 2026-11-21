@@ -498,14 +498,14 @@ mod tests {
         app.world_mut()
             .resource_mut::<MatchDraft>()
             .physics
-            .grind_offset = 0.0;
+            .rubber_approach = 0.0;
         app.world_mut().write_message(ApplyMatchDraft);
         app.update();
         let state = app.world().resource::<HostState>().tuning().unwrap();
-        assert_eq!(state.pending.unwrap().physics.grind_offset, 0.0);
+        assert_eq!(state.pending.unwrap().physics.rubber_approach, 0.0);
         assert_eq!(state.applied, applied, "nothing lands outside a break");
         assert_eq!(
-            app.world().resource::<MatchDraft>().physics.grind_offset,
+            app.world().resource::<MatchDraft>().physics.rubber_approach,
             0.0
         );
     }

@@ -33,16 +33,16 @@ use crate::tutorial::TutorialState;
 /// Lines kept in memory.
 const LOG_CAP: usize = 50;
 /// Lines shown while typing (the log is the history, the screen stays small).
-const SHOWN_WHILE_TYPING: usize = 20;
+const SHOWN_WHILE_TYPING: usize = 8;
 /// Lines shown while idle (only fresh ones).
 const SHOWN_WHILE_IDLE: usize = 8;
 /// A line stays fully visible this long, then fades out over [`FADE_SECS`].
 const VISIBLE_SECS: f64 = 8.0;
 const FADE_SECS: f64 = 2.0;
 /// Wrap width of the overlay, in cells.
-const WIDTH: u16 = 50;
+const WIDTH: u16 = 45;
 /// A fading line dims in this many colour steps.
-const FADE_STEPS: f32 = 4.0;
+const FADE_STEPS: f32 = 16.0;
 
 /// The chat's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
@@ -509,8 +509,8 @@ mod tests {
     fn fading_is_stepped_and_the_typing_prompt_is_always_shown() {
         let c = Rgb(200, 100, 40);
         assert_eq!(faded(c, 1.0, FADE_STEPS), c);
-        assert_eq!(faded(c, 0.9, FADE_STEPS), faded(c, 0.76, FADE_STEPS));
-        assert_ne!(faded(c, 0.7, FADE_STEPS), faded(c, 0.76, FADE_STEPS));
+        assert_eq!(faded(c, 0.9, FADE_STEPS), faded(c, 0.88, FADE_STEPS));
+        assert_ne!(faded(c, 0.7, FADE_STEPS), faded(c, 0.88, FADE_STEPS));
         assert_eq!(faded(c, 0.0, FADE_STEPS), Rgb(0, 0, 0));
 
         let theme = Theme::default();

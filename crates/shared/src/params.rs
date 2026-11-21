@@ -29,7 +29,6 @@ pub struct SimParams {
     pub speed_decay_per_sec: f32,
     pub speed_recover_per_sec: f32,
     pub grind_range: f32,
-    pub grind_offset: f32,
     pub arena_wall_grind: f32,
     pub grind_accel_per_sec: f32,
     /// A `u32` on the wire, a `usize` at use.
@@ -58,7 +57,6 @@ impl SimParams {
         speed_decay_per_sec: SPEED_DECAY_PER_SEC,
         speed_recover_per_sec: SPEED_RECOVER_PER_SEC,
         grind_range: GRIND_RANGE,
-        grind_offset: GRIND_OFFSET,
         arena_wall_grind: ARENA_WALL_GRIND,
         grind_accel_per_sec: GRIND_ACCEL_PER_SEC,
         own_grind_min_from_head: OWN_GRIND_MIN_FROM_HEAD as u32,
@@ -152,7 +150,6 @@ pub struct TickParams {
     pub min_speed_mult: f32,
     pub turn_speed_factor: f32,
     pub grind_range: f32,
-    pub grind_offset: f32,
     pub arena_wall_grind: f32,
     pub own_grind_min_from_head: usize,
     pub base_rubber: f32,
@@ -163,10 +160,6 @@ pub struct TickParams {
     pub trail_max_length: f32,
     pub contact_epsilon: f32,
     pub stop_margin: f32,
-    /// `1 / (1/offset - 1/(range + offset))`: scales the grind falloff to 1 touching.
-    pub grind_norm: f32,
-    /// `1 / (range + offset)`: the falloff's value at `grind_range`.
-    pub grind_far: f32,
     pub grind_accel: f32,
     pub speed_decay: f32,
     pub speed_recover: f32,
@@ -192,7 +185,6 @@ impl TickParams {
             min_speed_mult: p.min_speed_mult,
             turn_speed_factor: p.turn_speed_factor,
             grind_range: p.grind_range,
-            grind_offset: p.grind_offset,
             arena_wall_grind: p.arena_wall_grind,
             own_grind_min_from_head: p.own_grind_min_from_head as usize,
             base_rubber: p.base_rubber,
@@ -203,8 +195,6 @@ impl TickParams {
             trail_max_length: p.trail_max_length,
             contact_epsilon: p.contact_epsilon,
             stop_margin: p.stop_margin,
-            grind_norm: 1.0 / (1.0 / p.grind_offset - 1.0 / (p.grind_range + p.grind_offset)),
-            grind_far: 1.0 / (p.grind_range + p.grind_offset),
             grind_accel: p.grind_accel_per_sec * tick_secs,
             speed_decay: p.speed_decay_per_sec * tick_secs,
             speed_recover: p.speed_recover_per_sec * tick_secs,
@@ -242,7 +232,6 @@ mod tests {
         same("min_speed_mult", t.min_speed_mult, MIN_SPEED_MULT);
         same("turn_speed_factor", t.turn_speed_factor, TURN_SPEED_FACTOR);
         same("grind_range", t.grind_range, GRIND_RANGE);
-        same("grind_offset", t.grind_offset, GRIND_OFFSET);
         same("arena_wall_grind", t.arena_wall_grind, ARENA_WALL_GRIND);
         assert_eq!(t.own_grind_min_from_head, OWN_GRIND_MIN_FROM_HEAD);
         same("base_rubber", t.base_rubber, BASE_RUBBER);
@@ -261,8 +250,6 @@ mod tests {
         same("trail_max_length", t.trail_max_length, TRAIL_MAX_LENGTH);
         same("contact_epsilon", t.contact_epsilon, CONTACT_EPSILON);
         same("stop_margin", t.stop_margin, STOP_MARGIN);
-        same("grind_norm", t.grind_norm, GRIND_NORM);
-        same("grind_far", t.grind_far, 1.0 / (GRIND_RANGE + GRIND_OFFSET));
         same("grind_accel", t.grind_accel, GRIND_ACCEL);
         same("speed_decay", t.speed_decay, SPEED_DECAY);
         same("speed_recover", t.speed_recover, SPEED_RECOVER);

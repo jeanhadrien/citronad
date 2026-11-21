@@ -176,13 +176,6 @@ pub const KEYS: &[Key] = &[
     ),
     key("physics.grind_range", "GRIND_RANGE", CONSTANTS, 10.0, 300.0),
     key(
-        "physics.grind_offset",
-        "GRIND_OFFSET",
-        CONSTANTS,
-        1.0,
-        100.0,
-    ),
-    key(
         "physics.arena_wall_grind",
         "ARENA_WALL_GRIND",
         CONSTANTS,
@@ -666,11 +659,6 @@ pub fn hints(draft: &MatchDraft) -> Vec<String> {
         },
     );
     let physics = &draft.physics;
-    if physics.grind_offset.is_nan() || physics.grind_offset <= 0.0 {
-        out.push(
-            "grind_offset is not above 0: the grind formula divides by it (NaN riders)".into(),
-        );
-    }
     if physics.spawn_clearance.is_nan() || physics.spawn_clearance <= 0.0 {
         out.push(
             "spawn_clearance is not above 0: the spawn search falls back to a coarse grid".into(),
@@ -826,7 +814,7 @@ mod tests {
         let draft = base();
         assert_eq!(draft.physics, SimParams::DEFAULT);
         assert_eq!(draft.rules.rounds, 5);
-        assert!(draft.fog.on, "local.toml has fog");
+        assert!(!draft.fog.on, "local.toml has fog off");
         assert_eq!(export_toml(&draft, &base()), "");
         assert!(hints(&draft).is_empty(), "{:?}", hints(&draft));
     }
@@ -931,7 +919,6 @@ mod tests {
     #[test]
     fn hints_name_what_a_value_will_do() {
         let mut draft = base();
-        draft.physics.grind_offset = 0.0;
         draft.physics.spawn_clearance = 0.0;
         draft.physics.max_speed_mult = f32::INFINITY;
         draft.arena = ArenaSize {
@@ -942,7 +929,6 @@ mod tests {
         let text = hints(&draft).join("\n");
         for needle in [
             "max_speed_mult is not a finite number",
-            "grind_offset is not above 0",
             "spawn_clearance is not above 0",
             "slows the bots",
             "fitted to the default physics",

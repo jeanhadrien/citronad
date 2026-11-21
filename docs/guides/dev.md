@@ -815,15 +815,15 @@ rollback. Local prediction adds no configured input-delay ticks.
   wait for confirmation and press Space again. A rejected/no-space
   request displays a retry prompt; it does not move the rider or restore rubber.
 - Initial human spawn and manual respawn search the actual arena walls, live
-  trails and rider positions. Candidates require a 100-unit boundary margin
-  and an 80-unit clearance corridor extending 360 units in the chosen heading.
+  trails and rider positions. Candidates require an 85-unit boundary margin
+  and an 80-unit clearance corridor extending 300 units in the chosen heading.
   If no safe candidate is found, the human stays dead and may manually retry.
   This is clearance from **current** geometry, not immunity from moving riders
   or trails grown later. Bots use the same search: when one dies, the same
   entity is placed again after 240 ticks (4 s) with a fresh brain.
 - Queue several turns just before dying; press turn keys while dead, then
   respawn. No pre-death/dead-state turns should execute in the new life. Fresh
-  turns after respawn still all execute, one turn interval apart (0.04 s by
+  turns after respawn still all execute, one turn interval apart (0.03 s by
   default), in OS event order. Disconnect
   and reconnect: there must be no carried-over turn queue, extra camera, overlay,
   or controlled rider.

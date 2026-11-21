@@ -14,10 +14,12 @@ end_screen_secs = 8
 secs = 90
 respawn = "next_round"
 last_standing = true
+end_without_humans_secs = 2
+turn_interval_secs = 0.03
 
 [bots]
 roster = "builtin"
 
-# Fog of war, on for testing (`docs/specs/fog.md`).
+# Fog of war (`docs/specs/fog.md`), off: flip `enabled` to try it.
 [fog]
-enabled = true
+enabled = false

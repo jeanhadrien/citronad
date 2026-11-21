@@ -427,8 +427,8 @@ mod tests {
         assert!(step("{ kind = \"reach\", area = [900, 900, 1100, 1100] }", "").is_err());
         assert!(step("{ kind = \"speed_at_least\", speed = 1.0 }", "").is_err());
         assert!(step("{ kind = \"speed_at_least\", speed = 9.0 }", "").is_err());
-        assert!(step("{ kind = \"speed_at_least\", speed = 1.4 }", "").is_err());
-        assert!(step("{ kind = \"speed_at_least\", speed = 1.5 }", "").is_ok());
+        assert!(step("{ kind = \"speed_at_least\", speed = 2.125 }", "").is_err());
+        assert!(step("{ kind = \"speed_at_least\", speed = 2.2 }", "").is_ok());
         assert!(step("{ kind = \"kill\", rider = \"player\" }", "").is_err());
         assert!(step(reach, "fail = { rider_dead = [\"ghost\"] }\n").is_err());
         assert!(step("{ kind = \"fly\" }", "").is_err());

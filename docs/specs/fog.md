@@ -1,6 +1,6 @@
 # Fog of war
 
-Status: implemented 2026-11 (config, replicated `FogRules`, `shared::visibility`, client fog in `crates/client/src/render/fog.rs`). A room option, off unless the config has a `[fog]` table; on in `official.toml` and `local.toml`. v1
+Status: implemented 2026-11 (config, replicated `FogRules`, `shared::visibility`, client fog in `crates/client/src/render/fog.rs`). A room option, on only when the config's `[fog]` table has `enabled = true`; off in the shipped configs. v1
 is a client-side experiment to find out whether fog is fun: the server only
 says whether fog is on, and each client hides what its rider cannot see.
 
@@ -70,8 +70,9 @@ status entity (absent when fog is off). The client reads them and never
 decides on its own. The workbench's Match tab (`docs/guides/dev.md`) edits all
 of them on a hosted server: fog turns on or off, and the radii change, at the
 next break, by writing or removing `FogRules` (the client already follows its
-presence). Fog applies in every match phase. `official.toml` and `local.toml` (`just play`, "Host a server") turn
-fog on.
+presence). Fog applies in every match phase. The shipped configs
+(`official.toml`, `local.toml`, `dev-cloud.toml`) keep it off
+(`[fog] enabled = false`).
 
 ## Design
 

@@ -14,14 +14,14 @@ use crate::tui::panel::{K as PANEL_K, Panel};
 use crate::tui::raster::RasterParams;
 
 /// Radius of the outline drawn for a lightcycle, in world units.
-pub(super) const RIDER_RADIUS: f32 = 14.0;
+pub(super) const RIDER_RADIUS: f32 = 9.0;
 /// Trail points closer than this to the previous one are dropped before
 /// drawing: a zero-length segment gives a line joint no direction.
 const MIN_SEGMENT: f32 = 0.01;
 /// World-space Y offset of the name label above the rider.
-const NAME_Y_OFFSET: f32 = 26.0;
+const NAME_Y_OFFSET: f32 = 30.0;
 /// World height of a name tag's cell (twice its width); small relative to the
-/// 14-unit rider radius.
+/// 13-unit rider radius.
 const NAME_CELL_H: f32 = 20.0;
 /// Fallback label when `DisplayName` is missing or empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";

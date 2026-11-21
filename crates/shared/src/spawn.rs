@@ -8,14 +8,14 @@ use crate::{
     ShouldHandleDeath, SimParams, SpeedMult, TargetSpeedMult, Trail, WallSegments,
 };
 
-/// A rider (radius 14) starts well outside rubber/sliding range.
+/// A rider (radius 13) starts well outside rubber/sliding range.
 pub const SPAWN_CLEARANCE: f32 = 80.0;
 /// Seconds of forward space a spawn needs (`SimParams::spawn_forward_secs`).
 /// Lives here, not in `constants.rs`, so `PROTOCOL_ID` does not move.
 pub const SPAWN_FORWARD_SECS: f32 = 1.0;
 /// One second of base-speed forward space, with clearance along the full path.
 pub const SPAWN_FORWARD: f32 = crate::BASE_SPEED * SPAWN_FORWARD_SECS;
-pub const SPAWN_WALL_MARGIN: f32 = 100.0;
+pub const SPAWN_WALL_MARGIN: f32 = 85.0;
 
 /// Most clearance-spaced columns or rows the fallback grid tries. A clearance
 /// of zero, a negative one or a huge arena would otherwise make the loop

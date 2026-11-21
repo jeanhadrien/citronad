@@ -51,14 +51,14 @@ fn near_points(actual: &[Vec2], expected: &[Vec2]) {
 }
 
 #[test]
-fn cardinal_velocity_preserves_360_units_per_second() {
+fn cardinal_velocity_preserves_300_units_per_second() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
     schedule.run(&mut world);
-    near(world.get::<Position>(entity).unwrap().0.x, 3.0);
+    near(world.get::<Position>(entity).unwrap().0.x, 2.5);
     near(
-        trail_length(world.get::<Trail>(entity).unwrap(), Vec2::X * 3.0),
-        3.0,
+        trail_length(world.get::<Trail>(entity).unwrap(), Vec2::X * 2.5),
+        2.5,
     );
 }
 
@@ -184,8 +184,8 @@ fn wall_rubber_drains_then_death_clears_trail_once() {
     assert!(world.get::<IsColliding>(entity).unwrap().0);
     assert!(world.get::<IsAlive>(entity).unwrap().0);
     // One unit from the wall the rider closes 28% of the gap and pays for the
-    // rest of its 3-unit step.
-    let lost = 3.0 - RUBBER_APPROACH;
+    // rest of its 2.5-unit step.
+    let lost = BASE_SPEED * TICK_SECS - RUBBER_APPROACH;
     let expected = 10.0 + (10.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN - lost * RUBBER_COST;
     near(world.get::<Rubber>(entity).unwrap().0, expected);
     for _ in 0..3 {
@@ -276,12 +276,12 @@ fn strength_at(d: f32) -> f32 {
 }
 
 #[test]
-fn grind_strength_is_convex_and_reaches_zero_at_the_range() {
-    near(strength_at(0.0), 1.0);
-    near(strength_at(GRIND_OFFSET), 1.0 / 3.0);
-    near(strength_at(GRIND_RANGE), 0.0);
-    // Touching pays far more than hovering: convex, not linear.
-    assert!(strength_at(8.0) < 1.0 - 8.0 / GRIND_RANGE);
+fn grind_strength_is_full_inside_the_range_and_zero_from_it() {
+    assert_eq!(strength_at(0.0), 1.0);
+    // Hovering pays as much as touching: no falloff.
+    assert_eq!(strength_at(GRIND_RANGE * 0.5), 1.0);
+    assert_eq!(strength_at(GRIND_RANGE - 0.01), 1.0);
+    assert_eq!(strength_at(GRIND_RANGE), 0.0);
 }
 
 /// First-tick target speed of a rider with a foreign trail 3 units to each
@@ -307,7 +307,7 @@ fn both_sides_add_up() {
 }
 
 #[test]
-fn grinding_converges_on_a_proximity_scaled_terminal_speed() {
+fn grinding_converges_on_the_terminal_speed() {
     let (mut world, mut schedule) = setup();
     // Ten seconds of riding need more room than the default arena.
     let mut walls = world.query::<&mut WallSegments>();
@@ -496,7 +496,7 @@ fn old_self_segment_collides_but_own_active_and_turn_junction_do_not() {
     near(world.get::<Position>(entity).unwrap().0.x, 0.0);
     near(
         world.get::<Position>(entity).unwrap().0.y,
-        3.0 * TURN_SPEED_FACTOR,
+        BASE_SPEED * TICK_SECS * TURN_SPEED_FACTOR,
     );
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
     assert!(!world.get::<Grinding>(entity).unwrap().any());
@@ -569,7 +569,7 @@ fn simulation_caps_long_straight_trail_without_erasing_active_segment() {
     let mut walls = world.query::<&mut WallSegments>();
     walls.single_mut(&mut world).unwrap().0 = arena_walls(8000.0, 8000.0);
     let entity = cycle(&mut world, Vec2::new(-3000.0, 0.0), Vec2::X);
-    for _ in 0..(TRAIL_MAX_LENGTH / 3.0) as usize + 50 {
+    for _ in 0..(TRAIL_MAX_LENGTH / (BASE_SPEED * TICK_SECS)) as usize + 50 {
         schedule.run(&mut world);
     }
     let trail = world.get::<Trail>(entity).unwrap();
@@ -651,7 +651,7 @@ fn client_advances_only_predicted_player_and_has_no_trail_child_entities() {
     let remote = cycle(&mut world, Vec2::new(100.0, 100.0), Vec2::Y);
     world.get_mut::<ActionState<PlayerInput>>(remote).unwrap().0 = PlayerInput::TurnLeft;
     schedule.run(&mut world);
-    near(world.get::<Position>(local).unwrap().0.x, 3.0);
+    near(world.get::<Position>(local).unwrap().0.x, 2.5);
     near(world.get::<Position>(local).unwrap().0.y, 0.0);
     assert_eq!(
         world.get::<Position>(remote).unwrap().0,
@@ -724,7 +724,7 @@ fn a_turn_inside_the_interval_is_not_executed() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
     let interval = TurnInterval::default().0;
-    assert_eq!(interval, 5, "0.04 s at 120 Hz, rounded up");
+    assert_eq!(interval, 4, "0.03 s at 120 Hz, rounded up");
     let mut turned = Vec::new();
     for tick in 0..3 * u32::from(interval) {
         world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
@@ -858,7 +858,10 @@ fn same_tick_crossing_blocks_the_later_arrival() {
         ],
     );
     schedule.run(&mut world);
-    near(world.get::<Position>(a).unwrap().0.x, 2.0);
+    near(
+        world.get::<Position>(a).unwrap().0.x,
+        BASE_SPEED * TICK_SECS - 1.0,
+    );
     let pb = world.get::<Position>(b).unwrap().0;
     assert!(
         pb.y < 0.0 && pb.y > -0.01,

@@ -48,7 +48,7 @@ The lab wraps a scene in its scenario files; the tutorial's step file
 - Inner walls stop riders from both sides in both windings
   (`crates/lab/scenarios/inner_wall.toml`): riders stop 0.002 short, outside
   the exact-contact escape of `contacts`.
-- Scene walls are owner-less segments: they grind at `ARENA_WALL_GRIND` (0.4).
+- Scene walls are owner-less segments: they grind at `ARENA_WALL_GRIND` (1.0).
 
 ## Test
 

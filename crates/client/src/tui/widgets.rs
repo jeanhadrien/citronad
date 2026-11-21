@@ -13,7 +13,7 @@ use crate::menu::MenuParams;
 use crate::theme::{Rgb, Theme};
 
 /// Cells of a gauge bar (default of `HudParams::gauge_cells`).
-pub const GAUGE_CELLS: usize = 8;
+pub const GAUGE_CELLS: usize = 12;
 
 /// A text span in a theme colour.
 pub fn text(s: impl Into<String>, color: Rgb) -> Span<'static> {
@@ -308,10 +308,10 @@ mod tests {
         let line = |f| gauge("RUB", f, "50%", theme.accent, &theme, GAUGE_CELLS).to_string();
         assert_eq!(
             line(0.5),
-            "RUB [\u{2593}\u{2593}\u{2593}\u{2593}\u{2591}\u{2591}\u{2591}\u{2591}] 50%"
+            "RUB [\u{2593}\u{2593}\u{2593}\u{2593}\u{2593}\u{2593}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}\u{2591}] 50%"
         );
-        assert_eq!(line(0.0), line(0.05));
-        assert_ne!(line(0.0), line(0.07));
+        assert_eq!(line(0.0), line(0.04));
+        assert_ne!(line(0.0), line(0.06));
         assert_eq!(line(7.0), line(1.0));
     }
 

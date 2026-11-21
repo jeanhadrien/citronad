@@ -169,9 +169,10 @@ fn nonsense_values_apply_at_the_break_and_the_server_keeps_running() {
     });
     assert!(started, "round 1 starts with both riders alive");
 
-    // A zero grind offset (NaN riders), no spawn clearance, a 10 x 10 arena.
+    // A zero rubber approach (riders stall at once), no spawn clearance, a
+    // 10 x 10 arena.
     let mut nonsense = base.clone();
-    nonsense.physics.grind_offset = 0.0;
+    nonsense.physics.rubber_approach = 0.0;
     nonsense.physics.spawn_clearance = 0.0;
     nonsense.arena = ArenaSize {
         width: 10.0,

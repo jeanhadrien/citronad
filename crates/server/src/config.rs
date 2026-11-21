@@ -507,7 +507,7 @@ roster = \"builtin\"
         let config = minimal(
             "[physics]
 base_speed = 720.0
-grind_offset = 0.0
+rubber_approach = 0.0
 trail_max_length = -1.0
              [arena]
 width = 300.0
@@ -518,7 +518,7 @@ resend_ticks = 0
         )
         .unwrap();
         assert_eq!(config.physics.base_speed, 720.0);
-        assert_eq!(config.physics.grind_offset, 0.0);
+        assert_eq!(config.physics.rubber_approach, 0.0);
         assert_eq!(config.physics.trail_max_length, -1.0);
         assert_eq!(
             config.physics.max_speed_mult,
@@ -551,6 +551,9 @@ resend_ticks = 0
         for bad in [
             "[physics]
 base_spede = 1.0",
+            // Removed with the grind falloff: an old config fails loudly.
+            "[physics]
+grind_offset = 24.0",
             "[physics]
 base_speed = \"fast\"",
             "[arena]

@@ -19,7 +19,7 @@ use crate::tui::widgets::{GAUGE_CELLS, backed, gauge, stack, text};
 use crate::tui::{Tui, TuiSet};
 
 /// The ping is re-read this often: a live value would redraw every frame.
-const PING_REFRESH_SECS: f64 = 1.0;
+const PING_REFRESH_SECS: f64 = 2.0;
 /// The `SPD` number is re-read this often (about 4 Hz) for the same reason.
 const SPEED_REFRESH_SECS: f64 = 0.25;
 

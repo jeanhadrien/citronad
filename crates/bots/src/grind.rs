@@ -149,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wall_pays_less_than_a_trail_and_a_turn_costs_speed() {
+    fn a_wall_pays_like_a_trail_and_a_turn_costs_speed() {
         let wall = Segment {
             owner: None,
             ..trail(Vec2::new(0.0, 8.0), Vec2::new(900.0, 8.0))
@@ -157,7 +157,8 @@ mod tests {
         let beside = [(Vec2::ZERO, Vec2::new(600.0, 0.0))];
         let on_wall = along(&TICK, &[wall], &beside, 1.0, 3.0, false);
         let on_trail = along(&TICK, &[trail(wall.a, wall.b)], &beside, 1.0, 3.0, false);
-        assert!(on_wall.end > 1.0 && on_wall.end < on_trail.end);
+        assert!(on_wall.end > 1.0);
+        assert_eq!(on_wall.end, on_trail.end);
         let turned = along(&TICK, &[], &beside, 1.0, 3.0, true);
         assert!(turned.mean < 1.0);
     }

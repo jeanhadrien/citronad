@@ -9,7 +9,7 @@
 //! what it does.
 
 use glam::Vec2;
-use shared::physics::{Segment, nearest, normal_step, ray_hit, rubber_cost, rubber_zone};
+use shared::physics::{Segment, nearest, normal_step, ray_hit, rubber_cost};
 use shared::{rotate_left, rotate_right};
 
 use crate::atlas::Atlas;
@@ -1153,18 +1153,22 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
     }
     let tick = &cx.world.physics;
     let cruise = speed.mean.max(cx.params.tuning.room.min_cruise);
-    let (zone, normal) = (rubber_zone(tick, cruise), normal_step(tick, cruise));
+    let normal = normal_step(tick, cruise);
+    // Rubber is paid only once the closing (`rubber_approach` of the gap) is
+    // less than a full step: inside the zone, but below `normal / approach`,
+    // which the `SLOW_DOWN_DISTANCE` floor of the zone can sit far above.
+    let paid = normal / tick.rubber_approach;
     let mut burn = 0.0;
     for (from, to) in path.legs() {
         let dir = (to - from).normalize_or_zero();
         let ahead = cx.atlas.nearest(Some(cx.me as u64), to, dir, false);
-        if ahead >= zone {
+        if ahead >= paid {
             continue;
         }
-        // Each tick in the zone closes `rubber_approach` of the gap, so the
-        // gap shrinks geometrically from the zone's edge down to `ahead`.
-        let ticks = (zone / ahead.max(0.5)).ln() / -(1.0 - tick.rubber_approach).ln();
-        let lost = ticks * normal - (zone - ahead);
+        // Each tick in the paid region closes `rubber_approach` of the gap, so
+        // the gap shrinks geometrically from `paid` down to `ahead`.
+        let ticks = (paid / ahead.max(0.5)).ln() / -(1.0 - tick.rubber_approach).ln();
+        let lost = ticks * normal - (paid - ahead);
         burn += rubber_cost(tick, cruise, lost.max(0.0));
     }
     burn
@@ -1370,9 +1374,9 @@ mod tests {
         let world = world(
             Vec::new(),
             vec![rider(
-                Vec2::new(850.0, 0.0),
+                Vec2::new(ARENA_WIDTH * 0.5 - 150.0, 0.0),
                 Vec2::X,
-                vec![Vec2::new(800.0, 0.0)],
+                vec![Vec2::new(ARENA_WIDTH * 0.5 - 200.0, 0.0)],
             )],
         );
         let outcome = decide(&world, &params(4000, 0.0));
@@ -1419,9 +1423,9 @@ mod tests {
             &context(&atlas(&world), 0, &params),
             &mut Scratch::default(),
         );
-        // 150 units to the left, at 3 units a tick, less the gap kept.
+        // 150 units to the left, at 2.5 units a tick, less the gap kept.
         let step = lanes.iter().find(|m| {
-            m.kind == Kind::Dodge && m.turns()[0].action == Action::Left && m.turns()[1].at == 46
+            m.kind == Kind::Dodge && m.turns()[0].action == Action::Left && m.turns()[1].at == 55
         });
         assert!(step.is_some(), "{lanes:?}");
     }
@@ -1449,7 +1453,11 @@ mod tests {
 
     #[test]
     fn a_late_turn_inside_the_rubber_zone_costs_rubber() {
-        let me = rider(Vec2::new(950.0, 0.0), Vec2::X, vec![Vec2::new(900.0, 0.0)]);
+        let me = rider(
+            Vec2::new(ARENA_WIDTH * 0.5 - 50.0, 0.0),
+            Vec2::X,
+            vec![Vec2::new(ARENA_WIDTH * 0.5 - 100.0, 0.0)],
+        );
         let world = world(Vec::new(), vec![me]);
         let turn = |at| {
             Maneuver::new(
@@ -1461,9 +1469,10 @@ mod tests {
             )
         };
         let mut scratch = Scratch::default();
-        // 50 units to the wall: turning after 12 ticks leaves 14, after 15 ticks 5.
-        let early = only(&world, turn(12), &mut scratch);
-        let late = only(&world, turn(15), &mut scratch);
+        // 50 units to the wall: turning after 4 ticks leaves 40 (outside the
+        // 30-unit zone), after 18 ticks 5 (inside it, past the free approach).
+        let early = only(&world, turn(4), &mut scratch);
+        let late = only(&world, turn(18), &mut scratch);
         assert_eq!(early.terms.rubber, 0.0);
         assert!(late.terms.rubber < 0.0, "{:?}", late.terms);
     }

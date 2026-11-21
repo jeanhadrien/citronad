@@ -565,11 +565,22 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::ArenaSize;
 
     const FOREVER: u16 = u16::MAX;
-    const G: Grid = Grid::DEFAULT;
     const M: usize = 50;
     const CELLS: usize = M * M;
+
+    /// The square 2000 x 2000 arena these tests speak the cell coordinates
+    /// of: 50 x 50 coarse cells.
+    fn g() -> Grid {
+        let (grid, note) = Grid::for_arena(ArenaSize {
+            width: 2000.0,
+            height: 2000.0,
+        });
+        assert!(note.is_none());
+        grid
+    }
 
     fn tuning() -> Strategic {
         Strategic {
@@ -588,7 +599,7 @@ mod tests {
 
     /// The world position of the middle of cell `(x, y)`.
     fn at(x: usize, y: usize) -> Vec2 {
-        G.coarse_pos(y * M + x)
+        g().coarse_pos(y * M + x)
     }
 
     fn open() -> Vec<u16> {
@@ -616,7 +627,7 @@ mod tests {
     fn open_ground_is_split_between_the_riders_and_has_no_chokepoint() {
         let map = Map::build(
             0,
-            &G,
+            &g(),
             &open(),
             &[rider(1, 10, 25), rider(2, 39, 25)],
             &tuning(),
@@ -638,7 +649,7 @@ mod tests {
         wall(&mut grid, 5, 25);
         let map = Map::build(
             0,
-            &G,
+            &g(),
             &grid,
             &[rider(1, 2, 10), rider(2, 30, 25)],
             &tuning(),
@@ -664,7 +675,7 @@ mod tests {
         let mut grid = open();
         wall(&mut grid, 5, 25);
         let sources = [rider(1, 2, 10), rider(2, 8, 25)];
-        let map = Map::build(0, &G, &grid, &sources, &tuning());
+        let map = Map::build(0, &g(), &grid, &sources, &tuning());
         let (small, big) = (map.index_of(1).unwrap(), map.index_of(2).unwrap());
         let cut = map.waypoint(big, small).expect("the door is ours");
         assert_eq!(cut.left, 249);
@@ -678,7 +689,13 @@ mod tests {
         let mut grid = open();
         wall(&mut grid, 5, 25);
         // Both in the room: closing the door cuts neither from the other.
-        let map = Map::build(0, &G, &grid, &[rider(1, 2, 24), rider(2, 3, 26)], &tuning());
+        let map = Map::build(
+            0,
+            &g(),
+            &grid,
+            &[rider(1, 2, 24), rider(2, 3, 26)],
+            &tuning(),
+        );
         assert_eq!(map.waypoint(0, 1), None);
         assert_eq!(map.waypoint(1, 0), None);
     }
@@ -697,7 +714,7 @@ mod tests {
             ..tuning()
         };
         let lefts = |x| {
-            let map = Map::build(0, &G, &grid, &[rider(1, x, 10)], &t);
+            let map = Map::build(0, &g(), &grid, &[rider(1, x, 10)], &t);
             map.seals(0).iter().map(|s| s.left).collect::<Vec<u32>>()
         };
         // Every door seals the first room, the first one tightest: two are kept.
@@ -717,7 +734,7 @@ mod tests {
         for y in 0..M {
             grid[y * M + 25] = 100;
         }
-        let map = Map::build(0, &G, &grid, &[rider(1, 10, 25)], &tuning());
+        let map = Map::build(0, &g(), &grid, &[rider(1, 10, 25)], &tuning());
         assert_eq!(map.chokepoints(), 0);
         // The line is 15 cells away: the field is there at tick 45, before it
         // frees, and does not wait. It crosses where it arrives after tick 100
@@ -732,14 +749,14 @@ mod tests {
         wall(&mut grid, 5, 25);
         wall(&mut grid, 30, 10);
         let sources = [rider(7, 2, 10), rider(3, 8, 25), rider(9, 40, 40)];
-        let a = Map::build(5, &G, &grid, &sources, &tuning());
-        let b = Map::build(5, &G, &grid, &sources, &tuning());
+        let a = Map::build(5, &g(), &grid, &sources, &tuning());
+        let b = Map::build(5, &g(), &grid, &sources, &tuning());
         assert_eq!(a.owner, b.owner);
         assert_eq!(a.arrive, b.arrive);
         assert_eq!(a.seals, b.seals);
         // The order the riders are given in does not matter.
         let rev = [sources[2], sources[0], sources[1]];
-        let c = Map::build(5, &G, &grid, &rev, &tuning());
+        let c = Map::build(5, &g(), &grid, &rev, &tuning());
         assert_eq!(a.owner, c.owner);
         assert_eq!(a.seals, c.seals);
         assert!(a.fresh(20, &[3, 7, 9], 30));

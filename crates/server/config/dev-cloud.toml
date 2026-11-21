@@ -14,6 +14,11 @@ end_screen_secs = 8
 secs = 90
 respawn = "next_round"
 last_standing = true
+end_without_humans_secs = 2
+turn_interval_secs = 0.03
 
 [bots]
 roster = "builtin"
+
+[fog]
+enabled = false
