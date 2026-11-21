@@ -44,6 +44,32 @@ const WIDTH: u16 = 50;
 /// A fading line dims in this many colour steps.
 const FADE_STEPS: f32 = 4.0;
 
+/// The chat's numbers, as a resource so the workbench can edit them.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct ChatParams {
+    pub log_cap: usize,
+    pub shown_while_typing: usize,
+    pub shown_while_idle: usize,
+    pub visible_secs: f64,
+    pub fade_secs: f64,
+    pub width: u16,
+    pub fade_steps: f32,
+}
+
+impl Default for ChatParams {
+    fn default() -> Self {
+        ChatParams {
+            log_cap: LOG_CAP,
+            shown_while_typing: SHOWN_WHILE_TYPING,
+            shown_while_idle: SHOWN_WHILE_IDLE,
+            visible_secs: VISIBLE_SECS,
+            fade_secs: FADE_SECS,
+            width: WIDTH,
+            fade_steps: FADE_STEPS,
+        }
+    }
+}
+
 /// Whether the player is composing a message, and what they typed so far.
 #[derive(Resource, Default)]
 pub struct ChatState {
@@ -106,22 +132,39 @@ pub(crate) fn kill_text(kill: &KillLine) -> String {
 pub struct ChatLog(pub VecDeque<ChatEntry>);
 
 impl ChatLog {
-    fn push(&mut self, entry: ChatEntry) {
-        if self.0.len() == LOG_CAP {
+    fn push(&mut self, entry: ChatEntry, cap: usize) {
+        self.truncate(cap.saturating_sub(1));
+        self.0.push_back(entry);
+    }
+
+    /// Drop the oldest lines until at most `cap` remain.
+    fn truncate(&mut self, cap: usize) {
+        while self.0.len() > cap {
             self.0.pop_front();
         }
-        self.0.push_back(entry);
+    }
+}
+
+/// A lowered `log_cap` drops the oldest lines at once.
+fn apply_log_cap(params: Res<ChatParams>, mut log: ResMut<ChatLog>) {
+    if params.is_changed() && log.0.len() > params.log_cap {
+        log.truncate(params.log_cap);
     }
 }
 
 /// Opacity of a line of the given age: 1 while fresh, then fading to 0.
-pub fn line_alpha(age: f64) -> f32 {
-    (1.0 - (age - VISIBLE_SECS) / FADE_SECS).clamp(0.0, 1.0) as f32
+pub fn line_alpha(age: f64, params: &ChatParams) -> f32 {
+    (1.0 - (age - params.visible_secs) / params.fade_secs).clamp(0.0, 1.0) as f32
 }
 
 /// The lines to draw, oldest first, with their opacity: the recent history
 /// while typing, otherwise only the lines that have not faded away.
-pub fn visible_lines(log: &ChatLog, now: f64, typing: bool) -> Vec<(&ChatEntry, f32)> {
+pub fn visible_lines<'a>(
+    log: &'a ChatLog,
+    now: f64,
+    typing: bool,
+    params: &ChatParams,
+) -> Vec<(&'a ChatEntry, f32)> {
     let mut lines: Vec<_> = log
         .0
         .iter()
@@ -130,15 +173,15 @@ pub fn visible_lines(log: &ChatLog, now: f64, typing: bool) -> Vec<(&ChatEntry, 
             let alpha = if typing {
                 1.0
             } else {
-                line_alpha(now - entry.at)
+                line_alpha(now - entry.at, params)
             };
             (entry, alpha)
         })
         .filter(|(_, alpha)| *alpha > 0.0)
         .take(if typing {
-            SHOWN_WHILE_TYPING
+            params.shown_while_typing
         } else {
-            SHOWN_WHILE_IDLE
+            params.shown_while_idle
         })
         .collect();
     lines.reverse();
@@ -225,32 +268,39 @@ pub fn receive_chat(
         (With<Client>, With<Connected>),
     >,
     mut log: ResMut<ChatLog>,
+    params: Res<ChatParams>,
 ) {
     let at = time.elapsed_secs_f64();
     for (mut chat, mut kills) in &mut clients {
         for line in chat.receive() {
-            log.push(ChatEntry {
-                name: line.name,
-                text: line.text,
-                color: line.color,
-                at,
-                system: false,
-                parts: Vec::new(),
-            });
+            log.push(
+                ChatEntry {
+                    name: line.name,
+                    text: line.text,
+                    color: line.color,
+                    at,
+                    system: false,
+                    parts: Vec::new(),
+                },
+                params.log_cap,
+            );
         }
         // The tutorial server sends a kill line on every failed attempt.
         for kill in kills.receive() {
             if tutorial.active() {
                 continue;
             }
-            log.push(ChatEntry {
-                name: String::new(),
-                text: kill_text(&kill),
-                color: 0,
-                at,
-                system: true,
-                parts: kill_parts(&kill),
-            });
+            log.push(
+                ChatEntry {
+                    name: String::new(),
+                    text: kill_text(&kill),
+                    color: 0,
+                    at,
+                    system: true,
+                    parts: kill_parts(&kill),
+                },
+                params.log_cap,
+            );
         }
     }
 }
@@ -267,6 +317,7 @@ pub fn draw_chat(
     theme: Res<Theme>,
     chat: Res<ChatState>,
     log: Res<ChatLog>,
+    params: Res<ChatParams>,
     look: Res<Look>,
     mut fx: ResMut<Effects>,
     mut newest: Local<f64>,
@@ -274,7 +325,7 @@ pub fn draw_chat(
     if session.phase() != ConnectionPhase::Playing || menu.open {
         return;
     }
-    let lines = visible_lines(&log, time.elapsed_secs_f64(), chat.typing);
+    let lines = visible_lines(&log, time.elapsed_secs_f64(), chat.typing, &params);
     let prompt = chat.typing.then(|| {
         (
             session.name(),
@@ -286,7 +337,7 @@ pub fn draw_chat(
         return;
     }
     let area = tui.area().inner(Margin::new(1, 1));
-    let last = draw_lines(&mut tui.buf, area, &theme, &lines, prompt);
+    let last = draw_lines(&mut tui.buf, area, &theme, &params, &lines, prompt);
     // A line that arrived since the last frame fades in.
     let at = lines.last().map_or(0.0, |(entry, _)| entry.at);
     if let Some(last) = last
@@ -297,17 +348,18 @@ pub fn draw_chat(
     *newest = at;
 }
 
-/// Wrap the entries and the typing prompt to [`WIDTH`] cells and stack them
+/// Wrap the entries and the typing prompt to `params.width` cells and stack them
 /// from the top of `area`; when they do not all fit, the oldest are dropped.
 /// Returns where the newest entry went.
 fn draw_lines(
     buf: &mut Buffer,
     area: Rect,
     theme: &Theme,
+    params: &ChatParams,
     entries: &[(&ChatEntry, f32)],
     prompt: Option<(&str, Rgb, &str)>,
 ) -> Option<Rect> {
-    let area = Rect::new(area.x, area.y, area.width.min(WIDTH), area.height);
+    let area = Rect::new(area.x, area.y, area.width.min(params.width), area.height);
     let wrapped: Vec<Vec<Line<'static>>> = entries
         .iter()
         .map(|(entry, alpha)| {
@@ -317,16 +369,19 @@ fn draw_lines(
                     .iter()
                     .map(|(piece, rider)| {
                         let color = rider.map_or(theme.warn, Rgb::from_u32);
-                        text(piece.clone(), faded(color, *alpha))
+                        text(piece.clone(), faded(color, *alpha, params.fade_steps))
                     })
                     .collect()
             } else {
                 vec![
                     text(
                         format!("{}: ", entry.name),
-                        faded(Rgb::from_u32(entry.color), *alpha),
+                        faded(Rgb::from_u32(entry.color), *alpha, params.fade_steps),
                     ),
-                    text(entry.text.clone(), faded(theme.body, *alpha)),
+                    text(
+                        entry.text.clone(),
+                        faded(theme.body, *alpha, params.fade_steps),
+                    ),
                 ]
             };
             wrap(spans, area.width)
@@ -364,10 +419,10 @@ fn draw_lines(
     })
 }
 
-/// A colour dimmed to the current step of a fade: [`FADE_STEPS`] distinct
+/// A colour dimmed to the current step of a fade: `steps` distinct
 /// values, so a fading line re-rasterises a few times, not every frame.
-fn faded(color: Rgb, alpha: f32) -> Rgb {
-    let k = (alpha * FADE_STEPS).ceil() / FADE_STEPS;
+fn faded(color: Rgb, alpha: f32, steps: f32) -> Rgb {
+    let k = (alpha * steps).ceil() / steps;
     let dim = |c: u8| (f32::from(c) * k).round() as u8;
     Rgb(dim(color.0), dim(color.1), dim(color.2))
 }
@@ -409,6 +464,8 @@ fn wrap(spans: Vec<Span<'static>>, width: u16) -> Vec<Line<'static>> {
 }
 
 pub fn add_chat(app: &mut App) {
+    app.init_resource::<ChatParams>();
+    app.add_systems(Update, apply_log_cap);
     // Before the round bar: where they overlap on a narrow grid, the bar wins.
     app.add_systems(
         Update,
@@ -451,20 +508,21 @@ mod tests {
     #[test]
     fn fading_is_stepped_and_the_typing_prompt_is_always_shown() {
         let c = Rgb(200, 100, 40);
-        assert_eq!(faded(c, 1.0), c);
-        assert_eq!(faded(c, 0.9), faded(c, 0.76));
-        assert_ne!(faded(c, 0.7), faded(c, 0.76));
-        assert_eq!(faded(c, 0.0), Rgb(0, 0, 0));
+        assert_eq!(faded(c, 1.0, FADE_STEPS), c);
+        assert_eq!(faded(c, 0.9, FADE_STEPS), faded(c, 0.76, FADE_STEPS));
+        assert_ne!(faded(c, 0.7, FADE_STEPS), faded(c, 0.76, FADE_STEPS));
+        assert_eq!(faded(c, 0.0, FADE_STEPS), Rgb(0, 0, 0));
 
         let theme = Theme::default();
         let log = log_with(&[0.0, 1.0, 2.0, 3.0]);
-        let entries = visible_lines(&log, 4.0, false);
+        let entries = visible_lines(&log, 4.0, false, &ChatParams::default());
         let mut buf = Buffer::empty(Rect::new(0, 0, 30, 3));
         let area = buf.area;
         let newest = draw_lines(
             &mut buf,
             area,
             &theme,
+            &ChatParams::default(),
             &entries,
             Some(("me", Rgb(9, 9, 9), "hi")),
         );
@@ -476,14 +534,17 @@ mod tests {
     fn log_with(arrivals: &[f64]) -> ChatLog {
         let mut log = ChatLog::default();
         for (i, at) in arrivals.iter().enumerate() {
-            log.push(ChatEntry {
-                name: "a".into(),
-                text: i.to_string(),
-                color: 0,
-                at: *at,
-                system: false,
-                parts: Vec::new(),
-            });
+            log.push(
+                ChatEntry {
+                    name: "a".into(),
+                    text: i.to_string(),
+                    color: 0,
+                    at: *at,
+                    system: false,
+                    parts: Vec::new(),
+                },
+                LOG_CAP,
+            );
         }
         log
     }
@@ -533,7 +594,14 @@ mod tests {
         };
         let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
         let area = buf.area;
-        draw_lines(&mut buf, area, &theme, &[(&entry, 1.0)], None);
+        draw_lines(
+            &mut buf,
+            area,
+            &theme,
+            &ChatParams::default(),
+            &[(&entry, 1.0)],
+            None,
+        );
         let fg = |x| buf[(x, 0)].fg;
         assert_eq!(fg(0), theme.warn.into());
         assert_eq!(fg(2), Rgb::from_u32(0x11_22_33).into());
@@ -542,21 +610,23 @@ mod tests {
 
     #[test]
     fn lines_fade_after_a_while() {
-        assert_eq!(line_alpha(0.0), 1.0);
-        assert_eq!(line_alpha(VISIBLE_SECS), 1.0);
-        assert!((line_alpha(VISIBLE_SECS + FADE_SECS / 2.0) - 0.5).abs() < 1e-6);
-        assert_eq!(line_alpha(VISIBLE_SECS + FADE_SECS), 0.0);
+        let p = ChatParams::default();
+        assert_eq!(line_alpha(0.0, &p), 1.0);
+        assert_eq!(line_alpha(VISIBLE_SECS, &p), 1.0);
+        assert!((line_alpha(VISIBLE_SECS + FADE_SECS / 2.0, &p) - 0.5).abs() < 1e-6);
+        assert_eq!(line_alpha(VISIBLE_SECS + FADE_SECS, &p), 0.0);
     }
 
     #[test]
     fn idle_view_hides_old_lines_and_typing_view_shows_history() {
+        let p = ChatParams::default();
         let log = log_with(&[0.0, 95.0, 99.0]);
-        let idle: Vec<_> = visible_lines(&log, 100.0, false)
+        let idle: Vec<_> = visible_lines(&log, 100.0, false, &p)
             .iter()
             .map(|(entry, _)| entry.text.clone())
             .collect();
         assert_eq!(idle, ["1", "2"]);
-        assert_eq!(visible_lines(&log, 100.0, true).len(), 3);
+        assert_eq!(visible_lines(&log, 100.0, true, &p).len(), 3);
     }
 
     #[test]
@@ -564,6 +634,23 @@ mod tests {
         let log = log_with(&vec![0.0; LOG_CAP + 10]);
         assert_eq!(log.0.len(), LOG_CAP);
         assert_eq!(log.0.front().unwrap().text, "10");
+    }
+
+    #[test]
+    fn lowering_the_cap_truncates_the_log() {
+        let mut app = App::new();
+        app.init_resource::<ChatParams>();
+        app.insert_resource(log_with(&[0.0; 10]));
+        app.add_systems(Update, apply_log_cap);
+        app.update();
+        assert_eq!(app.world().resource::<ChatLog>().0.len(), 10);
+        app.world_mut().resource_mut::<ChatParams>().log_cap = 4;
+        app.update();
+        assert_eq!(app.world().resource::<ChatLog>().0.len(), 4);
+        assert_eq!(
+            app.world().resource::<ChatLog>().0.front().unwrap().text,
+            "6"
+        );
     }
 
     #[test]

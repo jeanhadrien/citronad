@@ -36,6 +36,28 @@ const ON_TRAIL_TOLERANCE: f32 = 2.0;
 /// A respawn farther than this from the old head is a teleport (camera eases).
 const TELEPORT_DISTANCE: f32 = 50.0;
 
+/// The render smoothing's numbers, as a resource so the workbench can edit them.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct SmoothParams {
+    pub lag_decay_secs: f32,
+    pub lag_epsilon: f32,
+    pub max_lag: f32,
+    pub on_trail_tolerance: f32,
+    pub teleport_distance: f32,
+}
+
+impl Default for SmoothParams {
+    fn default() -> Self {
+        SmoothParams {
+            lag_decay_secs: LAG_DECAY_SECS,
+            lag_epsilon: LAG_EPSILON,
+            max_lag: MAX_LAG,
+            on_trail_tolerance: ON_TRAIL_TOLERANCE,
+            teleport_distance: TELEPORT_DISTANCE,
+        }
+    }
+}
+
 /// Ordering: render state is built after the fixed loop, before anything draws.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RenderSet {
@@ -115,15 +137,15 @@ impl OwnRider {
 /// How far the corrected head moved ahead of where the head was predicted at
 /// the same tick, measured along the corrected trail. `None` when the
 /// predicted head is no longer on the trail or sits ahead of it: snap.
-fn correction_lag(corrected_trail: &[Vec2], predicted: Vec2) -> Option<f32> {
-    arc_to_end(corrected_trail, predicted, ON_TRAIL_TOLERANCE)
-        .map(|arc| if arc < LAG_EPSILON { 0.0 } else { arc })
+fn correction_lag(corrected_trail: &[Vec2], predicted: Vec2, p: &SmoothParams) -> Option<f32> {
+    arc_to_end(corrected_trail, predicted, p.on_trail_tolerance)
+        .map(|arc| if arc < p.lag_epsilon { 0.0 } else { arc })
 }
 
 /// Frame-rate independent decay of the correction lag.
-fn decay_lag(lag: f32, dt: f32) -> f32 {
-    let lag = lag * (-dt / LAG_DECAY_SECS).exp();
-    if lag < LAG_EPSILON { 0.0 } else { lag }
+fn decay_lag(lag: f32, dt: f32, p: &SmoothParams) -> f32 {
+    let lag = lag * (-dt / p.lag_decay_secs).exp();
+    if lag < p.lag_epsilon { 0.0 } else { lag }
 }
 
 /// Move the last point of the sim trail in `trail` to `head`, then cut `lag`
@@ -138,6 +160,7 @@ fn draw_head(trail: &mut Vec<Vec2>, head: Vec2, lag: f32) -> Vec2 {
 }
 
 pub fn add_smoothing(app: &mut App) {
+    app.init_resource::<SmoothParams>();
     app.configure_sets(Update, RenderSet::State.before(RenderSet::Draw));
     app.add_systems(FixedPreUpdate, remember_tick_start);
     // Rollback re-runs FixedMain too, so its last tick leaves prev/curr on the
@@ -178,9 +201,9 @@ fn record_tick(mut riders: Query<(&Position, &mut OwnRider)>) {
     }
 }
 
-fn decay_lags(time: Res<Time>, mut riders: Query<&mut OwnRider>) {
+fn decay_lags(time: Res<Time>, params: Res<SmoothParams>, mut riders: Query<&mut OwnRider>) {
     for mut own in &mut riders {
-        own.lag = decay_lag(own.lag, time.delta_secs());
+        own.lag = decay_lag(own.lag, time.delta_secs(), &params);
     }
 }
 
@@ -192,11 +215,14 @@ fn capture_predicted_head(mut riders: Query<&mut OwnRider>) {
 
 /// Runs after the re-simulation: `curr` is now the corrected head of the same
 /// tick the prediction had reached, so the difference is the correction alone.
-fn measure_correction(mut riders: Query<(&Trail, &Position, &mut OwnRider)>) {
+fn measure_correction(
+    params: Res<SmoothParams>,
+    mut riders: Query<(&Trail, &Position, &mut OwnRider)>,
+) {
     for (trail, position, mut own) in &mut riders {
         let corrected = trail.points(position.0);
-        own.lag = match correction_lag(&corrected, own.predicted_before_rollback) {
-            Some(correction) => (own.lag + correction).min(MAX_LAG),
+        own.lag = match correction_lag(&corrected, own.predicted_before_rollback, &params) {
+            Some(correction) => (own.lag + correction).min(params.max_lag),
             None => 0.0,
         };
     }
@@ -213,6 +239,7 @@ fn drop_lag_on_resync(_: On<SyncEvent<InputTimelineConfig>>, mut riders: Query<&
 fn update_own_riders(
     mut commands: Commands,
     fixed: Res<Time<Fixed>>,
+    params: Res<SmoothParams>,
     mut riders: Query<
         (
             Entity,
@@ -238,7 +265,7 @@ fn update_own_riders(
         };
 
         let teleported =
-            life.0 != own.life.0 && rendered.head.distance(position.0) > TELEPORT_DISTANCE;
+            life.0 != own.life.0 && rendered.head.distance(position.0) > params.teleport_distance;
         if own.life != life || !alive.0 {
             *own = OwnRider::new(position.0, life);
             own.teleported = teleported;
@@ -394,7 +421,7 @@ mod tests {
 
     #[test]
     fn correction_is_the_arc_from_the_predicted_head_to_the_corrected_one() {
-        let lag = correction_lag(&trail(), Vec2::new(90.0, 0.0)).unwrap();
+        let lag = correction_lag(&trail(), Vec2::new(90.0, 0.0), &SmoothParams::default()).unwrap();
         assert!((lag - 10.0).abs() < 1e-3);
     }
 
@@ -402,7 +429,7 @@ mod tests {
     fn rollback_without_error_draws_the_plain_interpolated_head() {
         let sim = trail();
         let predicted = sim[1];
-        let lag = correction_lag(&sim, predicted).unwrap();
+        let lag = correction_lag(&sim, predicted, &SmoothParams::default()).unwrap();
         assert_eq!(lag, 0.0);
         let head = Vec2::new(97.5, 0.0);
         let mut out = sim.clone();
@@ -418,15 +445,17 @@ mod tests {
 
     #[test]
     fn sideways_or_overshooting_corrections_snap() {
-        assert_eq!(correction_lag(&trail(), Vec2::new(90.0, 20.0)), None);
-        assert_eq!(correction_lag(&trail(), Vec2::new(105.0, 0.0)), None);
+        let p = SmoothParams::default();
+        assert_eq!(correction_lag(&trail(), Vec2::new(90.0, 20.0), &p), None);
+        assert_eq!(correction_lag(&trail(), Vec2::new(105.0, 0.0), &p), None);
     }
 
     #[test]
     fn lag_decays_independent_of_frame_rate() {
-        let one_step = decay_lag(10.0, 0.032);
-        let two_steps = decay_lag(decay_lag(10.0, 0.016), 0.016);
+        let p = SmoothParams::default();
+        let one_step = decay_lag(10.0, 0.032, &p);
+        let two_steps = decay_lag(decay_lag(10.0, 0.016, &p), 0.016, &p);
         assert!((one_step - two_steps).abs() < 1e-3);
-        assert_eq!(decay_lag(10.0, 1.0), 0.0);
+        assert_eq!(decay_lag(10.0, 1.0, &p), 0.0);
     }
 }

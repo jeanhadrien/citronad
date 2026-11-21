@@ -32,7 +32,34 @@ pub const FOE_HEADING_LEN: f32 = 120.0;
 /// Threat ring radius.
 pub const THREAT_RADIUS: f32 = 60.0;
 /// Debug grid resolution per axis (the overlay's own coarse grid, not the planner's).
+/// Stays a const: it sizes an array and the public cell helpers.
 pub const DEBUG_GRID_N: usize = 32;
+
+/// The bot debug overlay's numbers, as a resource so the workbench can edit
+/// them (`DEBUG_GRID_N` is not one: it is an array length).
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct DebugDrawParams {
+    pub ray_cap: f32,
+    pub duel_range: f32,
+    pub foe_heading_len: f32,
+    pub threat_radius: f32,
+}
+
+impl Default for DebugDrawParams {
+    fn default() -> Self {
+        DebugDrawParams {
+            ray_cap: RAY_CAP,
+            duel_range: DUEL_RANGE,
+            foe_heading_len: FOE_HEADING_LEN,
+            threat_radius: THREAT_RADIUS,
+        }
+    }
+}
+
+/// Register [`DebugDrawParams`].
+pub fn add_debug_draw(app: &mut App) {
+    app.init_resource::<DebugDrawParams>();
+}
 
 /// Overlay gate, read once at startup.
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -147,6 +174,7 @@ type DebugBot = (With<Player>, With<BotDebug>);
 /// debug bot. Runs in `Update` after replication.
 pub fn draw_bot_debug(
     overlay: Res<DebugOverlay>,
+    params: Res<DebugDrawParams>,
     locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
@@ -168,12 +196,12 @@ pub fn draw_bot_debug(
     let Ok((_, pos, dir, dbg, _)) = bots.get(selected) else {
         return;
     };
-    draw_rays(&mut gizmos, pos.head, dir.0, dbg);
-    draw_enemy_link(&mut gizmos, pos.head, dbg);
-    draw_rings(&mut gizmos, pos.head, dbg);
+    draw_rays(&mut gizmos, pos.head, dir.0, dbg, params.ray_cap);
+    draw_enemy_link(&mut gizmos, pos.head, dbg, params.foe_heading_len);
+    draw_rings(&mut gizmos, pos.head, dbg, &params);
     draw_forks(&mut gizmos, pos.head, dir.0, dbg);
     draw_cells(&mut gizmos, pos.head, dbg);
-    draw_ray_cells(&mut gizmos, pos.head, dir.0, dbg);
+    draw_ray_cells(&mut gizmos, pos.head, dir.0, dbg, params.ray_cap);
 }
 
 /// Resolve the selection anchor: local rider, else camera centre, else origin.
@@ -199,23 +227,23 @@ fn debug_anchor(
 }
 
 /// Eight clearance rays, faded by how open each direction is.
-fn draw_rays(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
+fn draw_rays(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug, ray_cap: f32) {
     let directions = ray_directions(dir);
     for (i, ray_dir) in directions.iter().enumerate() {
         let raw = dbg.rays[i];
         let len = if raw.is_finite() {
-            raw.min(RAY_CAP)
+            raw.min(ray_cap)
         } else {
-            RAY_CAP
+            ray_cap
         };
-        let openness = (len / RAY_CAP).clamp(0.0, 1.0);
+        let openness = (len / ray_cap).clamp(0.0, 1.0);
         let color = Color::srgba(0.2, 0.9, 0.9, 0.9 - 0.65 * openness);
         gizmos.line_2d(pos, pos + *ray_dir * len, color);
     }
 }
 
 /// Line from the bot to its foe plus the foe's heading extension.
-fn draw_enemy_link(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug) {
+fn draw_enemy_link(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug, heading_len: f32) {
     if dbg.target == Vec2::ZERO {
         return;
     }
@@ -223,23 +251,23 @@ fn draw_enemy_link(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug) {
     if dbg.foe_dir != Vec2::ZERO {
         gizmos.line_2d(
             dbg.target,
-            dbg.target + dbg.foe_dir.normalize_or_zero() * FOE_HEADING_LEN,
+            dbg.target + dbg.foe_dir.normalize_or_zero() * heading_len,
             Color::srgb(1.0, 0.55, 0.15),
         );
     }
 }
 
 /// Threat ring (alpha by threat) plus the faint duel-range ring.
-fn draw_rings(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug) {
+fn draw_rings(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug, p: &DebugDrawParams) {
     gizmos
         .circle_2d(
             pos,
-            THREAT_RADIUS,
+            p.threat_radius,
             Color::srgba(1.0, 0.2, 0.2, 0.15 + 0.75 * dbg.threat.clamp(0.0, 1.0)),
         )
         .resolution(32);
     gizmos
-        .circle_2d(pos, DUEL_RANGE, Color::srgba(1.0, 1.0, 1.0, 0.12))
+        .circle_2d(pos, p.duel_range, Color::srgba(1.0, 1.0, 1.0, 0.12))
         .resolution(64);
 }
 
@@ -293,7 +321,13 @@ fn cell_center_of(cell: (usize, usize)) -> Vec2 {
 }
 
 /// Draw pierced cells for finite rays given the bot heading.
-pub fn draw_ray_cells(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDebug) {
+pub fn draw_ray_cells(
+    gizmos: &mut Gizmos<FogGizmos>,
+    pos: Vec2,
+    dir: Vec2,
+    dbg: &BotDebug,
+    ray_cap: f32,
+) {
     let cell = ARENA_WIDTH / DEBUG_GRID_N as f32;
     let directions = ray_directions(dir);
     let mut seen = [false; DEBUG_GRID_N * DEBUG_GRID_N];
@@ -302,7 +336,7 @@ pub fn draw_ray_cells(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg:
         if !raw.is_finite() {
             continue;
         }
-        let len = raw.min(RAY_CAP);
+        let len = raw.min(ray_cap);
         let steps = (len / (cell * 0.5)).ceil() as usize;
         for s in 0..=steps.min(64) {
             let p = pos + *ray_dir * (s as f32 * cell * 0.5).min(len);

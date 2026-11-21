@@ -10,6 +10,7 @@ use bevy::prelude::{Resource, Vec2};
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 
+use crate::menu::MenuParams;
 use crate::theme::Rgb;
 
 /// Left/Right step of a slider, as a fraction of its range.
@@ -148,8 +149,8 @@ pub enum Act {
 }
 
 /// Where the value of a row starts, for a row drawn in `rect`.
-pub fn value_x(rect: Rect) -> u16 {
-    rect.x + CARET_W + LABEL_W
+pub fn value_x(rect: Rect, p: &MenuParams) -> u16 {
+    rect.x + p.caret_w + p.label_w
 }
 
 /// Offset and width of each option of an inline row, from [`value_x`]. An
@@ -193,6 +194,9 @@ pub struct Focus {
     pub hole: Option<Rect>,
     /// Pointer position last frame, to tell a moving mouse from a resting one.
     pub cursor: Option<Vec2>,
+    /// The menu layout numbers, copied from the [`MenuParams`] resource by the
+    /// menu each frame (the default until then).
+    pub params: MenuParams,
 }
 
 impl Focus {
@@ -257,7 +261,7 @@ impl Focus {
                 self.chip = (self.chip as isize + side).clamp(0, chips.len() as isize - 1) as usize;
             }
             (Nav::Left | Nav::Right, Kind::Slider { frac, .. }) => {
-                let to = (frac + side as f32 * SLIDER_STEP).clamp(0.0, 1.0);
+                let to = (frac + side as f32 * self.params.slider_step).clamp(0.0, 1.0);
                 return if to == *frac {
                     Act::None
                 } else {
@@ -315,7 +319,7 @@ impl Focus {
             self.sel = i;
             self.chip = 0;
         }
-        let vx = value_x(self.hits[i]);
+        let vx = value_x(self.hits[i], &self.params);
         match &rows[i].kind {
             Kind::Action if click => Act::Press(i, 0),
             Kind::Choice { opts, cur } if click => span_at(opts, vx, x)
@@ -333,8 +337,11 @@ impl Focus {
                 _ => Act::None,
             },
             Kind::Slider { .. } if (click || held) && self.sel == i => {
-                match x.checked_sub(vx).filter(|at| *at < BAR_W) {
-                    Some(at) => Act::Slide(i, f32::from(at) / f32::from(BAR_W - 1)),
+                match x.checked_sub(vx).filter(|at| *at < self.params.bar_w) {
+                    Some(at) => Act::Slide(
+                        i,
+                        f32::from(at) / f32::from(self.params.bar_w.saturating_sub(1).max(1)),
+                    ),
                     None => Act::None,
                 }
             }

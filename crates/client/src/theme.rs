@@ -171,10 +171,10 @@ impl Theme {
     }
 
     /// Warning color for a rubber fraction in [0, 1]: HUD fill and numbers.
-    pub fn rubber_color(&self, fraction: f32) -> Rgb {
-        if fraction <= RUBBER_RED_MAX {
+    pub fn rubber_color(&self, fraction: f32, red_max: f32, amber_max: f32) -> Rgb {
+        if fraction <= red_max {
             self.danger
-        } else if fraction <= RUBBER_AMBER_MAX {
+        } else if fraction <= amber_max {
             self.warn
         } else {
             self.accent
@@ -196,11 +196,12 @@ mod tests {
     #[test]
     fn rubber_warning_thresholds_are_inclusive() {
         let theme = Theme::default();
-        assert_eq!(theme.rubber_color(0.51), theme.accent);
-        assert_eq!(theme.rubber_color(0.5), theme.warn);
-        assert_eq!(theme.rubber_color(0.21), theme.warn);
-        assert_eq!(theme.rubber_color(0.2), theme.danger);
-        assert_eq!(theme.rubber_color(0.0), theme.danger);
+        let color = |f| theme.rubber_color(f, RUBBER_RED_MAX, RUBBER_AMBER_MAX);
+        assert_eq!(color(0.51), theme.accent);
+        assert_eq!(color(0.5), theme.warn);
+        assert_eq!(color(0.21), theme.warn);
+        assert_eq!(color(0.2), theme.danger);
+        assert_eq!(color(0.0), theme.danger);
     }
 
     #[test]

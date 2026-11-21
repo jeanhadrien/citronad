@@ -39,8 +39,8 @@ use shared::{
     PlayerColor,
 };
 
-use super::arena::{GRID_STEP, GRID_THICKNESS};
-use super::camera::CAMERA_VIEW_HEIGHT;
+use super::arena::ArenaLookParams;
+use super::camera::CameraParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
 use crate::theme::Theme;
 use crate::tui::UiCamera;
@@ -58,6 +58,26 @@ const CIRCLE_SIDES: u32 = 32;
 const QUAD_DEPTH: f32 = 100.0;
 /// How far a ghost's color is mixed toward the floor color.
 const GHOST_DIM: f32 = 0.6;
+
+/// The fog view's numbers, as a resource so the workbench can edit them. The
+/// mask texture is resized and the mask mesh rebuilt every frame, so a change
+/// shows at once.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct FogViewParams {
+    pub mask_downscale: u32,
+    pub circle_sides: u32,
+    pub ghost_dim: f32,
+}
+
+impl Default for FogViewParams {
+    fn default() -> Self {
+        FogViewParams {
+            mask_downscale: MASK_DOWNSCALE,
+            circle_sides: CIRCLE_SIDES,
+            ghost_dim: GHOST_DIM,
+        }
+    }
+}
 
 /// Gizmo group that always shows: on layer 0 when fog is off, and on
 /// [`FOG_LAYER`] above the fog when it is on (walls, ghosts, bot debug).
@@ -123,6 +143,7 @@ pub fn add_fog(app: &mut App) {
         .0
         .render_layers = RenderLayers::from_layers(&[0, FOG_LAYER]);
     app.init_resource::<FogDebugOff>();
+    app.init_resource::<FogViewParams>();
     #[cfg(debug_assertions)]
     app.add_systems(Update, toggle_debug_off);
     app.add_systems(
@@ -144,6 +165,8 @@ fn fog_lifecycle(
     rules: Query<(), With<FogRules>>,
     tutorial: Res<TutorialState>,
     off: Res<FogDebugOff>,
+    view: Res<FogViewParams>,
+    look: Res<ArenaLookParams>,
     scene: Option<Res<FogScene>>,
     mut main: Query<
         (Entity, &mut Camera, &Projection, &Transform),
@@ -186,8 +209,8 @@ fn fog_lifecycle(
         arena: Vec4::new(
             ARENA_WIDTH * 0.5,
             ARENA_HEIGHT * 0.5,
-            GRID_STEP,
-            GRID_THICKNESS,
+            look.grid_step,
+            look.grid_thickness,
         ),
         mask: mask.clone(),
     });
@@ -195,7 +218,7 @@ fn fog_lifecycle(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     );
-    let mut first = Mask::default();
+    let mut first = Mask::new(view.circle_sides);
     first.circle(Vec2::ZERO, 1.0);
     first.apply(&mut initial);
     let shapes = meshes.add(initial);
@@ -259,6 +282,9 @@ fn fog_lifecycle(
 fn update_fog(
     time: Res<Time>,
     theme: Res<Theme>,
+    view: Res<FogViewParams>,
+    look: Res<ArenaLookParams>,
+    camera: Res<CameraParams>,
     window: Query<&Window, With<PrimaryWindow>>,
     rules: Query<&FogRules>,
     own: Query<(Entity, &Rendered, &Direction, &IsAlive), (With<Player>, With<OwnRider>)>,
@@ -278,8 +304,8 @@ fn update_fog(
     };
 
     let size = Extent3d {
-        width: (window.physical_width() / MASK_DOWNSCALE).max(1),
-        height: (window.physical_height() / MASK_DOWNSCALE).max(1),
+        width: (window.physical_width() / view.mask_downscale.max(1)).max(1),
+        height: (window.physical_height() / view.mask_downscale.max(1)).max(1),
         depth_or_array_layers: 1,
     };
     if images
@@ -292,16 +318,23 @@ fn update_fog(
         let _ = materials.get_mut(&scene.material);
     }
     let aspect = window.width() / window.height().max(1.0);
-    let scale = Vec3::new(CAMERA_VIEW_HEIGHT * aspect, CAMERA_VIEW_HEIGHT, 1.0);
+    let scale = Vec3::new(camera.view_height * aspect, camera.view_height, 1.0);
     if quad_at.scale != scale {
         quad_at.scale = scale;
     }
 
-    if (theme.is_changed() || scene.is_added())
+    if (theme.is_changed() || look.is_changed() || scene.is_added())
         && let Some(mut material) = materials.get_mut(&scene.material)
     {
         material.floor = theme.background.bevy().to_linear();
         material.grid = theme.grid.bevy().to_linear();
+        // The shader's grid is the arena's: it follows the workbench too.
+        material.arena = Vec4::new(
+            ARENA_WIDTH * 0.5,
+            ARENA_HEIGHT * 0.5,
+            look.grid_step,
+            look.grid_thickness,
+        );
     }
 
     // The dead and the waiting keep the last pose they rode with.
@@ -336,7 +369,7 @@ fn update_fog(
     let polygon = pose.map_or_else(Vec::new, |(eye, heading)| {
         visibility_polygon(eye, heading, rules.cone_angle, rules.cone_range, &segments)
     });
-    let mut mask = Mask::default();
+    let mut mask = Mask::new(view.circle_sides);
     if let Some((eye, _)) = pose {
         mask.fan(eye, polygon.iter().map(|v| v.point));
         mask.circle(eye, FOG_PROXIMITY_RADIUS);
@@ -377,9 +410,13 @@ fn update_fog(
     let live_keys: HashSet<GhostKey> = legs.iter().flatten().map(|l| l.0).collect();
     scene.ghosts.forget_gone(&live_keys);
     let glow = if rules.glow { FOG_GLOW_RADIUS } else { 0.0 };
-    scene
-        .ghosts
-        .draw(&seen_now, glow, theme.background.bevy(), &mut ghosts);
+    scene.ghosts.draw(
+        &seen_now,
+        glow,
+        theme.background.bevy(),
+        view.ghost_dim,
+        &mut ghosts,
+    );
 
     if rules.sparks {
         let me = own.map(|o| o.0);
@@ -456,10 +493,11 @@ impl Ghosts {
         seen_now: &HashMap<GhostKey, (Vec2, Vec2)>,
         glow: f32,
         floor: Color,
+        dim: f32,
         gizmos: &mut Gizmos<FogGizmos>,
     ) {
         for (key, g) in &self.0 {
-            let color = g.color.mix(&floor, GHOST_DIM);
+            let color = g.color.mix(&floor, dim);
             match seen_now.get(key) {
                 Some(&(lo, hi)) => {
                     let grow = Vec2::splat(glow);
@@ -507,13 +545,22 @@ impl Sparks {
 }
 
 /// Triangles of the visible area, built on the CPU and uploaded as one mesh.
-#[derive(Default)]
 struct Mask {
     pos: Vec<[f32; 3]>,
     idx: Vec<u32>,
+    /// Sides of the polygon that stands for a circle.
+    sides: u32,
 }
 
 impl Mask {
+    fn new(sides: u32) -> Self {
+        Mask {
+            pos: Vec::new(),
+            idx: Vec::new(),
+            sides,
+        }
+    }
+
     fn vert(&mut self, p: Vec2) -> u32 {
         self.pos.push([p.x, p.y, 0.0]);
         self.pos.len() as u32 - 1
@@ -533,12 +580,11 @@ impl Mask {
     }
 
     fn circle(&mut self, center: Vec2, radius: f32) {
+        let sides = self.sides;
         self.fan(
             center,
-            (0..=CIRCLE_SIDES).map(|i| {
-                center
-                    + radius
-                        * Vec2::from_angle(i as f32 / CIRCLE_SIDES as f32 * std::f32::consts::TAU)
+            (0..=sides).map(|i| {
+                center + radius * Vec2::from_angle(i as f32 / sides as f32 * std::f32::consts::TAU)
             }),
         );
     }
@@ -646,7 +692,7 @@ mod tests {
 
     #[test]
     fn mask_shapes_index_their_own_vertices() {
-        let mut mask = Mask::default();
+        let mut mask = Mask::new(CIRCLE_SIDES);
         mask.circle(Vec2::ZERO, 1.0);
         mask.rect(Vec2::ZERO, Vec2::ONE);
         assert_eq!(mask.idx.len(), CIRCLE_SIDES as usize * 3 + 6);

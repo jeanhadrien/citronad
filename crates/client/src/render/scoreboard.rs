@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row as TableRow, Table, Widget};
 use shared::{DisplayName, MatchPhase, MatchStatus, Player, PlayerColor, RoundTrip, Score};
 
+use super::round::PanelParams;
 use crate::chat::ChatState;
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
@@ -22,13 +23,13 @@ use crate::tui::{Tui, TuiSet};
 const KEY: KeyCode = KeyCode::Tab;
 
 /// Widest name column, in cells (longer names are cut).
-const NAME_MAX: u16 = 20;
+pub(super) const NAME_MAX: u16 = 20;
 /// Fixed columns: kills, deaths, wins, ping.
-const KILLS_W: u16 = 5;
-const DEATHS_W: u16 = 6;
-const WINS_W: u16 = 4;
-const PING_W: u16 = 7;
-const GAP: u16 = 2;
+pub(super) const KILLS_W: u16 = 5;
+pub(super) const DEATHS_W: u16 = 6;
+pub(super) const WINS_W: u16 = 4;
+pub(super) const PING_W: u16 = 7;
+pub(super) const GAP: u16 = 2;
 
 /// Whether the scoreboard is up this frame; the death panel stays out of its way.
 #[derive(Resource, Default)]
@@ -79,6 +80,7 @@ pub fn draw_scoreboard(
     chat: Res<ChatState>,
     keys: Res<ButtonInput<KeyCode>>,
     theme: Res<Theme>,
+    params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
     riders: Query<
         (
@@ -116,23 +118,25 @@ pub fn draw_scoreboard(
         .collect();
     sort(&mut rows);
     let wins = status.is_some_and(|s| s.rounds > 1);
-    draw_board(&mut tui.buf, &theme, &rows, wins);
+    draw_board(&mut tui.buf, &theme, &rows, wins, &params);
 }
 
 /// The boxed table, centred. Rows past the bottom of the grid are cut.
-fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool) {
+fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool, params: &PanelParams) {
     let name_w = rows
         .iter()
         .map(|r| r.name.chars().count() as u16)
         .max()
         .unwrap_or(0)
-        .clamp(6, NAME_MAX);
-    let mut widths = vec![name_w, KILLS_W, DEATHS_W];
+        // `max(6)` first: a name cap below 6 must not panic `clamp`.
+        .max(6)
+        .min(params.scoreboard_name_max.max(6));
+    let mut widths = vec![name_w, params.kills_w, params.deaths_w];
     if wins {
-        widths.push(WINS_W);
+        widths.push(params.wins_w);
     }
-    widths.push(PING_W);
-    let inner_w = widths.iter().sum::<u16>() + GAP * (widths.len() as u16 - 1);
+    widths.push(params.ping_w);
+    let inner_w = widths.iter().sum::<u16>() + params.gap * (widths.len() as u16 - 1);
     let area = buf.area.centered(
         Constraint::Length(inner_w + 4),
         Constraint::Length(rows.len() as u16 + 3),
@@ -166,7 +170,7 @@ fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool) {
         TableRow::new(cells).style(Style::new().fg(color.into()))
     });
     Table::new(body, widths.iter().map(|w| Constraint::Length(*w)))
-        .column_spacing(GAP)
+        .column_spacing(params.gap)
         .header(TableRow::new(head).style(Style::new().fg(theme.text.into())))
         .render(inner, buf);
 }
@@ -210,7 +214,7 @@ mod tests {
         let rows = [mine, row("Bob", 0, 1, 4)];
         let draw = |wins| {
             let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 60, 20));
-            draw_board(&mut buf, &theme, &rows, wins);
+            draw_board(&mut buf, &theme, &rows, wins, &PanelParams::default());
             buf
         };
         let buf = draw(true);

@@ -16,7 +16,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use shared::{Direction, Grinding, IsAlive, Player, PlayerColor, SpeedMult};
 
-use super::player::RIDER_RADIUS;
+use super::player::RiderLookParams;
 use super::smooth::{RenderSet, Rendered};
 use crate::theme::Theme;
 
@@ -37,6 +37,33 @@ const DEREZ_STREAKS: f32 = 22.0;
 /// to one already racing when we connected): only those get a rezz ring.
 const FRESH_SPAWN_TRAIL: f32 = 100.0;
 const RING_RADIUS_WIDE: f32 = 80.0;
+
+/// The world effects' numbers, as a resource so the workbench can edit them.
+/// A lower `max_particles` drops the extra live particles at once.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct WorldFxParams {
+    pub max_particles: usize,
+    pub max_step_secs: f32,
+    pub drag_per_sec: f32,
+    pub sparks_per_sec: f32,
+    pub derez_streaks: f32,
+    pub fresh_spawn_trail: f32,
+    pub ring_radius_wide: f32,
+}
+
+impl Default for WorldFxParams {
+    fn default() -> Self {
+        WorldFxParams {
+            max_particles: MAX_PARTICLES,
+            max_step_secs: MAX_STEP_SECS,
+            drag_per_sec: DRAG_PER_SEC,
+            sparks_per_sec: SPARKS_PER_SEC,
+            derez_streaks: DEREZ_STREAKS,
+            fresh_spawn_trail: FRESH_SPAWN_TRAIL,
+            ring_radius_wide: RING_RADIUS_WIDE,
+        }
+    }
+}
 
 /// Player toggle for all effects (reduced-motion option).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +109,8 @@ pub struct Fx {
     /// Last seen `IsAlive` per rider, to catch deaths and spawns.
     seen: HashMap<Entity, bool>,
     rng: u32,
+    /// Pool size, copied from [`WorldFxParams`] every frame.
+    max_particles: usize,
 }
 
 impl Default for Fx {
@@ -90,6 +119,7 @@ impl Default for Fx {
             particles: Vec::new(),
             seen: HashMap::default(),
             rng: 0x9E37_79B9,
+            max_particles: MAX_PARTICLES,
         }
     }
 }
@@ -108,14 +138,14 @@ impl Fx {
     }
 
     fn push(&mut self, particle: Particle) {
-        if self.particles.len() < MAX_PARTICLES {
+        if self.particles.len() < self.max_particles {
             self.particles.push(particle);
         }
     }
 
     /// The rider's color bursts outward.
-    fn derez(&mut self, at: Vec2, color: Color, scale: f32) {
-        for _ in 0..(DEREZ_STREAKS * scale).round() as u32 {
+    fn derez(&mut self, at: Vec2, color: Color, scale: f32, p: &WorldFxParams, radius: f32) {
+        for _ in 0..(p.derez_streaks * scale).round() as u32 {
             let angle = self.range(0.0, std::f32::consts::TAU);
             let speed = self.range(120.0, 320.0);
             let len = self.range(6.0, 14.0);
@@ -136,14 +166,14 @@ impl Fx {
             life: 0.45,
             color,
             shape: Shape::Ring {
-                from: RIDER_RADIUS,
-                to: RING_RADIUS_WIDE,
+                from: radius,
+                to: p.ring_radius_wide,
             },
         });
     }
 
     /// A ring collapses onto the new rider.
-    fn rezz(&mut self, at: Vec2, color: Color) {
+    fn rezz(&mut self, at: Vec2, color: Color, p: &WorldFxParams, radius: f32) {
         self.push(Particle {
             pos: at,
             vel: Vec2::ZERO,
@@ -151,8 +181,8 @@ impl Fx {
             life: 0.35,
             color,
             shape: Shape::Ring {
-                from: RING_RADIUS_WIDE,
-                to: RIDER_RADIUS,
+                from: p.ring_radius_wide,
+                to: radius,
             },
         });
     }
@@ -176,8 +206,8 @@ impl Fx {
 }
 
 /// Advance every particle by `dt` seconds and drop the expired ones.
-fn step_particles(particles: &mut Vec<Particle>, dt: f32) {
-    let drag = DRAG_PER_SEC.powf(dt);
+fn step_particles(particles: &mut Vec<Particle>, dt: f32, drag_per_sec: f32) {
+    let drag = drag_per_sec.powf(dt);
     for particle in particles.iter_mut() {
         particle.age += dt;
         particle.pos += particle.vel * dt;
@@ -191,6 +221,8 @@ fn emit_fx(
     time: Res<Time>,
     settings: Res<FxSettings>,
     theme: Res<Theme>,
+    params: Res<WorldFxParams>,
+    look: Res<RiderLookParams>,
     riders: Query<
         (
             Entity,
@@ -205,7 +237,12 @@ fn emit_fx(
     >,
     mut fx: ResMut<Fx>,
 ) {
-    let dt = time.delta_secs().min(MAX_STEP_SECS);
+    if fx.max_particles != params.max_particles {
+        fx.max_particles = params.max_particles;
+        fx.particles.truncate(params.max_particles);
+    }
+    let radius = look.rider_radius;
+    let dt = time.delta_secs().min(params.max_step_secs);
     for (entity, rendered, dir, color, alive, grinding, speed) in &riders {
         let was_alive = fx.seen.insert(entity, alive.0);
         if !settings.enabled {
@@ -213,15 +250,17 @@ fn emit_fx(
         }
         let color = Color::srgb_u32(color.0);
         match (was_alive, alive.0) {
-            (Some(true), false) => fx.derez(rendered.head, color, theme.fx_scale),
-            (Some(false), true) => fx.rezz(rendered.head, color),
-            (None, true) if shared::polyline::length(&rendered.trail) < FRESH_SPAWN_TRAIL => {
-                fx.rezz(rendered.head, color)
+            (Some(true), false) => fx.derez(rendered.head, color, theme.fx_scale, &params, radius),
+            (Some(false), true) => fx.rezz(rendered.head, color, &params, radius),
+            (None, true)
+                if shared::polyline::length(&rendered.trail) < params.fresh_spawn_trail =>
+            {
+                fx.rezz(rendered.head, color, &params, radius)
             }
             _ => {}
         }
         if alive.0 && grinding.any() {
-            let expected = SPARKS_PER_SEC * speed.0 * dt * theme.fx_scale;
+            let expected = params.sparks_per_sec * speed.0 * dt * theme.fx_scale;
             let mut count = expected.floor() as u32;
             if fx.random() < expected.fract() {
                 count += 1;
@@ -235,8 +274,12 @@ fn emit_fx(
     fx.seen.retain(|entity, _| riders.contains(*entity));
 }
 
-fn update_fx(time: Res<Time>, mut fx: ResMut<Fx>) {
-    step_particles(&mut fx.particles, time.delta_secs().min(MAX_STEP_SECS));
+fn update_fx(time: Res<Time>, params: Res<WorldFxParams>, mut fx: ResMut<Fx>) {
+    step_particles(
+        &mut fx.particles,
+        time.delta_secs().min(params.max_step_secs),
+        params.drag_per_sec,
+    );
 }
 
 fn draw_fx(fx: Res<Fx>, mut gizmos: Gizmos) {
@@ -263,6 +306,8 @@ fn draw_fx(fx: Res<Fx>, mut gizmos: Gizmos) {
 pub fn add_fx(app: &mut App) {
     app.init_resource::<Fx>();
     app.init_resource::<FxSettings>();
+    app.init_resource::<WorldFxParams>();
+    app.init_resource::<RiderLookParams>();
     app.add_systems(
         Update,
         (emit_fx, update_fx, draw_fx)
@@ -290,7 +335,7 @@ mod tests {
     #[test]
     fn particles_move_slow_down_and_expire() {
         let mut particles = vec![streak(0.5), streak(0.1)];
-        step_particles(&mut particles, 0.2);
+        step_particles(&mut particles, 0.2, DRAG_PER_SEC);
         assert_eq!(particles.len(), 1, "the short-lived one expired");
         assert!(particles[0].pos.x > 0.0);
         assert!(particles[0].vel.x < 100.0);
@@ -299,12 +344,34 @@ mod tests {
     #[test]
     fn derez_makes_streaks_and_a_ring_within_the_cap() {
         let mut fx = Fx::default();
-        fx.derez(Vec2::ZERO, Color::WHITE, 1.0);
+        let p = WorldFxParams::default();
+        fx.derez(
+            Vec2::ZERO,
+            Color::WHITE,
+            1.0,
+            &p,
+            super::super::player::RIDER_RADIUS,
+        );
         assert_eq!(fx.particles.len(), DEREZ_STREAKS as usize + 1);
         for _ in 0..100 {
-            fx.derez(Vec2::ZERO, Color::WHITE, 2.0);
+            fx.derez(
+                Vec2::ZERO,
+                Color::WHITE,
+                2.0,
+                &p,
+                super::super::player::RIDER_RADIUS,
+            );
         }
         assert_eq!(fx.particles.len(), MAX_PARTICLES);
+    }
+
+    #[test]
+    fn a_lower_cap_drops_the_extra_particles() {
+        let mut world = fx_world();
+        world.resource_mut::<Fx>().particles = vec![streak(1.0); 10];
+        world.resource_mut::<WorldFxParams>().max_particles = 4;
+        world.run_system_once(emit_fx).unwrap();
+        assert_eq!(particles(&world), 4);
     }
 
     fn rider(trail: Vec<Vec2>, alive: bool) -> impl Bundle {
@@ -328,6 +395,8 @@ mod tests {
         world.init_resource::<Fx>();
         world.init_resource::<FxSettings>();
         world.init_resource::<Theme>();
+        world.init_resource::<WorldFxParams>();
+        world.init_resource::<RiderLookParams>();
         world
     }
 

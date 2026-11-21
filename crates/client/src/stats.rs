@@ -29,6 +29,7 @@ use shared::protocol::{FiguresSubscription, ServerFigures, SessionChannel};
 use crate::connection::Session;
 use crate::input::{TurnAckState, TurnTally};
 use crate::render::OverlayLevel;
+use crate::render::perf::PerfParams;
 
 /// Frames `FrameTimeDiagnosticsPlugin` keeps: the window of the frame p99
 /// (about 5 s at 60 fps).
@@ -36,7 +37,7 @@ pub const FRAME_HISTORY: usize = 300;
 /// A frame longer than this (ms) is a hitch.
 pub const HITCH_MS: f64 = 50.0;
 /// Percentile of the frame time shown as "frame p99".
-const FRAME_PERCENTILE: f64 = 0.99;
+pub(crate) const FRAME_PERCENTILE: f64 = 0.99;
 /// Window (seconds) of the rollback rate and depth.
 pub const ROLLBACK_WINDOW_SECS: f64 = 5.0;
 
@@ -159,6 +160,7 @@ pub fn add_stats(app: &mut App) {
     if !app.is_plugin_added::<FrameTimeDiagnosticsPlugin>() {
         app.add_plugins(FrameTimeDiagnosticsPlugin::new(FRAME_HISTORY));
     }
+    app.init_resource::<PerfParams>();
     app.init_resource::<FrameStats>();
     app.init_resource::<NetStats>();
     app.init_resource::<GraphHistory>();
@@ -277,13 +279,14 @@ pub fn percentile(
 pub fn count_new_hitches(
     measurements: impl Iterator<Item = (Instant, f64)>,
     last_seen: &mut Option<Instant>,
+    hitch_ms: f64,
 ) -> u64 {
     let mut hitches = 0;
     for (time, ms) in measurements {
         if last_seen.is_some_and(|seen| time <= seen) {
             continue;
         }
-        if ms > HITCH_MS {
+        if ms > hitch_ms {
             hitches += 1;
         }
         *last_seen = Some(time);
@@ -293,6 +296,7 @@ pub fn count_new_hitches(
 
 fn update_frame_stats(
     store: Res<DiagnosticsStore>,
+    params: Res<PerfParams>,
     mut stats: ResMut<FrameStats>,
     mut last_seen: Local<Option<Instant>>,
     mut scratch: Local<Vec<f64>>,
@@ -312,12 +316,17 @@ fn update_frame_stats(
     if let Some(ms) = frame.value() {
         stats.last_frame_ms = ms;
     }
-    if let Some(p99) = percentile(frame.values().copied(), FRAME_PERCENTILE, &mut scratch) {
+    if let Some(p99) = percentile(
+        frame.values().copied(),
+        params.frame_percentile,
+        &mut scratch,
+    ) {
         stats.frame_p99_ms = p99;
     }
     stats.hitches += count_new_hitches(
         frame.measurements().map(|m| (m.time, m.value)),
         &mut last_seen,
+        params.hitch_ms,
     );
 }
 
@@ -332,13 +341,19 @@ impl RollbackWindow {
     /// Add the counters at `now` and return (rollbacks per second, mean
     /// depth) over the last [`ROLLBACK_WINDOW_SECS`]. Counters that went
     /// backwards (a reset) count as no rollback.
-    pub fn sample(&mut self, now: f64, rollbacks: u32, ticks: u32) -> (f32, Option<f32>) {
+    pub fn sample(
+        &mut self,
+        now: f64,
+        rollbacks: u32,
+        ticks: u32,
+        window_secs: f64,
+    ) -> (f32, Option<f32>) {
         self.samples.push_back((now, rollbacks, ticks));
         // Keep the newest sample at or before the window start as baseline.
         while self
             .samples
             .get(1)
-            .is_some_and(|&(time, _, _)| time <= now - ROLLBACK_WINDOW_SECS)
+            .is_some_and(|&(time, _, _)| time <= now - window_secs)
         {
             self.samples.pop_front();
         }
@@ -375,6 +390,7 @@ fn update_net_stats(
     links: Query<(&Link, Option<&Transport>), (With<Client>, With<Connected>)>,
     prediction: Option<Res<PredictionMetrics>>,
     acks: Res<TurnAckState>,
+    params: Res<PerfParams>,
     mut stats: ResMut<NetStats>,
     mut window: Local<RollbackWindow>,
 ) {
@@ -387,8 +403,12 @@ fn update_net_stats(
         .map_or(0.0, Transport::packet_loss);
     let (rollbacks, ticks) = prediction.map_or((0, 0), |m| (m.rollbacks, m.rollback_ticks));
     stats.rollbacks = rollbacks;
-    (stats.rollbacks_per_sec, stats.rollback_depth) =
-        window.sample(time.elapsed_secs_f64(), rollbacks, ticks);
+    (stats.rollbacks_per_sec, stats.rollback_depth) = window.sample(
+        time.elapsed_secs_f64(),
+        rollbacks,
+        ticks,
+        params.rollback_window_secs,
+    );
     let last = stats.turns;
     accumulate_turns(&mut stats.turns_since_launch, last, acks.tally);
     stats.turns = acks.tally;
@@ -427,15 +447,18 @@ mod tests {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut seen = None;
+        let hitch = |history: &[(Instant, f64)], seen: &mut Option<Instant>| {
+            count_new_hitches(history.iter().copied(), seen, HITCH_MS)
+        };
         let mut history = vec![(at(16), 16.0), (at(32), 51.0), (at(48), HITCH_MS)];
-        assert_eq!(count_new_hitches(history.iter().copied(), &mut seen), 1);
+        assert_eq!(hitch(&history, &mut seen), 1);
         // Same history again (no new frame): nothing new.
-        assert_eq!(count_new_hitches(history.iter().copied(), &mut seen), 0);
+        assert_eq!(hitch(&history, &mut seen), 0);
         // Two new frames, one slow; the oldest one left the history.
         history.remove(0);
         history.push((at(148), 100.0));
         history.push((at(164), 16.0));
-        assert_eq!(count_new_hitches(history.iter().copied(), &mut seen), 1);
+        assert_eq!(hitch(&history, &mut seen), 1);
         assert_eq!(seen, Some(at(164)));
     }
 
@@ -459,17 +482,18 @@ mod tests {
     #[test]
     fn rollback_rate_and_depth_cover_the_window_only() {
         let mut window = RollbackWindow::default();
-        assert_eq!(window.sample(0.0, 0, 0), (0.0, None));
+        let w = ROLLBACK_WINDOW_SECS;
+        assert_eq!(window.sample(0.0, 0, 0, w), (0.0, None));
         // 10 rollbacks of 4 ticks over 2 s.
-        let (rate, depth) = window.sample(2.0, 10, 40);
+        let (rate, depth) = window.sample(2.0, 10, 40, w);
         assert_eq!(rate, 5.0);
         assert_eq!(depth, Some(4.0));
         // Quiet for longer than the window: the old ones age out.
-        window.sample(5.0, 10, 40);
-        let (rate, depth) = window.sample(2.0 + ROLLBACK_WINDOW_SECS + 1.0, 10, 40);
+        window.sample(5.0, 10, 40, w);
+        let (rate, depth) = window.sample(2.0 + ROLLBACK_WINDOW_SECS + 1.0, 10, 40, w);
         assert_eq!((rate, depth), (0.0, None));
         // A counter reset never shows as a burst.
-        let (rate, depth) = window.sample(10.0, 0, 0);
+        let (rate, depth) = window.sample(10.0, 0, 0, w);
         assert_eq!((rate, depth), (0.0, None));
     }
 
@@ -538,6 +562,7 @@ mod tests {
         world.init_resource::<Time<Real>>();
         world.init_resource::<NetStats>();
         world.init_resource::<TurnAckState>();
+        world.init_resource::<PerfParams>();
         world.insert_resource(PredictionMetrics {
             rollbacks: 3,
             rollback_ticks: 12,
