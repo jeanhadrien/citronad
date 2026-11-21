@@ -57,7 +57,42 @@ pub struct FogRules {
     pub cone_angle: f32,
     /// Depth of the vision cone, in world units.
     pub cone_range: f32,
+    /// Proximity rule: radius of the circle around the rider that is always seen.
+    pub proximity_radius: f32,
+    /// Glow rule: radius around every seen trail part. `None`: the room's live
+    /// `grind_range`, so anyone close enough to grind a seen trail is inside
+    /// its glow.
+    pub glow_radius: Option<f32>,
+    /// Sparks rule: radius of the circle around a grinding rider.
+    pub sparks_radius: f32,
+    /// Sparks rule: seconds the circle lasts after the grind ends.
+    pub sparks_secs: f32,
 }
+
+impl FogRules {
+    /// The shipped fog: every rule on, the radii of `visibility.rs`.
+    pub const DEFAULT: Self = Self {
+        glow: true,
+        sparks: true,
+        cone_angle: FOG_CONE_ANGLE,
+        cone_range: FOG_CONE_RANGE,
+        proximity_radius: crate::visibility::FOG_PROXIMITY_RADIUS,
+        glow_radius: None,
+        sparks_radius: crate::visibility::FOG_SPARKS_RADIUS,
+        sparks_secs: crate::visibility::FOG_SPARKS_SECS,
+    };
+}
+
+impl Default for FogRules {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Default full width of the vision cone, in degrees.
+pub const FOG_CONE_ANGLE: f32 = 120.0;
+/// Default depth of the vision cone, in world units.
+pub const FOG_CONE_RANGE: f32 = 380.0;
 
 /// A rider's record this match, reset when a new match starts. Replicated on
 /// the rider for the scoreboard.

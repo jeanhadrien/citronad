@@ -1,8 +1,9 @@
 //! Reading, writing and exporting the fields of a reflected params struct.
 //! Pure over `bevy::reflect`: no egui, no world, so tests need neither.
 //!
-//! Supported leaves are `f32`, `f64`, `u16`, `u32`, `usize` and `bool`; a
-//! nested struct is walked into. Everything else is read-only (shown, never
+//! Supported leaves are `f32`, `f64`, `u16`, `u32`, `i32`, `usize` and `bool`;
+//! a nested struct is walked into, and a field name may be a dotted path
+//! (`physics.base_speed`) into one. Everything else is read-only (shown, never
 //! edited or exported).
 
 use std::fmt;
@@ -18,6 +19,7 @@ pub enum Scalar {
     F64(f64),
     U16(u16),
     U32(u32),
+    I32(i32),
     Usize(usize),
     Bool(bool),
 }
@@ -33,6 +35,8 @@ impl Scalar {
             Some(Scalar::U16(*v))
         } else if let Some(v) = value.try_downcast_ref::<u32>() {
             Some(Scalar::U32(*v))
+        } else if let Some(v) = value.try_downcast_ref::<i32>() {
+            Some(Scalar::I32(*v))
         } else if let Some(v) = value.try_downcast_ref::<usize>() {
             Some(Scalar::Usize(*v))
         } else {
@@ -47,6 +51,7 @@ impl Scalar {
             Scalar::F64(v) => set(target, v),
             Scalar::U16(v) => set(target, v),
             Scalar::U32(v) => set(target, v),
+            Scalar::I32(v) => set(target, v),
             Scalar::Usize(v) => set(target, v),
             Scalar::Bool(v) => set(target, v),
         }
@@ -70,10 +75,16 @@ impl fmt::Display for Scalar {
             Scalar::F64(v) => write!(f, "{v}"),
             Scalar::U16(v) => write!(f, "{v}"),
             Scalar::U32(v) => write!(f, "{v}"),
+            Scalar::I32(v) => write!(f, "{v}"),
             Scalar::Usize(v) => write!(f, "{v}"),
             Scalar::Bool(v) => write!(f, "{v}"),
         }
     }
+}
+
+/// The path of an exposed field name: `physics.base_speed` is two steps.
+pub fn path_of(field: &str) -> Vec<String> {
+    field.split('.').map(str::to_owned).collect()
 }
 
 /// The field at `path` (struct field names, outermost first).
@@ -132,7 +143,7 @@ fn leaves<'a>(
 pub fn export_entry(current: &dyn PartialReflect, entry: &Entry) -> Vec<String> {
     let mut lines = Vec::new();
     for spec in &entry.fields {
-        let root = vec![spec.field.to_owned()];
+        let root = path_of(spec.field);
         let Some(now) = resolve(current, &root) else {
             continue;
         };
@@ -148,7 +159,7 @@ pub fn export_entry(current: &dyn PartialReflect, entry: &Entry) -> Vec<String> 
             if new.to_string() == old.to_string() {
                 continue;
             }
-            let sub: String = path[1..].iter().map(|p| format!(".{p}")).collect();
+            let sub: String = path[root.len()..].iter().map(|p| format!(".{p}")).collect();
             lines.push(format!(
                 "{}: {}{sub} {old} -> {new}",
                 entry.file, spec.konst

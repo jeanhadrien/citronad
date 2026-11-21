@@ -127,3 +127,80 @@ fn a_client_runs_the_rooms_physics_from_its_first_tick_and_agrees_with_the_serve
     assert_eq!(net.clients[0].walls(), shared::arena_walls(3000.0, 2400.0));
     assert_eq!(net.clients[0].arena_seen().len(), 1);
 }
+
+/// Two last-standing rounds with a 100-tick break, so a proposal made during
+/// round 1 lands in the break before round 2.
+fn two_rounds() -> shared::MatchRules {
+    shared::MatchRules {
+        respawn: shared::Respawn::Never,
+        end: shared::EndRules {
+            time_limit: None,
+            last_standing: true,
+            no_human_left: Some(0),
+        },
+        rounds: 2,
+        intermission: 100,
+        final_intermission: 100,
+        needs_human: true,
+    }
+}
+
+#[test]
+fn nonsense_values_apply_at_the_break_and_the_server_keeps_running() {
+    use shared::MatchPhase;
+
+    let _guard = serial();
+    let rules = two_rounds();
+    let base = MatchTuning {
+        rules: MatchRulesDraft::from_rules(&rules),
+        ..MatchTuning::default()
+    };
+    let mut net = Net::with_tuning(rules, base.clone());
+    let ann = net.add_client_with("Ann", |_| {});
+    let bob = net.add_client_with("Bob", |_| {});
+    let started = net.run_until(WAIT, |net| {
+        [ann, bob].iter().all(|&i| {
+            net.clients[i].rider_alive()
+                && net.clients[i]
+                    .match_status()
+                    .is_some_and(|s| s.phase == MatchPhase::Playing && s.round == 1)
+        })
+    });
+    assert!(started, "round 1 starts with both riders alive");
+
+    // A zero grind offset (NaN riders), no spawn clearance, a 10 x 10 arena.
+    let mut nonsense = base.clone();
+    nonsense.physics.grind_offset = 0.0;
+    nonsense.physics.spawn_clearance = 0.0;
+    nonsense.arena = ArenaSize {
+        width: 10.0,
+        height: 10.0,
+    };
+    net.server.propose(nonsense.clone());
+    net.run_server_ticks(10);
+    assert_eq!(
+        net.server.arena_values().0,
+        SimParams::DEFAULT,
+        "a round is never retuned under its riders"
+    );
+
+    // The round ends; the break applies the values as given.
+    let bob_id = net.clients[bob].player_id().unwrap();
+    net.server.kill_rider(&bob_id);
+    let landed = net.run_until(WAIT, |net| net.server.arena_values().1 == nonsense.arena);
+    assert!(landed, "the break applies the proposal");
+    let (sim, size, _) = net.server.arena_values();
+    assert_eq!((sim, size), (nonsense.physics, nonsense.arena));
+
+    // The next round runs on them, and the server and the links outlive it.
+    let from = net.server.tick();
+    net.run_server_ticks(400);
+    assert!(net.server.tick() >= from + 400, "the server keeps ticking");
+    assert_eq!(net.server.link_count(), 2);
+    assert!(net.clients[ann].is_playing() && net.clients[bob].is_playing());
+    // Both clients saw the nonsense arrive on the Arena.
+    assert_eq!(
+        net.clients[ann].arena_seen().last().map(|v| v.1),
+        Some(nonsense.arena)
+    );
+}

@@ -86,6 +86,7 @@ pub fn follow_player(
     mut ease: Local<RespawnEase>,
 ) {
     let (target, teleported) = match player.single() {
+        Ok((rendered, _)) if !rendered.is_finite() => return,
         Ok((rendered, own)) => (rendered.head, own.teleported()),
         Err(_) => (Vec2::ZERO, false),
     };

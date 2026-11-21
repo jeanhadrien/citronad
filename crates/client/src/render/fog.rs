@@ -30,10 +30,7 @@ use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use bevy::window::PrimaryWindow;
 use shared::WallSegments;
 use shared::physics::Segment;
-use shared::visibility::{
-    FOG_GLOW_RADIUS, FOG_PROXIMITY_RADIUS, FOG_SPARKS_RADIUS, FOG_SPARKS_SECS, Vertex,
-    clip_to_circle, visibility_polygon, visible_parts,
-};
+use shared::visibility::{Vertex, clip_to_circle, visibility_polygon, visible_parts};
 use shared::{
     Arena, ArenaSize, Contact, Direction, FogRules, Grinding, IsAlive, Player, PlayerColor,
     SimParams, TICK_SECS, TickParams,
@@ -351,7 +348,7 @@ fn update_fog(
 
     // The dead and the waiting keep the last pose they rode with.
     let own = own.single().ok();
-    let live = own.filter(|o| o.3.0);
+    let live = own.filter(|o| o.3.0 && o.1.is_finite());
     if let Some((_, rendered, dir, _)) = live {
         scene.pose = Some((rendered.head, rendered.heading(dir.0)));
     }
@@ -361,6 +358,9 @@ fn update_fog(
     // Per trail leg: ghost key and color; `None` for the own trail.
     let mut legs: Vec<Option<(GhostKey, Color)>> = Vec::new();
     for (entity, rendered, _, _, color) in &riders {
+        if !rendered.is_finite() {
+            continue;
+        }
         let from = segments.len();
         segments.extend(Segment::trail_legs(&rendered.trail, entity.to_bits()));
         let mine = own.is_some_and(|o| o.0 == entity);
@@ -391,19 +391,20 @@ fn update_fog(
     let mut mask = Mask::new(view.circle_sides);
     if let Some((eye, _)) = pose {
         mask.fan(eye, polygon.iter().map(|v| v.point));
-        mask.circle(eye, FOG_PROXIMITY_RADIUS);
+        mask.circle(eye, rules.proximity_radius);
     }
     let mut seen = seen_spans(&polygon, trail_legs);
     // The proximity circle sees every leg part inside it, trails do not block.
     if let Some((eye, _)) = pose {
         for (leg, s) in segments[..trail_legs].iter().enumerate() {
-            if let Some((a, b)) = clip_to_circle(s.a, s.b, eye, FOG_PROXIMITY_RADIUS) {
+            if let Some((a, b)) = clip_to_circle(s.a, s.b, eye, rules.proximity_radius) {
                 merge_span(seen.entry(leg).or_insert((a, a)), a, b);
             }
         }
     }
+    let glow_radius = glow_radius(rules, &sim);
     if rules.glow {
-        let grow = Vec2::splat(FOG_GLOW_RADIUS);
+        let grow = Vec2::splat(glow_radius);
         // Your own legs are lit by the whole-trail loop below.
         for (leg, &(lo, hi)) in &seen {
             if legs[*leg].is_some() {
@@ -428,7 +429,7 @@ fn update_fog(
     }
     let live_keys: HashSet<GhostKey> = legs.iter().flatten().map(|l| l.0).collect();
     scene.ghosts.forget_gone(&live_keys);
-    let glow = if rules.glow { FOG_GLOW_RADIUS } else { 0.0 };
+    let glow = if rules.glow { glow_radius } else { 0.0 };
     scene.ghosts.draw(
         &seen_now,
         glow,
@@ -441,17 +442,25 @@ fn update_fog(
         let me = own.map(|o| o.0);
         scene.sparks.step(
             time.delta_secs(),
+            rules.sparks_secs,
             riders
                 .iter()
+                .filter(|(_, r, ..)| r.is_finite())
                 .map(|(e, r, grinding, alive, _)| (e, r.head, alive.0 && sparks_on(grinding, me))),
         );
-        for (at, radius) in scene.sparks.circles() {
+        for (at, radius) in scene.sparks.circles(rules.sparks_radius, rules.sparks_secs) {
             mask.circle(at, radius);
         }
     }
     if let Some(mut mesh) = meshes.get_mut(&scene.shapes) {
         mask.apply(&mut mesh);
     }
+}
+
+/// The Glow rule's radius: the room's own when it names one, else the live
+/// grind range, so anyone close enough to grind a seen trail is in its glow.
+fn glow_radius(rules: &FogRules, sim: &SimParams) -> f32 {
+    rules.glow_radius.unwrap_or(sim.grind_range)
 }
 
 /// The seen stretch of each trail leg by leg index (`min`, `max` corners),
@@ -537,29 +546,29 @@ fn sparks_on(grinding: &Grinding, me: Option<Entity>) -> bool {
 
 /// Sparks circles, kept client-side: a rider that grinds your trail reveals a
 /// circle around its head; when the grind ends the circle stays where it was and
-/// shrinks to nothing over `FOG_SPARKS_SECS`.
+/// shrinks to nothing over the rules' `sparks_secs`.
 #[derive(Default)]
 struct Sparks(HashMap<Entity, (Vec2, f32)>);
 
 impl Sparks {
     /// Advance by `dt`. `riders` yields `(rider, head, grinding)`.
-    fn step(&mut self, dt: f32, riders: impl Iterator<Item = (Entity, Vec2, bool)>) {
+    fn step(&mut self, dt: f32, secs: f32, riders: impl Iterator<Item = (Entity, Vec2, bool)>) {
         for (_, (_, left)) in self.0.iter_mut() {
             *left -= dt;
         }
         for (rider, head, grinding) in riders {
             if grinding {
-                self.0.insert(rider, (head, FOG_SPARKS_SECS));
+                self.0.insert(rider, (head, secs));
             }
         }
         self.0.retain(|_, (_, left)| *left > 0.0);
     }
 
     /// `(center, radius)` of every circle to reveal.
-    fn circles(&self) -> impl Iterator<Item = (Vec2, f32)> + '_ {
+    fn circles(&self, radius: f32, secs: f32) -> impl Iterator<Item = (Vec2, f32)> + '_ {
         self.0
             .values()
-            .map(|&(at, left)| (at, FOG_SPARKS_RADIUS * (left / FOG_SPARKS_SECS).min(1.0)))
+            .map(move |&(at, left)| (at, radius * (left / secs).min(1.0)))
     }
 }
 
@@ -675,16 +684,40 @@ mod tests {
     fn sparks_hold_while_grinding_then_shrink_to_nothing() {
         let rider = Entity::from_raw_u32(1).unwrap();
         let mut sparks = Sparks::default();
-        sparks.step(0.5, [(rider, Vec2::X, true)].into_iter());
-        let (at, radius) = sparks.circles().next().unwrap();
-        assert_eq!((at, radius), (Vec2::X, FOG_SPARKS_RADIUS));
+        let (radius_max, secs) = (
+            FogRules::DEFAULT.sparks_radius,
+            FogRules::DEFAULT.sparks_secs,
+        );
+        sparks.step(0.5, secs, [(rider, Vec2::X, true)].into_iter());
+        let (at, radius) = sparks.circles(radius_max, secs).next().unwrap();
+        assert_eq!((at, radius), (Vec2::X, radius_max));
         // The grind ended and the rider moved on: the circle stays put.
-        sparks.step(FOG_SPARKS_SECS / 2.0, [(rider, Vec2::Y, false)].into_iter());
-        let (at, radius) = sparks.circles().next().unwrap();
+        sparks.step(secs / 2.0, secs, [(rider, Vec2::Y, false)].into_iter());
+        let (at, radius) = sparks.circles(radius_max, secs).next().unwrap();
         assert_eq!(at, Vec2::X);
-        assert!((radius - FOG_SPARKS_RADIUS / 2.0).abs() < 1e-3);
-        sparks.step(FOG_SPARKS_SECS, [(rider, Vec2::Y, false)].into_iter());
-        assert_eq!(sparks.circles().count(), 0);
+        assert!((radius - radius_max / 2.0).abs() < 1e-3);
+        sparks.step(secs, secs, [(rider, Vec2::Y, false)].into_iter());
+        assert_eq!(sparks.circles(radius_max, secs).count(), 0);
+    }
+
+    #[test]
+    fn the_rules_radii_replace_the_defaults() {
+        let rider = Entity::from_raw_u32(1).unwrap();
+        let mut sparks = Sparks::default();
+        // A room with bigger, longer sparks: the circle follows its numbers.
+        sparks.step(0.0, 5.0, [(rider, Vec2::X, true)].into_iter());
+        sparks.step(2.5, 5.0, [(rider, Vec2::Y, false)].into_iter());
+        let (_, radius) = sparks.circles(400.0, 5.0).next().unwrap();
+        assert!((radius - 200.0).abs() < 1e-3);
+        // `None` follows the live grind range; a value overrides it.
+        let sim = SimParams {
+            grind_range: 100.0,
+            ..SimParams::DEFAULT
+        };
+        let mut rules = FogRules::DEFAULT;
+        assert_eq!(glow_radius(&rules, &sim), 100.0);
+        rules.glow_radius = Some(30.0);
+        assert_eq!(glow_radius(&rules, &sim), 30.0);
     }
 
     #[test]

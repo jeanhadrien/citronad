@@ -83,6 +83,13 @@ pub struct Rendered {
 }
 
 impl Rendered {
+    /// Whether the pose can be drawn: a room tuned to nonsense (a zero grind
+    /// offset, say) replicates NaN riders, and what is drawn from them must
+    /// skip them instead of feeding NaN to the cameras and the meshes.
+    pub fn is_finite(&self) -> bool {
+        self.head.is_finite() && self.trail.iter().all(|p| p.is_finite())
+    }
+
     /// Unit heading along the last non-degenerate trail segment, so the nose
     /// follows the head round a corner; `fallback` when the trail has none.
     pub fn heading(&self, fallback: Vec2) -> Vec2 {
@@ -377,6 +384,24 @@ mod tests {
 
     fn trail() -> Vec<Vec2> {
         vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0)]
+    }
+
+    #[test]
+    fn a_pose_with_a_non_finite_point_is_not_drawn() {
+        let ok = Rendered {
+            head: Vec2::new(100.0, 0.0),
+            trail: trail(),
+        };
+        assert!(ok.is_finite());
+        let bad_head = Rendered {
+            head: Vec2::NAN,
+            trail: trail(),
+        };
+        let bad_corner = Rendered {
+            head: Vec2::ZERO,
+            trail: vec![Vec2::ZERO, Vec2::new(f32::INFINITY, 0.0)],
+        };
+        assert!(!bad_head.is_finite() && !bad_corner.is_finite());
     }
 
     /// Confirmed opponent snapshots: `(tick, corners, head)`.

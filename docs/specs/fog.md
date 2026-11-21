@@ -11,12 +11,14 @@ You see the union of these areas:
 | Source | Area | Blocked by trails |
 |--------|------|-------------------|
 | **Cone** | `fog.cone_angle` (120°) wide, `fog.cone_range` (380 units) deep, centered on the rider's heading. | Yes: every trail, your own included. |
-| **Proximity** | A circle of `FOG_PROXIMITY_RADIUS` (90) around your rider. | No. |
-| **Glow** | `FOG_GLOW_RADIUS` (72, = `GRIND_RANGE`) around every trail part you can see (cone or proximity), and around **all of your own trail**, seen or not. | No: the glow reaches behind the trail. |
-| **Sparks** | A circle of `FOG_SPARKS_RADIUS` (150) around a rider grinding **your trail**, visible only to you. It stays `FOG_SPARKS_SECS` (2 s) after the grind ends and shrinks to nothing. | No. |
+| **Proximity** | A circle of `fog.proximity_radius` (default `FOG_PROXIMITY_RADIUS`, 90) around your rider. | No. |
+| **Glow** | `fog.glow_radius` (default: the room's live `grind_range`, 72 with the default physics) around every trail part you can see (cone or proximity), and around **all of your own trail**, seen or not. | No: the glow reaches behind the trail. |
+| **Sparks** | A circle of `fog.sparks_radius` (default `FOG_SPARKS_RADIUS`, 150) around a rider grinding **your trail**, visible only to you. It stays `fog.sparks_secs` (default `FOG_SPARKS_SECS`, 2 s) after the grind ends and shrinks to nothing. | No. |
 
-With the glow radius equal to `GRIND_RANGE`, anyone close enough to grind a
-trail you can see is inside its glow.
+With the glow radius left at its default (the live grind range), anyone close
+enough to grind a trail you can see is inside its glow, whatever the room's
+physics. The radii are room values like the cone: the consts of
+`shared/src/visibility.rs` are only their defaults.
 
 - **Always visible:** the arena walls and the floor.
 - **Hidden in fog:** other riders, their trails, and their effects
@@ -57,12 +59,18 @@ Without it, there is no fog.
 | `fog.sparks` | Optional, `true` by default. The Sparks rule. |
 | `fog.cone_angle` | Optional, `120` by default. Full width of the cone, in degrees. |
 | `fog.cone_range` | Optional, `380` by default. Depth of the cone, in world units. |
+| `fog.proximity_radius` | Optional, `90` by default (`FOG_PROXIMITY_RADIUS`). Radius of the always-seen circle. |
+| `fog.glow_radius` | Optional, absent by default: the room's live `grind_range`. A number overrides it. |
+| `fog.sparks_radius` | Optional, `150` by default (`FOG_SPARKS_RADIUS`). |
+| `fog.sparks_secs` | Optional, `2` by default (`FOG_SPARKS_SECS`). How long the Sparks circle lasts after the grind. |
 
 The cone and the proximity circle are not optional. The server replicates
-these settings as a `FogRules` component on the match status entity (absent
-when fog is off). The client reads them and never decides on its own. The
-other radii are named consts, not config keys. Fog applies in every match
-phase. `official.toml` and `local.toml` (`just play`, "Host a server") turn
+these settings (the radii included) as a `FogRules` component on the match
+status entity (absent when fog is off). The client reads them and never
+decides on its own. The workbench's Match tab (`docs/guides/dev.md`) edits all
+of them on a hosted server: fog turns on or off, and the radii change, at the
+next break, by writing or removing `FogRules` (the client already follows its
+presence). Fog applies in every match phase. `official.toml` and `local.toml` (`just play`, "Host a server") turn
 fog on.
 
 ## Design
@@ -133,7 +141,7 @@ Research notes (2026-11). No new dependency is needed.
   only the fog quad (`Material2d`, `fog.wgsl`, alpha = 1 - mask, dim grid from
   world coordinates) and the walls (gizmo group `FogGizmos` with
   `render_layers`). Ghosts are drawn on that layer too.
-- Sparks state (a circle per rider grinding your trail, `FOG_SPARKS_SECS` countdown) is
+- Sparks state (a circle per rider grinding your trail, `sparks_secs` countdown) is
   kept client-side. Glow is one rectangle per seen trail leg (the hull of its
   visible pieces, the parts inside the proximity circle included, clipped by
   `clip_to_circle`) plus one per leg of the own trail.

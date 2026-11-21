@@ -20,6 +20,8 @@
 //! last_standing = true        # needs respawn = "next_round"
 //! end_without_humans = true   # optional, true by default
 //! end_without_humans_secs = 4 # optional, 4 by default: bots ride on this long
+//! respawn_delay_secs = 2     # optional, 2 by default: a bot's wait before it
+//!                             # rides again, with respawn = "anytime"
 //! turn_interval_secs = 0.04   # optional, 0.04 by default: shortest gap between
 //!                             # two turns of a rider, in (0, 1]
 //!
@@ -32,6 +34,11 @@
 //! sparks = true               # optional, true by default
 //! cone_angle = 120            # optional, degrees, 120 by default
 //! cone_range = 380            # optional, world units, 380 by default
+//! proximity_radius = 90       # optional, always seen around the rider
+//! glow_radius = 72            # optional, around every seen trail part; absent:
+//!                             # the room's grind range
+//! sparks_radius = 150         # optional, around a grinding rider
+//! sparks_secs = 2             # optional, how long the sparks circle lasts
 //!
 //! [physics]                   # optional table, every key optional: the match
 //! base_speed = 360.0          # physics, `shared::SimParams` (its field names;
@@ -139,6 +146,13 @@ pub struct Round {
     /// Shortest time between two executed turns of one rider.
     #[serde(default = "turn_interval_secs")]
     pub turn_interval_secs: f64,
+    /// Seconds a bot waits before it rides again (`respawn = "anytime"`).
+    #[serde(default = "respawn_delay_secs")]
+    pub respawn_delay_secs: f64,
+}
+
+fn respawn_delay_secs() -> f64 {
+    crate::tuning::secs_of(shared::match_rules::RESPAWN_DELAY_TICKS)
 }
 
 fn turn_interval_secs() -> f64 {
@@ -187,14 +201,35 @@ pub struct Fog {
     pub cone_angle: f32,
     #[serde(default = "cone_range")]
     pub cone_range: f32,
+    #[serde(default = "proximity_radius")]
+    pub proximity_radius: f32,
+    /// Absent: the room's live grind range.
+    #[serde(default)]
+    pub glow_radius: Option<f32>,
+    #[serde(default = "sparks_radius")]
+    pub sparks_radius: f32,
+    #[serde(default = "sparks_secs")]
+    pub sparks_secs: f32,
 }
 
 fn cone_angle() -> f32 {
-    120.0
+    FogRules::DEFAULT.cone_angle
 }
 
 fn cone_range() -> f32 {
-    380.0
+    FogRules::DEFAULT.cone_range
+}
+
+fn proximity_radius() -> f32 {
+    FogRules::DEFAULT.proximity_radius
+}
+
+fn sparks_radius() -> f32 {
+    FogRules::DEFAULT.sparks_radius
+}
+
+fn sparks_secs() -> f32 {
+    FogRules::DEFAULT.sparks_secs
 }
 
 impl ServerConfig {
@@ -238,7 +273,9 @@ impl ServerConfig {
     /// Rules that cannot run are an error.
     pub fn rules(&self) -> Result<MatchRules, String> {
         let respawn = match self.round.respawn {
-            RespawnRule::Anytime => Respawn::After(shared::match_rules::RESPAWN_DELAY_TICKS),
+            RespawnRule::Anytime => {
+                Respawn::After(crate::tuning::ticks_of(self.round.respawn_delay_secs))
+            }
             RespawnRule::NextRound => Respawn::Never,
         };
         let rules = MatchRules {
@@ -311,6 +348,10 @@ impl ServerConfig {
             sparks: fog.sparks,
             cone_angle: fog.cone_angle,
             cone_range: fog.cone_range,
+            proximity_radius: fog.proximity_radius,
+            glow_radius: fog.glow_radius,
+            sparks_radius: fog.sparks_radius,
+            sparks_secs: fog.sparks_secs,
         }))
     }
 
@@ -531,6 +572,63 @@ cone_range = 200")
 enabled = true
 cone_angle = 400")
             .is_err()
+        );
+    }
+
+    #[test]
+    fn the_fog_radii_default_to_the_shared_ones_and_take_the_files() {
+        let fog = |extra: &str| {
+            minimal(&format!("[fog]\nenabled = true\n{extra}"))
+                .unwrap()
+                .fog()
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(fog(""), FogRules::DEFAULT);
+        assert_eq!(fog("").glow_radius, None, "absent: the live grind range");
+        let tuned = fog(
+            "proximity_radius = 40\nglow_radius = 10.5\nsparks_radius = 300\nsparks_secs = 0.5",
+        );
+        assert_eq!(
+            (
+                tuned.proximity_radius,
+                tuned.glow_radius,
+                tuned.sparks_radius,
+                tuned.sparks_secs
+            ),
+            (40.0, Some(10.5), 300.0, 0.5)
+        );
+    }
+
+    #[test]
+    fn the_respawn_delay_is_a_round_key_in_seconds() {
+        let text = |delay: &str| {
+            format!(
+                "[server]\nname = \"t\"\nmax_players = 4\n[match]\nrounds = 1\nintermission_secs = 3\n\
+                 end_screen_secs = 8\n[round]\nsecs = 30\nrespawn = \"anytime\"\n\
+                 last_standing = false\n{delay}\n[bots]\nroster = \"builtin\"\n"
+            )
+        };
+        let delay = |delay: &str| {
+            ServerConfig::parse(&text(delay), Path::new(""))
+                .unwrap()
+                .rules()
+                .unwrap()
+                .respawn
+        };
+        assert_eq!(
+            delay(""),
+            Respawn::After(shared::match_rules::RESPAWN_DELAY_TICKS)
+        );
+        assert_eq!(delay("respawn_delay_secs = 3.5"), Respawn::After(420));
+        // The draft the workbench edits carries it back in seconds.
+        let rules = ServerConfig::parse(&text("respawn_delay_secs = 0.5"), Path::new(""))
+            .unwrap()
+            .rules()
+            .unwrap();
+        assert_eq!(
+            crate::tuning::MatchRulesDraft::from_rules(&rules).respawn_delay_secs,
+            0.5
         );
     }
 }

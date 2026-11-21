@@ -36,6 +36,8 @@ pub struct ServerTrace(pub BTreeMap<(String, u32), ServerTick>);
 
 pub struct TestServer {
     pub app: App,
+    /// Where a tuned room takes proposals from.
+    tuning: Option<ts::tuning::TuningCell>,
 }
 
 impl TestServer {
@@ -97,11 +99,14 @@ impl TestServer {
     ) -> Self {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
-        if let Some(tuning) = tuning {
+        let cell = tuning.map(|tuning| {
             // As `add_game` does: before the core, so the arena is spawned
             // with the room's values.
-            ts::tuning::install(&mut app, ts::tuning::TuningSource::cell(tuning));
-        }
+            let source = ts::tuning::TuningSource::cell(tuning);
+            let cell = source.state();
+            ts::tuning::install(&mut app, source);
+            cell
+        });
         ts::add_core(
             &mut app,
             ([0, 0, 0, 0], port).into(),
@@ -127,7 +132,15 @@ impl TestServer {
         app.finish();
         app.cleanup();
         app.update();
-        Self { app }
+        Self { app, tuning: cell }
+    }
+
+    /// Ask a tuned room for `tuning` at its next break (what the hosted
+    /// server's `propose` does). A room without tuning ignores it.
+    pub fn propose(&self, tuning: ts::tuning::MatchTuning) {
+        if let Some(cell) = &self.tuning {
+            ts::tuning::lock(cell).propose(tuning);
+        }
     }
 
     /// The arena's physics, size and turn timing as the server has them.

@@ -152,6 +152,23 @@ the whole tab. `Export changes` writes `file: CONST old -> new` for every field
 that differs to the log (`info!`) and the clipboard, to paste into the code;
 making a value the new default is JH's call. Plan: `plans/workbench.md`.
 
+**Match tab** (the hosted match's physics, arena, turn timing, match rules, fog):
+`just client`, menu "Host a server", join it, F10, tab "Match". Editing the
+draft changes nothing by itself: **Apply at next break** proposes it to the
+hosted server, which applies it in a break between rounds with at least 0.5 s
+left (a proposal made in a round lands for the next one; one in the last half
+second of a break waits a round), and match rules at the next match. The status
+line says "applied", "draft not sent yet" or "pending, next round"; the notes
+under it are the server's (a guard that fired, a break too short to apply in),
+the yellow hints are what the draft will do (non-finite values, a zero grind
+offset, an arena the bots cannot see). Nothing is refused: nonsense applies and
+the server keeps running. When you are not hosting (for example `just play`),
+the tab lists the room's replicated values read only. `Export changes` also
+prints the Match tab's changes as TOML: new `[physics]`, `[arena]` and `[net]`
+tables with a `# CONST in file` comment per key, and the `[match]`, `[round]`
+and `[fog]` keys bare under a `# add under [round]:` comment, since a config
+already has those tables.
+
 ## Telemetry (local SigNoz)
 
 The server exports metrics and its WARN/ERROR logs over OTLP/HTTP when

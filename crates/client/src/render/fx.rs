@@ -248,6 +248,9 @@ fn emit_fx(
         if !settings.enabled {
             continue;
         }
+        if !rendered.is_finite() {
+            continue;
+        }
         let color = Color::srgb_u32(color.0);
         match (was_alive, alive.0) {
             (Some(true), false) => fx.derez(rendered.head, color, theme.fx_scale, &params, radius),

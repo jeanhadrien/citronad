@@ -9,6 +9,8 @@ pub mod browser;
 pub mod chat;
 pub mod config;
 pub mod connection;
+#[cfg(not(target_family = "wasm"))]
+pub mod draft;
 pub mod host;
 pub mod input;
 pub mod local_scan;

@@ -10,7 +10,7 @@ use bevy_egui::egui::emath::Numeric;
 use bevy_egui::{EguiContext, PrimaryEguiContext, egui};
 
 use super::value::{self, Scalar};
-use super::{Entry, Workbench};
+use super::{Entry, Workbench, WorldAction};
 
 /// Colour of a field that differs from its default.
 const CHANGED: egui::Color32 = egui::Color32::from_rgb(255, 200, 80);
@@ -32,6 +32,8 @@ enum Action {
     },
     ResetTab(usize),
     Export,
+    /// A change a tab header asked for.
+    World(WorldAction),
 }
 
 /// Where a row sits, so its actions name it.
@@ -79,8 +81,13 @@ pub fn workbench_ui(world: &mut World) {
                     }
                 });
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (i, entry) in shown.entries.iter().enumerate() {
-                        draw_entry(ui, world, entry, tab, i, &mut actions);
+                    let mut asked = Vec::new();
+                    let editable = shown.head.is_none_or(|head| head(ui, world, &mut asked));
+                    actions.extend(asked.into_iter().map(Action::World));
+                    if editable {
+                        for (i, entry) in shown.entries.iter().enumerate() {
+                            draw_entry(ui, world, entry, tab, i, &mut actions);
+                        }
                     }
                     if !bench.exported.is_empty() {
                         ui.separator();
@@ -117,8 +124,15 @@ fn draw_entry(
     egui::CollapsingHeader::new(format!("{} ({})", entry.title, entry.file))
         .default_open(true)
         .show(ui, |ui| {
+            let mut group = "";
             for spec in &entry.fields {
-                let path = vec![spec.field.to_owned()];
+                let path = value::path_of(spec.field);
+                // A dotted field starts a new group when its first step changes.
+                if path.len() > 1 && path[0] != group {
+                    group = spec.field.split('.').next().unwrap_or("");
+                    ui.separator();
+                    ui.strong(group);
+                }
                 if let Some(value) = value::resolve(now.as_partial_reflect(), &path) {
                     draw_value(ui, &at, spec.konst, spec.range, path, value, actions);
                 }
@@ -171,6 +185,7 @@ fn draw_value(
             Scalar::F64(v) => number(ui, v, range),
             Scalar::U16(v) => number(ui, v, range),
             Scalar::U32(v) => number(ui, v, range),
+            Scalar::I32(v) => number(ui, v, range),
             Scalar::Usize(v) => number(ui, v, range),
             Scalar::Bool(v) => ui.checkbox(v, "").changed(),
         };
@@ -236,11 +251,12 @@ fn apply(world: &mut World, bench: &mut Workbench, action: Action, ctx: &egui::C
             if let Some(tab) = bench.tabs.get(tab) {
                 for entry in &tab.entries {
                     for spec in &entry.fields {
-                        reset(world, entry, &[spec.field.to_owned()]);
+                        reset(world, entry, &value::path_of(spec.field));
                     }
                 }
             }
         }
+        Action::World(change) => change(world),
         Action::Export => {
             let text = bench.export(world);
             if text.is_empty() {

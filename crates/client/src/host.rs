@@ -8,9 +8,11 @@
 // The server is native-only, so on wasm the bookkeeping is unused.
 #![cfg_attr(target_family = "wasm", allow(dead_code))]
 
+#[cfg(not(target_family = "wasm"))]
+pub use crate::draft::MatchDraft;
 use bevy::prelude::*;
 #[cfg(not(target_family = "wasm"))]
-use server::embedded::HostStatus;
+use server::embedded::{HostStatus, TuningState};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::connection::ConnectionPhase;
@@ -82,6 +84,9 @@ pub struct HostState {
     joined: bool,
     /// Stop pressed while joined: stop once the session is offline.
     stop_when_offline: bool,
+    /// The [`MatchDraft`] was filled from this server's applied values.
+    #[cfg(not(target_family = "wasm"))]
+    seeded: bool,
     #[cfg(not(target_family = "wasm"))]
     handle: Option<server::embedded::HostHandle>,
 }
@@ -112,6 +117,22 @@ impl HostState {
         }));
     }
 
+    /// What the hosted match plays, waits for and says (a snapshot); `None`
+    /// without a hosted match (not hosting, still starting, or a tutorial).
+    pub fn tuning(&self) -> Option<TuningState> {
+        self.handle.as_ref().and_then(|h| h.tuning())
+    }
+
+    /// Ask the hosted match for the draft's values at its next break. Never
+    /// refuses a value; false when no match is hosted.
+    pub fn propose(&self, draft: &MatchDraft) -> bool {
+        let Some(handle) = &self.handle else {
+            return false;
+        };
+        handle.propose(draft.to_tuning());
+        true
+    }
+
     /// Stop hosting. A player on their own server leaves it first, so the
     /// server gets the leave; one on another server stays connected.
     pub fn stop(&mut self, session: &mut Session) {
@@ -140,8 +161,54 @@ pub fn add_host(app: &mut App) {
     app.init_resource::<HostState>();
     #[cfg(not(target_family = "wasm"))]
     {
-        app.add_systems(PreUpdate, poll_host);
+        app.register_type::<MatchDraft>();
+        app.init_resource::<MatchDraft>();
+        app.init_resource::<crate::draft::RoomView>();
+        app.add_message::<ApplyMatchDraft>();
+        app.add_systems(PreUpdate, (poll_host, seed_draft).chain());
+        app.add_systems(Update, (apply_draft, crate::draft::read_room));
         app.add_systems(Last, stop_host_on_exit);
+    }
+}
+
+/// Send the [`MatchDraft`] to the hosted match ("Apply at next break"). The
+/// workbench's Match tab writes it; `apply_draft` carries it out.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ApplyMatchDraft;
+
+/// Hand the draft to the hosted server as a proposal.
+#[cfg(not(target_family = "wasm"))]
+fn apply_draft(
+    mut asked: MessageReader<ApplyMatchDraft>,
+    draft: Res<MatchDraft>,
+    host: Res<HostState>,
+) {
+    if asked.read().count() == 0 {
+        return;
+    }
+    if host.propose(&draft) {
+        info!("Match draft proposed: it lands at the next break");
+    } else {
+        warn!("Match draft not proposed: no hosted match");
+    }
+}
+
+/// Fill the draft from what a freshly hosted server plays, once, so editing
+/// starts from the room's own values (the config's rules and fog included).
+#[cfg(not(target_family = "wasm"))]
+fn seed_draft(mut host: ResMut<HostState>, mut draft: ResMut<MatchDraft>) {
+    let host = host.bypass_change_detection();
+    if host.handle.is_none() {
+        host.seeded = false;
+        return;
+    }
+    if host.seeded {
+        return;
+    }
+    if let Some(state) = host.tuning() {
+        host.seeded = true;
+        *draft = MatchDraft::from_tuning(&state.applied);
     }
 }
 
@@ -220,6 +287,62 @@ mod tests {
         assert_eq!(
             resolve_view(HostStatus::Failed("x".into()), true),
             HostView::Failed("x".into())
+        );
+    }
+
+    /// A hosted match fills the draft from its applied values once, and a
+    /// sent draft is the server's pending proposal, nonsense included.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_hosted_match_seeds_the_draft_and_takes_its_proposal() {
+        use server::embedded::{HostConfig, HostMode, Transport, spawn};
+        use std::time::{Duration, Instant};
+
+        let port = std::net::UdpSocket::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let handle = spawn(HostConfig {
+            transport: Transport::udp_loopback([port]),
+            mode: HostMode::Play { bots: false },
+        });
+        let end = Instant::now() + Duration::from_secs(15);
+        while handle.tuning().is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let applied = handle.tuning().expect("the match server is built").applied;
+
+        let mut app = App::new();
+        app.add_message::<ApplyMatchDraft>();
+        app.insert_resource(HostState {
+            handle: Some(handle),
+            ..default()
+        });
+        app.insert_resource(MatchDraft::from_tuning(
+            &server::embedded::MatchTuning::default(),
+        ));
+        app.add_systems(Update, (seed_draft, apply_draft).chain());
+        app.update();
+        assert_eq!(
+            *app.world().resource::<MatchDraft>(),
+            MatchDraft::from_tuning(&applied),
+            "seeded from the server"
+        );
+
+        // Nonsense goes through; seeding happened once and does not undo it.
+        app.world_mut()
+            .resource_mut::<MatchDraft>()
+            .physics
+            .grind_offset = 0.0;
+        app.world_mut().write_message(ApplyMatchDraft);
+        app.update();
+        let state = app.world().resource::<HostState>().tuning().unwrap();
+        assert_eq!(state.pending.unwrap().physics.grind_offset, 0.0);
+        assert_eq!(state.applied, applied, "nothing lands outside a break");
+        assert_eq!(
+            app.world().resource::<MatchDraft>().physics.grind_offset,
+            0.0
         );
     }
 

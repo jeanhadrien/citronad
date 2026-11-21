@@ -66,6 +66,9 @@ pub fn draw_trails(
     mut gizmos: Gizmos,
 ) {
     for (rendered, color, alive) in &players {
+        if !rendered.is_finite() {
+            continue;
+        }
         let trail_color = if alive.0 {
             Color::srgb_u32(color.0)
         } else {
@@ -97,6 +100,9 @@ pub fn draw_players(
     mut gizmos: Gizmos,
 ) {
     for (rendered, dir, color, rider_shape, alive) in &players {
+        if !rendered.is_finite() {
+            continue;
+        }
         let head = rendered.head;
         let heading = rendered.heading(dir.0);
         let body = if alive.0 {
@@ -166,6 +172,9 @@ pub fn sync_name_labels(
                 name.0.as_str()
             }
         });
+        if !rendered.is_finite() {
+            continue;
+        }
         let tint = Rgb::from_u32(color.0).into();
         let translation = Vec3::new(
             rendered.head.x,

@@ -19,6 +19,7 @@ use lightyear::prelude::Linked;
 use lightyear::prelude::server::RawServer;
 
 use crate::config::ServerConfig;
+use crate::tuning::TuningCell;
 use crate::tutorial::StatusCell;
 
 /// How long a port is given to answer a discovery probe before it counts as free.
@@ -69,6 +70,9 @@ pub enum HostMode {
     Tutorial { text: String },
 }
 
+/// What a client tunes on the hosted match (`tuning`): the values, the state
+/// of a proposal, the rules in seconds.
+pub use crate::tuning::{MatchRulesDraft, MatchTuning, TuningState};
 pub use crate::tutorial::{Fail, Phase, TutorialStatus};
 /// The shipped step file.
 pub use scene::step::BUILTIN as TUTORIAL;
@@ -83,11 +87,22 @@ pub enum HostStatus {
     Stopped,
 }
 
+/// The tuning cell of the match server, filled by its thread once the app is
+/// built (a tutorial has none).
+type TuningSlot = Arc<Mutex<Option<TuningCell>>>;
+
+/// What a hosted match starts with: the local-play config's room values (the
+/// first `applied` of [`HostMode::Play`]).
+pub fn local_tuning() -> Result<MatchTuning, String> {
+    ServerConfig::local()?.tuning()
+}
+
 /// A running (or starting, or finished) hosted server.
 pub struct HostHandle {
     status: Arc<Mutex<HostStatus>>,
     stop: Arc<AtomicBool>,
     tutorial: StatusCell,
+    tuning: TuningSlot,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -100,6 +115,23 @@ impl HostHandle {
     /// and for a match.
     pub fn tutorial(&self) -> Option<TutorialStatus> {
         lock(&self.tutorial).clone()
+    }
+
+    /// Ask for `tuning` at the next break (a round or match boundary, see
+    /// `tuning`). Never refuses a value; does nothing before the match server
+    /// is built and for a tutorial.
+    pub fn propose(&self, tuning: MatchTuning) {
+        match lock(&self.tuning).as_ref() {
+            Some(cell) => crate::tuning::lock(cell).propose(tuning),
+            None => debug!("Tuning proposed with no match server to take it"),
+        }
+    }
+
+    /// A snapshot of what plays now, what waits and the notes; `None` before
+    /// the match server is built and for a tutorial.
+    pub fn tuning(&self) -> Option<TuningState> {
+        let slot = lock(&self.tuning);
+        slot.as_ref().map(|cell| crate::tuning::lock(cell).clone())
     }
 
     /// Ask the server to stop; returns at once. The status turns `Stopped`
@@ -136,15 +168,17 @@ pub fn spawn(config: HostConfig) -> HostHandle {
     let status = Arc::new(Mutex::new(HostStatus::Starting));
     let stop = Arc::new(AtomicBool::new(false));
     let tutorial = StatusCell::default();
+    let tuning = TuningSlot::default();
     let spawned = {
-        let (status, stop, tutorial) = (
+        let (status, stop, tutorial, tuning) = (
             Arc::clone(&status),
             Arc::clone(&stop),
             Arc::clone(&tutorial),
+            Arc::clone(&tuning),
         );
         std::thread::Builder::new()
             .name("tron-host".into())
-            .spawn(move || run(config, status, stop, tutorial))
+            .spawn(move || run(config, status, stop, tutorial, tuning))
     };
     let thread = spawned
         .inspect_err(|e| *lock(&status) = HostStatus::Failed(format!("thread: {e}")))
@@ -153,6 +187,7 @@ pub fn spawn(config: HostConfig) -> HostHandle {
         status,
         stop,
         tutorial,
+        tuning,
         thread,
     }
 }
@@ -163,10 +198,11 @@ fn run(
     status: Arc<Mutex<HostStatus>>,
     stop: Arc<AtomicBool>,
     tutorial: StatusCell,
+    tuning: TuningSlot,
 ) {
     let _span = info_span!("host").entered();
     let result = catch_unwind(AssertUnwindSafe(|| {
-        serve(&config, &status, &stop, &tutorial)
+        serve(&config, &status, &stop, &tutorial, &tuning)
     }));
     let result = result.unwrap_or_else(|panic| Err(panic_message(panic.as_ref())));
     let end = final_status(result, stop.load(Ordering::Relaxed));
@@ -198,8 +234,9 @@ fn serve(
     status: &Mutex<HostStatus>,
     stop: &Arc<AtomicBool>,
     tutorial: &StatusCell,
+    tuning: &TuningSlot,
 ) -> Result<(), String> {
-    let (mut app, port) = start(config, stop, tutorial)?;
+    let (mut app, port) = start(config, stop, tutorial, tuning)?;
     app.insert_resource(StopFlag(Arc::clone(stop)));
     app.add_systems(Last, exit_on_stop);
     {
@@ -220,6 +257,7 @@ fn start(
     config: &HostConfig,
     stop: &AtomicBool,
     tutorial: &StatusCell,
+    tuning: &TuningSlot,
 ) -> Result<(App, u16), String> {
     let Transport::Udp { ip, ports } = &config.transport;
     let mut last = "no port to try".to_owned();
@@ -235,7 +273,7 @@ fn start(
             last = format!("port {port}: {e}");
             continue;
         }
-        let mut app = build(config, SocketAddr::new(*ip, port), tutorial)?;
+        let mut app = build(config, SocketAddr::new(*ip, port), tutorial, tuning)?;
         if listening(&mut app) {
             return Ok((app, port));
         }
@@ -244,7 +282,12 @@ fn start(
     Err(last)
 }
 
-fn build(config: &HostConfig, bind: SocketAddr, tutorial: &StatusCell) -> Result<App, String> {
+fn build(
+    config: &HostConfig,
+    bind: SocketAddr,
+    tutorial: &StatusCell,
+    tuning: &TuningSlot,
+) -> Result<App, String> {
     let mut app = crate::new_app();
     // A failed bind is an `Err` in an observer: log it, `listening` sees it.
     app.set_error_handler(bevy::ecs::error::warn);
@@ -253,7 +296,8 @@ fn build(config: &HostConfig, bind: SocketAddr, tutorial: &StatusCell) -> Result
             let server = ServerConfig::local()?;
             let roster = if bots { server.roster()? } else { Vec::new() };
             let debug = crate::bot::BotDebugConfig::default();
-            crate::add_game(&mut app, &server, bind, roster, debug)?;
+            let cell = crate::add_game(&mut app, &server, bind, roster, debug)?;
+            *lock(tuning) = Some(cell);
         }
         HostMode::Tutorial { text } => {
             let steps = crate::tutorial::load(text).map_err(|e| format!("tutorial: {e}"))?;
@@ -339,6 +383,58 @@ mod tests {
             HostStatus::Failed("x".into())
         );
         assert_eq!(final_status(Err("x".into()), true), HostStatus::Stopped);
+    }
+
+    fn free_port() -> u16 {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        socket.local_addr().unwrap().port()
+    }
+
+    fn running(host: &HostHandle) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !matches!(host.status(), HostStatus::Running { .. }) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(host.status(), HostStatus::Running { .. }));
+    }
+
+    #[test]
+    fn a_hosted_match_takes_a_proposal_and_a_tutorial_has_no_tuning() {
+        let play = spawn(HostConfig {
+            transport: Transport::udp_loopback([free_port()]),
+            mode: HostMode::Play { bots: false },
+        });
+        running(&play);
+        let state = play.tuning().expect("a hosted match has a tuning cell");
+        assert!(state.pending.is_none());
+        assert_eq!(state.applied, local_tuning().unwrap());
+
+        // Nonsense is stored as given; with no round over it stays pending
+        // (nothing applies in `Free`) and the server keeps running.
+        let mut nonsense = state.applied.clone();
+        nonsense.physics.grind_offset = 0.0;
+        nonsense.arena = shared::ArenaSize {
+            width: 10.0,
+            height: 10.0,
+        };
+        play.propose(nonsense.clone());
+        std::thread::sleep(Duration::from_millis(100));
+        let state = play.tuning().unwrap();
+        assert_eq!(state.pending, Some(nonsense));
+        assert_eq!(state.applied, local_tuning().unwrap());
+        assert!(matches!(play.status(), HostStatus::Running { .. }));
+
+        let tutorial = spawn(HostConfig {
+            transport: Transport::udp_loopback([free_port()]),
+            mode: HostMode::Tutorial {
+                text: TUTORIAL.into(),
+            },
+        });
+        running(&tutorial);
+        assert!(tutorial.tuning().is_none());
+        // A proposal to a room without tuning is ignored, not an error.
+        tutorial.propose(local_tuning().unwrap());
+        assert!(tutorial.tuning().is_none());
     }
 
     #[test]

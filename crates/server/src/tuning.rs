@@ -40,7 +40,7 @@ const BIG_ARENA_SIDE: f32 = 10_000.0;
 /// The match rules in the units a person edits (seconds), unchecked.
 /// `MatchRules` is the same data in ticks. `needs_human` is always true: a
 /// match always needs a human.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
 pub struct MatchRulesDraft {
     pub rounds: u32,
     /// Round length; 0 for no time limit.
@@ -57,11 +57,11 @@ pub struct MatchRulesDraft {
 }
 
 /// `secs` in ticks, rounded; a negative or NaN value is 0, a huge one saturates.
-fn ticks_of(secs: f64) -> u32 {
+pub(crate) fn ticks_of(secs: f64) -> u32 {
     (secs * TICK_HZ).round().max(0.0) as u32
 }
 
-fn secs_of(ticks: u32) -> f64 {
+pub(crate) fn secs_of(ticks: u32) -> f64 {
     f64::from(ticks) / TICK_HZ
 }
 
@@ -117,6 +117,20 @@ pub struct MatchTuning {
     /// `None`: no fog.
     pub fog: Option<FogRules>,
     pub net: NetParams,
+}
+
+impl Default for MatchTuning {
+    /// The compiled defaults, with the default match rules and no fog.
+    fn default() -> Self {
+        Self {
+            physics: SimParams::DEFAULT,
+            arena: ArenaSize::default(),
+            turn_interval_secs: shared::MIN_TURN_INTERVAL_SECS,
+            rules: MatchRulesDraft::from_rules(&MatchRules::default()),
+            fog: None,
+            net: NetParams::DEFAULT,
+        }
+    }
 }
 
 /// What the cell holds: what was asked, what plays, and what to tell the
@@ -750,6 +764,33 @@ mod tests {
         assert_eq!(room.phase(), MatchPhase::MatchOver);
         assert_eq!(room.world.resource::<MatchState>().rules().rounds, 1);
         assert!(lock(&room.cell).pending.is_none());
+    }
+
+    #[test]
+    fn fog_turns_on_and_off_at_a_break_with_its_radii() {
+        let rules = rules(3, BREAK);
+        let mut room = room(rules);
+        room.start();
+        room.end_round();
+        let fog = FogRules {
+            proximity_radius: 40.0,
+            glow_radius: Some(10.0),
+            sparks_radius: 300.0,
+            sparks_secs: 0.5,
+            ..FogRules::DEFAULT
+        };
+        room.propose(MatchTuning {
+            fog: Some(fog),
+            ..base(&rules)
+        });
+        room.tick(1);
+        assert_eq!(room.world.resource::<MatchState>().fog, Some(fog));
+        assert_eq!(lock(&room.cell).applied.fog, Some(fog));
+        room.tick(BREAK);
+        room.end_round();
+        room.propose(base(&rules));
+        room.tick(1);
+        assert_eq!(room.world.resource::<MatchState>().fog, None);
     }
 
     #[test]

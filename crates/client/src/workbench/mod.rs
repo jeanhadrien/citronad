@@ -14,9 +14,15 @@
 //! Match, Bots and Session tabs by exposing into their own tab name from
 //! their own `add_*` function, called from [`add_workbench`].
 //!
+//! A tab may carry a [`TabHead`]: a header drawn above its entries (status,
+//! hints, a button that acts on the world) that can also hide the entries, and
+//! an entry may print its own export instead of `file: CONST old -> new` lines
+//! ([`Workbench::expose_custom`]); the Match tab (`match_tab`) uses both.
+//!
 //! Registration is [`add_workbench`] (the one call from `main.rs`). It never
 //! draws into the terminal grid.
 
+mod match_tab;
 mod panel;
 pub mod value;
 
@@ -24,7 +30,7 @@ use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use bevy::reflect::structs::Struct;
 use bevy::reflect::{GetTypeRegistration, Reflect, TypePath};
-use bevy_egui::EguiPrimaryContextPass;
+use bevy_egui::{EguiPrimaryContextPass, egui};
 
 use crate::chat::{ChatParams, ChatState};
 use crate::connection::ClientNetParams;
@@ -88,6 +94,16 @@ impl<T> Exposable for T where
 {
 }
 
+/// A change to the world a tab head asks for; applied after the frame's draw.
+pub type WorldAction = Box<dyn FnOnce(&mut World) + Send + Sync>;
+
+/// A tab's header: drawn above its entries. Returns whether the entries are
+/// drawn (editable) this frame.
+pub type TabHead = fn(&mut egui::Ui, &World, &mut Vec<WorldAction>) -> bool;
+
+/// Prints one entry's block of the export (empty: nothing changed).
+type Exporter = fn(&World) -> String;
+
 type Getter = fn(&World) -> Option<&dyn Reflect>;
 type GetterMut = fn(&mut World) -> Option<&mut dyn Reflect>;
 
@@ -102,10 +118,13 @@ pub struct Entry {
     pub default: Box<dyn Reflect>,
     get: Getter,
     get_mut: GetterMut,
+    /// Prints this entry's block of the export in place of the
+    /// `file: CONST old -> new` lines.
+    pub export: Option<Exporter>,
 }
 
 impl Entry {
-    fn new<T: Exposable>(file: &'static str, fields: &[Field]) -> Self {
+    fn new<T: Exposable>(file: &'static str, fields: &[Field], export: Option<Exporter>) -> Self {
         Entry {
             file,
             title: T::type_path().rsplit("::").next().unwrap_or("?"),
@@ -116,6 +135,7 @@ impl Entry {
                 w.get_resource_mut::<T>()
                     .map(|r| r.into_inner() as &mut dyn Reflect)
             },
+            export,
         }
     }
 
@@ -134,6 +154,7 @@ impl Entry {
 pub struct Tab {
     pub name: &'static str,
     pub entries: Vec<Entry>,
+    pub head: Option<TabHead>,
 }
 
 /// The registry and the panel state.
@@ -161,37 +182,82 @@ impl Workbench {
         file: &'static str,
         fields: &[Field],
     ) {
-        app.register_type::<T>();
-        app.init_resource::<T>();
-        let entry = Entry::new::<T>(file, fields);
+        Self::register::<T>(app, tab, file, fields, None);
+    }
+
+    /// Like [`Workbench::expose_in`], with `export` printing the entry's block
+    /// of the export (an empty text means no change). A field name may be a
+    /// dotted path into a nested struct.
+    pub fn expose_custom<T: Exposable>(
+        app: &mut App,
+        tab: &'static str,
+        file: &'static str,
+        fields: &[Field],
+        export: Exporter,
+    ) {
+        Self::register::<T>(app, tab, file, fields, Some(export));
+    }
+
+    /// Give `tab` (created on first use) a header drawn above its entries.
+    pub fn head_for(app: &mut App, tab: &'static str, head: TabHead) {
         let mut bench = app
             .world_mut()
             .get_resource_or_insert_with(Workbench::default);
-        let at = match bench.tabs.iter().position(|t| t.name == tab) {
+        let at = Self::tab_index(&mut bench, tab);
+        bench.tabs[at].head = Some(head);
+    }
+
+    fn tab_index(bench: &mut Workbench, tab: &'static str) -> usize {
+        match bench.tabs.iter().position(|t| t.name == tab) {
             Some(at) => at,
             None => {
                 bench.tabs.push(Tab {
                     name: tab,
                     entries: Vec::new(),
+                    head: None,
                 });
                 bench.tabs.len() - 1
             }
-        };
+        }
+    }
+
+    fn register<T: Exposable>(
+        app: &mut App,
+        tab: &'static str,
+        file: &'static str,
+        fields: &[Field],
+        export: Option<Exporter>,
+    ) {
+        app.register_type::<T>();
+        app.init_resource::<T>();
+        let entry = Entry::new::<T>(file, fields, export);
+        let mut bench = app
+            .world_mut()
+            .get_resource_or_insert_with(Workbench::default);
+        let at = Self::tab_index(&mut bench, tab);
         bench.tabs[at].entries.push(entry);
     }
 
     /// The changed fields of every exposed resource, one `file: CONST old ->
-    /// new` per line; empty when nothing differs from the defaults.
+    /// new` per line, then the blocks entries print themselves (the match
+    /// and room tables), a blank line apart; empty when nothing differs from
+    /// the defaults.
     pub fn export(&self, world: &World) -> String {
         let mut lines = Vec::new();
+        let mut blocks = Vec::new();
         for tab in &self.tabs {
             for entry in &tab.entries {
-                if let Some(now) = entry.current(world) {
+                if let Some(print) = entry.export {
+                    blocks.push(print(world));
+                } else if let Some(now) = entry.current(world) {
                     lines.extend(value::export_entry(now.as_partial_reflect(), entry));
                 }
             }
         }
-        lines.join("\n")
+        let mut parts = vec![lines.join("\n")];
+        parts.extend(blocks);
+        parts.retain(|part| !part.is_empty());
+        parts.join("\n\n")
     }
 }
 
@@ -244,6 +310,7 @@ pub fn add_workbench(app: &mut App) {
         ],
     );
     expose_client_params(app);
+    match_tab::add_match_tab(app);
 }
 
 /// The rest of the client inventory (`plans/workbench.md`, Category A).
@@ -526,12 +593,41 @@ mod tests {
         assert!(!value::Scalar::F32(1.0).write(target));
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn one_export_prints_client_lines_and_the_match_tables() {
+        use crate::draft::MatchDraft;
+        let mut app = App::new();
+        add_workbench(&mut app);
+        app.world_mut().resource_mut::<GridParams>().min_cols = 96;
+        {
+            let mut draft = app.world_mut().resource_mut::<MatchDraft>();
+            draft.physics.base_speed = 400.0;
+            draft.turn_interval_secs = 0.05;
+        }
+        let text = app.world().resource::<Workbench>().export(app.world());
+        assert_eq!(
+            text,
+            "tui/grid.rs: MIN_COLS 80 -> 96\n\n\
+             [physics]\n\
+             base_speed = 400.0 # BASE_SPEED in shared/src/constants.rs\n\n\
+             # add under [round]:\n\
+             turn_interval_secs = 0.05 # MIN_TURN_INTERVAL_SECS in shared/src/constants.rs"
+        );
+        // A dotted field is a path into the nested struct, and resets there.
+        let path = value::path_of("physics.base_speed");
+        let draft = app.world().resource::<MatchDraft>();
+        let now = value::resolve(draft.as_partial_reflect(), &path).and_then(value::Scalar::read);
+        assert_eq!(now, Some(value::Scalar::F32(400.0)));
+    }
+
     #[test]
     fn the_shipped_params_start_at_their_defaults() {
         let mut app = App::new();
         add_workbench(&mut app);
         let bench = app.world().resource::<Workbench>();
         assert_eq!(bench.tabs[0].entries.len(), 16);
+        assert_eq!(bench.tabs[1].name, match_tab::MATCH_TAB);
         assert_eq!(bench.export(app.world()), "");
     }
 }
