@@ -62,6 +62,7 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.add_systems(
         PreUpdate,
         (
+            input::follow_room_net,
             chat::receive_chat,
             input::receive_respawn_replies,
             input::receive_turn_acks,

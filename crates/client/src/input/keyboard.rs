@@ -53,12 +53,12 @@ use lightyear::prelude::{
 use shared::ActionState;
 use shared::PlayerInput;
 use shared::protocol::{
-    RespawnChannel, RespawnOutcome, RespawnReply, RespawnRequest, TURN_BATCH_MAX, TurnAck,
-    TurnCommand, TurnDirection, TurnOutcome, TurnRejectReason,
+    RespawnChannel, RespawnOutcome, RespawnReply, RespawnRequest, TurnAck, TurnCommand,
+    TurnDirection, TurnOutcome, TurnRejectReason,
 };
 
 use super::outbox::TurnOutbox;
-use shared::{IsAlive, LifeGeneration, TurnCooldown};
+use shared::{IsAlive, LifeGeneration, NetParams, TurnCooldown};
 
 /// One queued physical press, tagged with the life it was pressed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub struct PendingInput(pub VecDeque<PendingPress>);
 pub struct TurnSeq(pub u64);
 
 /// Last observed server ack (diagnostics only; prediction never waits for it).
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct TurnAckState {
     pub last_seq: Option<u64>,
     pub last_outcome: Option<TurnOutcome>,
@@ -87,11 +87,27 @@ pub struct TurnAckState {
     /// `(seq, stamp)` of decided commands still waiting for their verdict,
     /// oldest first, so an `Applied` verdict can be compared with its stamp.
     stamps: VecDeque<(u64, u32)>,
+    /// Most decided commands remembered while waiting for their verdict. Older
+    /// ones are forgotten (their verdict was skipped, or the server is
+    /// silent). `STAMP_MEMORY_BATCHES` batches of the room's `batch_max`.
+    stamp_memory: usize,
 }
 
-/// Most decided commands remembered while waiting for their verdict. Older
-/// ones are forgotten (their verdict was skipped, or the server is silent).
-const STAMP_MEMORY: usize = 2 * TURN_BATCH_MAX;
+/// How many batches' worth of decided stamps are kept for their verdicts.
+const STAMP_MEMORY_BATCHES: usize = 2;
+
+impl Default for TurnAckState {
+    fn default() -> Self {
+        TurnAckState {
+            last_seq: None,
+            last_outcome: None,
+            received_below: 0,
+            tally: TurnTally::default(),
+            stamps: VecDeque::new(),
+            stamp_memory: Self::memory_for(NetParams::DEFAULT.batch_max),
+        }
+    }
+}
 
 /// Turn verdicts by outcome, for the performance overlay. A sample: the
 /// server reports only the newest verdict per ack and acks are unreliable,
@@ -120,14 +136,34 @@ impl TurnTally {
 }
 
 impl TurnAckState {
+    pub fn stamp_memory(&self) -> usize {
+        self.stamp_memory
+    }
+
+    fn memory_for(batch_max: u32) -> usize {
+        STAMP_MEMORY_BATCHES * batch_max as usize
+    }
+
+    /// The room's `batch_max` changed: resize the stamp memory, forgetting the
+    /// oldest stamps if it shrank.
+    pub fn follow_batch_max(&mut self, batch_max: u32) {
+        self.stamp_memory = Self::memory_for(batch_max);
+        while self.stamps.len() > self.stamp_memory {
+            self.stamps.pop_front();
+        }
+    }
+
     /// Keep the stamps of commands an ack is about to decide.
     fn remember(&mut self, decided: impl Iterator<Item = (u64, u32)>) {
         for (seq, stamp) in decided {
             if self.stamps.iter().any(|&(known, _)| known == seq) {
                 continue;
             }
-            if self.stamps.len() >= STAMP_MEMORY {
+            if self.stamps.len() >= self.stamp_memory {
                 self.stamps.pop_front();
+            }
+            if self.stamp_memory == 0 {
+                continue;
             }
             self.stamps.push_back((seq, stamp));
         }
@@ -1183,9 +1219,11 @@ mod tests {
     #[test]
     fn stamp_memory_is_bounded_and_ignores_repeats() {
         let mut acks = TurnAckState::default();
-        acks.remember((0..STAMP_MEMORY as u64 + 5).map(|seq| (seq, 0)));
-        acks.remember([(STAMP_MEMORY as u64 + 4, 0)].into_iter());
-        assert_eq!(acks.stamps.len(), STAMP_MEMORY);
+        let memory = acks.stamp_memory;
+        assert_eq!(memory, 2 * NetParams::DEFAULT.batch_max as usize);
+        acks.remember((0..memory as u64 + 5).map(|seq| (seq, 0)));
+        acks.remember([(memory as u64 + 4, 0)].into_iter());
+        assert_eq!(acks.stamps.len(), memory);
         assert_eq!(acks.stamps.front(), Some(&(5, 0)), "the oldest go first");
     }
 

@@ -602,6 +602,10 @@ fn glow_radius_line(now: &MatchDraft, base: &MatchDraft) -> Option<String> {
 const HOLD_SECS: f64 = 0.5;
 /// Arena side from which the bots' grids are heavy (the server warns too).
 const BIG_ARENA_SIDE: f32 = 10_000.0;
+/// Lightyear 0.28's `MAX_INPUT_LOOKAHEAD_TICKS` (private, in
+/// `lightyear_inputs::server`): its server drops an input message whose end
+/// tick is more than this far ahead. `TURN_MAX_LEAD_TICKS` mirrors it.
+const LIGHTYEAR_INPUT_LOOKAHEAD_TICKS: i32 = 64;
 /// The bots' fine grid cell, world units (`plans/workbench.md` S3).
 const BOT_CELL: f64 = 20.0;
 /// Bytes a room of about 8 bots holds per fine cell in one thread (measured in
@@ -688,6 +692,19 @@ pub fn hints(draft: &MatchDraft) -> Vec<String> {
             "bot tuning was fitted to the default physics: bots may play worse on these values"
                 .into(),
         );
+    }
+    let net = &draft.net;
+    if net.resend_ticks <= net.late_window_ticks {
+        out.push(format!(
+            "resend_ticks {} is not above late_window_ticks {}: a command stops being repeated              before the server would stop accepting it",
+            net.resend_ticks, net.late_window_ticks
+        ));
+    }
+    if net.max_lead_ticks > LIGHTYEAR_INPUT_LOOKAHEAD_TICKS {
+        out.push(format!(
+            "max_lead_ticks {} is above Lightyear's input lookahead of              {LIGHTYEAR_INPUT_LOOKAHEAD_TICKS} ticks: its server drops the rider's input stream              that far ahead",
+            net.max_lead_ticks
+        ));
     }
     let breaks = [draft.rules.intermission_secs, draft.rules.end_screen_secs];
     if breaks.iter().any(|b| b.is_nan() || *b < HOLD_SECS) {

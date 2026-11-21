@@ -14,9 +14,11 @@
 use std::time::Duration;
 
 use glam::Vec2;
+use shared::protocol::TurnRejectReason;
 use shared::{ArenaSize, NetParams, SimParams};
+use tron_zero_nettest::analysis::{Fate, deliveries};
 use tron_zero_nettest::server::TestServer;
-use tron_zero_nettest::{Net, serial, staircase};
+use tron_zero_nettest::{LEFT, Net, RIGHT, serial, staircase};
 use tron_zero_server::tuning::{MatchRulesDraft, MatchTuning};
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -44,7 +46,6 @@ fn tuning() -> MatchTuning {
         rules: MatchRulesDraft::from_rules(&rules),
         fog: None,
         net: NetParams {
-            // Only replicated in this phase: the readers come with P6.
             queue_cap: 24,
             ..NetParams::DEFAULT
         },
@@ -203,4 +204,66 @@ fn nonsense_values_apply_at_the_break_and_the_server_keeps_running() {
         net.clients[ann].arena_seen().last().map(|v| v.1),
         Some(nonsense.arena)
     );
+}
+
+/// The turn queue reads the room's late window: a turn that the default
+/// window of 12 ticks would still run is rejected under 6, and what runs is
+/// never later than 6.
+#[test]
+fn the_turn_verdicts_follow_the_rooms_late_window() {
+    const WINDOW: u32 = 6;
+    let _guard = serial();
+    let rules = TestServer::endless();
+    let tuning = MatchTuning {
+        rules: MatchRulesDraft::from_rules(&rules),
+        net: NetParams {
+            late_window_ticks: WINDOW,
+            ..NetParams::DEFAULT
+        },
+        ..MatchTuning::default()
+    };
+    let mut net = Net::with_tuning(rules, tuning);
+    net.add_client();
+    let ids = net.join_and_settle();
+    assert_eq!(net.server.arena_values().2.late_window_ticks, WINDOW);
+    assert_eq!(
+        net.clients[0]
+            .arena_seen()
+            .last()
+            .map(|v| v.2.late_window_ticks),
+        Some(WINDOW),
+        "the client reads the same room value"
+    );
+
+    let t0 = net.clients[0].tick() + 30;
+    for (i, key) in [LEFT, RIGHT, LEFT].into_iter().enumerate() {
+        net.clients[0].schedule(t0 + 80 * i as u32, key);
+    }
+    // Press 1 arrives about 9 ticks late: inside the default window, past 6.
+    for (tick, extra_ms) in [(t0 + 70, 95), (t0 + 150, 0)] {
+        net.run_until(WAIT, |net| net.clients[0].tick() >= tick);
+        net.set_uplink_latency(Duration::from_millis(extra_ms));
+    }
+    let done = net.run_until(Duration::from_secs(60), |net| {
+        net.clients[0].scripted_remaining() == 0 && net.clients[0].pending_presses() == 0
+    });
+    assert!(done, "script did not finish");
+    net.run_server_ticks(150);
+
+    let (_, link) = net.server.rider(&ids[0]).expect("rider");
+    let log = deliveries(&net.server, Some(link));
+    let fates: Vec<_> = log.iter().map(|d| (d.fate, d.lateness())).collect();
+    assert_eq!(log.len(), 3, "{fates:?}");
+    assert_eq!(
+        log[1].fate,
+        Fate::Rejected(TurnRejectReason::TooLate),
+        "{fates:?}"
+    );
+    for delivery in [&log[0], &log[2]] {
+        let lateness = delivery.lateness().expect("applied");
+        assert!(
+            matches!(delivery.fate, Fate::Applied { .. }) && lateness <= i64::from(WINDOW),
+            "{fates:?}"
+        );
+    }
 }

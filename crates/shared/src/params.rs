@@ -85,9 +85,12 @@ impl Default for SimParams {
 
 /// The turn timing of a room, in ticks (sub-plan S4 of the workbench). A
 /// component on the arena, replicated next to [`SimParams`]. Defaults are the
-/// `TURN_*` constants. Defined, replicated and applied with the room; the
-/// server's turn queue and the client's outbox read it from P6 on, until then
-/// they read the constants.
+/// `TURN_*` constants (the compiled defaults satisfy `resend_ticks >
+/// late_window_ticks`; a room may not, the client's Match tab only hints).
+/// Applied with the room at a break; the server's turn queue and the client's
+/// outbox read it from the Arena. `batch_max` bounds the outbox and the
+/// server's oversize check only: the wire `TurnBatch` is a plain `Vec`, so
+/// there is no structural limit below it.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Reflect)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetParams {

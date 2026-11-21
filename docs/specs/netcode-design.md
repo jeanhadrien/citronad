@@ -313,6 +313,21 @@ reliable channel.
   in the same batch and the batch is processed in ascending order; an old batch
   arriving late only holds decided seqs. (A seq that was given up and arrives
   later anyway, in an older packet, is a copy of a decided seq as well.)
+- **Turn timing is a room value.** `late_window_ticks`, `max_lead_ticks`,
+  `queue_cap`, `batch_max` and `resend_ticks` are `shared::NetParams`, a
+  replicated component on the Arena (config `[net]`, the workbench Match
+  tab), written only at a break, when no turn in flight matters. The server's
+  `collect_turn_commands` / `apply_turn_commands` read them from the Arena
+  (the compiled defaults without one) and hand them to the `TurnQueue`; the
+  client's `follow_room_net` copies them into the outbox (size, resend age) and
+  the stamp memory (2 batches). The `TURN_*` numbers quoted here are the
+  defaults; they satisfy `resend > late window` (a const assert tests the
+  defaults only; a room that breaks it gets a hint in the Match tab, never a
+  refusal). `TurnBatch` is a plain `Vec`: `batch_max` is a server check and an
+  outbox size, with no structural wire limit below it. Lightyear's input
+  lookahead (64 ticks, a private const in `lightyear_inputs::server`) bounds the
+  native input stream, not `TurnCommand`s; a `max_lead_ticks` above it only
+  gets a hint.
 - **Late turns.** A turn due at tick `d` that the server only sees afterwards
   runs on the first tick it can if `now - d <= TURN_LATE_WINDOW_TICKS` (12 =
   100 ms, shifting the corner by at most 36 units, and costing the client one

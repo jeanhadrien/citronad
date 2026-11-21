@@ -23,18 +23,39 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 use lightyear::prelude::client::InputTimelineConfig;
 use lightyear::prelude::{Client, Connected, LocalTimeline, MessageSender, SyncEvent, Tick};
-use shared::protocol::{TURN_BATCH_MAX, TURN_RESEND_TICKS, TurnBatch, TurnChannel, TurnCommand};
+use shared::protocol::{TurnBatch, TurnChannel, TurnCommand};
+use shared::{Arena, NetParams};
+
+use super::keyboard::TurnAckState;
 
 /// Commands the server has not yet reported as decided, oldest first. Because
 /// the server acknowledges a prefix ("everything below N"), this is always a
 /// contiguous run of sequence numbers.
+///
+/// Its size (`batch_max`) and how long a command is repeated (`resend_ticks`)
+/// are the room's [`NetParams`], followed from the replicated Arena by
+/// [`follow_room_net`]; the compiled defaults until the Arena arrives.
 #[derive(Resource, Default, Debug)]
 pub struct TurnOutbox {
     unacked: VecDeque<TurnCommand>,
     last_sent_tick: Option<u32>,
+    net: NetParams,
 }
 
 impl TurnOutbox {
+    /// Adopt the room's turn timing. A smaller `batch_max` gives up the oldest
+    /// commands at once.
+    pub fn set_net(&mut self, net: NetParams) {
+        self.net = net;
+        while self.unacked.len() > net.batch_max as usize {
+            self.unacked.pop_front();
+        }
+    }
+
+    pub fn net(&self) -> NetParams {
+        self.net
+    }
+
     pub fn len(&self) -> usize {
         self.unacked.len()
     }
@@ -60,7 +81,11 @@ impl TurnOutbox {
     /// Add a freshly pressed command. A full outbox (the server has been silent
     /// for a whole batch worth of presses) gives up on its oldest command.
     pub fn push(&mut self, command: TurnCommand) {
-        if self.unacked.len() >= TURN_BATCH_MAX {
+        let cap = self.net.batch_max as usize;
+        if cap == 0 {
+            return;
+        }
+        while self.unacked.len() >= cap {
             self.unacked.pop_front();
         }
         self.unacked.push_back(command);
@@ -91,12 +116,12 @@ impl TurnOutbox {
     }
 
     /// The batch to send at client tick `now`: everything still unacked, at
-    /// most once per tick. Commands stamped more than `TURN_RESEND_TICKS` ago
-    /// are dropped first; for a lead up to `TURN_RESEND_TICKS` minus the late
+    /// most once per tick. Commands stamped more than `resend_ticks` ago
+    /// are dropped first; for a lead up to `resend_ticks` minus the late
     /// window the server would reject them as too late anyway.
     pub fn batch(&mut self, now: u32) -> Option<TurnBatch> {
         self.unacked
-            .retain(|command| Tick(now) - Tick(command.tick) <= TURN_RESEND_TICKS as i32);
+            .retain(|command| Tick(now) - Tick(command.tick) <= self.net.resend_ticks as i32);
         if self.unacked.is_empty() || self.last_sent_tick == Some(now) {
             return None;
         }
@@ -104,6 +129,21 @@ impl TurnOutbox {
         Some(TurnBatch {
             commands: self.unacked.iter().copied().collect(),
         })
+    }
+}
+
+/// Follow the room's [`NetParams`] (the Arena's, replicated; the defaults
+/// before it arrives): the outbox size and resend age, the stamp memory of
+/// the verdicts. PreUpdate, before the input systems read them.
+pub fn follow_room_net(
+    arena: Query<&NetParams, With<Arena>>,
+    mut outbox: ResMut<TurnOutbox>,
+    mut acks: ResMut<TurnAckState>,
+) {
+    let net = arena.single().copied().unwrap_or_default();
+    if outbox.net != net {
+        outbox.set_net(net);
+        acks.follow_batch_max(net.batch_max);
     }
 }
 
@@ -136,7 +176,7 @@ pub fn send_turn_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::protocol::TurnDirection;
+    use shared::protocol::{TURN_BATCH_MAX, TURN_RESEND_TICKS, TurnDirection};
 
     fn command(seq: u64, tick: u32) -> TurnCommand {
         TurnCommand {
@@ -183,6 +223,60 @@ mod tests {
             batch.commands.last().unwrap().seq,
             1 + 2 * TURN_BATCH_MAX as u64,
             "the newest commands survive"
+        );
+    }
+
+    #[test]
+    fn the_outbox_follows_the_replicated_net_params() {
+        let mut app = App::new();
+        app.init_resource::<TurnOutbox>();
+        app.init_resource::<TurnAckState>();
+        app.add_systems(Update, follow_room_net);
+        app.update();
+        assert_eq!(
+            app.world().resource::<TurnOutbox>().net(),
+            NetParams::DEFAULT
+        );
+        let arena = app
+            .world_mut()
+            .spawn((
+                Arena,
+                NetParams {
+                    batch_max: 3,
+                    resend_ticks: 20,
+                    ..NetParams::DEFAULT
+                },
+            ))
+            .id();
+        for seq in 0..5 {
+            app.world_mut()
+                .resource_mut::<TurnOutbox>()
+                .push(command(seq, 100));
+        }
+        assert_eq!(app.world().resource::<TurnOutbox>().len(), 5);
+        app.update();
+        // The smaller outbox gave up its oldest commands at once.
+        let mut outbox = app.world_mut().resource_mut::<TurnOutbox>();
+        assert_eq!(outbox.len(), 3);
+        assert_eq!(outbox.stamps().count(), 3);
+        // Surplus pushes drop the oldest at the new size.
+        outbox.push(command(5, 100));
+        assert_eq!(seqs(&outbox.batch(100).unwrap()), vec![3, 4, 5]);
+        // Resend age follows: 21 ticks old is stale at 20, fine at 48.
+        assert!(outbox.batch(121).is_none());
+        assert!(outbox.is_empty());
+        // The stamp memory resized with it.
+        assert_eq!(app.world().resource::<TurnAckState>().stamp_memory(), 6);
+        // The Arena going away falls back to the defaults.
+        app.world_mut().despawn(arena);
+        app.update();
+        assert_eq!(
+            app.world().resource::<TurnOutbox>().net(),
+            NetParams::DEFAULT
+        );
+        assert_eq!(
+            app.world().resource::<TurnAckState>().stamp_memory(),
+            2 * TURN_BATCH_MAX
         );
     }
 
