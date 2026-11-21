@@ -112,6 +112,16 @@ impl Brain {
         }
     }
 
+    /// The seed this brain's misjudgments come from.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// The seat this brain plans in (its phase among the room's bots).
+    pub fn slot(&self) -> usize {
+        self.slot
+    }
+
     /// The same bot for a new life: no plan, a new seed.
     pub fn reborn(&self, seed: u64) -> Self {
         Self::new(self.build.clone(), seed, self.slot)

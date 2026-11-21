@@ -75,10 +75,13 @@ pub fn parse(text: &str) -> Result<Vec<BotBuild>, String> {
         .collect())
 }
 
+/// The text of the roster the game seats by default, embedded at build time.
+pub const BUILTIN_TEXT: &str = include_str!("../rosters/default.toml");
+
 /// The roster the game seats by default, embedded at build time
 /// (`rosters/default.toml`: one medium bot, four hard ones and the artist).
 pub fn builtin() -> Result<Vec<BotBuild>, String> {
-    parse(include_str!("../rosters/default.toml")).map_err(|e| format!("built-in roster: {e}"))
+    parse(BUILTIN_TEXT).map_err(|e| format!("built-in roster: {e}"))
 }
 
 /// The tuning of the built-in roster: what a build authored outside a roster

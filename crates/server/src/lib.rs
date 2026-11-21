@@ -17,6 +17,7 @@ pub mod game;
 mod look;
 pub mod probe;
 pub mod ranked;
+pub mod roster;
 pub mod session;
 pub mod stats;
 pub mod systems;
@@ -75,6 +76,10 @@ pub fn add_game(
     add_core(app, bind, Director::Match(rules));
     app.world_mut().resource_mut::<game::MatchState>().fog = fog;
     tracing::info!(roster = %config.bots.roster, bots = roster.len(), "Bot roster");
+    // The roster's text, for the workbench's Bots tab; none in a room without bots.
+    if !roster.is_empty() {
+        tuning::lock(&cell).roster = config.roster_text().unwrap_or_default();
+    }
     bot::add_bots(app, roster, debug);
     Ok(cell)
 }

@@ -139,11 +139,12 @@ impl Default for MatchTuning {
 pub struct TuningState {
     /// Proposed, not fully applied yet.
     pub pending: Option<MatchTuning>,
-    /// Roster text proposed (P4; unused until then).
+    /// Roster text proposed, not applied yet (`roster::apply_roster`).
     pub pending_roster: Option<String>,
     /// What plays now.
     pub applied: MatchTuning,
-    /// The roster's text (P4; empty until then).
+    /// The text of the roster that plays now (the builtin string or the
+    /// config's file); empty in a room without bots.
     pub roster: String,
     /// Warnings and waits for the person: guards that fired, a break too
     /// short to apply in. Newest last, no repeats.
@@ -169,6 +170,12 @@ impl TuningState {
     pub fn propose(&mut self, tuning: MatchTuning) {
         self.pending = Some(tuning);
         self.proposals += 1;
+    }
+
+    /// Ask for the roster `text` at the next break. Never refuses: text that
+    /// does not parse is a note when the break comes.
+    pub fn propose_roster(&mut self, text: String) {
+        self.pending_roster = Some(text);
     }
 
     /// Record a note unless it is already there.
@@ -366,6 +373,7 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
 /// at the end of `advance_match`, after the tick's step (the riders of a round
 /// that just ended are retired by then).
 pub(crate) fn apply_pending(world: &mut World) {
+    crate::roster::apply_roster(world);
     let Some(mut pending) = world.remove_resource::<Pending>() else {
         return;
     };
@@ -822,5 +830,142 @@ mod tests {
         // The next round still begins, with nobody placed in a 10-unit arena.
         room.tick(BREAK);
         assert_eq!(room.phase(), MatchPhase::Playing);
+    }
+
+    use crate::bot::{BotBrain, BotRoster};
+
+    /// The text of the builtin roster, seated in the room, in a break.
+    fn roster_room() -> Room {
+        let rules = rules(3, BREAK);
+        let mut room = room(rules);
+        let text = bots::roster::BUILTIN_TEXT;
+        lock(&room.cell).roster = text.to_owned();
+        // Plain riders: a bare world has no Lightyear to despawn a replicated one.
+        for (slot, build) in bots::roster::builtin().unwrap().into_iter().enumerate() {
+            room.world.spawn((
+                Player,
+                Score::default(),
+                DisplayName(build.name.clone()),
+                BotBrain {
+                    brain: bots::Brain::new(build, slot as u64 + 1, slot),
+                },
+            ));
+        }
+        room.start();
+        let bots: Vec<Entity> = room
+            .world
+            .query_filtered::<Entity, With<BotBrain>>()
+            .iter(&room.world)
+            .collect();
+        for bot in bots {
+            room.world.entity_mut(bot).insert(IsAlive(false));
+        }
+        room.end_round();
+        assert_eq!(room.phase(), MatchPhase::Intermission);
+        room
+    }
+
+    impl Room {
+        /// (seat, name, race_horizon) of every bot, by seat.
+        fn bots(&mut self) -> Vec<(usize, String, u32)> {
+            let mut bots: Vec<_> = self
+                .world
+                .query::<&BotBrain>()
+                .iter(&self.world)
+                .map(|b| {
+                    (
+                        b.brain.slot(),
+                        b.brain.build.name.clone(),
+                        b.brain.build.tuning.search.race_horizon,
+                    )
+                })
+                .collect();
+            bots.sort();
+            bots
+        }
+
+        fn propose_roster(&self, text: &str) {
+            lock(&self.cell).propose_roster(text.to_owned());
+        }
+    }
+
+    #[test]
+    fn a_changed_tuning_key_reaches_the_rebuilt_brains_at_the_break() {
+        let mut room = roster_room();
+        let before = room.bots();
+        assert_eq!(before.len(), 6);
+        let seeds: Vec<u64> = room
+            .world
+            .query::<&BotBrain>()
+            .iter(&room.world)
+            .map(|b| b.brain.seed())
+            .collect();
+        let text = bots::roster::BUILTIN_TEXT.replace("race_horizon = 400", "race_horizon = 555");
+        room.propose_roster(&text);
+        room.tick(1);
+        let after = room.bots();
+        assert!(after.iter().all(|b| b.2 == 555), "{after:?}");
+        assert_eq!(
+            after.iter().map(|b| &b.1).collect::<Vec<_>>(),
+            before.iter().map(|b| &b.1).collect::<Vec<_>>(),
+            "same seats"
+        );
+        let mut kept: Vec<u64> = room
+            .world
+            .query::<&BotBrain>()
+            .iter(&room.world)
+            .map(|b| b.brain.seed())
+            .collect();
+        kept.sort_unstable();
+        let mut seeds = seeds;
+        seeds.sort_unstable();
+        assert_eq!(kept, seeds, "seeds are kept");
+        let state = lock(&room.cell);
+        assert_eq!(state.roster, text);
+        assert!(state.pending_roster.is_none());
+        drop(state);
+        assert_eq!(room.world.resource::<BotRoster>().0.len(), 6);
+    }
+
+    #[test]
+    fn a_roster_that_does_not_parse_leaves_the_old_one_with_a_note() {
+        let mut room = roster_room();
+        let before = room.bots();
+        room.propose_roster(
+            "[tuning.room]
+need_cells = \"x\"
+",
+        );
+        room.tick(1);
+        assert_eq!(room.bots(), before);
+        let state = lock(&room.cell);
+        assert_eq!(state.roster, bots::roster::BUILTIN_TEXT);
+        assert!(state.pending_roster.is_none(), "no retry every tick");
+        assert!(
+            state.notes.iter().any(|n| n.starts_with("roster: ")),
+            "{:?}",
+            state.notes
+        );
+    }
+
+    #[test]
+    fn builds_added_or_removed_seat_or_unseat_bots() {
+        let mut room = roster_room();
+        let text = bots::roster::BUILTIN_TEXT;
+        // Drop the last build: its bot is gone.
+        let fewer = &text[..text.rfind("[[build]]").unwrap()];
+        room.propose_roster(fewer);
+        room.tick(1);
+        let bots = room.bots();
+        assert_eq!(bots.len(), 5);
+        assert!(bots.iter().all(|b| !b.1.contains("Escher")), "{bots:?}");
+        // Add one back under a new name: a sixth bot, dead, due at once.
+        let last = &text[text.rfind("[[build]]").unwrap()..];
+        let more = format!("{fewer}{}", last.replace("Escher (Artist)", "Newcomer"));
+        room.propose_roster(&more);
+        room.tick(1);
+        let bots = room.bots();
+        assert_eq!(bots.len(), 6);
+        assert_eq!(bots[5].1, "Newcomer");
     }
 }

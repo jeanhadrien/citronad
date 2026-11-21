@@ -8629,6 +8629,7 @@ dependencies = [
  "serde_json",
  "soft_ratatui",
  "tachyonfx",
+ "toml",
  "tron-zero-server",
  "tron-zero-shared",
  "tron-zero-telemetry",

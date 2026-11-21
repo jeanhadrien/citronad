@@ -355,6 +355,18 @@ impl ServerConfig {
         }))
     }
 
+    /// The text of the roster [`ServerConfig::roster`] reads: the embedded
+    /// string or the file, as written (the Bots tab edits it).
+    pub fn roster_text(&self) -> Result<String, String> {
+        match self.bots.roster.as_str() {
+            BUILTIN => Ok(bots::roster::BUILTIN_TEXT.to_owned()),
+            path => {
+                let path = self.dir.join(path);
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+            }
+        }
+    }
+
     /// The builds to seat, one bot each.
     pub fn roster(&self) -> Result<Vec<BotBuild>, String> {
         match self.bots.roster.as_str() {
@@ -383,6 +395,15 @@ mod tests {
             assert_eq!(tuning.arena, ArenaSize::default());
             assert_eq!(tuning.net, NetParams::DEFAULT);
             assert!(!config.roster().unwrap().is_empty());
+            // The text the Bots tab edits is what the builds were read from.
+            let text = config.roster_text().unwrap();
+            let names = |builds: Vec<BotBuild>| -> Vec<String> {
+                builds.into_iter().map(|b| b.name).collect()
+            };
+            assert_eq!(
+                names(bots::roster::parse(&text).unwrap()),
+                names(config.roster().unwrap())
+            );
         }
     }
 

@@ -10,8 +10,8 @@
 //! a slider range is only a hint.
 //!
 //! Tabs: every exposed resource belongs to a tab ([`Workbench::expose_in`]);
-//! the plain [`Workbench::expose`] uses [`CLIENT_TAB`]. Later phases add the
-//! Match, Bots and Session tabs by exposing into their own tab name from
+//! the plain [`Workbench::expose`] uses [`CLIENT_TAB`]. The Match and Bots tabs
+//! (`match_tab`, `bots_tab`) and later the Session tab by exposing into their own tab name from
 //! their own `add_*` function, called from [`add_workbench`].
 //!
 //! A tab may carry a [`TabHead`]: a header drawn above its entries (status,
@@ -22,6 +22,7 @@
 //! Registration is [`add_workbench`] (the one call from `main.rs`). It never
 //! draws into the terminal grid.
 
+mod bots_tab;
 mod match_tab;
 mod panel;
 pub mod value;
@@ -311,6 +312,7 @@ pub fn add_workbench(app: &mut App) {
     );
     expose_client_params(app);
     match_tab::add_match_tab(app);
+    bots_tab::add_bots_tab(app);
 }
 
 /// The rest of the client inventory (`plans/workbench.md`, Category A).
@@ -628,6 +630,7 @@ mod tests {
         let bench = app.world().resource::<Workbench>();
         assert_eq!(bench.tabs[0].entries.len(), 16);
         assert_eq!(bench.tabs[1].name, match_tab::MATCH_TAB);
+        assert_eq!(bench.tabs[2].name, bots_tab::BOTS_TAB);
         assert_eq!(bench.export(app.world()), "");
     }
 }

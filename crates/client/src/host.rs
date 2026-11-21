@@ -133,6 +133,16 @@ impl HostState {
         true
     }
 
+    /// Ask the hosted match for the roster `text` (TOML) at its next break.
+    /// Never refuses; false when no match is hosted.
+    pub fn propose_roster(&self, text: String) -> bool {
+        let Some(handle) = &self.handle else {
+            return false;
+        };
+        handle.propose_roster(text);
+        true
+    }
+
     /// Stop hosting. A player on their own server leaves it first, so the
     /// server gets the leave; one on another server stays connected.
     pub fn stop(&mut self, session: &mut Session) {

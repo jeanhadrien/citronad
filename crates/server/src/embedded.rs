@@ -72,6 +72,7 @@ pub enum HostMode {
 
 /// What a client tunes on the hosted match (`tuning`): the values, the state
 /// of a proposal, the rules in seconds.
+pub use crate::roster::{RosterChange, roster_changes};
 pub use crate::tuning::{MatchRulesDraft, MatchTuning, TuningState};
 pub use crate::tutorial::{Fail, Phase, TutorialStatus};
 /// The shipped step file.
@@ -124,6 +125,17 @@ impl HostHandle {
         match lock(&self.tuning).as_ref() {
             Some(cell) => crate::tuning::lock(cell).propose(tuning),
             None => debug!("Tuning proposed with no match server to take it"),
+        }
+    }
+
+    /// Ask for the roster `text` (TOML, the format of `bots::roster`) at the
+    /// next break: the bots' brains are rebuilt and seats added or removed.
+    /// Never refuses; text that does not parse is a note in
+    /// [`TuningState::notes`] and the old roster keeps playing.
+    pub fn propose_roster(&self, text: String) {
+        match lock(&self.tuning).as_ref() {
+            Some(cell) => crate::tuning::lock(cell).propose_roster(text),
+            None => debug!("Roster proposed with no match server to take it"),
         }
     }
 

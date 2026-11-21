@@ -169,6 +169,23 @@ tables with a `# CONST in file` comment per key, and the `[match]`, `[round]`
 and `[fog]` keys bare under a `# add under [round]:` comment, since a config
 already has those tables.
 
+**Bots tab** (the hosted match's bot roster, `rosters/default.toml` as text):
+the roster is shown as a tree (numbers, booleans and strings; tables and the
+`[[build]]` entries, labelled by name, are collapsing headers) and as raw text.
+A tree edit rewrites the text (comments and key order are lost then); a text
+edit re-parses, and text that does not parse stays as typed with its error
+shown. A changed value turns yellow, and `reset` puts it back to the roster the
+server started with; `Reset all` does it for the whole text. **Apply at next
+break** sends the text; the server applies it at the same kind of break as the
+Match tab (at least 0.5 s left, not in a round): it rebuilds every bot's brain
+from its build (same seats and seeds, so a bot keeps its name and color),
+seats a bot for each added build and removes the last seats for removed ones.
+Text that does not parse is a note ("roster: ...") and the old roster keeps
+playing; values are taken as written. When you are not hosting the tab says the
+roster is only editable when hosting. `Export changes` appends the roster's
+changed keys under their table paths (`# [tuning.search] race_horizon 400 -> 500`,
+`# [[build]] name = "X": knobs.noise 0.1 -> 0.2`).
+
 ## Telemetry (local SigNoz)
 
 The server exports metrics and its WARN/ERROR logs over OTLP/HTTP when

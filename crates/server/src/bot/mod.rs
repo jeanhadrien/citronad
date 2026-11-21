@@ -123,6 +123,64 @@ pub fn setup_bots(mut commands: Commands, roster: Res<BotRoster>, debug_cfg: Res
     }
 }
 
+/// What [`swap_roster`] did to the seats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reseated {
+    /// Seats whose brain was rebuilt from the new build.
+    pub rebuilt: usize,
+    /// Seats added (the new roster is longer).
+    pub added: usize,
+    /// Seats removed (the new roster is shorter).
+    pub removed: usize,
+}
+
+/// Replace the room's roster in the world, at a break (every rider is
+/// retired): the bot in seat `i` gets a brain rebuilt from build `i`, with the
+/// seed its brain had (a rebuilt bot is the same rider with new knobs), a
+/// longer roster seats new bots the way [`setup_bots`] does, a shorter one
+/// removes the last seats. `BotMemory` starts over.
+pub(crate) fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated {
+    let mut seats: std::collections::BTreeMap<usize, (Entity, u64)> = world
+        .query_filtered::<(Entity, &BotBrain), With<Player>>()
+        .iter(world)
+        .map(|(entity, bot)| (bot.brain.slot(), (entity, bot.brain.seed())))
+        .collect();
+    let debug = world
+        .get_resource::<BotDebugConfig>()
+        .is_some_and(|cfg| cfg.enabled);
+    let mut done = Reseated::default();
+    for (slot, build) in builds.iter().enumerate() {
+        if let Some((entity, seed)) = seats.remove(&slot) {
+            let mut rider = world.entity_mut(entity);
+            if let Some(mut bot) = rider.get_mut::<BotBrain>() {
+                bot.brain = Brain::new(build.clone(), seed, slot);
+            }
+            rider.insert(DisplayName(build.name.clone()));
+            done.rebuilt += 1;
+        } else {
+            let mut rider = world.spawn((
+                seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
+                BotBrain {
+                    brain: Brain::new(build.clone(), rand::random(), slot),
+                },
+                RespawnIn(1),
+            ));
+            if debug {
+                rider.insert(shared::BotDebug::default());
+            }
+            done.added += 1;
+        }
+    }
+    // Seats past the new roster's end.
+    for (entity, _) in seats.into_values() {
+        world.despawn(entity);
+        done.removed += 1;
+    }
+    world.insert_resource(BotRoster(builds));
+    world.insert_resource(BotMemory::default());
+    done
+}
+
 /// Look → plan → emit for every alive bot, through `bots::drive`: the
 /// decisions are the bots', this system adds the logs and the debug overlay.
 pub fn bot_brain_input(
