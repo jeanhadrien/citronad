@@ -9,7 +9,7 @@
 //!
 //! Definition. Take the rider's reachable room just before it died: a flood
 //! fill from its head over the bots' room grid (`bots::space`: 20-unit cells over
-//! the default arena, so like the bots it assumes a 2000-unit arena), blocked by
+//! the arena, at the run's physics), blocked by
 //! walls and every living trail (its own too), counted up to a cap. Every
 //! segment is laid as a line of its own, so none frees up within the flood
 //! (the bots' flood lets a trail's tail pass; that takes longer than any pocket).
@@ -24,7 +24,7 @@
 //! pocket, so it stays a pure self-kill; a pocket whose opponent walls are
 //! older than the window was entered knowingly and stays one too.
 
-use bots::space::{Foes, Scratch, Space};
+use bots::space::{Foes, Grid, Scratch, Space};
 use glam::Vec2;
 use shared::TickParams;
 
@@ -38,8 +38,6 @@ const POCKET_CELLS: f32 = 300.0;
 const WINDOW: u32 = 240;
 /// The flood stops counting here.
 const CAP: u32 = 3000;
-/// The physics the attribution assumes (the lab's scenarios run the defaults).
-const TICK: TickParams = TickParams::DEFAULT;
 
 /// A trail segment, and whether it was laid during the last `WINDOW` ticks.
 struct Seg {
@@ -56,12 +54,14 @@ pub fn forced_by(
     events: &[Event],
     tick: u32,
     victim: usize,
+    grid: &Grid,
+    tick_params: &TickParams,
 ) -> Option<usize> {
     let trails: Vec<Vec<Seg>> = pre
         .iter()
         .map(|r| {
             if r.alive {
-                segments(r, events, tick)
+                segments(r, events, tick, tick_params)
             } else {
                 Vec::new()
             }
@@ -80,7 +80,7 @@ pub fn forced_by(
                     .map(|seg| vec![seg.a, seg.b])
             })
             .collect();
-        let space = Space::build(&TICK, walls, &lines);
+        let space = Space::build(grid, tick_params, walls, &lines);
         space
             .measure(&mut scratch, &[], Foes::Off, head, 0, CAP)
             .area
@@ -100,7 +100,7 @@ pub fn forced_by(
 /// it (read from the rider's turn events this life) is; the last leg is still
 /// being laid, so only the stretch ridden in the window counts, at the
 /// rider's current speed.
-fn segments(rider: &RiderView, events: &[Event], tick: u32) -> Vec<Seg> {
+fn segments(rider: &RiderView, events: &[Event], tick: u32, tick_params: &TickParams) -> Vec<Seg> {
     let points = &rider.trail;
     if points.len() < 2 {
         return Vec::new();
@@ -134,7 +134,7 @@ fn segments(rider: &RiderView, events: &[Event], tick: u32) -> Vec<Seg> {
             });
             continue;
         }
-        let reach = WINDOW as f32 * TICK.base_step * rider.speed.max(1.0);
+        let reach = WINDOW as f32 * tick_params.base_step * rider.speed.max(1.0);
         let cut = a.lerp(b, (1.0 - reach / a.distance(b).max(0.001)).clamp(0.0, 1.0));
         segs.push(Seg {
             a,
@@ -214,7 +214,18 @@ mod tests {
     #[test]
     fn a_pocket_closed_by_a_fresh_foe_trail_is_forced() {
         let (pre, events) = pocket(30);
-        assert_eq!(forced_by(&pre, &WALLS, &events, 2000, 0), Some(1));
+        assert_eq!(
+            forced_by(
+                &pre,
+                &WALLS,
+                &events,
+                2000,
+                0,
+                &Grid::DEFAULT,
+                &TickParams::DEFAULT
+            ),
+            Some(1)
+        );
     }
 
     #[test]
@@ -222,9 +233,31 @@ mod tests {
         let (pre, events) = pocket(30);
         // The same pocket, but the foe's line has stood for ten seconds.
         let (_, old) = pocket(1200);
-        assert_eq!(forced_by(&pre, &WALLS, &old, 2000, 0), None);
+        assert_eq!(
+            forced_by(
+                &pre,
+                &WALLS,
+                &old,
+                2000,
+                0,
+                &Grid::DEFAULT,
+                &TickParams::DEFAULT
+            ),
+            None
+        );
         // Nobody else about: the victim coiled into itself.
         let alone = vec![pre[0].clone()];
-        assert_eq!(forced_by(&alone, &WALLS, &events, 2000, 0), None);
+        assert_eq!(
+            forced_by(
+                &alone,
+                &WALLS,
+                &events,
+                2000,
+                0,
+                &Grid::DEFAULT,
+                &TickParams::DEFAULT
+            ),
+            None
+        );
     }
 }

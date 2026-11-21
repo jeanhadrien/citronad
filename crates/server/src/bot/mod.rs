@@ -253,6 +253,18 @@ pub fn bot_brain_input(
             }
         },
     );
+    // The grid the bots made for the arena (once per arena size).
+    match memory.0.take_note() {
+        Some(bots::space::GridNote::Coarsened { cell, bytes }) => warn!(
+            cell,
+            estimated_bytes = bytes,
+            "Bots: the arena is too large for the bot grid ceiling, the cell side grew"
+        ),
+        Some(bots::space::GridNote::NotFinite) => {
+            warn!("Bots: the arena size is not a number, the bots see the smallest grid");
+        }
+        None => {}
+    }
     // The whole look-plan-emit of the tick: snapshot, atlas and every look.
     let ms = started.elapsed().as_secs_f32() * 1000.0;
     if let Some(mut samples) = samples

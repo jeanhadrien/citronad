@@ -416,7 +416,7 @@ lost to Passive; with it they win more rounds than Passive, but fewer rounds end
 (wear is what ends them, and it hits every rider alike). Nothing in ffa (respawn)
 heats up. Measured limit: a competent evader always has an open side, so kills
 need it boxed in; most deaths in rounds stay self-kills.
-The grids assume the default 2000-unit arena (`bots::space`).
+The bots' grids follow the arena (`bots::space::Grid`, any size, non-square; `crates/lab/suites/arena-sizes.toml` measures 1000 to 12000, figures in `crates/bots/AGENTS.md`); a scenario's `[physics]` table sets the room's physics (`shared::SimParams` keys).
 
 `tier = "full"` (or `t1`, `t2`) at the top of a scenario pins the bots' level
 of detail; without it the tier follows the number of living riders, as on the
@@ -520,7 +520,7 @@ quiet machine: `--threads 2` and nothing else heavy running.
 
 Baseline suites live in `crates/lab/suites/` (1v1, FFA with 4, 8, 16 and 32
 riders under today's rules, and last rider standing over 5 rounds with 4, 8, 16
-and 32 riders); a release run of
+and 32 riders; `arena-sizes` plays 8 bots in 1000 to 12000 arenas); a release run of
 all of them takes a few minutes, `--quick` about 30 seconds each (`rounds4` is
 the slowest). To prove a bot change, run the same suite
 before and after and compare the columns that the change targets.

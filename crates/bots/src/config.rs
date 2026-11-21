@@ -67,7 +67,8 @@ impl BotKnobs {
     /// wherever they run.
     fn fingerprint(&self, personality: Personality, weights: &Weights, tuning: &Tuning) -> u32 {
         let mut tuning_bytes = Vec::new();
-        if let Ok(table) = toml::Table::try_from(tuning) {
+        if let Ok(mut table) = toml::Table::try_from(tuning) {
+            drop_legacy_keys(&mut table);
             tuning_words(&toml::Value::Table(table), &mut tuning_bytes);
         }
         let knobs = [
@@ -100,6 +101,25 @@ impl BotKnobs {
         self.horizon_ticks = self.horizon_ticks.max(1);
         self.variety = self.variety.clamp(1, 3);
         self.noise = self.noise.clamp(0.0, 1.0);
+    }
+}
+
+/// Keys added to `[tuning]` after rating ids were first issued, with the value
+/// they had as constants. A build that keeps that value is the same bot it was
+/// before the key existed, so the key stays out of the hash (adding a knob must
+/// not rename every rated bot); any other value joins it.
+const LEGACY_KEYS: [(&str, &str, i64); 2] = [
+    ("search", "race_max_ticks", 2048),
+    ("strategy", "max_ticks", 1024),
+];
+
+fn drop_legacy_keys(table: &mut toml::Table) {
+    for (section, key, legacy) in LEGACY_KEYS {
+        if let Some(toml::Value::Table(section)) = table.get_mut(section)
+            && section.get(key).and_then(toml::Value::as_integer) == Some(legacy)
+        {
+            section.remove(key);
+        }
     }
 }
 
@@ -318,6 +338,31 @@ mod tests {
         assert_ne!(build.rating_id(), retuned.rating_id());
     }
 
+    /// The ids the roster had before `race_max_ticks` and `max_ticks` joined
+    /// `[tuning]` at their old values: the keys must not rename rated bots.
+    #[test]
+    fn keys_added_at_their_legacy_values_keep_the_rating_ids() {
+        let expected = [
+            ("Moth (Medium)", "92fca48a"),
+            ("Viper (Hard)", "139bcd72"),
+            ("Blade (Hard)", "330c8538"),
+            ("Atlas (Hard)", "ed26a317"),
+            ("Ghost (Hard)", "3014e09c"),
+            ("Escher (Artist)", "1fc65280"),
+        ];
+        let builds = crate::roster::builtin().unwrap();
+        assert_eq!(builds.len(), expected.len());
+        for (build, (name, hash)) in builds.iter().zip(expected) {
+            assert_eq!(build.rating_id(), format!("bot:{name}:{hash}"));
+        }
+        // A changed horizon is a different bot.
+        let mut wider = builds[0].clone();
+        wider.tuning.search.race_max_ticks *= 2;
+        assert_ne!(wider.rating_id(), builds[0].rating_id());
+        wider = builds[0].clone();
+        wider.tuning.strategy.max_ticks += 1;
+        assert_ne!(wider.rating_id(), builds[0].rating_id());
+    }
     #[test]
     fn roster_builds_have_distinct_names_and_identities() {
         let builds = crate::roster::builtin().unwrap();

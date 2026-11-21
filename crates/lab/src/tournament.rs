@@ -277,6 +277,7 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
     let scenario = Scenario {
         until: rules.rounds * time_limit,
         arena: setup.arena,
+        physics: None,
         seed: game.seed,
         rules: Some(rules),
         tier: setup.tier.or(suite.tier),

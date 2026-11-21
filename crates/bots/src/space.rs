@@ -9,109 +9,294 @@
 //! one's own trail open again.
 
 use glam::Vec2;
-use shared::{ARENA_WIDTH, TickParams};
+use shared::{ARENA_HEIGHT, ARENA_WIDTH, ArenaSize, TickParams};
 
 /// Cell side in world units.
 pub const CELL: f32 = 20.0;
-/// Cells per axis. The arena is square (bots assume it).
-pub const N: usize = (ARENA_WIDTH / CELL) as usize;
-const CELLS: usize = N * N;
 /// A cell that never frees up.
 const FOREVER: u16 = u16::MAX;
+/// Fine cells per coarse cell side.
+pub const COARSE: usize = 2;
+/// Most fine cells a grid holds. Past it the cell side grows until the grid
+/// fits (about 750 MB for a room of 8 bots at `BYTES_PER_CELL`).
+pub const GRID_CELLS_CEILING: usize = 1 << 24;
+/// Bytes per fine cell a room of about 8 bots holds in one thread (walls grid
+/// and memo, the room's `free_at`, the strategic map, and each bot's flood and
+/// race tables): the peak working set of a one-thread lab run grew by 44-55 B
+/// per fine cell from 6000 to 24000 units (`plans/workbench.md` S3). The
+/// estimate the runners tell the developer; nothing enforces it.
+pub const BYTES_PER_CELL: u64 = 45;
+/// Most cells a side of the grid has (keeps the arithmetic far from overflow).
+const SIDE_MAX: usize = 1 << 30;
+/// Fewest fine cells a grid has per axis: two coarse cells.
+const MIN_SIDE: usize = 2 * COARSE;
+
+/// The bots' grid over an arena: where the cells lie and how many.
+///
+/// `nx` x `ny` fine cells of side `cell`, from `origin` (the arena's corner:
+/// minus half its size), both counts a multiple of [`COARSE`]. The coarse grid
+/// is the same at `COARSE` times the side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid {
+    pub cell: f32,
+    pub nx: usize,
+    pub ny: usize,
+    pub origin: Vec2,
+    /// Multipliers that divide a cell index by `nx` and by `nx / COARSE`
+    /// without a hardware divide (`Grid::xy`).
+    row: u64,
+    coarse_row: u64,
+}
+
+/// Something about a grid worth telling the runner (the bots do not log).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GridNote {
+    /// The arena size is not a number: the smallest grid stands in.
+    NotFinite,
+    /// The arena would need more than [`GRID_CELLS_CEILING`] cells: the cell
+    /// side grew to `cell`, and the bots are coarser. `bytes` is the estimate
+    /// of the memory one brain thread then holds.
+    Coarsened { cell: f32, bytes: u64 },
+}
+
+impl Grid {
+    /// The grid of the default 2000 x 2000 arena: 100 x 100 cells.
+    pub const DEFAULT: Self = Self::new(
+        CELL,
+        (ARENA_WIDTH / CELL) as usize,
+        (ARENA_HEIGHT / CELL) as usize,
+        Vec2::new(-ARENA_WIDTH * 0.5, -ARENA_HEIGHT * 0.5),
+    );
+
+    /// A grid of `nx` x `ny` cells (each at least `2 * COARSE` and a multiple
+    /// of `COARSE`).
+    const fn new(cell: f32, nx: usize, ny: usize, origin: Vec2) -> Self {
+        Self {
+            cell,
+            nx,
+            ny,
+            origin,
+            row: u64::MAX / nx as u64 + 1,
+            coarse_row: u64::MAX / (nx / COARSE) as u64 + 1,
+        }
+    }
+
+    /// The grid of an arena of `size`, and a note when it is not the plain one:
+    /// `ceil(side / CELL)` cells per axis rounded up to a multiple of `COARSE`
+    /// (at least `MIN_SIDE`), centred on the origin. A side that is not finite
+    /// gives the smallest grid; one too large for the ceiling grows the cell.
+    pub fn for_arena(size: ArenaSize) -> (Self, Option<GridNote>) {
+        if !(size.width.is_finite() && size.height.is_finite()) {
+            let grid = Self::new(CELL, MIN_SIDE, MIN_SIDE, Vec2::ZERO);
+            return (grid, Some(GridNote::NotFinite));
+        }
+        let (w, h) = (size.width.max(0.0), size.height.max(0.0));
+        let origin = Vec2::new(-w * 0.5, -h * 0.5);
+        let sides = |extent: f32, cell: f32| {
+            let n = ((extent / cell).ceil() as usize).clamp(MIN_SIDE, SIDE_MAX);
+            n.next_multiple_of(COARSE)
+        };
+        let mut cell = CELL;
+        loop {
+            let (nx, ny) = (sides(w, cell), sides(h, cell));
+            if nx.checked_mul(ny).is_some_and(|n| n <= GRID_CELLS_CEILING) {
+                let grid = Self::new(cell, nx, ny, origin);
+                let note = (cell != CELL).then(|| GridNote::Coarsened {
+                    cell,
+                    bytes: grid.cells() as u64 * BYTES_PER_CELL,
+                });
+                return (grid, note);
+            }
+            cell *= 2.0;
+        }
+    }
+
+    /// Fine cells.
+    #[inline]
+    pub fn cells(&self) -> usize {
+        self.nx * self.ny
+    }
+
+    /// Coarse cells per row.
+    #[inline]
+    pub fn mx(&self) -> usize {
+        self.nx / COARSE
+    }
+
+    /// Coarse cells per column.
+    #[inline]
+    pub fn my(&self) -> usize {
+        self.ny / COARSE
+    }
+
+    /// Coarse cells.
+    #[inline]
+    pub fn coarse_cells(&self) -> usize {
+        self.mx() * self.my()
+    }
+
+    /// Side of a coarse cell in world units.
+    #[inline]
+    pub fn coarse_side(&self) -> f32 {
+        self.cell * COARSE as f32
+    }
+
+    /// Index along axis `k` (0 = x, 1 = y) of the fine cell holding the
+    /// coordinate `v`, clamped into the grid.
+    #[inline]
+    pub fn line(&self, k: usize, v: f32) -> usize {
+        let n = if k == 0 { self.nx } else { self.ny };
+        (((v - self.origin[k]) / self.cell).max(0.0) as usize).min(n - 1)
+    }
+
+    /// The fine cell holding `p`.
+    #[inline]
+    pub fn cell_index(&self, p: Vec2) -> usize {
+        self.line(1, p.y) * self.nx + self.line(0, p.x)
+    }
+
+    /// The coordinate of grid line `i` along axis `k`.
+    #[inline]
+    fn edge(&self, k: usize, i: usize) -> f32 {
+        i as f32 * self.cell + self.origin[k]
+    }
+
+    /// The coarse cell holding `p`.
+    #[inline]
+    pub fn coarse_of(&self, p: Vec2) -> usize {
+        let side = self.coarse_side();
+        let x = (((p.x - self.origin.x) / side).max(0.0) as usize).min(self.mx() - 1);
+        let y = (((p.y - self.origin.y) / side).max(0.0) as usize).min(self.my() - 1);
+        y * self.mx() + x
+    }
+
+    /// The world position of the middle of a coarse cell.
+    #[inline]
+    pub fn coarse_pos(&self, cell: usize) -> Vec2 {
+        let (x, y) = self.coarse_xy(cell);
+        let (x, y) = (x as f32, y as f32);
+        Vec2::new(x + 0.5, y + 0.5) * self.coarse_side() + self.origin
+    }
+
+    /// Column and row of a fine cell index (a multiply instead of a divide:
+    /// `row` is `ceil(2^64 / nx)`, exact for every index below 2^32).
+    #[inline]
+    pub fn xy(&self, cell: usize) -> (usize, usize) {
+        let y = ((cell as u128 * u128::from(self.row)) >> 64) as usize;
+        (cell - y * self.nx, y)
+    }
+
+    /// Column and row of a coarse cell index.
+    #[inline]
+    pub fn coarse_xy(&self, cell: usize) -> (usize, usize) {
+        let y = ((cell as u128 * u128::from(self.coarse_row)) >> 64) as usize;
+        (cell - y * self.mx(), y)
+    }
+
+    /// The in-bounds 4-neighbours of a fine cell.
+    #[inline]
+    fn sides(&self, cell: usize) -> impl Iterator<Item = usize> + use<> {
+        let (nx, ny) = (self.nx, self.ny);
+        let (x, y) = self.xy(cell);
+        [
+            (x > 0).then(|| cell - 1),
+            (x + 1 < nx).then(|| cell + 1),
+            (y > 0).then(|| cell - nx),
+            (y + 1 < ny).then(|| cell + nx),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// The in-bounds 4-neighbours of a coarse cell.
+    #[inline]
+    pub fn around(&self, cell: usize) -> impl Iterator<Item = usize> + use<> {
+        let (mx, my) = (self.mx(), self.my());
+        let (x, y) = self.coarse_xy(cell);
+        [
+            (x > 0).then(|| cell - 1),
+            (x + 1 < mx).then(|| cell + 1),
+            (y > 0).then(|| cell - mx),
+            (y + 1 < my).then(|| cell + mx),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// Most samples one segment is given: past the grid's diagonal in half
+    /// cells, a longer segment is outside the grid anyway.
+    #[inline]
+    fn samples_max(&self) -> usize {
+        2 * (self.nx + self.ny)
+    }
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+const _: () =
+    assert!(Grid::DEFAULT.nx.is_multiple_of(COARSE) && Grid::DEFAULT.ny.is_multiple_of(COARSE));
 
 /// Blocked cells and the tick (from now) each one frees up.
 #[derive(Clone, Debug)]
 pub struct Space {
+    grid: Grid,
     free_at: Vec<u16>,
     /// The same grid at `COARSE` times the cell size, a cell freeing up when
     /// the last of its fine cells does: the board of the territory race.
     coarse: Vec<u16>,
-    /// Ticks to cross one cell at base speed (`CELL / base_step`).
+    /// Ticks to cross one cell at base speed (`cell / base_step`).
     cell_ticks: f32,
 }
-
-/// Fine cells per coarse cell side.
-pub const COARSE: usize = 2;
-/// Coarse cells per axis.
-pub const M: usize = N / COARSE;
-const _: () = assert!(N.is_multiple_of(COARSE));
-
-fn cell_index(p: Vec2) -> usize {
-    let local = (p + Vec2::splat(ARENA_WIDTH * 0.5)) / CELL;
-    let x = (local.x.max(0.0) as usize).min(N - 1);
-    let y = (local.y.max(0.0) as usize).min(N - 1);
-    y * N + x
-}
-
-/// Most samples one segment is given: past the grid's diagonal in half cells,
-/// a longer segment is outside the grid anyway.
-const SAMPLES_MAX: usize = 4 * N;
 
 /// Cells the segment `a..b` passes through, sampled twice per cell. A segment
 /// with a non-finite end passes through none (a guard: an infinite length
 /// would be an endless loop).
-fn cells_along(a: Vec2, b: Vec2) -> impl Iterator<Item = (usize, f32)> {
+fn cells_along(grid: Grid, a: Vec2, b: Vec2) -> impl Iterator<Item = (usize, f32)> {
     let finite = a.is_finite() && b.is_finite();
     let length = if finite { a.distance(b) } else { 0.0 };
-    let samples = ((length / (CELL * 0.5)).ceil() as usize).clamp(1, SAMPLES_MAX);
+    let samples = ((length / (grid.cell * 0.5)).ceil() as usize).clamp(1, grid.samples_max());
     let samples = if finite { samples } else { 0 };
     // `samples` 0 (non-finite): an empty range.
     (0..=samples).filter(move |_| finite).map(move |i| {
         let t = i as f32 / samples.max(1) as f32;
-        (cell_index(a.lerp(b, t)), t)
+        (grid.cell_index(a.lerp(b, t)), t)
     })
 }
+
+/// The last wall set rasterized on this thread, its grid, and the result.
+type WallsMemo = (Vec<[f32; 4]>, Grid, Vec<u16>);
 
 thread_local! {
     /// The last wall set rasterized on this thread and its grid. A memo only:
     /// a hit is the grid a rasterization of the same walls gives, so a build is
     /// the same with or without it. Walls change only between rounds.
-    static WALLS: std::cell::RefCell<Option<(Vec<[f32; 4]>, Vec<u16>)>> =
+    static WALLS: std::cell::RefCell<Option<WallsMemo>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Interim until the grid follows the arena: an arena smaller than the fixed
-/// grid leaves cells outside its walls, which are not room to ride. The
-/// outermost walls' bounding box is the arena (scene walls lie inside it), so
-/// every cell whose middle is outside it never frees up. A no-op at the
-/// default size, whose box is the whole grid, and without walls.
-fn mark_outside(grid: &mut [u16], walls: &[[f32; 4]]) {
-    let corners = walls
-        .iter()
-        .flat_map(|w| [Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])])
-        .filter(|p| p.is_finite());
-    let (lo, hi) = corners.fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
-    if lo.cmpgt(hi).any() {
-        return;
-    }
-    for (index, cell) in grid.iter_mut().enumerate() {
-        let (x, y) = (index % N, index / N);
-        let middle =
-            Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * CELL - Vec2::splat(ARENA_WIDTH * 0.5);
-        if middle.cmplt(lo).any() || middle.cmpgt(hi).any() {
-            *cell = FOREVER;
-        }
-    }
-}
-
 /// The grid with only `walls` blocked.
-fn walls_grid(walls: &[[f32; 4]]) -> Vec<u16> {
+fn walls_grid(grid: &Grid, walls: &[[f32; 4]]) -> Vec<u16> {
     WALLS.with_borrow_mut(|memo| {
-        if let Some((known, grid)) = memo
+        if let Some((known, at, cells)) = memo
             && known.as_slice() == walls
+            && at == grid
+            && cells.len() == grid.cells()
         {
-            return grid.clone();
+            return cells.clone();
         }
-        let mut grid = vec![0; CELLS];
-        mark_outside(&mut grid, walls);
+        let mut cells = vec![0; grid.cells()];
         for w in walls {
             let (a, b) = (Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3]));
-            for (cell, _) in cells_along(a, b) {
-                grid[cell] = FOREVER;
+            for (cell, _) in cells_along(*grid, a, b) {
+                cells[cell] = FOREVER;
             }
         }
-        *memo = Some((walls.to_vec(), grid.clone()));
-        grid
+        *memo = Some((walls.to_vec(), *grid, cells.clone()));
+        cells
     })
 }
 
@@ -148,11 +333,6 @@ struct Ring {
     length: f64,
 }
 
-/// Index along axis `k` of the cell coordinate `v`.
-fn line_of(v: f32) -> usize {
-    (((v + ARENA_WIDTH * 0.5) / CELL).max(0.0) as usize).min(N - 1)
-}
-
 /// Whether `p` lies on the axis-aligned leg `a..b`.
 fn on_leg(p: Vec2, a: Vec2, b: Vec2) -> bool {
     let between = |v: f32, x: f32, y: f32| x.min(y) <= v && v <= x.max(y);
@@ -161,26 +341,26 @@ fn on_leg(p: Vec2, a: Vec2, b: Vec2) -> bool {
 }
 
 impl Ring {
-    fn new(id: u64, points: &[Vec2]) -> Self {
+    fn new(grid: &Grid, id: u64, points: &[Vec2]) -> Self {
         let mut ring = Self {
             id,
             ..Self::default()
         };
-        ring.lay(points);
+        ring.lay(grid, points);
         ring
     }
 
     /// Lay a whole trail anew, tail first (odometer 0 at the tail).
-    fn lay(&mut self, points: &[Vec2]) {
+    fn lay(&mut self, grid: &Grid, points: &[Vec2]) {
         self.visits.clear();
         let Some(&tail) = points.first() else {
             return;
         };
         self.head = tail;
         self.odo = 0.0;
-        self.touch(cell_index(tail), 0.0);
+        self.touch(grid.cell_index(tail), 0.0);
         for &to in &points[1..] {
-            self.ride(to);
+            self.ride(grid, to);
         }
         self.length = self.odo;
     }
@@ -188,7 +368,7 @@ impl Ring {
     /// Follow the trail to `points` (tail first) from where it was last seen:
     /// the path from the old head through the corners since to the new head.
     /// `false` when it does not continue this ring.
-    fn follow(&mut self, points: &[Vec2], cap: f32) -> bool {
+    fn follow(&mut self, grid: &Grid, points: &[Vec2], cap: f32) -> bool {
         let Some(at) = (0..points.len().saturating_sub(1))
             .rev()
             .find(|&j| on_leg(self.head, points[j], points[j + 1]))
@@ -210,7 +390,7 @@ impl Ring {
             return false;
         }
         for &to in &points[at + 1..] {
-            self.ride(to);
+            self.ride(grid, to);
         }
         self.length = total;
         let gone = f64::from(cap);
@@ -225,7 +405,7 @@ impl Ring {
     }
 
     /// Ride straight from the head to `to`, noting each cell left and entered.
-    fn ride(&mut self, to: Vec2) {
+    fn ride(&mut self, grid: &Grid, to: Vec2) {
         let from = self.head;
         let odo = self.odo;
         // The tail is a point between two corners, off the line by float
@@ -236,10 +416,16 @@ impl Ring {
             let k = usize::from(along(from.x, to.x));
             // The row (or column) of `to`: a corner or the head, exact, where
             // `from` may be the interpolated tail.
-            let fixed = line_of(to[1 - k]);
-            let cell = |i: usize| if k == 0 { fixed * N + i } else { i * N + fixed };
-            let (a, b) = (line_of(from[k]), line_of(to[k]));
-            let edge = |i: usize| i as f32 * CELL - ARENA_WIDTH * 0.5;
+            let fixed = grid.line(1 - k, to[1 - k]);
+            let cell = |i: usize| {
+                if k == 0 {
+                    fixed * grid.nx + i
+                } else {
+                    i * grid.nx + fixed
+                }
+            };
+            let (a, b) = (grid.line(k, from[k]), grid.line(k, to[k]));
+            let edge = |i: usize| grid.edge(k, i);
             if b > a {
                 for i in a..b {
                     let leave = odo + f64::from(edge(i + 1) - from[k]);
@@ -255,13 +441,13 @@ impl Ring {
             }
         } else {
             // Not along an axis (never for a rider): sampled twice per cell.
-            for (c, t) in cells_along(from, to) {
+            for (c, t) in cells_along(*grid, from, to) {
                 self.touch(c, odo + f64::from(from.distance(to) * t));
             }
         }
         self.odo = odo + f64::from(from.distance(to));
         self.head = to;
-        self.touch(cell_index(to), self.odo);
+        self.touch(grid.cell_index(to), self.odo);
     }
 
     /// The trail is in `cell` up to odometer `leave`.
@@ -278,6 +464,7 @@ impl Ring {
 /// runner through `atlas::Memory`.
 #[derive(Clone, Debug, Default)]
 pub struct Rooms {
+    grid: Grid,
     walls: Vec<[f32; 4]>,
     base: Vec<u16>,
     rings: Vec<Ring>,
@@ -293,14 +480,22 @@ impl Rooms {
     #[cfg_attr(feature = "profiling", inline(never))]
     pub fn update<'a>(
         &mut self,
+        grid: &Grid,
         tick: u32,
         params: &TickParams,
         walls: &[[f32; 4]],
         riders: impl Iterator<Item = (u64, bool, &'a shared::Trail, Vec2)> + Clone,
     ) -> Space {
+        if self.grid != *grid {
+            // A new geometry: nothing kept fits it.
+            *self = Self {
+                grid: *grid,
+                ..Self::default()
+            };
+        }
         if self.base.is_empty() || self.walls != walls {
             self.walls = walls.to_vec();
-            self.base = walls_grid(walls);
+            self.base = walls_grid(grid, walls);
         }
         if self
             .tick
@@ -321,11 +516,11 @@ impl Rooms {
             trail.points_into(head, params.trail_max_length, &mut self.points);
             match self.rings.iter_mut().find(|ring| ring.id == id) {
                 Some(ring) => {
-                    if !ring.follow(&self.points, params.trail_max_length) {
-                        ring.lay(&self.points);
+                    if !ring.follow(grid, &self.points, params.trail_max_length) {
+                        ring.lay(grid, &self.points);
                     }
                 }
-                None => self.rings.push(Ring::new(id, &self.points)),
+                None => self.rings.push(Ring::new(grid, id, &self.points)),
             }
         }
         self.space(params)
@@ -345,7 +540,7 @@ impl Rooms {
                 *at = (*at).max(frees);
             }
         }
-        Space::from_fine(free_at, CELL / params.base_step)
+        Space::from_fine(self.grid, free_at, self.grid.cell / params.base_step)
     }
 }
 
@@ -354,14 +549,20 @@ impl Space {
     /// the polyline of `Trail::points`, tail first. The same grid as
     /// [`Rooms::update`] gives for these trails.
     #[cfg_attr(feature = "profiling", inline(never))]
-    pub fn build(params: &TickParams, walls: &[[f32; 4]], trails: &[Vec<Vec2>]) -> Self {
+    pub fn build(
+        grid: &Grid,
+        params: &TickParams,
+        walls: &[[f32; 4]],
+        trails: &[Vec<Vec2>],
+    ) -> Self {
         let rooms = Rooms {
+            grid: *grid,
             walls: walls.to_vec(),
-            base: walls_grid(walls),
+            base: walls_grid(grid, walls),
             rings: trails
                 .iter()
                 .enumerate()
-                .map(|(i, points)| Ring::new(i as u64, points))
+                .map(|(i, points)| Ring::new(grid, i as u64, points))
                 .collect(),
             points: Vec::new(),
             tick: None,
@@ -370,15 +571,16 @@ impl Space {
     }
 
     /// The grid of the fine cells `free_at`, and its coarse grid.
-    fn from_fine(free_at: Vec<u16>, cell_ticks: f32) -> Self {
+    fn from_fine(grid: Grid, free_at: Vec<u16>, cell_ticks: f32) -> Self {
         // A coarse cell is the max of its `COARSE` x `COARSE` fine cells.
-        let mut coarse = Vec::with_capacity(M * M);
-        for row in free_at.chunks_exact(N * COARSE) {
-            let (top, rest) = row.split_at(N);
-            for x in 0..M {
+        let nx = grid.nx;
+        let mut coarse = Vec::with_capacity(grid.coarse_cells());
+        for row in free_at.chunks_exact(nx * COARSE) {
+            let (top, rest) = row.split_at(nx);
+            for x in 0..grid.mx() {
                 let at = x * COARSE;
                 let mut frees = 0;
-                for line in [top, &rest[..N]] {
+                for line in [top, &rest[..nx]] {
                     for &cell in &line[at..at + COARSE] {
                         frees = frees.max(cell);
                     }
@@ -387,6 +589,7 @@ impl Space {
             }
         }
         Self {
+            grid,
             free_at,
             coarse,
             cell_ticks,
@@ -397,10 +600,16 @@ impl Space {
     pub fn coarse(&self) -> &[u16] {
         &self.coarse
     }
+
+    /// The geometry of the grid.
+    pub fn grid(&self) -> &Grid {
+        &self.grid
+    }
 }
 
-/// Reusable buffers for [`Space::measure`]; stamps avoid clearing them.
-#[derive(Clone, Debug)]
+/// Reusable buffers for [`Space::measure`]; stamps avoid clearing them. The
+/// per-cell tables are sized to the grid on first use (`fit`).
+#[derive(Clone, Debug, Default)]
 pub struct Scratch {
     stamp: u32,
     seen: Vec<u32>,
@@ -421,21 +630,16 @@ pub struct Scratch {
     pub laid_legs: Vec<(Vec2, Vec2)>,
 }
 
-impl Default for Scratch {
-    fn default() -> Self {
-        Self {
-            stamp: 0,
-            seen: vec![0; CELLS],
-            laid: vec![0; CELLS],
-            queue: Vec::new(),
-            path_cells: Vec::new(),
-            foe_stamp: 0,
-            foe: vec![0; CELLS],
-            foe_cells: Vec::new(),
-            race: crate::race::RaceScratch::default(),
-            gather: Vec::new(),
-            line: Vec::new(),
-            laid_legs: Vec::new(),
+impl Scratch {
+    /// Size the per-cell tables for a grid of `cells` fine cells: a no-op while
+    /// the geometry stays (allocation happens once per geometry, never per tick).
+    fn fit(&mut self, cells: usize) {
+        if self.seen.len() != cells {
+            self.seen = vec![0; cells];
+            self.laid = vec![0; cells];
+            self.foe = vec![0; cells];
+            self.path_cells.clear();
+            self.foe_cells.clear();
         }
     }
 }
@@ -463,12 +667,13 @@ pub enum Foes {
 impl Space {
     /// Lay the foes' lines of one look (blocked for good in every flood with
     /// [`Foes::Laid`]), once for all its floods.
-    pub fn lay_foes(scratch: &mut Scratch, lines: impl Iterator<Item = (Vec2, Vec2)>) {
+    pub fn lay_foes(&self, scratch: &mut Scratch, lines: impl Iterator<Item = (Vec2, Vec2)>) {
+        scratch.fit(self.grid.cells());
         scratch.foe_stamp += 1;
         let stamp = scratch.foe_stamp;
         scratch.foe_cells.clear();
         for (a, b) in lines {
-            for (cell, _) in cells_along(a, b) {
+            for (cell, _) in cells_along(self.grid, a, b) {
                 if scratch.foe[cell] != stamp {
                     scratch.foe[cell] = stamp;
                     scratch.foe_cells.push(cell as u32);
@@ -508,7 +713,7 @@ impl Space {
                 scratch.seen[cell as usize] = stamp;
             }
         }
-        let start = cell_index(from);
+        let start = self.grid.cell_index(from);
         scratch.seen[start] = stamp;
         scratch.queue.clear();
         scratch.queue.push(start as u32);
@@ -517,6 +722,7 @@ impl Space {
         // one step further is reached `cell_ticks` later.
         let (mut level_end, mut depth) = (1, 0u16);
         let cell_ticks = self.cell_ticks;
+        let (grid, nx, ny) = (self.grid, self.grid.nx, self.grid.ny);
         let mut arrive = at + cell_ticks as u32;
         'flood: while head < scratch.queue.len() && area < cap {
             if head == level_end {
@@ -527,12 +733,12 @@ impl Space {
             let cell = scratch.queue[head] as usize;
             head += 1;
             // The in-bounds side cells, left, right, up, down.
-            let (x, y) = (cell % N, cell / N);
+            let (x, y) = grid.xy(cell);
             let sides = [
                 (x > 0, cell.wrapping_sub(1)),
-                (x + 1 < N, cell + 1),
-                (y > 0, cell.wrapping_sub(N)),
-                (y + 1 < N, cell + N),
+                (x + 1 < nx, cell + 1),
+                (y > 0, cell.wrapping_sub(nx)),
+                (y + 1 < ny, cell + nx),
             ];
             for (inside, next) in sides {
                 if !inside || scratch.seen[next] == stamp || u32::from(self.free_at[next]) > arrive
@@ -555,11 +761,12 @@ impl Space {
     /// Mark the cells of the laid path in `scratch` under a fresh stamp and
     /// return its `hug`.
     fn lay(&self, scratch: &mut Scratch, laid: &[(Vec2, Vec2)], foes: Foes, at: u32) -> f32 {
+        scratch.fit(self.grid.cells());
         scratch.stamp += 1;
         let stamp = scratch.stamp;
         scratch.path_cells.clear();
         for &(a, b) in laid {
-            for (cell, _) in cells_along(a, b) {
+            for (cell, _) in cells_along(self.grid, a, b) {
                 if scratch.laid[cell] != stamp {
                     scratch.laid[cell] = stamp;
                     scratch.path_cells.push(cell as u32);
@@ -581,7 +788,7 @@ impl Space {
         let hugging = cells
             .iter()
             .filter(|&&cell| {
-                side_cells(cell as usize).any(|next| {
+                self.grid.sides(cell as usize).any(|next| {
                     u32::from(self.free_at[next]) > at
                         && scratch.laid[next] != scratch.stamp
                         && Some(scratch.foe[next]) != foe_stamp
@@ -592,52 +799,99 @@ impl Space {
     }
 }
 
-/// The in-bounds 4-neighbours of a cell.
-fn side_cells(cell: usize) -> impl Iterator<Item = usize> {
-    let (x, y) = (cell % N, cell / N);
-    [
-        (x > 0).then(|| cell - 1),
-        (x + 1 < N).then(|| cell + 1),
-        (y > 0).then(|| cell - N),
-        (y + 1 < N).then(|| cell + N),
-    ]
-    .into_iter()
-    .flatten()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const TICK: TickParams = TickParams::DEFAULT;
 
-    /// A smaller arena than the fixed grid: what lies outside its walls is
-    /// not room. At the default size the marking changes nothing.
+    const G: Grid = Grid::DEFAULT;
+
+    fn grid_of(width: f32, height: f32) -> Grid {
+        Grid::for_arena(ArenaSize { width, height }).0
+    }
+
     #[test]
-    fn cells_outside_a_smaller_arena_never_free_up() {
-        let small = walls_grid(&shared::arena_walls(800.0, 800.0));
-        assert_eq!(small[cell_index(Vec2::new(900.0, 0.0))], FOREVER);
-        assert_eq!(small[cell_index(Vec2::new(-500.0, 700.0))], FOREVER);
-        assert_eq!(small[cell_index(Vec2::ZERO)], 0);
-        assert_eq!(small[cell_index(Vec2::new(300.0, -300.0))], 0);
-        let default = walls_grid(&shared::arena_walls(ARENA_WIDTH, ARENA_WIDTH));
-        let mut plain = vec![0; CELLS];
-        for w in shared::arena_walls(ARENA_WIDTH, ARENA_WIDTH) {
-            for (cell, _) in cells_along(Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])) {
-                plain[cell] = FOREVER;
+    fn the_grid_follows_the_arena_and_the_default_is_today_s() {
+        assert_eq!(grid_of(2000.0, 2000.0), Grid::DEFAULT);
+        assert_eq!((Grid::DEFAULT.nx, Grid::DEFAULT.ny), (100, 100));
+        let wide = grid_of(3000.0, 1410.0);
+        // 150 and ceil(70.5) = 71 -> 72, both multiples of the coarse side.
+        assert_eq!((wide.nx, wide.ny), (150, 72));
+        assert_eq!(wide.origin, Vec2::new(-1500.0, -705.0));
+        let tiny = grid_of(1.0, 0.0);
+        assert_eq!((tiny.nx, tiny.ny), (MIN_SIDE, MIN_SIDE));
+    }
+
+    #[test]
+    fn the_cells_of_an_arena_lie_inside_its_grid() {
+        let g = grid_of(800.0, 800.0);
+        assert_eq!(g.cells(), 40 * 40);
+        let walls = walls_grid(&g, &shared::arena_walls(800.0, 800.0));
+        assert_eq!(walls[g.cell_index(Vec2::ZERO)], 0);
+        assert_eq!(walls[g.cell_index(Vec2::new(399.9, 0.0))], FOREVER);
+        assert_eq!(walls[g.cell_index(Vec2::new(300.0, -300.0))], 0);
+        // The corners clamp into the grid.
+        assert_eq!(g.cell_index(Vec2::splat(-5000.0)), 0);
+        assert_eq!(g.cell_index(Vec2::splat(5000.0)), g.cells() - 1);
+    }
+
+    #[test]
+    fn the_multiply_divides_exactly() {
+        for g in [
+            Grid::DEFAULT,
+            grid_of(3000.0, 1410.0),
+            grid_of(12_000.0, 6_000.0),
+            grid_of(40.0, 7_000.0),
+            grid_of(200_000.0, 200_000.0),
+        ] {
+            let cells = g.cells();
+            for cell in (0..cells).step_by(1.max(cells / 20_000)).chain([cells - 1]) {
+                assert_eq!(g.xy(cell), (cell % g.nx, cell / g.nx));
+            }
+            let coarse = g.coarse_cells();
+            for cell in (0..coarse)
+                .step_by(1.max(coarse / 20_000))
+                .chain([coarse - 1])
+            {
+                assert_eq!(g.coarse_xy(cell), (cell % g.mx(), cell / g.mx()));
             }
         }
-        assert_eq!(default, plain);
+    }
+    #[test]
+    fn a_grid_past_the_ceiling_grows_its_cell_and_a_bad_size_gets_the_smallest() {
+        let (grid, note) = Grid::for_arena(ArenaSize {
+            width: 200_000.0,
+            height: 200_000.0,
+        });
+        assert!(grid.cells() <= GRID_CELLS_CEILING);
+        assert!(grid.cell > CELL && grid.nx.is_multiple_of(COARSE));
+        assert!(matches!(note, Some(GridNote::Coarsened { .. })));
+        // The grid still spans the arena.
+        assert!(grid.nx as f32 * grid.cell >= 200_000.0);
+        for size in [f32::NAN, f32::INFINITY] {
+            let (grid, note) = Grid::for_arena(ArenaSize {
+                width: size,
+                height: 2000.0,
+            });
+            assert_eq!((grid.nx, grid.ny), (MIN_SIDE, MIN_SIDE));
+            assert_eq!(note, Some(GridNote::NotFinite));
+        }
+        let (grid, _) = Grid::for_arena(ArenaSize {
+            width: 3.0e38,
+            height: 3.0e38,
+        });
+        assert!(grid.cells() <= GRID_CELLS_CEILING);
     }
 
     #[test]
     fn a_segment_with_a_non_finite_end_covers_no_cell() {
         assert_eq!(
-            cells_along(Vec2::ZERO, Vec2::new(f32::INFINITY, 0.0)).count(),
+            cells_along(G, Vec2::ZERO, Vec2::new(f32::INFINITY, 0.0)).count(),
             0
         );
-        assert_eq!(cells_along(Vec2::NAN, Vec2::ZERO).count(), 0);
-        assert!(cells_along(Vec2::ZERO, Vec2::new(300.0, 0.0)).count() > 10);
+        assert_eq!(cells_along(G, Vec2::NAN, Vec2::ZERO).count(), 0);
+        assert!(cells_along(G, Vec2::ZERO, Vec2::new(300.0, 0.0)).count() > 10);
     }
 
     fn walls(rect: [f32; 4]) -> Vec<[f32; 4]> {
@@ -653,7 +907,12 @@ mod tests {
     #[test]
     fn a_closed_box_holds_its_own_cells_and_nothing_more() {
         // A 200 x 200 box: 10 x 10 cells, minus the ring its walls occupy.
-        let space = Space::build(&TICK, &walls([-100.0, -100.0, 100.0, 100.0]), &[]);
+        let space = Space::build(
+            &Grid::DEFAULT,
+            &TICK,
+            &walls([-100.0, -100.0, 100.0, 100.0]),
+            &[],
+        );
         let mut scratch = Scratch::default();
         let room = space.measure(&mut scratch, &[], Foes::Off, Vec2::ZERO, 0, 100_000);
         assert!((60..=100).contains(&room.area), "{}", room.area);
@@ -661,7 +920,12 @@ mod tests {
 
     #[test]
     fn a_line_in_the_open_does_not_hug_itself_but_hugs_a_wall() {
-        let space = Space::build(&TICK, &walls([-300.0, -300.0, 300.0, 300.0]), &[]);
+        let space = Space::build(
+            &Grid::DEFAULT,
+            &TICK,
+            &walls([-300.0, -300.0, 300.0, 300.0]),
+            &[],
+        );
         let mut scratch = Scratch::default();
         let open = [(Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0))];
         let room = space.measure(&mut scratch, &open, Foes::Off, Vec2::new(0.0, 50.0), 0, 500);
@@ -673,7 +937,12 @@ mod tests {
 
     #[test]
     fn the_laid_trail_splits_a_region() {
-        let space = Space::build(&TICK, &walls([-100.0, -100.0, 100.0, 100.0]), &[]);
+        let space = Space::build(
+            &Grid::DEFAULT,
+            &TICK,
+            &walls([-100.0, -100.0, 100.0, 100.0]),
+            &[],
+        );
         let mut scratch = Scratch::default();
         let free = space.measure(
             &mut scratch,
@@ -707,7 +976,7 @@ mod tests {
         // there while an immediate one does not.
         let box_walls = walls([-300.0, -300.0, 300.0, 300.0]);
         let trail = vec![Vec2::new(0.0, -290.0), Vec2::new(0.0, 290.0)];
-        let space = Space::build(&TICK, &box_walls, &[trail]);
+        let space = Space::build(&Grid::DEFAULT, &TICK, &box_walls, &[trail]);
         let mut scratch = Scratch::default();
         let now = space.measure(
             &mut scratch,
@@ -746,9 +1015,9 @@ mod tests {
         ) -> Room {
             let hug = self.lay(scratch, laid, Foes::Off, at);
             let stamp = scratch.stamp;
-            let mut dist = vec![0u16; CELLS];
-            let mut seen = vec![false; CELLS];
-            let start = cell_index(from);
+            let mut dist = vec![0u16; self.grid.cells()];
+            let mut seen = vec![false; self.grid.cells()];
+            let start = self.grid.cell_index(from);
             seen[start] = true;
             let mut queue = vec![start];
             let (mut area, mut head) = (1, 0);
@@ -756,7 +1025,7 @@ mod tests {
                 let cell = queue[head];
                 head += 1;
                 let arrive = at + ((f32::from(dist[cell]) + 1.0) * self.cell_ticks) as u32;
-                for next in side_cells(cell) {
+                for next in self.grid.sides(cell) {
                     let open =
                         scratch.laid[next] != stamp && u32::from(self.free_at[next]) <= arrive;
                     if !open || seen[next] {
@@ -815,7 +1084,7 @@ mod tests {
                     polyline(&mut rng, legs, 700.0)
                 })
                 .collect();
-            let space = Space::build(&TICK, &arena, &trails);
+            let space = Space::build(&Grid::DEFAULT, &TICK, &arena, &trails);
             let legs = 1 + (rng.next(3.0) as usize);
             let path = polyline(&mut rng, legs, 200.0);
             let laid: Vec<(Vec2, Vec2)> = path.windows(2).map(|p| (p[0], p[1])).collect();
@@ -850,7 +1119,7 @@ mod tests {
                     (p[0], p[1])
                 })
                 .collect();
-            Space::lay_foes(&mut scratch, foes.iter().copied());
+            space.lay_foes(&mut scratch, foes.iter().copied());
             let together: Vec<(Vec2, Vec2)> = laid.iter().chain(&foes).copied().collect();
             for cap in [7, 400, 100_000] {
                 let once = space.measure(&mut scratch, &laid, Foes::Laid, from, at, cap);
@@ -865,14 +1134,16 @@ mod tests {
     /// trail over where its old one was); the followed grid, updated at
     /// irregular ticks with long gaps now and then (a room where no bot looks),
     /// against a grid built from nothing at the same ticks.
-    fn followed_grid_equals_fresh_grid(physics: TickParams) {
+    fn followed_grid_equals_fresh_grid(physics: TickParams, width: f32, height: f32) {
         use crate::plan::Action;
         use shared::physics::{RiderState, RiderStep, Segment, step_riders};
         use shared::{BASE_RUBBER, Trail, arena_walls};
-        let walls = arena_walls(ARENA_WIDTH, ARENA_WIDTH);
+        let walls = arena_walls(width, height);
+        let grid = grid_of(width, height);
         let mut rng = Lcg(5);
         let spawn = |rng: &mut Lcg, owner: u64| {
-            let pos = Vec2::new(rng.next(1600.0) - 800.0, rng.next(1600.0) - 800.0).round();
+            let (rx, ry) = (width * 0.8, height * 0.8);
+            let pos = Vec2::new(rng.next(rx) - rx * 0.5, rng.next(ry) - ry * 0.5).round();
             let dir = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y][rng.next(4.0) as usize % 4];
             RiderStep {
                 owner: Some(owner),
@@ -965,6 +1236,7 @@ mod tests {
                 next += 1 + rng.next(5.0) as u32;
             }
             let followed = rooms.update(
+                &grid,
                 tick,
                 &physics,
                 &walls,
@@ -976,7 +1248,7 @@ mod tests {
                 .iter()
                 .map(|r| r.trail.points(r.state.position, physics.trail_max_length))
                 .collect();
-            let fresh = Space::build(&physics, &walls, &trails);
+            let fresh = Space::build(&grid, &physics, &walls, &trails);
             for (cell, (&a, &b)) in followed.free_at.iter().zip(&fresh.free_at).enumerate() {
                 assert!(a.abs_diff(b) <= 1, "tick {tick} cell {cell}: {a} vs {b}");
             }
@@ -991,7 +1263,7 @@ mod tests {
 
     #[test]
     fn the_followed_grid_is_the_grid_built_from_nothing() {
-        followed_grid_equals_fresh_grid(TICK);
+        followed_grid_equals_fresh_grid(TICK, ARENA_WIDTH, ARENA_HEIGHT);
     }
 
     /// The same at a shorter trail cap.
@@ -1001,12 +1273,112 @@ mod tests {
             trail_max_length: 1200.0,
             ..shared::SimParams::DEFAULT
         };
-        followed_grid_equals_fresh_grid(TickParams::from(&physics, shared::TICK_SECS));
+        followed_grid_equals_fresh_grid(
+            TickParams::from(&physics, shared::TICK_SECS),
+            ARENA_WIDTH,
+            ARENA_HEIGHT,
+        );
+    }
+
+    /// The same on a wide, non-square arena (a wrong row stride shows here).
+    #[test]
+    fn the_followed_grid_is_the_grid_built_from_nothing_on_a_wide_arena() {
+        followed_grid_equals_fresh_grid(TICK, 3000.0, 1400.0);
+    }
+
+    /// And on a tall one whose sides are not multiples of the cell.
+    #[test]
+    fn the_followed_grid_is_the_grid_built_from_nothing_on_a_tall_arena() {
+        followed_grid_equals_fresh_grid(TICK, 1210.0, 2990.0);
+    }
+
+    /// `Space::build` and `Rooms::update` give the same grid for the same
+    /// trails on random non-square arenas, and the flood stays inside it.
+    #[test]
+    fn build_and_update_agree_on_random_arenas() {
+        let mut rng = Lcg(23);
+        for round in 0..60 {
+            let width = 300.0 + rng.next(5000.0);
+            let height = 300.0 + rng.next(5000.0);
+            let grid = grid_of(width, height);
+            let walls = shared::arena_walls(width, height);
+            let riders = [1, 3, 8][round % 3];
+            let trails: Vec<Vec<Vec2>> = (0..riders)
+                .map(|_| {
+                    let mut at = Vec2::new(
+                        (rng.next(1.0) - 0.5) * (width - 100.0),
+                        (rng.next(1.0) - 0.5) * (height - 100.0),
+                    );
+                    let mut points = vec![at];
+                    for i in 0..2 + rng.next(8.0) as usize {
+                        let length = 20.0 + rng.next(500.0);
+                        let sign = if rng.next(1.0) < 0.5 { -1.0 } else { 1.0 };
+                        at += if i % 2 == 0 {
+                            Vec2::new(sign * length, 0.0)
+                        } else {
+                            Vec2::new(0.0, sign * length)
+                        };
+                        at = at.clamp(
+                            Vec2::new(-width, -height) * 0.5 + 10.0,
+                            Vec2::new(width, height) * 0.5 - 10.0,
+                        );
+                        points.push(at);
+                    }
+                    points
+                })
+                .collect();
+            let mut trail_objects: Vec<shared::Trail> = Vec::new();
+            for points in &trails {
+                let mut trail = shared::Trail::new(points[0]);
+                for &p in &points[1..points.len() - 1] {
+                    trail.turn(p);
+                }
+                trail_objects.push(trail);
+            }
+            let heads: Vec<Vec2> = trails.iter().map(|p| *p.last().unwrap()).collect();
+            let capped: Vec<Vec<Vec2>> = trail_objects
+                .iter()
+                .zip(&heads)
+                .map(|(t, &head)| t.points(head, TICK.trail_max_length))
+                .collect();
+            let built = Space::build(&grid, &TICK, &walls, &capped);
+            let mut rooms = Rooms::default();
+            let updated = rooms.update(
+                &grid,
+                0,
+                &TICK,
+                &walls,
+                trail_objects
+                    .iter()
+                    .zip(&heads)
+                    .enumerate()
+                    .map(|(i, (trail, &head))| (i as u64, true, trail, head)),
+            );
+            assert_eq!(built.free_at.len(), grid.cells());
+            assert_eq!(built.coarse.len(), grid.coarse_cells());
+            assert_eq!(updated.free_at.len(), grid.cells());
+            for (cell, (&a, &b)) in built.free_at.iter().zip(&updated.free_at).enumerate() {
+                assert!(
+                    a.abs_diff(b) <= 1,
+                    "{width}x{height} cell {cell}: {a} vs {b}"
+                );
+            }
+            // The arena's own walls close the grid: a flood from its middle
+            // never reaches more cells than the arena has.
+            let mut scratch = Scratch::default();
+            let room = built.measure(&mut scratch, &[], Foes::Off, Vec2::ZERO, 0, u32::MAX);
+            assert!(room.area as usize <= grid.cells());
+        }
     }
 
     #[test]
     fn the_cap_is_strict() {
-        let space = Space::build(&TICK, &walls([-300.0, -300.0, 300.0, 300.0]), &[]);
+        let space = Space::build(
+            &Grid::DEFAULT,
+            &TICK,
+            &walls([-300.0, -300.0, 300.0, 300.0]),
+            &[],
+        );
         let mut scratch = Scratch::default();
         for cap in [2, 3, 50, 99] {
             let room = space.measure(&mut scratch, &[], Foes::Off, Vec2::ZERO, 0, cap);

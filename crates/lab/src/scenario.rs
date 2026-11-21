@@ -4,7 +4,7 @@
 //!
 //! ```toml
 //! until = 600                      # ticks to simulate (120 per second)
-//! arena = [2400, 2400]             # optional, defaults to the game arena
+//! arena = [2400, 1600]             # optional, defaults to the game arena (any size, not square)
 //! walls = [[-200, 100, 200, 100]]  # scene: optional extra segments x1 y1 x2 y2
 //!
 //! [[rider]]                        # scene riders, see the `scene` crate
@@ -48,7 +48,7 @@ use std::path::Path;
 use bots::schedule::Tier;
 use scene::Scene;
 use serde::Deserialize;
-use shared::MatchRules;
+use shared::{MatchRules, SimParams};
 use toml::{Table, Value};
 
 pub use scene::{Action, Heading};
@@ -57,6 +57,8 @@ pub use scene::{Action, Heading};
 pub struct Scenario {
     pub until: u32,
     pub arena: Option<[f32; 2]>,
+    /// The arena's physics (`[physics]`, `shared::SimParams`); none keeps the defaults.
+    pub physics: Option<SimParams>,
     /// Seeds spawn placement for riders without `at`, and every respawn.
     pub seed: u64,
     /// Rounds, respawn policy and end condition; none keeps the free run.
@@ -78,6 +80,8 @@ struct LabKeys {
     #[serde(default)]
     arena: Option<[f32; 2]>,
     #[serde(default)]
+    physics: Option<SimParams>,
+    #[serde(default)]
     seed: u64,
     #[serde(default, rename = "match")]
     rules: Option<MatchRules>,
@@ -85,7 +89,7 @@ struct LabKeys {
     tier: Option<TierPin>,
 }
 
-const LAB_KEYS: [&str; 5] = ["until", "arena", "seed", "match", "tier"];
+const LAB_KEYS: [&str; 6] = ["until", "arena", "physics", "seed", "match", "tier"];
 const LAB_RIDER_KEY: &str = "respawn_after";
 
 /// `Tier` in scenario spelling.
@@ -147,6 +151,7 @@ impl Scenario {
         let scenario = Self {
             until: keys.until,
             arena: keys.arena,
+            physics: keys.physics,
             seed: keys.seed,
             rules: keys.rules,
             tier: keys.tier,

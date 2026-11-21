@@ -29,7 +29,7 @@ from tick 0, read the trace and the PNG. It also measures bots.
 
 ## Map
 
-- `sim.rs` (the `Lab`), `scenario.rs` (lab keys around a `scene::Scene`: `until`, `arena`, `seed`, `[match]`, `tier`, per rider `respawn_after`), `render.rs` (PNG), `builds.rs` (resolving builds and parameters by name, for suites, tune and ladder files; the build format is `bots::spec`).
+- `sim.rs` (the `Lab`), `scenario.rs` (lab keys around a `scene::Scene`: `until`, `arena = [w, h]` (any size, not square), `[physics]` (a `shared::SimParams` table, unknown keys refused, the defaults when absent: the room's physics for the sim and the bots), `seed`, `[match]`, `tier`, per rider `respawn_after`), `render.rs` (PNG), `builds.rs` (resolving builds and parameters by name, for suites, tune and ladder files; the build format is `bots::spec`).
 - `tournament.rs`, `bench.rs` (a candidate against a pool), `tune.rs`, `ladder.rs`.
 - `stats.rs`, `forced.rs` (forced kills), `pattern.rs` (pattern score).
 - `decisions.rs` — `DecisionHash`, a hash of every bot decision of a run; a tournament report carries one per setup, and `tests/decisions.rs` checks them against `tests/decisions.expected` (the oracle for refactors that must keep the bots exact; `LAB_BLESS=1`, or `just bless`, re-blesses it, with a `bots::PLANNER_VERSION` bump when behaviour changed).
@@ -38,12 +38,12 @@ from tick 0, read the trace and the PNG. It also measures bots.
 - Built with `--features timing`, any command also prints a per-kernel table to stderr after the run (`bots::kernel`: atlas, evaluate, flood, race, rollout and its steps, with work counters; totals over all threads, inclusive; timing only, never in a normal build). Note the per-look and per-tick figures time `look.act()` only: the world snapshot and the atlas of a tick are built before it and are not in them.
 - `LAB_SERVER_PATH=<threads>` (or `Lab::with_server_path`): the bots decide through `bots::drive::drive_with`, as the server system does (looks in order for 0 or 1, else on a rayon pool of that many threads), and the per-tick time is the whole call, snapshot and atlas included (the figures above time `look.act()` only). Same decisions whatever the threads; use `--threads 1` so games do not compete. Per-look time is not collected on this path.
 - A tournament report also has the bot cost per setup (per look and per tick: mean, p99, p99.9, worst), the looks per detail level (skip, reflex, tactical, full) and, for last-standing setups, the deaths after the round heat is full. Wall-clock parts are timing only.
-- Data: `scenarios/` (+ `*.golden.jsonl`), `puzzles/` (pass/fail bot situations), `suites/`, `tuning/`.
+- Data: `scenarios/` (+ `*.golden.jsonl`), `puzzles/` (pass/fail bot situations), `suites/` (`arena-sizes.toml`: 8 bots in 1000, 3000 x 2000, 6000 and 12000 arenas, `--quick` = 2 seeds; read the round lengths and the per-tick cost next to them), `tuning/`.
 
 ## Tests
 
 - `cargo nextest run -p tron-zero-lab` (about 40 s): mechanics, golden traces, and the bot gates (`tests/gates.rs`, `tests/roster.rs`) with loose thresholds.
-- `scenarios/goldens.protocol` is stamped at protocol version 21 (replicated `SimParams`, `NetParams`, `ArenaSize`, the `FogRules` radii) with no golden trace changed; `small_arena.toml` is the golden of a non-square 800 x 600 arena. A scenario `[physics]` table comes later; a `Lab` has `params()` (the defaults), which the stats and the PNG read.
+- `scenarios/goldens.protocol` is stamped at protocol version 21 (replicated `SimParams`, `NetParams`, `ArenaSize`, the `FogRules` radii) with no golden trace changed; `small_arena.toml` is the golden of a non-square 800 x 600 arena. A `Lab` has `params()` (the scenario's `[physics]`, else the defaults), which the stats and the PNG read; `tests/arena.rs` plays bots in 6000 x 3000, 12000 and small or wide arenas and reads a scenario's `[physics]`.
 - An intended change of behaviour re-blesses goldens: `LAB_BLESS=1` (add `LAB_BLESS_NO_BUMP=1` when the protocol version did not change). Review the golden diff.
 - A gate threshold is loosened only with a measured before/after in the commit message.
 
@@ -52,4 +52,3 @@ from tick 0, read the trace and the PNG. It also measures bots.
 - `scenarios/goldens.protocol` must stay LF. On Windows a CRLF copy makes the stamp test fail until a re-bless.
 - Compare variants on the same seeds; chase big differences, not small ones.
 - Never leave a run in the background and stop; never take all cores.
-- Forced-kill attribution and the bot grids assume the default 2000-unit arena.

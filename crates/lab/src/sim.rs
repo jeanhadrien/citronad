@@ -210,6 +210,8 @@ pub struct Lab {
     scheduler: SchedulerConfig,
     riders: Vec<LabRider>,
     size: ArenaSize,
+    /// The bots' grid over the arena (the forced-kill measure floods it).
+    grid: bots::space::Grid,
     /// The arena's physics, as spawned (the defaults until a scenario sets them).
     params: SimParams,
     walls: Vec<[f32; 4]>,
@@ -256,7 +258,7 @@ impl Lab {
         let mut world = World::new();
         world.insert_resource(SimulationRole::Server);
         world.insert_resource(DeathLog::default());
-        let params = SimParams::DEFAULT;
+        let params = scenario.physics.unwrap_or(SimParams::DEFAULT);
         world.spawn((Arena, size, params, WallSegments(walls.clone())));
         let mut schedule = Schedule::default();
         schedule.add_systems(simulate_players);
@@ -307,6 +309,7 @@ impl Lab {
             scheduler: SchedulerConfig::default(),
             riders,
             size,
+            grid: bots::space::Grid::for_arena(size).0,
             params,
             walls,
             tick: 0,
@@ -412,10 +415,15 @@ impl Lab {
         self.size
     }
 
-    /// The physics of the run: the arena's `SimParams` (the defaults until a
-    /// scenario can set them).
+    /// The physics of the run: the arena's `SimParams` (the defaults unless the
+    /// scenario has a `[physics]` table).
     pub fn params(&self) -> SimParams {
         self.params
+    }
+
+    /// The run's physics at the sim's tick length.
+    fn tick_params(&self) -> TickParams {
+        TickParams::from(&self.params, TICK_SECS)
     }
 
     /// Every death on a wall or a rider's own trail, with who forced it.
@@ -586,7 +594,15 @@ impl Lab {
                     .find(|d| d.victim == entity)
                     .map_or_else(|| "unknown".into(), |d| self.cause_label(d.cause));
                 if cause == "wall" || cause == "own_trail" {
-                    let by = forced::forced_by(&pre, &self.walls, &self.events, tick, index);
+                    let by = forced::forced_by(
+                        &pre,
+                        &self.walls,
+                        &self.events,
+                        tick,
+                        index,
+                        &self.grid,
+                        &self.tick_params(),
+                    );
                     self.forced.push(ForcedDeath {
                         tick,
                         victim: index,

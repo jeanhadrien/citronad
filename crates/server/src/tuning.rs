@@ -21,8 +21,8 @@ use bevy::prelude::*;
 use bevy::reflect::structs::Struct;
 use shared::match_rules::RESPAWN_DELAY_TICKS;
 use shared::{
-    ARENA_WIDTH, Arena, ArenaSize, EndRules, FogRules, MatchPhase, MatchRules, NetParams, Player,
-    Respawn, SimParams, TICK_HZ, TurnInterval, WallSegments, arena_walls,
+    Arena, ArenaSize, EndRules, FogRules, MatchPhase, MatchRules, NetParams, Player, Respawn,
+    SimParams, TICK_HZ, TurnInterval, WallSegments, arena_walls,
 };
 
 use crate::game::MatchState;
@@ -275,10 +275,14 @@ fn guard_notes(tuning: &MatchTuning, notes: &mut Vec<String>) {
         ));
         return;
     }
-    if width.max(height) > ARENA_WIDTH {
-        notes
-            .push("bots are blind past 2000 units until the bot grid follows the arena".to_owned());
-    }
+    let (grid, _) = bots::space::Grid::for_arena(tuning.arena);
+    info!(
+        width,
+        height,
+        cells = grid.cells(),
+        estimated_mb = grid.cells() as f64 * bots::space::BYTES_PER_CELL as f64 / 1.0e6,
+        "Tuning: the bots' grid for the arena (per bot thread)"
+    );
     if width.max(height) > BIG_ARENA_SIDE {
         warn!(width, height, "Tuning: an arena this big slows the bots");
         notes.push(format!(
@@ -823,10 +827,7 @@ mod tests {
             notes.iter().any(|n| n.contains("spawn_clearance")),
             "{notes:?}"
         );
-        assert!(
-            notes.iter().any(|n| n.contains("bots are blind")),
-            "{notes:?}"
-        );
+        assert!(!notes.iter().any(|n| n.contains("blind")), "{notes:?}");
         // The next round still begins, with nobody placed in a 10-unit arena.
         room.tick(BREAK);
         assert_eq!(room.phase(), MatchPhase::Playing);

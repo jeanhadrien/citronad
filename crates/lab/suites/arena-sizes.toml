@@ -1,0 +1,63 @@
+# One lineup (8 riders, the roster repeats around the table) in arenas from small to
+# huge, last rider standing, 3 rounds, nobody respawns, so the report shows how round
+# length, deaths and the cost of a look and of a tick move with the arena's size (the
+# bots' grids follow it: `bots::space::Grid`). Read the per-tick cost table next to the
+# round lengths. Setup names carry the size; `arena = [width, height]` may be any
+# rectangle.
+#
+#   cargo run --release -p tron-zero-lab -- tournament crates/lab/suites/arena-sizes.toml --quick --threads 4
+seeds = 12
+quick_seeds = 2
+roster = "builtin"
+
+[[setup]]
+name = "arena 1000"
+riders = 8
+arena = [1000, 1000]
+
+[setup.match]
+respawn = "never"
+rounds = 3
+
+[setup.match.end]
+last_standing = true
+time_limit = 3600
+
+[[setup]]
+name = "arena 3000x2000"
+riders = 8
+arena = [3000, 2000]
+
+[setup.match]
+respawn = "never"
+rounds = 3
+
+[setup.match.end]
+last_standing = true
+time_limit = 3600
+
+[[setup]]
+name = "arena 6000"
+riders = 8
+arena = [6000, 6000]
+
+[setup.match]
+respawn = "never"
+rounds = 3
+
+[setup.match.end]
+last_standing = true
+time_limit = 3600
+
+[[setup]]
+name = "arena 12000"
+riders = 8
+arena = [12000, 12000]
+
+[setup.match]
+respawn = "never"
+rounds = 3
+
+[setup.match.end]
+last_standing = true
+time_limit = 3600

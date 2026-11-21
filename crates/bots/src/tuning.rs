@@ -47,6 +47,9 @@ pub struct Strategic {
     /// A bot closer than this many coarse cells to its cut point has arrived:
     /// the waypoint term reads nothing.
     pub arrive_cells: f32,
+    /// Ticks the arrival field spreads over (the map's horizon). A large arena
+    /// may need more; a cell nobody reaches in time is nobody's.
+    pub max_ticks: u32,
 }
 
 /// Work budget of one tick (`crate::drive`), a last resort: when the looks a
@@ -191,6 +194,9 @@ pub struct Search {
     /// reaches sooner is left to the strategic map's far field. Cheaper the
     /// smaller; the whole arena takes about 1000.
     pub race_horizon: u32,
+    /// Ticks the race's buckets cover: arrivals past it are dropped and
+    /// `race_horizon` is cut to it. A large arena may need more.
+    pub race_max_ticks: u32,
 }
 
 /// Engagement: heading towards the nearest opponent.

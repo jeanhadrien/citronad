@@ -49,6 +49,7 @@ pub fn scenario(step: &Step, script: &BTreeMap<u32, Action>) -> Scenario {
     Scenario {
         until: step.timeout,
         arena: None,
+        physics: None,
         seed: scene::step::SEED,
         rules: None,
         tier: None,

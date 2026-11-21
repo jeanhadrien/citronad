@@ -10,9 +10,7 @@
 use bevy::prelude::*;
 use bevy::reflect::{GetPath, PartialReflect, ReflectRef};
 use server::embedded::{MatchRulesDraft, MatchTuning, TuningState};
-use shared::{
-    ARENA_WIDTH, Arena, ArenaSize, FogRules, GRIND_RANGE, MatchStatus, NetParams, SimParams,
-};
+use shared::{Arena, ArenaSize, FogRules, GRIND_RANGE, MatchStatus, NetParams, SimParams};
 
 /// The fog of the draft as plain fields (`FogRules` has an `Option`, and no
 /// "off" state).
@@ -602,15 +600,13 @@ fn glow_radius_line(now: &MatchDraft, base: &MatchDraft) -> Option<String> {
 /// Ticks of a break the server needs to apply a change (`TUNING_HOLD_TICKS`),
 /// in seconds.
 const HOLD_SECS: f64 = 0.5;
-/// Arena side past which the bots' grid does not follow yet (`ARENA_WIDTH`;
-/// until P5 the bots see a fixed 2000 square).
-const BOT_BLIND_SIDE: f32 = ARENA_WIDTH;
 /// Arena side from which the bots' grids are heavy (the server warns too).
 const BIG_ARENA_SIDE: f32 = 10_000.0;
 /// The bots' fine grid cell, world units (`plans/workbench.md` S3).
 const BOT_CELL: f64 = 20.0;
-/// Bytes the bots hold per fine cell in one thread (S3 estimate).
-const BOT_BYTES_PER_CELL: f64 = 20.0;
+/// Bytes a room of about 8 bots holds per fine cell in one thread (measured in
+/// the lab, `bots::space::BYTES_PER_CELL`; `plans/workbench.md` S3).
+const BOT_BYTES_PER_CELL: f64 = 45.0;
 
 /// Call `f(path, value)` for every non-struct field under `value`.
 fn walk(
@@ -636,7 +632,7 @@ fn walk(
     }
 }
 
-/// The bots' grid memory for `arena`, per bot thread, as text; `None` for a
+/// The bots' grid memory for `arena` (a room of about 8 bots, one thread), as text; `None` for a
 /// size that is not a positive finite one.
 pub fn bot_memory_estimate(arena: &ArenaSize) -> Option<String> {
     let (w, h) = (f64::from(arena.width), f64::from(arena.height));
@@ -646,7 +642,7 @@ pub fn bot_memory_estimate(arena: &ArenaSize) -> Option<String> {
     let cells = (w / BOT_CELL).ceil() * (h / BOT_CELL).ceil();
     let mb = cells * BOT_BYTES_PER_CELL / 1.0e6;
     Some(format!(
-        "the bots' grids for {w} x {h}: about {mb:.1} MB per bot thread ({cells:.0} cells)"
+        "the bots' grids for {w} x {h}: about {mb:.1} MB for a room of 8 bots ({cells:.0} cells)"
     ))
 }
 
@@ -683,9 +679,6 @@ pub fn hints(draft: &MatchDraft) -> Vec<String> {
             "arena {width} x {height} is not a positive size: riders cannot be placed"
         ));
     } else {
-        if width.max(height) > BOT_BLIND_SIDE {
-            out.push("bots are blind past 2000 units until P5 (their grid is fixed)".into());
-        }
         if width.max(height) > BIG_ARENA_SIDE {
             out.push("an arena this big slows the bots: their grids grow with the area".into());
         }
@@ -934,7 +927,6 @@ mod tests {
             "max_speed_mult is not a finite number",
             "grind_offset is not above 0",
             "spawn_clearance is not above 0",
-            "blind past 2000",
             "slows the bots",
             "fitted to the default physics",
             "shorter than 0.5 s",
@@ -947,7 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn the_memory_estimate_follows_the_plans_table() {
+    fn the_memory_estimate_follows_the_measured_bytes_per_cell() {
         let side = |s| ArenaSize {
             width: s,
             height: s,
@@ -955,12 +947,12 @@ mod tests {
         assert!(
             bot_memory_estimate(&side(2000.0))
                 .unwrap()
-                .contains("about 0.2 MB")
+                .contains("about 0.5 MB")
         );
         assert!(
-            bot_memory_estimate(&side(10_000.0))
+            bot_memory_estimate(&side(12_000.0))
                 .unwrap()
-                .contains("about 5.0 MB")
+                .contains("about 16.2 MB")
         );
         assert!(bot_memory_estimate(&side(0.0)).is_none());
         assert!(bot_memory_estimate(&side(f32::NAN)).is_none());

@@ -213,6 +213,7 @@ fn refresh_strategy(
             .map_or(0.0, |seat| seat.brain.build.tuning.room.min_cruise);
         Arc::new(Map::build(
             tick,
+            atlas.space().grid(),
             atlas.space().coarse(),
             &atlas.sources(min_cruise),
             strategic,

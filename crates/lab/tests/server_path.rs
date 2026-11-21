@@ -33,6 +33,7 @@ fn scenario(n: usize, budget: Option<u32>) -> Scenario {
     Scenario {
         until: 1500,
         arena: None,
+        physics: None,
         seed: 7,
         rules: Some(MatchRules {
             respawn: Respawn::After(240),

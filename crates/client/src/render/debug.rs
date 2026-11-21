@@ -10,7 +10,7 @@ use bevy_egui::{EguiContexts, egui};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Predicted};
 use shared::{
-    ARENA_WIDTH, Arena, BotDebug, Direction, DisplayName, IsAlive, Player, PlayerInput, SimParams,
+    Arena, ArenaSize, BotDebug, Direction, DisplayName, IsAlive, Player, PlayerInput, SimParams,
     TICK_SECS, TickParams,
 };
 
@@ -113,11 +113,21 @@ pub fn select_debug_bot(anchor: Vec2, bots: &[(Entity, Vec2)]) -> Option<Entity>
         .map(|(entity, _)| *entity)
 }
 
-/// World position → clamped 32x32 grid cell.
-pub fn cell_of(pos: Vec2) -> (usize, usize) {
-    let cell = ARENA_WIDTH / DEBUG_GRID_N as f32;
-    let half = ARENA_WIDTH * 0.5;
-    let local = (pos + Vec2::splat(half)) / cell;
+/// The room's arena size as the overlay reads it: the replicated `ArenaSize`,
+/// the default before it has arrived.
+fn room_arena(arena: &Query<&ArenaSize, With<Arena>>) -> ArenaSize {
+    arena.single().copied().unwrap_or_default()
+}
+
+/// Side of one debug grid cell, per axis: the arena over `DEBUG_GRID_N`.
+pub fn cell_size(arena: &ArenaSize) -> Vec2 {
+    Vec2::new(arena.width, arena.height) / DEBUG_GRID_N as f32
+}
+
+/// World position → clamped 32x32 grid cell of an arena of `arena` (both axes).
+pub fn cell_of(arena: &ArenaSize, pos: Vec2) -> (usize, usize) {
+    let half = Vec2::new(arena.width, arena.height) * 0.5;
+    let local = (pos + half) / cell_size(arena);
     (
         (local.x.floor().max(0.0) as usize).min(DEBUG_GRID_N - 1),
         (local.y.floor().max(0.0) as usize).min(DEBUG_GRID_N - 1),
@@ -125,13 +135,9 @@ pub fn cell_of(pos: Vec2) -> (usize, usize) {
 }
 
 /// World-space centre of a debug grid cell.
-pub fn cell_center(gx: usize, gy: usize) -> Vec2 {
-    let cell = ARENA_WIDTH / DEBUG_GRID_N as f32;
-    let half = ARENA_WIDTH * 0.5;
-    Vec2::new(
-        (gx as f32 + 0.5) * cell - half,
-        (gy as f32 + 0.5) * cell - half,
-    )
+pub fn cell_center(arena: &ArenaSize, gx: usize, gy: usize) -> Vec2 {
+    let half = Vec2::new(arena.width, arena.height) * 0.5;
+    (Vec2::new(gx as f32, gy as f32) + 0.5) * cell_size(arena) - half
 }
 
 /// The three one-step fork positions: Hold / Left / Right.
@@ -177,6 +183,7 @@ pub fn draw_bot_debug(
     overlay: Res<DebugOverlay>,
     params: Res<DebugDrawParams>,
     arena: Query<&SimParams, With<Arena>>,
+    sizes: Query<&ArenaSize, With<Arena>>,
     locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
@@ -202,9 +209,10 @@ pub fn draw_bot_debug(
     draw_enemy_link(&mut gizmos, pos.head, dbg, params.foe_heading_len);
     draw_rings(&mut gizmos, pos.head, dbg, &params);
     let step = TickParams::from(&room_physics(&arena), TICK_SECS).base_step;
+    let size = room_arena(&sizes);
     draw_forks(&mut gizmos, pos.head, dir.0, dbg, step);
-    draw_cells(&mut gizmos, pos.head, dbg);
-    draw_ray_cells(&mut gizmos, pos.head, dir.0, dbg, params.ray_cap);
+    draw_cells(&mut gizmos, &size, pos.head, dbg);
+    draw_ray_cells(&mut gizmos, &size, pos.head, dir.0, dbg, params.ray_cap);
 }
 
 /// Resolve the selection anchor: local rider, else camera centre, else origin.
@@ -304,34 +312,28 @@ fn draw_forks(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dir: Vec2, dbg: &BotDeb
 
 /// Bot cell (cyan) and target cell (yellow). Ray-pierced cells are drawn by
 /// `draw_ray_cells`, which also needs the bot heading.
-fn draw_cells(gizmos: &mut Gizmos<FogGizmos>, pos: Vec2, dbg: &BotDebug) {
-    let size = ARENA_WIDTH / DEBUG_GRID_N as f32;
-    gizmos.rect_2d(
-        cell_center_of(cell_of(pos)),
-        Vec2::splat(size),
-        Color::srgba(0.2, 0.9, 0.9, 0.8),
-    );
-    gizmos.rect_2d(
-        cell_center_of(cell_of(dbg.target)),
-        Vec2::splat(size),
-        Color::srgba(1.0, 0.9, 0.2, 0.8),
-    );
-}
-
-/// `cell_center` under a distinct name for the highlight closures above.
-fn cell_center_of(cell: (usize, usize)) -> Vec2 {
-    cell_center(cell.0, cell.1)
+fn draw_cells(gizmos: &mut Gizmos<FogGizmos>, arena: &ArenaSize, pos: Vec2, dbg: &BotDebug) {
+    let size = cell_size(arena);
+    let center = |p: Vec2| {
+        let (gx, gy) = cell_of(arena, p);
+        cell_center(arena, gx, gy)
+    };
+    gizmos.rect_2d(center(pos), size, Color::srgba(0.2, 0.9, 0.9, 0.8));
+    gizmos.rect_2d(center(dbg.target), size, Color::srgba(1.0, 0.9, 0.2, 0.8));
 }
 
 /// Draw pierced cells for finite rays given the bot heading.
 pub fn draw_ray_cells(
     gizmos: &mut Gizmos<FogGizmos>,
+    arena: &ArenaSize,
     pos: Vec2,
     dir: Vec2,
     dbg: &BotDebug,
     ray_cap: f32,
 ) {
-    let cell = ARENA_WIDTH / DEBUG_GRID_N as f32;
+    let cell = cell_size(arena);
+    // Half the shorter side: no cell along a ray is skipped.
+    let stride = cell.min_element() * 0.5;
     let directions = ray_directions(dir);
     let mut seen = [false; DEBUG_GRID_N * DEBUG_GRID_N];
     for (i, ray_dir) in directions.iter().enumerate() {
@@ -340,16 +342,16 @@ pub fn draw_ray_cells(
             continue;
         }
         let len = raw.min(ray_cap);
-        let steps = (len / (cell * 0.5)).ceil() as usize;
+        let steps = (len / stride).ceil() as usize;
         for s in 0..=steps.min(64) {
-            let p = pos + *ray_dir * (s as f32 * cell * 0.5).min(len);
-            let (gx, gy) = cell_of(p);
+            let p = pos + *ray_dir * (s as f32 * stride).min(len);
+            let (gx, gy) = cell_of(arena, p);
             let index = gy * DEBUG_GRID_N + gx;
             if !seen[index] {
                 seen[index] = true;
                 gizmos.rect_2d(
-                    cell_center(gx, gy),
-                    Vec2::splat(cell),
+                    cell_center(arena, gx, gy),
+                    cell,
                     Color::srgba(0.2, 0.9, 0.9, 0.25),
                 );
             }
@@ -488,13 +490,34 @@ mod tests {
 
     #[test]
     fn grid_cells_clamp_to_arena() {
-        assert_eq!(cell_of(Vec2::new(-5000.0, -5000.0)), (0, 0));
+        let arena = ArenaSize::default();
+        assert_eq!(cell_of(&arena, Vec2::new(-5000.0, -5000.0)), (0, 0));
         assert_eq!(
-            cell_of(Vec2::new(5000.0, 5000.0)),
+            cell_of(&arena, Vec2::new(5000.0, 5000.0)),
             (DEBUG_GRID_N - 1, DEBUG_GRID_N - 1)
         );
-        let (gx, gy) = cell_of(Vec2::ZERO);
-        assert!(cell_center(gx, gy).distance(Vec2::ZERO) < ARENA_WIDTH / DEBUG_GRID_N as f32);
+        let (gx, gy) = cell_of(&arena, Vec2::ZERO);
+        assert!(cell_center(&arena, gx, gy).distance(Vec2::ZERO) < cell_size(&arena).x);
+    }
+
+    /// The overlay's grid spans the arena on both axes, whatever its size.
+    #[test]
+    fn grid_cells_follow_a_large_non_square_arena() {
+        let arena = ArenaSize {
+            width: 6000.0,
+            height: 3000.0,
+        };
+        assert_eq!(cell_size(&arena), Vec2::new(187.5, 93.75));
+        assert_eq!(cell_of(&arena, Vec2::new(-2999.0, -1499.0)), (0, 0));
+        assert_eq!(
+            cell_of(&arena, Vec2::new(2999.0, 1499.0)),
+            (DEBUG_GRID_N - 1, DEBUG_GRID_N - 1)
+        );
+        // A point past the old 2000 frame still lands in its own cell.
+        let (gx, gy) = cell_of(&arena, Vec2::new(2500.0, -1200.0));
+        assert!(gx > DEBUG_GRID_N * 3 / 4 && gy < DEBUG_GRID_N / 4);
+        let centre = cell_center(&arena, gx, gy);
+        assert!((centre.x - 2500.0).abs() <= 93.75 && (centre.y + 1200.0).abs() <= 46.9);
     }
 
     #[test]
@@ -538,8 +561,9 @@ mod tests {
         dbg.rays[3] = 100.0;
         let behind = pos + ray_directions(dir)[3] * dbg.rays[3];
         assert!(behind.x < 0.0, "rear ray must point behind: {behind:?}");
-        let (gx, _) = cell_of(behind);
-        let (home_gx, _) = cell_of(pos);
+        let arena = ArenaSize::default();
+        let (gx, _) = cell_of(&arena, behind);
+        let (home_gx, _) = cell_of(&arena, pos);
         assert!(gx < home_gx, "behind cell must differ");
     }
 }

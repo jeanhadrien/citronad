@@ -29,6 +29,7 @@ perception_range = 1500.0
 perception_foes = 5
 race_foes = 3
 race_horizon = 400
+race_max_ticks = 2048
 
 [tuning.engage]
 range = 250.0
@@ -122,6 +123,7 @@ seal_max = 300
 seals_kept = 4
 waypoint_range = 1500.0
 arrive_cells = 2.0
+max_ticks = 1024
 
 [[build]]
 name = "Moth (Medium)"

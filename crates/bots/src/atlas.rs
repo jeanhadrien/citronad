@@ -16,17 +16,15 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use shared::ARENA_WIDTH;
+use shared::ArenaSize;
 use shared::physics::{Segment, nearest};
 
-use crate::space::{Rooms, Space};
+use crate::space::{Grid, GridNote, Rooms, Space};
 use crate::strategy::Map;
 use crate::world::WorldSnapshot;
 
 /// Bucket side in world units.
 const BUCKET: f32 = 32.0;
-/// Buckets per axis (the arena, plus one for what lies on its edge).
-const BUCKETS: usize = (ARENA_WIDTH / BUCKET) as usize + 1;
 /// Slack in world units around a segment's extent when it is bucketed. Contact
 /// tests have a slack of `CONTACT_EPSILON` (0.001): this is far wider.
 const MARGIN: f32 = 1.0;
@@ -57,32 +55,55 @@ struct Family {
     items: Vec<Segment>,
 }
 
-fn bucket_of(v: f32) -> usize {
-    (((v + ARENA_WIDTH * 0.5) / BUCKET).max(0.0) as usize).min(BUCKETS - 1)
+/// Where the buckets lie: the grid's extent in bucket sides, per axis.
+#[derive(Clone, Copy, Debug)]
+struct Bounds {
+    origin: Vec2,
+    /// Buckets per axis (the arena, plus one for what lies on its edge).
+    n: [usize; 2],
 }
 
-/// The buckets a segment is registered in along coordinate `k`.
-fn span(s: &Segment, k: usize) -> (usize, usize) {
-    let (lo, hi) = (s.a[k].min(s.b[k]), s.a[k].max(s.b[k]));
-    (bucket_of(lo - MARGIN), bucket_of(hi + MARGIN))
+impl Bounds {
+    fn of(grid: &Grid) -> Self {
+        let count = |cells: usize| (cells as f32 * grid.cell / BUCKET) as usize + 1;
+        Self {
+            origin: grid.origin,
+            n: [count(grid.nx), count(grid.ny)],
+        }
+    }
+
+    /// The bucket along axis `k` holding the coordinate `v`.
+    fn of_coordinate(&self, k: usize, v: f32) -> usize {
+        (((v - self.origin[k]) / BUCKET).max(0.0) as usize).min(self.n[k] - 1)
+    }
+
+    /// The buckets a segment is registered in along coordinate `k`.
+    fn span(&self, s: &Segment, k: usize) -> (usize, usize) {
+        let (lo, hi) = (s.a[k].min(s.b[k]), s.a[k].max(s.b[k]));
+        (
+            self.of_coordinate(k, lo - MARGIN),
+            self.of_coordinate(k, hi + MARGIN),
+        )
+    }
 }
 
 impl Family {
-    fn build(segments: &[Segment], k: usize) -> Self {
-        let mut start = vec![0u32; BUCKETS + 1];
+    fn build(segments: &[Segment], k: usize, bounds: &Bounds) -> Self {
+        let count = bounds.n[k];
+        let mut start = vec![0u32; count + 1];
         for s in segments {
-            let (lo, hi) = span(s, k);
+            let (lo, hi) = bounds.span(s, k);
             for b in lo..=hi {
                 start[b + 1] += 1;
             }
         }
-        for b in 0..BUCKETS {
+        for b in 0..count {
             start[b + 1] += start[b];
         }
         let mut cursor = start.clone();
-        let mut items = vec![segments[0]; start[BUCKETS] as usize];
+        let mut items = vec![segments[0]; start[count] as usize];
         for s in segments {
-            let (lo, hi) = span(s, k);
+            let (lo, hi) = bounds.span(s, k);
             for b in lo..=hi {
                 items[cursor[b] as usize] = *s;
                 cursor[b] += 1;
@@ -97,8 +118,9 @@ impl Family {
 }
 
 /// The segment index.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct Index {
+    bounds: Bounds,
     /// By coordinate: `[x, y]`. A ray along X reads the bucket of its `y`.
     family: [Family; 2],
     /// Everything that is not a cardinal segment of some length.
@@ -110,17 +132,23 @@ fn cardinal(s: &Segment) -> bool {
 }
 
 impl Index {
-    fn build(obstacles: &[Segment]) -> Self {
+    fn build(obstacles: &[Segment], grid: &Grid) -> Self {
+        let bounds = Bounds::of(grid);
         let (lined, always): (Vec<Segment>, Vec<Segment>) =
             obstacles.iter().copied().partition(cardinal);
         if lined.is_empty() {
             return Self {
+                bounds,
                 family: [Family::default(), Family::default()],
                 always,
             };
         }
         Self {
-            family: [Family::build(&lined, 0), Family::build(&lined, 1)],
+            bounds,
+            family: [
+                Family::build(&lined, 0, &bounds),
+                Family::build(&lined, 1, &bounds),
+            ],
             always,
         }
     }
@@ -143,7 +171,7 @@ impl Index {
         if family.start.is_empty() {
             &[]
         } else {
-            family.bucket(bucket_of(v))
+            family.bucket(self.bounds.of_coordinate(k, v))
         }
     }
 }
@@ -160,13 +188,36 @@ pub struct Atlas {
 }
 
 /// What the atlas keeps from one tick to the next: the room grid's trails, so
-/// a tick lays only what the heads rode since. Owned by the runner (one per
-/// room) and handed to `drive`; a fresh one gives the same grid up to the
-/// rounding of the odometers (`space::Rooms`), so it is a saving, not a
-/// source of decisions.
+/// a tick lays only what the heads rode since, and the grid of the arena the
+/// trails lie on. Owned by the runner (one per room) and handed to `drive`; a
+/// fresh one gives the same grid up to the rounding of the odometers
+/// (`space::Rooms`), so it is a saving, not a source of decisions. When the
+/// arena's size changes the grid is made again and the trails laid anew.
 #[derive(Clone, Debug, Default)]
 pub struct Memory {
     rooms: Rooms,
+    grid: Grid,
+    /// The bits of the arena size `grid` was made for.
+    arena: Option<[u32; 2]>,
+    note: Option<GridNote>,
+}
+
+impl Memory {
+    /// The grid of an arena of `size`, made again only when the size changes.
+    fn grid_for(&mut self, size: ArenaSize) -> Grid {
+        let key = [size.width.to_bits(), size.height.to_bits()];
+        if self.arena != Some(key) {
+            (self.grid, self.note) = Grid::for_arena(size);
+            self.arena = Some(key);
+        }
+        self.grid
+    }
+
+    /// What is worth telling about the grid just made (`GridNote`), once. The
+    /// bots do not log: the runner does.
+    pub fn take_note(&mut self) -> Option<GridNote> {
+        self.note.take()
+    }
 }
 
 impl Atlas {
@@ -180,12 +231,13 @@ impl Atlas {
     /// earlier ticks (and kept for the next).
     pub fn remember(world: WorldSnapshot, memory: &mut Memory) -> Self {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Atlas);
+        let grid = memory.grid_for(world.arena);
         let index = {
             let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Index);
-            Index::build(world.obstacles())
+            Index::build(world.obstacles(), &grid)
         };
         let mut atlas = Self {
-            space: Self::space_of(&world, &mut memory.rooms),
+            space: Self::space_of(&world, &grid, &mut memory.rooms),
             index,
             facts: Vec::new(),
             strategy: None,
@@ -210,9 +262,10 @@ impl Atlas {
     }
 
     /// The room grid: every wall and every live trail.
-    fn space_of(world: &WorldSnapshot, rooms: &mut Rooms) -> Space {
+    fn space_of(world: &WorldSnapshot, grid: &Grid, rooms: &mut Rooms) -> Space {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Room);
         rooms.update(
+            grid,
             world.tick,
             &world.physics,
             &world.walls,
@@ -247,6 +300,7 @@ impl Atlas {
                 pos: r.pos,
                 cost: crate::planner::cell_cost(
                     self.world.physics.base_step,
+                    self.space.grid().coarse_side(),
                     r.speed_mult.max(r.target_speed_mult),
                     min_cruise,
                 ),
@@ -309,13 +363,17 @@ impl Atlas {
             |s: &Segment| s.a.min(s.b).cmple(hi).all() && s.a.max(s.b).cmpge(lo).all() && keep(s);
         // Walk the axis along which the box is the shorter.
         let k = usize::from(hi.y - lo.y <= hi.x - lo.x);
-        let (first, last) = (bucket_of(lo[k]), bucket_of(hi[k]));
+        let bounds = &self.index.bounds;
+        let (first, last) = (
+            bounds.of_coordinate(k, lo[k]),
+            bounds.of_coordinate(k, hi[k]),
+        );
         if !self.index.family[k].start.is_empty() {
             for b in first..=last {
                 for s in self.index.family[k].bucket(b) {
                     // A segment sits in several buckets: take it in the first
                     // one of them the walk reaches.
-                    if span(s, k).0.max(first) == b && touches(s) {
+                    if bounds.span(s, k).0.max(first) == b && touches(s) {
                         out.push(*s);
                     }
                 }
@@ -329,7 +387,7 @@ impl Atlas {
 mod tests {
     use super::*;
     use crate::world::RiderSnapshot;
-    use shared::{ARENA_HEIGHT, Trail, arena_walls};
+    use shared::{ARENA_HEIGHT, ARENA_WIDTH, Trail, arena_walls};
     use std::sync::Arc;
 
     fn rider(pos: Vec2, dir: Vec2, trail: Vec<Vec2>) -> RiderSnapshot {

@@ -437,7 +437,8 @@ pub fn reflex(
 
 /// Lay the perceived foes' lines ahead for every flood of this look.
 fn lay_foes(cx: &Context, scratch: &mut Scratch) {
-    Space::lay_foes(scratch, cx.foes.iter().map(|foe| (foe.pos, foe.future)));
+    cx.space
+        .lay_foes(scratch, cx.foes.iter().map(|foe| (foe.pos, foe.future)));
 }
 
 fn sort(scored: &mut [Scored]) {
@@ -449,8 +450,8 @@ fn sort(scored: &mut [Scored]) {
 }
 
 /// Ticks a rider at `speed` (at least `min_cruise`) needs to cross one coarse cell.
-pub(crate) fn cell_cost(base_step: f32, speed: f32, min_cruise: f32) -> u16 {
-    (CELL * COARSE as f32 / (base_step * speed.max(min_cruise)))
+pub(crate) fn cell_cost(base_step: f32, coarse_side: f32, speed: f32, min_cruise: f32) -> u16 {
+    (coarse_side / (base_step * speed.max(min_cruise)))
         .round()
         .max(1.0) as u16
 }
@@ -489,7 +490,12 @@ fn foes(cx: &Context) -> Vec<Foe> {
                 pace,
                 rubber: r.rubber,
                 clear: hit,
-                cost: cell_cost(cx.world.physics.base_step, speed, t.room.min_cruise),
+                cost: cell_cost(
+                    cx.world.physics.base_step,
+                    cx.space.grid().coarse_side(),
+                    speed,
+                    t.room.min_cruise,
+                ),
             }
         })
         .collect()
@@ -617,7 +623,8 @@ fn race_top(
                 base_step * speed.mean.max(t.room.min_cruise),
                 base_step * speed.end.max(t.room.min_cruise),
             );
-            let mut costs = vec![cell_cost(base_step, speed.end, t.room.min_cruise)];
+            let side = cx.space.grid().coarse_side();
+            let mut costs = vec![cell_cost(base_step, side, speed.end, t.room.min_cruise)];
             costs.extend(&foe_costs);
             let mut lines = laid_legs(path, pace);
             // The bot rides straight on after its maneuver.
@@ -648,6 +655,7 @@ fn race_top(
                     &costs,
                     &lines,
                     t.search.race_horizon,
+                    t.search.race_max_ticks as usize,
                 ),
                 mine,
             )
@@ -1172,7 +1180,7 @@ fn strategic_terms(cx: &Context, end: Vec2) -> (f32, f32) {
     let progress = cut.map_or(0.0, |cut| {
         let (from, to) = (cx.rider.pos.distance(cut), end.distance(cut));
         // A bot that has arrived has nothing left to approach.
-        if from < CELL * COARSE as f32 * cx.params.tuning.strategy.arrive_cells {
+        if from < cx.space.grid().coarse_side() * cx.params.tuning.strategy.arrive_cells {
             0.0
         } else {
             ((from - to) / (cx.step * cx.params.horizon as f32)).clamp(-1.0, 1.0)
