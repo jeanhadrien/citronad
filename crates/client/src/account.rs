@@ -23,7 +23,7 @@ use crate::connection::{Endpoint, Session};
 use crate::menu::MenuState;
 
 /// Longest a ranked join waits on the manager before giving up.
-const REQUEST_TIMEOUT_SECS: f64 = 15.0;
+pub(crate) const REQUEST_TIMEOUT_SECS: f64 = 15.0;
 const LEADERBOARD_ROWS: u32 = 20;
 
 /// The credential of an anonymous manager account (`<id>.<secret>`).
@@ -275,6 +275,7 @@ pub fn poll_ranked_join(
     mut menu: ResMut<MenuState>,
     config: Res<ManagerConfig>,
     time: Res<Time<Real>>,
+    params: Res<crate::connection::ClientNetParams>,
     mut commands: Commands,
 ) {
     let Some(pending) = join.pending.as_mut() else {
@@ -282,7 +283,7 @@ pub fn poll_ranked_join(
     };
     let now = time.elapsed_secs_f64();
     let progress = match &pending.step {
-        _ if now - pending.started_at > REQUEST_TIMEOUT_SECS => {
+        _ if now - pending.started_at > params.request_timeout_secs => {
             Progress::Failed("The lobby manager did not answer in time.".into())
         }
         Step::Account(slot) => match take(slot) {

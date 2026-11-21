@@ -26,11 +26,24 @@ use bevy::reflect::structs::Struct;
 use bevy::reflect::{GetTypeRegistration, Reflect, TypePath};
 use bevy_egui::EguiPrimaryContextPass;
 
-use crate::chat::ChatState;
+use crate::chat::{ChatParams, ChatState};
+use crate::connection::ClientNetParams;
+use crate::menu::MenuParams;
 use crate::render;
+use crate::render::arena::ArenaLookParams;
+use crate::render::camera::CameraParams;
+use crate::render::debug::DebugDrawParams;
+use crate::render::fog::FogViewParams;
+use crate::render::fx::WorldFxParams;
+use crate::render::hud::HudParams;
+use crate::render::perf::PerfParams;
+use crate::render::player::RiderLookParams;
+use crate::render::round::PanelParams;
+use crate::render::smooth::SmoothParams;
 use crate::settings::RebindState;
 use crate::tui::fx::FxParams;
 use crate::tui::grid::GridParams;
+use crate::tui::raster::RasterParams;
 
 /// Key that opens and closes the panel.
 pub const WORKBENCH_KEY: KeyCode = KeyCode::F10;
@@ -230,6 +243,174 @@ pub fn add_workbench(app: &mut App) {
             Field::new("chat_fade_ms", "CHAT_FADE_MS").range(0.0, 1500.0),
         ],
     );
+    expose_client_params(app);
+}
+
+/// The rest of the client inventory (`plans/workbench.md`, Category A).
+fn expose_client_params(app: &mut App) {
+    Workbench::expose::<ChatParams>(
+        app,
+        "chat.rs",
+        &[
+            Field::new("log_cap", "LOG_CAP").range(1.0, 200.0),
+            Field::new("shown_while_typing", "SHOWN_WHILE_TYPING").range(1.0, 50.0),
+            Field::new("shown_while_idle", "SHOWN_WHILE_IDLE").range(1.0, 50.0),
+            Field::new("visible_secs", "VISIBLE_SECS").range(0.0, 30.0),
+            Field::new("fade_secs", "FADE_SECS").range(0.1, 10.0),
+            Field::new("width", "WIDTH").range(10.0, 120.0),
+            Field::new("fade_steps", "FADE_STEPS").range(1.0, 16.0),
+        ],
+    );
+    Workbench::expose::<HudParams>(
+        app,
+        "render/hud.rs",
+        &[
+            Field::new("ping_refresh_secs", "PING_REFRESH_SECS").range(0.05, 5.0),
+            Field::new("speed_refresh_secs", "SPEED_REFRESH_SECS").range(0.02, 2.0),
+            Field::new("gauge_cells", "GAUGE_CELLS").range(2.0, 24.0),
+            Field::new("rubber_red_max", "RUBBER_RED_MAX").range(0.0, 1.0),
+            Field::new("rubber_amber_max", "RUBBER_AMBER_MAX").range(0.0, 1.0),
+        ],
+    );
+    Workbench::expose::<CameraParams>(
+        app,
+        "render/camera.rs",
+        &[
+            Field::new("view_height", "CAMERA_VIEW_HEIGHT").range(200.0, 2000.0),
+            Field::new("respawn_ease_secs", "RESPAWN_EASE_SECS").range(0.0, 2.0),
+        ],
+    );
+    Workbench::expose::<ArenaLookParams>(
+        app,
+        "render/arena.rs",
+        &[
+            Field::new("grid_step", "GRID_STEP").range(10.0, 400.0),
+            Field::new("grid_thickness", "GRID_THICKNESS").range(0.5, 10.0),
+        ],
+    );
+    Workbench::expose::<RiderLookParams>(
+        app,
+        "render/player.rs",
+        &[
+            Field::new("rider_radius", "RIDER_RADIUS").range(4.0, 60.0),
+            Field::new("name_y_offset", "NAME_Y_OFFSET").range(0.0, 100.0),
+            Field::new("name_cell_h", "NAME_CELL_H").range(8.0, 60.0),
+            Field::new("panel_k", "K (tui/panel.rs)").range(1.0, 4.0),
+        ],
+    );
+    Workbench::expose::<SmoothParams>(
+        app,
+        "render/smooth.rs",
+        &[
+            Field::new("lag_decay_secs", "LAG_DECAY_SECS").range(0.001, 0.5),
+            Field::new("lag_epsilon", "LAG_EPSILON").range(0.0, 1.0),
+            Field::new("max_lag", "MAX_LAG").range(0.0, 200.0),
+            Field::new("on_trail_tolerance", "ON_TRAIL_TOLERANCE").range(0.0, 10.0),
+            Field::new("teleport_distance", "TELEPORT_DISTANCE").range(0.0, 400.0),
+        ],
+    );
+    Workbench::expose::<WorldFxParams>(
+        app,
+        "render/fx.rs",
+        &[
+            Field::new("max_particles", "MAX_PARTICLES").range(0.0, 5000.0),
+            Field::new("max_step_secs", "MAX_STEP_SECS").range(0.01, 1.0),
+            Field::new("drag_per_sec", "DRAG_PER_SEC").range(0.0, 1.0),
+            Field::new("sparks_per_sec", "SPARKS_PER_SEC").range(0.0, 200.0),
+            Field::new("derez_streaks", "DEREZ_STREAKS").range(0.0, 100.0),
+            Field::new("fresh_spawn_trail", "FRESH_SPAWN_TRAIL").range(0.0, 500.0),
+            Field::new("ring_radius_wide", "RING_RADIUS_WIDE").range(0.0, 300.0),
+        ],
+    );
+    Workbench::expose::<FogViewParams>(
+        app,
+        "render/fog.rs",
+        &[
+            Field::new("mask_downscale", "MASK_DOWNSCALE").range(1.0, 8.0),
+            Field::new("circle_sides", "CIRCLE_SIDES").range(3.0, 128.0),
+            Field::new("ghost_dim", "GHOST_DIM").range(0.0, 1.0),
+        ],
+    );
+    Workbench::expose::<PanelParams>(
+        app,
+        "render/round.rs, death.rs, scoreboard.rs",
+        &[
+            Field::new("banner_top", "BANNER_TOP").range(0.0, 20.0),
+            Field::new("banner_min_width", "BANNER_MIN_WIDTH").range(10.0, 100.0),
+            Field::new("death_min_width", "MIN_WIDTH (death)").range(10.0, 100.0),
+            Field::new("scoreboard_name_max", "NAME_MAX").range(6.0, 40.0),
+            Field::new("kills_w", "KILLS_W").range(1.0, 20.0),
+            Field::new("deaths_w", "DEATHS_W").range(1.0, 20.0),
+            Field::new("wins_w", "WINS_W").range(1.0, 20.0),
+            Field::new("ping_w", "PING_W").range(1.0, 20.0),
+            Field::new("gap", "GAP").range(0.0, 8.0),
+        ],
+    );
+    Workbench::expose::<MenuParams>(
+        app,
+        "menu.rs, tui/focus.rs, tui/widgets.rs",
+        &[
+            Field::new("narrow", "NARROW").range(30.0, 120.0),
+            Field::new("wide", "WIDE").range(30.0, 120.0),
+            Field::new("preview_rows", "PREVIEW_ROWS").range(1.0, 16.0),
+            Field::new("preview_line", "PREVIEW_LINE").range(1.0, 10.0),
+            Field::new("preview_trail_points", "PREVIEW_TRAIL_POINTS").range(2.0, 100.0),
+            Field::new("preview_trail_step", "PREVIEW_TRAIL_STEP").range(0.001, 0.2),
+            Field::new("slider_step", "SLIDER_STEP").range(0.001, 0.2),
+            Field::new("bar_w", "BAR_W").range(4.0, 60.0),
+            Field::new("caret_w", "CARET_W").range(0.0, 8.0),
+            Field::new("label_w", "LABEL_W").range(4.0, 40.0),
+            Field::new("field_w", "FIELD_W").range(4.0, 60.0),
+        ],
+    );
+    Workbench::expose::<RasterParams>(
+        app,
+        "tui/raster.rs",
+        &[
+            Field::new("backing_alpha", "BACKING_ALPHA").range(0.0, 255.0),
+            Field::new("default_fg", "DEFAULT_FG"),
+        ],
+    );
+    Workbench::expose::<PerfParams>(
+        app,
+        "render/perf.rs, stats.rs",
+        &[
+            Field::new("text_size", "TEXT_SIZE").range(6.0, 32.0),
+            Field::new("corner_margin", "CORNER_MARGIN").range(0.0, 100.0),
+            Field::new("overlay_alpha", "OVERLAY_ALPHA").range(0.0, 1.0),
+            Field::new("graph_width", "GRAPH_SIZE.0").range(50.0, 600.0),
+            Field::new("graph_height", "GRAPH_SIZE.1").range(10.0, 200.0),
+            Field::new("frame_graph_floor_ms", "FRAME_GRAPH_FLOOR_MS").range(1.0, 100.0),
+            Field::new("ping_graph_floor_ms", "PING_GRAPH_FLOOR_MS").range(1.0, 300.0),
+            Field::new("graph_fill_alpha", "GRAPH_FILL_ALPHA").range(0.0, 255.0),
+            Field::new("hitch_ms", "HITCH_MS").range(10.0, 500.0),
+            Field::new("frame_percentile", "FRAME_PERCENTILE").range(0.5, 1.0),
+            Field::new("rollback_window_secs", "ROLLBACK_WINDOW_SECS").range(0.5, 30.0),
+        ],
+    );
+    Workbench::expose::<DebugDrawParams>(
+        app,
+        "render/debug.rs",
+        &[
+            Field::new("ray_cap", "RAY_CAP").range(10.0, 1000.0),
+            Field::new("duel_range", "DUEL_RANGE").range(50.0, 2000.0),
+            Field::new("foe_heading_len", "FOE_HEADING_LEN").range(10.0, 500.0),
+            Field::new("threat_radius", "THREAT_RADIUS").range(10.0, 300.0),
+        ],
+    );
+    Workbench::expose::<ClientNetParams>(
+        app,
+        "connection.rs, local_scan.rs, look.rs, account.rs",
+        &[
+            Field::new("connect_timeout_secs", "CONNECT_TIMEOUT_SECS").range(1.0, 60.0),
+            Field::new("quit_grace_secs", "QUIT_GRACE_SECS").range(0.0, 10.0),
+            Field::new("autoconnect_retry_secs", "AUTOCONNECT_RETRY_SECS").range(0.1, 10.0),
+            Field::new("scan_period_secs", "SCAN_PERIOD_SECS").range(0.2, 10.0),
+            Field::new("scan_expiry_secs", "EXPIRY_SECS").range(0.5, 20.0),
+            Field::new("look_send_min_secs", "LOOK_SEND_MIN_SECS").range(0.0, 2.0),
+            Field::new("request_timeout_secs", "REQUEST_TIMEOUT_SECS").range(1.0, 60.0),
+        ],
+    );
 }
 
 #[cfg(test)]
@@ -350,7 +531,7 @@ mod tests {
         let mut app = App::new();
         add_workbench(&mut app);
         let bench = app.world().resource::<Workbench>();
-        assert_eq!(bench.tabs[0].entries.len(), 2);
+        assert_eq!(bench.tabs[0].entries.len(), 16);
         assert_eq!(bench.export(app.world()), "");
     }
 }

@@ -10,7 +10,7 @@ use crate::connection::Session;
 
 /// Shortest pause between two `SetLook` sends while the look keeps changing
 /// (dragging the color picker); the server budget allows far more.
-const LOOK_SEND_MIN_SECS: f64 = 0.2;
+pub(crate) const LOOK_SEND_MIN_SECS: f64 = 0.2;
 
 /// What this player's rider looks like. Local source of truth: `send_look`
 /// forwards it to the server, which replicates it to everyone.
@@ -60,14 +60,14 @@ impl LookSync {
     /// the same link only a changed value goes out, at most once per
     /// [`LOOK_SEND_MIN_SECS`]. Comparing values (not change flags) means the
     /// final value of a drag is always sent once the pause has elapsed.
-    fn due(&self, link: Option<Entity>, look: Look, now: f64) -> bool {
+    fn due(&self, link: Option<Entity>, look: Look, now: f64, min_secs: f64) -> bool {
         let Some(link) = link else {
             return false;
         };
         if self.link != Some(link) {
             return true;
         }
-        self.sent != Some(look) && now - self.sent_at >= LOOK_SEND_MIN_SECS
+        self.sent != Some(look) && now - self.sent_at >= min_secs
     }
 
     fn record(&mut self, link: Entity, look: Look, now: f64) {
@@ -85,12 +85,13 @@ pub(crate) fn send_look(
     session: Res<Session>,
     look: Res<Look>,
     time: Res<Time<Real>>,
+    params: Res<crate::connection::ClientNetParams>,
     mut sync: ResMut<LookSync>,
     mut senders: Query<&mut MessageSender<SetLook>, With<Client>>,
 ) {
     let link = session.hello_link();
     let now = time.elapsed_secs_f64();
-    if !sync.due(link, *look, now) {
+    if !sync.due(link, *look, now, params.look_send_min_secs) {
         return;
     }
     let Some(link) = link else {
@@ -123,30 +124,36 @@ mod tests {
 
     #[test]
     fn nothing_is_sent_without_a_link() {
-        assert!(!LookSync::default().due(None, look(1), 100.0));
+        assert!(!LookSync::default().due(None, look(1), 100.0, LOOK_SEND_MIN_SECS));
     }
 
     #[test]
     fn a_new_link_gets_the_look_at_once() {
         let mut sync = LookSync::default();
-        assert!(sync.due(Some(entity(1)), look(1), 0.0));
+        assert!(sync.due(Some(entity(1)), look(1), 0.0, LOOK_SEND_MIN_SECS));
         sync.record(entity(1), look(1), 0.0);
-        assert!(!sync.due(Some(entity(1)), look(1), 50.0), "unchanged");
-        assert!(sync.due(Some(entity(2)), look(1), 0.01), "reconnect");
+        assert!(
+            !sync.due(Some(entity(1)), look(1), 50.0, LOOK_SEND_MIN_SECS),
+            "unchanged"
+        );
+        assert!(
+            sync.due(Some(entity(2)), look(1), 0.01, LOOK_SEND_MIN_SECS),
+            "reconnect"
+        );
     }
 
     #[test]
     fn changes_are_throttled_but_the_final_value_still_goes_out() {
         let mut sync = LookSync::default();
         sync.record(entity(1), look(1), 10.0);
-        assert!(!sync.due(Some(entity(1)), look(2), 10.15));
-        assert!(sync.due(Some(entity(1)), look(2), 10.25));
+        assert!(!sync.due(Some(entity(1)), look(2), 10.15, LOOK_SEND_MIN_SECS));
+        assert!(sync.due(Some(entity(1)), look(2), 10.25, LOOK_SEND_MIN_SECS));
         sync.record(entity(1), look(2), 10.25);
         // Drag stops on a value; it is sent once the pause is over, not lost.
-        assert!(!sync.due(Some(entity(1)), look(3), 10.3));
-        assert!(sync.due(Some(entity(1)), look(3), 10.5));
+        assert!(!sync.due(Some(entity(1)), look(3), 10.3, LOOK_SEND_MIN_SECS));
+        assert!(sync.due(Some(entity(1)), look(3), 10.5, LOOK_SEND_MIN_SECS));
         sync.record(entity(1), look(3), 10.5);
-        assert!(!sync.due(Some(entity(1)), look(3), 99.0));
+        assert!(!sync.due(Some(entity(1)), look(3), 99.0, LOOK_SEND_MIN_SECS));
     }
 
     #[test]
@@ -157,7 +164,7 @@ mod tests {
             shape: RiderShape::Square,
             ..look(1)
         };
-        assert!(sync.due(Some(entity(1)), square, 1.0));
+        assert!(sync.due(Some(entity(1)), square, 1.0, LOOK_SEND_MIN_SECS));
     }
 
     #[test]

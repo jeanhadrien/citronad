@@ -34,6 +34,43 @@ use crate::telemetry::{self, ConnectResult, DisconnectReason};
 const CONNECT_TIMEOUT_SECS: f64 = 10.0;
 /// Longest a quit waits for the leave to flush before exiting anyway.
 const QUIT_GRACE_SECS: f64 = 2.0;
+/// Pause between auto-connect attempts, so a server that is still starting
+/// up is picked up without hammering it.
+const AUTOCONNECT_RETRY_SECS: f64 = 1.5;
+
+/// The client's connection, scan and request timings, as a resource so the
+/// workbench can edit them. Read where each is used, so a change applies at
+/// its next use. (The session heartbeat and timeout are protocol constants of
+/// `shared`, not here; `LEADERBOARD_ROWS` is a query size, not a timing.)
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct ClientNetParams {
+    pub connect_timeout_secs: f64,
+    pub quit_grace_secs: f64,
+    pub autoconnect_retry_secs: f64,
+    /// `local_scan::SCAN_PERIOD_SECS`.
+    pub scan_period_secs: f64,
+    /// `local_scan::EXPIRY_SECS`.
+    pub scan_expiry_secs: f64,
+    /// `look::LOOK_SEND_MIN_SECS`.
+    pub look_send_min_secs: f64,
+    /// `account::REQUEST_TIMEOUT_SECS`.
+    pub request_timeout_secs: f64,
+}
+
+impl Default for ClientNetParams {
+    fn default() -> Self {
+        ClientNetParams {
+            connect_timeout_secs: CONNECT_TIMEOUT_SECS,
+            quit_grace_secs: QUIT_GRACE_SECS,
+            autoconnect_retry_secs: AUTOCONNECT_RETRY_SECS,
+            scan_period_secs: crate::local_scan::SCAN_PERIOD_SECS,
+            scan_expiry_secs: crate::local_scan::EXPIRY_SECS,
+            look_send_min_secs: crate::look::LOOK_SEND_MIN_SECS,
+            request_timeout_secs: crate::account::REQUEST_TIMEOUT_SECS,
+        }
+    }
+}
+
 pub const IDLE_STATUS: &str = "Not connected. Browse servers or start a local one.";
 
 /// What the rest of the client needs to know about the connection.
@@ -596,7 +633,7 @@ impl Session {
     }
 
     /// Why the session should be given up on at `now`, if it should.
-    fn timed_out(&self, now: f64) -> Option<String> {
+    fn timed_out(&self, now: f64, connect_timeout_secs: f64) -> Option<String> {
         let (link, since, last_reply) = match &self.state {
             State::Dialing { link, since, .. } | State::Handshaking { link, since } => {
                 (link, Some(*since), None)
@@ -614,7 +651,7 @@ impl Session {
             Some(format!(
                 "Lost contact with {target}. Check the server and retry."
             ))
-        } else if since.is_some_and(|since| now - since >= CONNECT_TIMEOUT_SECS) {
+        } else if since.is_some_and(|since| now - since >= connect_timeout_secs) {
             Some(format!(
                 "No response from {target} (timed out). Is the server running and reachable?"
             ))
@@ -668,6 +705,7 @@ pub fn add_lifecycle_systems(app: &mut App) {
     // `Look` keeps a value inserted earlier (the configured one).
     app.init_resource::<crate::look::Look>();
     app.init_resource::<crate::look::LookSync>();
+    app.init_resource::<ClientNetParams>();
     crate::stats::add_server_figures(app);
     // Frame start: raw input is read, the monitor then sees this frame's
     // network messages and replicated entities.
@@ -699,6 +737,7 @@ pub fn monitor_connection(
     mut session: ResMut<Session>,
     mut menu: ResMut<MenuState>,
     time: Res<Time<Real>>,
+    params: Res<ClientNetParams>,
     mut clients: Query<
         (
             Has<Connected>,
@@ -791,7 +830,7 @@ pub fn monitor_connection(
             }
         }
     }
-    if let Some(reason) = session.timed_out(now) {
+    if let Some(reason) = session.timed_out(now, params.connect_timeout_secs) {
         warn!(%reason);
         session.disconnect_because(reason, Ending::TimedOut);
         menu.open = true;
@@ -925,10 +964,6 @@ pub struct AutoConnect {
     next_attempt: f64,
 }
 
-/// Pause between auto-connect attempts, so a server that is still starting
-/// up is picked up without hammering it.
-const AUTOCONNECT_RETRY_SECS: f64 = 1.5;
-
 impl AutoConnect {
     /// Read `TRON_AUTOCONNECT`; an unparsable value is logged and ignored.
     pub fn from_env() -> Option<Self> {
@@ -968,6 +1003,7 @@ pub fn auto_connect(
     mut session: ResMut<Session>,
     name: Res<PlayerName>,
     time: Res<Time<Real>>,
+    params: Res<ClientNetParams>,
     mut commands: Commands,
 ) {
     let Some(mut auto) = auto.filter(|auto| auto.armed) else {
@@ -980,7 +1016,7 @@ pub fn auto_connect(
     {
         auto.disarm();
     } else if session.phase() == ConnectionPhase::Offline && now >= auto.next_attempt {
-        auto.next_attempt = now + AUTOCONNECT_RETRY_SECS;
+        auto.next_attempt = now + params.autoconnect_retry_secs;
         session.connect(
             auto.endpoint.clone(),
             &sanitize_name(&name.0),
@@ -995,13 +1031,14 @@ pub fn auto_connect(
 pub fn quit_when_ready(
     session: Res<Session>,
     time: Res<Time<Real>>,
+    params: Res<ClientNetParams>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(requested_at) = session.quit_requested_at else {
         return;
     };
     if session.phase() == ConnectionPhase::Offline
-        || time.elapsed_secs_f64() - requested_at >= QUIT_GRACE_SECS
+        || time.elapsed_secs_f64() - requested_at >= params.quit_grace_secs
     {
         exit.write(AppExit::Success);
     }
@@ -1093,16 +1130,29 @@ mod tests {
             since: 0.0,
             ticket: None,
         });
-        assert!(session.timed_out(9.99).is_none());
-        assert!(session.timed_out(10.0).unwrap().contains("timed out"));
+        assert!(session.timed_out(9.99, CONNECT_TIMEOUT_SECS).is_none());
+        assert!(
+            session
+                .timed_out(10.0, CONNECT_TIMEOUT_SECS)
+                .unwrap()
+                .contains("timed out")
+        );
         session.state = State::Playing {
             link: link(Entity::PLACEHOLDER),
             last_reply: 20.0,
         };
-        assert!(session.timed_out(24.99).is_none());
-        assert!(session.timed_out(25.0).unwrap().contains("Lost contact"));
+        assert!(session.timed_out(24.99, CONNECT_TIMEOUT_SECS).is_none());
+        assert!(
+            session
+                .timed_out(25.0, CONNECT_TIMEOUT_SECS)
+                .unwrap()
+                .contains("Lost contact")
+        );
         session.state = State::default();
-        assert!(session.timed_out(1000.0).is_none(), "nothing to time out");
+        assert!(
+            session.timed_out(1000.0, CONNECT_TIMEOUT_SECS).is_none(),
+            "nothing to time out"
+        );
     }
 
     #[test]
@@ -1225,6 +1275,7 @@ mod tests {
     fn auto_world(session: Session) -> World {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
+        world.init_resource::<ClientNetParams>();
         world.insert_resource(PlayerName::default());
         world.insert_resource(session);
         world.insert_resource(AutoConnect {
@@ -1346,6 +1397,7 @@ mod tests {
     fn no_heartbeat_goes_out_before_the_hello() {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
+        world.init_resource::<ClientNetParams>();
         world.init_resource::<MenuState>();
         // Connected, but with no hello sender yet: the hello cannot go out.
         let entity = world
@@ -1412,6 +1464,7 @@ mod tests {
     fn a_hiccup_while_playing_restarts_the_deadline_instead_of_timing_out() {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
+        world.init_resource::<ClientNetParams>();
         world.init_resource::<MenuState>();
         let entity = world
             .spawn((Client::default(), RemoteId(PeerId::Server), Connected))
@@ -1433,16 +1486,17 @@ mod tests {
             session.state,
             State::Synchronizing { since, .. } if since == 100.0
         ));
-        assert!(session.timed_out(100.0).is_none());
+        assert!(session.timed_out(100.0, CONNECT_TIMEOUT_SECS).is_none());
         // The usual connect deadline now counts from the hiccup.
-        assert!(session.timed_out(104.9).is_none());
-        assert!(session.timed_out(110.0).is_some());
+        assert!(session.timed_out(104.9, CONNECT_TIMEOUT_SECS).is_none());
+        assert!(session.timed_out(110.0, CONNECT_TIMEOUT_SECS).is_some());
     }
 
     #[test]
     fn local_socket_is_not_enough_to_enter_gameplay() {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
+        world.init_resource::<ClientNetParams>();
         world.init_resource::<MenuState>();
         let entity = world
             .spawn((

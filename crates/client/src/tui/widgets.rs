@@ -7,12 +7,13 @@ use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Widget};
 
-use super::focus::{BAR_W, CARET_W, Focus, Kind, LABEL_W, Row, Screen, spans, value_x};
+use super::focus::{Focus, Kind, Row, Screen, spans, value_x};
 use super::raster::BACKING;
+use crate::menu::MenuParams;
 use crate::theme::{Rgb, Theme};
 
-/// Cells of a gauge bar.
-const GAUGE_CELLS: usize = 8;
+/// Cells of a gauge bar (default of `HudParams::gauge_cells`).
+pub const GAUGE_CELLS: usize = 8;
 
 /// A text span in a theme colour.
 pub fn text(s: impl Into<String>, color: Rgb) -> Span<'static> {
@@ -27,12 +28,19 @@ pub fn backed(spans: Vec<Span<'static>>) -> Line<'static> {
 
 /// `RUB [▓▓▓▓░░░░] 50%`: the filled part snaps to whole cells, so the line
 /// only changes (and re-rasterises) when a cell does.
-pub fn gauge(label: &str, fraction: f32, value: &str, fill: Rgb, theme: &Theme) -> Line<'static> {
-    let on = (fraction.clamp(0.0, 1.0) * GAUGE_CELLS as f32).round() as usize;
+pub fn gauge(
+    label: &str,
+    fraction: f32,
+    value: &str,
+    fill: Rgb,
+    theme: &Theme,
+    cells: usize,
+) -> Line<'static> {
+    let on = (fraction.clamp(0.0, 1.0) * cells as f32).round() as usize;
     backed(vec![
         text(format!("{label} ["), theme.body),
         text("\u{2593}".repeat(on), fill),
-        text("\u{2591}".repeat(GAUGE_CELLS - on), theme.track),
+        text("\u{2591}".repeat(cells.saturating_sub(on)), theme.track),
         text("] ", theme.body),
         text(value, fill),
     ])
@@ -86,7 +94,7 @@ pub fn panel(buf: &mut Buffer, area: Rect, theme: &Theme) -> Rect {
 }
 
 /// Cells of a text field's background.
-const FIELD_W: u16 = 20;
+pub const FIELD_W: u16 = 20;
 
 /// A colour halfway to `fill`: disabled text.
 pub fn dimmed(color: Rgb, fill: Rgb) -> Rgb {
@@ -117,6 +125,7 @@ pub fn draw_screen(
     blink: bool,
 ) {
     let area = buf.area;
+    let params = focus.params;
     buf.reset();
     buf.set_style(area, Style::new().bg(BACKING));
     let rows = &screen.rows;
@@ -157,7 +166,15 @@ pub fn draw_screen(
         let at = Rect::new(inner.x, y, inner.width, 1);
         focus.hits[i] = at;
         let selected = i == focus.sel;
-        draw_row(buf, theme, at, row, selected.then_some(&*focus), blink);
+        draw_row(
+            buf,
+            theme,
+            at,
+            row,
+            selected.then_some(&*focus),
+            blink,
+            &params,
+        );
         y += 1;
     }
     let arrow = Style::new().fg(theme.body.into());
@@ -192,6 +209,7 @@ fn draw_row(
     row: &Row,
     selected: Option<&Focus>,
     blink: bool,
+    p: &MenuParams,
 ) {
     let fill = theme.panel_fill;
     let color = match (row.enabled, row.color) {
@@ -203,7 +221,7 @@ fn draw_row(
     buf.set_style(at, plain);
     let label_w = match row.kind {
         Kind::Action => at.width,
-        _ => CARET_W + LABEL_W - 1,
+        _ => p.caret_w + p.label_w - 1,
     };
     let label = Rect::new(at.x, at.y, label_w.min(at.width), 1);
     let label_style = if selected.is_some() {
@@ -215,10 +233,10 @@ fn draw_row(
     if selected.is_some() && blink {
         buf.set_string(at.x, at.y, ">", label_style);
     }
-    let text_w = usize::from(label.width.saturating_sub(CARET_W));
-    buf.set_stringn(at.x + CARET_W, at.y, &row.label, text_w, label_style);
+    let text_w = usize::from(label.width.saturating_sub(p.caret_w));
+    buf.set_stringn(at.x + p.caret_w, at.y, &row.label, text_w, label_style);
 
-    let vx = value_x(at);
+    let vx = value_x(at, p);
     match &row.kind {
         Kind::Action => {}
         Kind::Choice { opts, .. } | Kind::Chips { chips: opts, .. } => {
@@ -244,15 +262,20 @@ fn draw_row(
             }
         }
         Kind::Slider { frac, text } => {
-            let on = ((frac.clamp(0.0, 1.0) * f32::from(BAR_W)).round() as u16).min(BAR_W);
+            let on = ((frac.clamp(0.0, 1.0) * f32::from(p.bar_w)).round() as u16).min(p.bar_w);
             buf.set_string(vx, at.y, "\u{2588}".repeat(on.into()), accent);
             let track = plain.fg(theme.track.into());
-            buf.set_string(vx + on, at.y, "\u{2591}".repeat((BAR_W - on).into()), track);
-            let room = at.right().saturating_sub(vx + BAR_W + 1);
-            buf.set_stringn(vx + BAR_W + 1, at.y, text, room.into(), plain);
+            buf.set_string(
+                vx + on,
+                at.y,
+                "\u{2591}".repeat((p.bar_w - on).into()),
+                track,
+            );
+            let room = at.right().saturating_sub(vx + p.bar_w + 1);
+            buf.set_stringn(vx + p.bar_w + 1, at.y, text, room.into(), plain);
         }
         Kind::Text { value, hint } => {
-            let field = Rect::new(vx, at.y, FIELD_W.min(at.right().saturating_sub(vx)), 1);
+            let field = Rect::new(vx, at.y, p.field_w.min(at.right().saturating_sub(vx)), 1);
             let editing = selected.is_some_and(|f| f.editing);
             let (shown, fg) = if editing {
                 (format!("{value}\u{258c}"), theme.accent)
@@ -282,7 +305,7 @@ mod tests {
     #[test]
     fn a_gauge_snaps_to_whole_cells() {
         let theme = Theme::default();
-        let line = |f| gauge("RUB", f, "50%", theme.accent, &theme).to_string();
+        let line = |f| gauge("RUB", f, "50%", theme.accent, &theme, GAUGE_CELLS).to_string();
         assert_eq!(
             line(0.5),
             "RUB [\u{2593}\u{2593}\u{2593}\u{2593}\u{2591}\u{2591}\u{2591}\u{2591}] 50%"

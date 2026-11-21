@@ -25,10 +25,9 @@ use crate::menu::MenuState;
 /// The default server port and the next few, for running several servers locally.
 pub const LOCAL_PORTS: RangeInclusive<u16> = 5000..=5003;
 
-#[cfg(not(target_family = "wasm"))]
-const SCAN_PERIOD_SECS: f64 = 1.5;
+pub(crate) const SCAN_PERIOD_SECS: f64 = 1.5;
 /// A little over two periods, so one lost probe does not make an entry flicker.
-const EXPIRY_SECS: f64 = 3.5;
+pub(crate) const EXPIRY_SECS: f64 = 3.5;
 
 /// A local server that answered a probe.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,9 +83,9 @@ impl LocalServers {
         }
     }
 
-    fn expire(&mut self, now: f64) {
+    fn expire(&mut self, now: f64, expiry_secs: f64) {
         self.found
-            .retain(|server| now - server.seen_at <= EXPIRY_SECS);
+            .retain(|server| now - server.seen_at <= expiry_secs);
     }
 }
 
@@ -149,6 +148,7 @@ pub fn scan_local_servers(
     menu: Res<MenuState>,
     session: Res<Session>,
     time: Res<Time<Real>>,
+    params: Res<crate::connection::ClientNetParams>,
     mut servers: ResMut<LocalServers>,
 ) {
     if !should_scan(&menu, &session) {
@@ -165,9 +165,9 @@ pub fn scan_local_servers(
             servers.record(port, reply, now);
         }
     }
-    servers.expire(now);
+    servers.expire(now, params.scan_expiry_secs);
     if now >= servers.next_round_at {
-        servers.next_round_at = now + SCAN_PERIOD_SECS;
+        servers.next_round_at = now + params.scan_period_secs;
         servers.rounds_started = servers.rounds_started.wrapping_add(1);
         // The previous round's late replies still count: collect, then replace.
         servers.round = Round::start(servers.rounds_started).ok();
@@ -201,10 +201,10 @@ mod tests {
         assert_eq!(servers.found()[1].reply.players, 3);
 
         // 5000 was last seen at 1.0, 5002 at 2.0.
-        servers.expire(1.0 + EXPIRY_SECS + 0.1);
+        servers.expire(1.0 + EXPIRY_SECS + 0.1, EXPIRY_SECS);
         let ports: Vec<u16> = servers.found().iter().map(|s| s.port).collect();
         assert_eq!(ports, [5002]);
-        servers.expire(2.0 + EXPIRY_SECS + 0.1);
+        servers.expire(2.0 + EXPIRY_SECS + 0.1, EXPIRY_SECS);
         assert!(servers.found().is_empty());
     }
 

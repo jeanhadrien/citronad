@@ -197,6 +197,44 @@ const NARROW: u16 = 62;
 const WIDE: u16 = 78;
 /// Height of the look preview window (rows).
 const PREVIEW_ROWS: u16 = 7;
+
+/// The menu's layout numbers, as a resource so the workbench can edit them
+/// (widths in cells). `menu_frame` copies it into `Focus::params` for the
+/// selection and drawing code. `PRESETS` and `GLYPHS` are content, not here.
+#[derive(Resource, Reflect, Clone, Copy, Debug, PartialEq)]
+pub struct MenuParams {
+    /// Panel width of the small screens.
+    pub narrow: u16,
+    /// Panel width of the screens with wide rows.
+    pub wide: u16,
+    pub preview_rows: u16,
+    pub preview_line: f32,
+    pub preview_trail_points: usize,
+    pub preview_trail_step: f32,
+    pub slider_step: f32,
+    pub bar_w: u16,
+    pub caret_w: u16,
+    pub label_w: u16,
+    pub field_w: u16,
+}
+
+impl Default for MenuParams {
+    fn default() -> Self {
+        MenuParams {
+            narrow: NARROW,
+            wide: WIDE,
+            preview_rows: PREVIEW_ROWS,
+            preview_line: PREVIEW_LINE,
+            preview_trail_points: PREVIEW_TRAIL_POINTS,
+            preview_trail_step: PREVIEW_TRAIL_STEP,
+            slider_step: crate::tui::focus::SLIDER_STEP,
+            bar_w: crate::tui::focus::BAR_W,
+            caret_w: crate::tui::focus::CARET_W,
+            label_w: crate::tui::focus::LABEL_W,
+            field_w: crate::tui::widgets::FIELD_W,
+        }
+    }
+}
 /// Colour swatches of the Look screen.
 const PRESETS: [u32; 9] = [
     0xFF2D2D, 0xFF8A1F, 0xFFE81F, 0x3CFF3C, 0x00FFCC, 0x2D8CFF, 0xB04BFF, 0xFF4BC8, 0xFFFFFF,
@@ -253,6 +291,7 @@ struct View<'a> {
     look: Look,
     hsv: Hsva,
     now: f64,
+    params: MenuParams,
 }
 
 /// A screen's rows and what each one does, built together.
@@ -370,7 +409,7 @@ fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
     if crate::platform::CAN_QUIT {
         b.action("Quit game", UiAction::Quit);
     }
-    b.done(NARROW, head, 0, vec![], 1)
+    b.done(v.params.narrow, head, 0, vec![], 1)
 }
 
 fn keys_row(side: TurnSide, title: &str, v: &View) -> Row {
@@ -464,7 +503,7 @@ fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
                 .map(|e| Line::from(text(e.as_str(), t.danger))),
         )
         .collect();
-    b.done(WIDE, head, 0, foot, 0)
+    b.done(v.params.wide, head, 0, foot, 0)
 }
 
 fn look_screen(v: &View) -> (Screen, Vec<Cmd>) {
@@ -517,7 +556,7 @@ fn look_screen(v: &View) -> (Screen, Vec<Cmd>) {
     b.action("Randomize", UiAction::RandomizeLook);
     b.action("Back", UiAction::BackToSettings);
     let head = vec![centered("RIDER LOOK", t.accent), Line::default()];
-    b.done(WIDE, head, PREVIEW_ROWS, vec![], 0)
+    b.done(v.params.wide, head, v.params.preview_rows, vec![], 0)
 }
 
 fn rooms_screen(v: &View) -> (Screen, Vec<Cmd>) {
@@ -609,7 +648,7 @@ fn rooms_screen(v: &View) -> (Screen, Vec<Cmd>) {
         }
         b.add(item, cmd);
     }
-    b.done(WIDE, head, 0, vec![], start)
+    b.done(v.params.wide, head, 0, vec![], start)
 }
 
 fn leaderboard_screen(v: &View) -> (Screen, Vec<Cmd>) {
@@ -645,7 +684,7 @@ fn leaderboard_screen(v: &View) -> (Screen, Vec<Cmd>) {
         );
         b.add(Row::action(label).color(t.body), Cmd::Inert);
     }
-    b.done(NARROW, head, 0, vec![], 0)
+    b.done(v.params.narrow, head, 0, vec![], 0)
 }
 
 /// The change an [`Act`] on row `cmd` asks for.
@@ -743,6 +782,7 @@ pub struct Ctx<'w> {
     ranked: ResMut<'w, RankedJoin>,
     standing: ResMut<'w, Standing>,
     accounts: Res<'w, Accounts>,
+    params: Res<'w, MenuParams>,
 }
 
 /// What `menu_frame` remembers between frames.
@@ -789,6 +829,7 @@ impl Ctx<'_> {
             look: *self.look,
             hsv: sync_hsv(hsv, self.look.color),
             now,
+            params: *self.params,
         };
         build(screen, &view)
     }
@@ -814,6 +855,7 @@ pub fn menu_frame(
     // Read even when closed, so old keys do not pile up for the next opening.
     let events: Vec<KeyboardInput> = key_events.read().cloned().collect();
     focus.hole = None;
+    focus.params = *ctx.params;
     if !menu.open {
         memory.screen = None;
         memory.capturing = false;
@@ -1101,6 +1143,7 @@ fn draw_look_preview(
     focus: Res<Focus>,
     tui: Res<Tui>,
     look: Res<Look>,
+    params: Res<MenuParams>,
     time: Res<Time<Real>>,
     mut gizmos: Gizmos<LookGizmos>,
 ) {
@@ -1112,10 +1155,10 @@ fn draw_look_preview(
     let color = Rgb::from_u32(look.color).bevy();
     let t = time.elapsed_secs();
     let mut previous = None;
-    for k in 0..PREVIEW_TRAIL_POINTS {
-        let p = centre + preview_pose(t - k as f32 * PREVIEW_TRAIL_STEP, r).0;
+    for k in 0..params.preview_trail_points {
+        let p = centre + preview_pose(t - k as f32 * params.preview_trail_step, r).0;
         if let Some(last) = previous {
-            let fade = 1.0 - k as f32 / PREVIEW_TRAIL_POINTS as f32;
+            let fade = 1.0 - k as f32 / params.preview_trail_points as f32;
             gizmos.line_2d(last, p, color.with_alpha(fade * 0.8));
         }
         previous = Some(p);
@@ -1127,13 +1170,22 @@ fn draw_look_preview(
     );
 }
 
+/// The preview's line width follows `MenuParams::preview_line`.
+fn apply_preview_line(params: Res<MenuParams>, mut store: ResMut<GizmoConfigStore>) {
+    if params.is_changed() {
+        store.config_mut::<LookGizmos>().0.line.width = params.preview_line;
+    }
+}
+
 pub fn add_menu(app: &mut App) {
     app.init_resource::<Focus>();
+    app.init_resource::<MenuParams>();
     app.init_gizmo_group::<LookGizmos>();
     let mut store = app.world_mut().resource_mut::<GizmoConfigStore>();
     let config = &mut store.config_mut::<LookGizmos>().0;
     config.render_layers = RenderLayers::layer(OVERLAY_LAYER);
     config.line.width = PREVIEW_LINE;
+    app.add_systems(Update, apply_preview_line);
     app.add_systems(
         Update,
         (
@@ -1345,6 +1397,7 @@ mod tests {
             look: Look::default(),
             hsv: Hsva::new(120.0, 1.0, 1.0, 1.0),
             now: 0.0,
+            params: MenuParams::default(),
         };
         build(screen, &view)
     }

@@ -13,15 +13,37 @@ use shared::{BASE_RUBBER, IsAlive, MAX_SPEED_MULT, Player, PlayerInput, Rubber, 
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
 use crate::sim::NetSim;
-use crate::theme::{RUBBER_RED_MAX, Theme};
+use crate::theme::{RUBBER_AMBER_MAX, RUBBER_RED_MAX, Theme};
 use crate::tui::fx::{Effects, Slot};
-use crate::tui::widgets::{backed, gauge, stack, text};
+use crate::tui::widgets::{GAUGE_CELLS, backed, gauge, stack, text};
 use crate::tui::{Tui, TuiSet};
 
 /// The ping is re-read this often: a live value would redraw every frame.
 const PING_REFRESH_SECS: f64 = 1.0;
 /// The `SPD` number is re-read this often (about 4 Hz) for the same reason.
 const SPEED_REFRESH_SECS: f64 = 0.25;
+
+/// The HUD's numbers, as a resource so the workbench can edit them.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct HudParams {
+    pub ping_refresh_secs: f64,
+    pub speed_refresh_secs: f64,
+    pub gauge_cells: usize,
+    pub rubber_red_max: f32,
+    pub rubber_amber_max: f32,
+}
+
+impl Default for HudParams {
+    fn default() -> Self {
+        HudParams {
+            ping_refresh_secs: PING_REFRESH_SECS,
+            speed_refresh_secs: SPEED_REFRESH_SECS,
+            gauge_cells: GAUGE_CELLS,
+            rubber_red_max: RUBBER_RED_MAX,
+            rubber_amber_max: RUBBER_AMBER_MAX,
+        }
+    }
+}
 
 // Same visibility rule as the old retained HUD.
 pub fn hud_visible(phase: ConnectionPhase, menu_open: bool, alive: Option<bool>) -> bool {
@@ -57,6 +79,7 @@ pub fn draw_status_badge(
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
+    params: Res<HudParams>,
     time: Res<Time<Real>>,
     sim: Option<Res<NetSim>>,
     links: Query<&Link, With<Client>>,
@@ -66,7 +89,7 @@ pub fn draw_status_badge(
         return;
     }
     let now = time.elapsed_secs_f64();
-    if now - shown.at >= PING_REFRESH_SECS {
+    if now - shown.at >= params.ping_refresh_secs {
         shown.at = now;
         shown.text = links
             .iter()
@@ -90,6 +113,7 @@ pub fn draw_hud(
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
+    params: Res<HudParams>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     players: Query<
         (&Rubber, &SpeedMult, &IsAlive, Option<&ControlledBy>),
@@ -122,7 +146,7 @@ pub fn draw_hud(
     };
     let fraction = rubber_fraction(rubber.0);
     let now = time.elapsed_secs_f64();
-    if now - readout.0 >= SPEED_REFRESH_SECS {
+    if now - readout.0 >= params.speed_refresh_secs {
         *readout = (now, speed.0);
     }
     let lines = vec![
@@ -130,8 +154,9 @@ pub fn draw_hud(
             "RUB",
             fraction,
             &format!("{}%", rubber_percent(fraction)),
-            theme.rubber_color(fraction),
+            theme.rubber_color(fraction, params.rubber_red_max, params.rubber_amber_max),
             &theme,
+            params.gauge_cells,
         ),
         gauge(
             "SPD",
@@ -139,6 +164,7 @@ pub fn draw_hud(
             &format!("{:.1}x", readout.1),
             theme.accent,
             &theme,
+            params.gauge_cells,
         ),
     ];
     let area = tui.area().inner(Margin::new(1, 1));
@@ -150,7 +176,7 @@ pub fn draw_hud(
     );
     stack(&mut tui.buf, area, Alignment::Left, true, lines);
     // The gauge flashes when rubber drops into the red band.
-    let red = fraction <= RUBBER_RED_MAX;
+    let red = fraction <= params.rubber_red_max;
     if red && !*was_red {
         fx.start(Slot::Rubber, rub);
     }
@@ -158,6 +184,7 @@ pub fn draw_hud(
 }
 
 pub fn add_hud(app: &mut App) {
+    app.init_resource::<HudParams>();
     // After the round bar (it wins on a narrow grid), before the scoreboard.
     app.add_systems(
         Update,

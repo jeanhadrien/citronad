@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::ChatState;
 use crate::settings::RebindState;
-use crate::stats::{FrameStats, GRAPH_SAMPLES, GraphHistory, NetStats, RemoteServerStats};
+use crate::stats::{
+    FRAME_PERCENTILE, FrameStats, GRAPH_SAMPLES, GraphHistory, HITCH_MS, NetStats,
+    ROLLBACK_WINDOW_SECS, RemoteServerStats,
+};
 use crate::theme::{Rgb, Theme};
 
 /// Key that cycles the overlay level.
@@ -37,6 +40,42 @@ const FRAME_GRAPH_FLOOR_MS: f32 = 1000.0 / 60.0;
 const PING_GRAPH_FLOOR_MS: f32 = 50.0;
 /// Opacity of the graph backdrop (out of 255).
 const GRAPH_FILL_ALPHA: u8 = 48;
+
+/// The F3 overlay's and the figures' numbers, as a resource so the workbench
+/// can edit them. `graph_fill_alpha` is out of 255 (larger values count as
+/// 255); the history lengths stay consts (`stats::GRAPH_SAMPLES`).
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct PerfParams {
+    pub text_size: f32,
+    pub corner_margin: f32,
+    pub overlay_alpha: f32,
+    pub graph_width: f32,
+    pub graph_height: f32,
+    pub frame_graph_floor_ms: f32,
+    pub ping_graph_floor_ms: f32,
+    pub graph_fill_alpha: u32,
+    pub hitch_ms: f64,
+    pub frame_percentile: f64,
+    pub rollback_window_secs: f64,
+}
+
+impl Default for PerfParams {
+    fn default() -> Self {
+        PerfParams {
+            text_size: TEXT_SIZE,
+            corner_margin: CORNER_MARGIN,
+            overlay_alpha: OVERLAY_ALPHA,
+            graph_width: GRAPH_SIZE[0],
+            graph_height: GRAPH_SIZE[1],
+            frame_graph_floor_ms: FRAME_GRAPH_FLOOR_MS,
+            ping_graph_floor_ms: PING_GRAPH_FLOOR_MS,
+            graph_fill_alpha: u32::from(GRAPH_FILL_ALPHA),
+            hitch_ms: HITCH_MS,
+            frame_percentile: FRAME_PERCENTILE,
+            rollback_window_secs: ROLLBACK_WINDOW_SECS,
+        }
+    }
+}
 
 /// How much the overlay shows. Ordered from least to most; F3 walks
 /// [`Self::ALL`] in order. A richer level goes at the end of `ALL`.
@@ -177,15 +216,23 @@ fn egui_color(c: Rgb) -> egui::Color32 {
 
 /// A line graph of `values` (oldest first) in a fixed box, scaled to their
 /// maximum but never below `floor`, with its caption above.
-fn graph(ui: &mut egui::Ui, caption: &str, values: &VecDeque<f32>, floor: f32, theme: &Theme) {
+fn graph(
+    ui: &mut egui::Ui,
+    caption: &str,
+    values: &VecDeque<f32>,
+    floor: f32,
+    theme: &Theme,
+    params: &PerfParams,
+) {
     let max = values.iter().copied().fold(0.0_f32, f32::max);
     ui.label(
         egui::RichText::new(format!("{caption}  max {max:.1} ms"))
-            .size(TEXT_SIZE)
+            .size(params.text_size)
             .family(egui::FontFamily::Monospace)
-            .color(egui_color(theme.body).gamma_multiply(OVERLAY_ALPHA)),
+            .color(egui_color(theme.body).gamma_multiply(params.overlay_alpha)),
     );
-    let (rect, _) = ui.allocate_exact_size(egui::Vec2::from(GRAPH_SIZE), egui::Sense::hover());
+    let size = egui::vec2(params.graph_width, params.graph_height);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(
         rect,
@@ -194,7 +241,7 @@ fn graph(ui: &mut egui::Ui, caption: &str, values: &VecDeque<f32>, floor: f32, t
             theme.track.0,
             theme.track.1,
             theme.track.2,
-            GRAPH_FILL_ALPHA,
+            params.graph_fill_alpha.min(255) as u8,
         ),
     );
     if values.len() < 2 {
@@ -214,7 +261,10 @@ fn graph(ui: &mut egui::Ui, caption: &str, values: &VecDeque<f32>, floor: f32, t
         .collect();
     painter.add(egui::Shape::line(
         points,
-        egui::Stroke::new(1.0, egui_color(theme.accent).gamma_multiply(OVERLAY_ALPHA)),
+        egui::Stroke::new(
+            1.0,
+            egui_color(theme.accent).gamma_multiply(params.overlay_alpha),
+        ),
     ));
 }
 
@@ -226,6 +276,7 @@ pub fn perf_overlay_ui(
     server: Res<RemoteServerStats>,
     history: Res<GraphHistory>,
     theme: Res<Theme>,
+    params: Res<PerfParams>,
 ) {
     let lines = overlay_lines(*level, &frame, &net, &server, telemetry::session_id());
     if lines.is_empty() {
@@ -236,20 +287,25 @@ pub fn perf_overlay_ui(
     };
     // Above the menu backdrop, so the counter stays readable in menus.
     egui::Area::new("perf_overlay".into())
-        .anchor(egui::Align2::RIGHT_BOTTOM, [-CORNER_MARGIN, -CORNER_MARGIN])
+        .anchor(
+            egui::Align2::RIGHT_BOTTOM,
+            [-params.corner_margin, -params.corner_margin],
+        )
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ctx, |ui| {
             if *level == OverlayLevel::Full {
-                graph(ui, "frame", &history.frame_ms, FRAME_GRAPH_FLOOR_MS, &theme);
-                graph(ui, "ping", &history.ping_ms, PING_GRAPH_FLOOR_MS, &theme);
+                let floor = params.frame_graph_floor_ms;
+                graph(ui, "frame", &history.frame_ms, floor, &theme, &params);
+                let floor = params.ping_graph_floor_ms;
+                graph(ui, "ping", &history.ping_ms, floor, &theme, &params);
             }
             for line in lines {
                 ui.label(
                     egui::RichText::new(line)
-                        .size(TEXT_SIZE)
+                        .size(params.text_size)
                         .family(egui::FontFamily::Monospace)
-                        .color(egui_color(theme.body).gamma_multiply(OVERLAY_ALPHA)),
+                        .color(egui_color(theme.body).gamma_multiply(params.overlay_alpha)),
                 );
             }
         });

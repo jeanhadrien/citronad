@@ -20,15 +20,59 @@ use crate::theme::Theme;
 pub const GRID_STEP: f32 = 100.0;
 /// Grid line thickness in world units.
 pub const GRID_THICKNESS: f32 = 1.5;
+/// Smallest grid step the spawn accepts (a smaller one is raised to it).
+const MIN_GRID_STEP: f32 = 1.0;
+
+/// The arena grid's numbers, as a resource so the workbench can edit them. A
+/// change respawns the grid sprites (and updates the fog shader's copy).
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct ArenaLookParams {
+    pub grid_step: f32,
+    pub grid_thickness: f32,
+}
+
+impl Default for ArenaLookParams {
+    fn default() -> Self {
+        ArenaLookParams {
+            grid_step: GRID_STEP,
+            grid_thickness: GRID_THICKNESS,
+        }
+    }
+}
+
+/// Register [`ArenaLookParams`], the grid spawn and its respawn on change.
+pub fn add_arena(app: &mut App) {
+    app.init_resource::<ArenaLookParams>();
+    app.add_systems(Startup, spawn_grid);
+    app.add_systems(Update, respawn_grid);
+}
 
 /// Marks a grid line sprite so a theme change can recolor it.
 #[derive(Component)]
 pub struct GridLine;
 
+/// The grid is made once; new numbers replace it.
+fn respawn_grid(
+    mut commands: Commands,
+    params: Res<ArenaLookParams>,
+    theme: Res<Theme>,
+    lines: Query<Entity, With<GridLine>>,
+) {
+    if !params.is_changed() || params.is_added() {
+        return;
+    }
+    for line in &lines {
+        commands.entity(line).despawn();
+    }
+    spawn_grid(commands, params, theme);
+}
+
 /// Spawn the grid as thin sprites covering the arena.
-pub fn spawn_grid(mut commands: Commands, theme: Res<Theme>) {
+pub fn spawn_grid(mut commands: Commands, params: Res<ArenaLookParams>, theme: Res<Theme>) {
     let (half_w, half_h) = (ARENA_WIDTH * 0.5, ARENA_HEIGHT * 0.5);
     let color = theme.grid.bevy();
+    // A step of zero would never leave the loop below.
+    let step = params.grid_step.max(MIN_GRID_STEP);
     let line = |center: Vec2, size: Vec2| {
         (
             GridLine,
@@ -40,17 +84,17 @@ pub fn spawn_grid(mut commands: Commands, theme: Res<Theme>) {
     while x <= half_w + 0.01 {
         commands.spawn(line(
             Vec2::new(x, 0.0),
-            Vec2::new(GRID_THICKNESS, ARENA_HEIGHT),
+            Vec2::new(params.grid_thickness, ARENA_HEIGHT),
         ));
-        x += GRID_STEP;
+        x += step;
     }
     let mut y = -half_h;
     while y <= half_h + 0.01 {
         commands.spawn(line(
             Vec2::new(0.0, y),
-            Vec2::new(ARENA_WIDTH, GRID_THICKNESS),
+            Vec2::new(ARENA_WIDTH, params.grid_thickness),
         ));
-        y += GRID_STEP;
+        y += step;
     }
 }
 

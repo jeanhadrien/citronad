@@ -12,19 +12,60 @@ pub(super) const CAMERA_VIEW_HEIGHT: f32 = 800.0;
 /// Duration of the camera glide after the rider respawns somewhere else.
 const RESPAWN_EASE_SECS: f32 = 0.2;
 
+/// The camera's numbers, as a resource so the workbench can edit them.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct CameraParams {
+    pub view_height: f32,
+    pub respawn_ease_secs: f32,
+}
+
+impl Default for CameraParams {
+    fn default() -> Self {
+        CameraParams {
+            view_height: CAMERA_VIEW_HEIGHT,
+            respawn_ease_secs: RESPAWN_EASE_SECS,
+        }
+    }
+}
+
+/// Register [`CameraParams`], the camera spawn and the projection update.
+pub fn add_camera(app: &mut App) {
+    app.init_resource::<CameraParams>();
+    app.add_systems(Startup, setup_camera);
+    app.add_systems(Update, apply_camera_params);
+}
+
 /// Spawn a 2D orthographic follow camera centred on the origin.
-pub fn setup_camera(mut commands: Commands) {
+pub fn setup_camera(mut commands: Commands, params: Res<CameraParams>) {
     commands.spawn((
         Camera2d,
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: CAMERA_VIEW_HEIGHT,
+                viewport_height: params.view_height,
             },
             far: CAMERA_FAR,
             ..OrthographicProjection::default_2d()
         }),
         Transform::from_xyz(0.0, 0.0, CAMERA_Z),
     ));
+}
+
+/// A changed `view_height` rewrites the projection of every world camera (the
+/// fog adds two more, copied from the main one).
+pub fn apply_camera_params(
+    params: Res<CameraParams>,
+    mut cameras: Query<&mut Projection, (With<Camera2d>, Without<UiCamera>)>,
+) {
+    if !params.is_changed() {
+        return;
+    }
+    for mut projection in &mut cameras {
+        if let Projection::Orthographic(ortho) = &mut *projection {
+            ortho.scaling_mode = ScalingMode::FixedVertical {
+                viewport_height: params.view_height,
+            };
+        }
+    }
 }
 
 /// Glide in progress after a respawn teleport.
@@ -39,6 +80,7 @@ pub struct RespawnEase {
 /// eased; death, resync and first sight snap.
 pub fn follow_player(
     time: Res<Time>,
+    params: Res<CameraParams>,
     player: Query<(&Rendered, &OwnRider)>,
     mut camera: Query<&mut Transform, (With<Camera2d>, Without<UiCamera>)>,
     mut ease: Local<RespawnEase>,
@@ -54,12 +96,12 @@ pub fn follow_player(
     if teleported {
         *ease = RespawnEase {
             from: shown,
-            left: RESPAWN_EASE_SECS,
+            left: params.respawn_ease_secs,
         };
     }
     let at = if ease.left > 0.0 {
         ease.left = (ease.left - time.delta_secs()).max(0.0);
-        let progress = 1.0 - ease.left / RESPAWN_EASE_SECS;
+        let progress = 1.0 - ease.left / params.respawn_ease_secs;
         ease.from.lerp(target, smoothstep(progress))
     } else {
         target

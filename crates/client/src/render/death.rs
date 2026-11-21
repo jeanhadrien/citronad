@@ -9,6 +9,7 @@ use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
 use shared::{IsAlive, MatchPhase, MatchStatus, Player, PlayerInput};
 
+use super::round::PanelParams;
 use super::scoreboard::{ScoreboardShown, draw_scoreboard};
 use crate::connection::{ConnectionPhase, Session};
 use crate::input::RespawnUi;
@@ -20,7 +21,7 @@ use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialState;
 
 /// Narrowest panel, in cells.
-const MIN_WIDTH: u16 = 40;
+pub(super) const MIN_WIDTH: u16 = 40;
 
 pub fn prompt(alive: bool, respawn: &RespawnUi) -> &'static str {
     if alive {
@@ -79,7 +80,7 @@ fn title(round: Option<&MatchStatus>) -> &'static str {
 }
 
 /// A centred box: the headline in the danger colour, then the prompt.
-fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str) -> Rect {
+fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str, min_width: u16) -> Rect {
     let lines = vec![
         Line::from(text(head, theme.danger)),
         Line::default(),
@@ -87,7 +88,7 @@ fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str) -> Rect {
     ];
     let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
     let area = buf.area.centered(
-        Constraint::Length(wide.max(MIN_WIDTH)),
+        Constraint::Length(wide.max(min_width)),
         Constraint::Length(lines.len() as u16 + 2),
     );
     let inner = panel(buf, area, theme);
@@ -100,6 +101,7 @@ pub fn draw_death(
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
+    params: Res<PanelParams>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     players: Query<
         (&IsAlive, Option<&ControlledBy>),
@@ -135,7 +137,13 @@ pub fn draw_death(
         round,
     );
     if !msg.is_empty() {
-        let area = draw_panel(&mut tui.buf, &theme, title(round), msg);
+        let area = draw_panel(
+            &mut tui.buf,
+            &theme,
+            title(round),
+            msg,
+            params.death_min_width,
+        );
         if !*was_up {
             fx.start(Slot::Death, area);
         }
@@ -167,6 +175,7 @@ mod tests {
             &Theme::default(),
             "YOU DIED",
             "Press Space to respawn",
+            MIN_WIDTH,
         );
         assert!(row_text(&buf, 11).contains("YOU DIED"));
         assert!(row_text(&buf, 13).contains("Press Space to respawn"));

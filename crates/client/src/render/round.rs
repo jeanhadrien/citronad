@@ -22,6 +22,37 @@ const BANNER_TOP: u16 = 4;
 /// Narrowest banner, in cells.
 const BANNER_MIN_WIDTH: u16 = 40;
 
+/// The in-game panels' numbers (round banner, death panel, scoreboard), as a
+/// resource so the workbench can edit them. Widths are cells.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct PanelParams {
+    pub banner_top: u16,
+    pub banner_min_width: u16,
+    pub death_min_width: u16,
+    pub scoreboard_name_max: u16,
+    pub kills_w: u16,
+    pub deaths_w: u16,
+    pub wins_w: u16,
+    pub ping_w: u16,
+    pub gap: u16,
+}
+
+impl Default for PanelParams {
+    fn default() -> Self {
+        PanelParams {
+            banner_top: BANNER_TOP,
+            banner_min_width: BANNER_MIN_WIDTH,
+            death_min_width: super::death::MIN_WIDTH,
+            scoreboard_name_max: super::scoreboard::NAME_MAX,
+            kills_w: super::scoreboard::KILLS_W,
+            deaths_w: super::scoreboard::DEATHS_W,
+            wins_w: super::scoreboard::WINS_W,
+            ping_w: super::scoreboard::PING_W,
+            gap: super::scoreboard::GAP,
+        }
+    }
+}
+
 /// The top bar: "ROUND 2 / 5   1:12", only the clock for a single-round
 /// match, "WAITING FOR PLAYERS" while no match runs.
 pub fn header(status: &MatchStatus) -> String {
@@ -86,6 +117,7 @@ pub fn draw_round(
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
+    params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
     tutorial: Res<TutorialState>,
     mut fx: ResMut<Effects>,
@@ -98,7 +130,7 @@ pub fn draw_round(
     let Some(status) = status else {
         return;
     };
-    let area = draw_match(&mut tui.buf, &theme, &status);
+    let area = draw_match(&mut tui.buf, &theme, &status, &params);
     let shown = banner(&status);
     if let Some(area) = area
         && shown != *last
@@ -109,7 +141,12 @@ pub fn draw_round(
 }
 
 /// The round bar and, between rounds, the banner box (its area).
-fn draw_match(buf: &mut Buffer, theme: &Theme, status: &MatchStatus) -> Option<Rect> {
+fn draw_match(
+    buf: &mut Buffer,
+    theme: &Theme,
+    status: &MatchStatus,
+    params: &PanelParams,
+) -> Option<Rect> {
     let area = buf.area.inner(Margin::new(1, 1));
     let head = header(status);
     if !head.is_empty() {
@@ -122,10 +159,10 @@ fn draw_match(buf: &mut Buffer, theme: &Theme, status: &MatchStatus) -> Option<R
         lines.push(Line::from(text(subtitle, theme.body)));
     }
     let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
-    let w = wide.max(BANNER_MIN_WIDTH).min(area.width);
+    let w = wide.max(params.banner_min_width).min(area.width);
     let box_area = Rect::new(
         area.x + (area.width - w) / 2,
-        BANNER_TOP,
+        params.banner_top,
         w,
         lines.len() as u16 + 2,
     )
@@ -136,6 +173,7 @@ fn draw_match(buf: &mut Buffer, theme: &Theme, status: &MatchStatus) -> Option<R
 }
 
 pub fn add_round(app: &mut App) {
+    app.init_resource::<PanelParams>();
     app.add_systems(Update, draw_round.in_set(TuiSet::Draw));
 }
 
@@ -195,6 +233,7 @@ mod tests {
             &mut buf,
             &theme,
             &status(5, MatchPhase::Intermission, Some("Ann")),
+            &PanelParams::default(),
         );
         assert_eq!(row_text(&buf, 1).trim(), "ROUND 2 / 5   1:12");
         assert_eq!(buf[(40, BANNER_TOP)].symbol(), "\u{2500}");
@@ -203,7 +242,12 @@ mod tests {
 
         // No banner while playing.
         let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
-        draw_match(&mut buf, &theme, &status(5, MatchPhase::Playing, None));
+        draw_match(
+            &mut buf,
+            &theme,
+            &status(5, MatchPhase::Playing, None),
+            &PanelParams::default(),
+        );
         assert_eq!(row_text(&buf, BANNER_TOP).trim(), "");
     }
 

@@ -90,6 +90,7 @@ pub fn add_tui(app: &mut App) {
         ..default()
     });
     app.init_resource::<Tui>();
+    app.init_resource::<raster::RasterParams>();
     grid::add_grid(app);
     fx::add_fx(app);
     app.configure_sets(
@@ -208,6 +209,7 @@ fn paint(
     mut tui: ResMut<Tui>,
     sprite: Query<&Sprite, With<GridSprite>>,
     mut images: ResMut<Assets<Image>>,
+    params: Res<raster::RasterParams>,
 ) {
     let Tui { buf, raster, .. } = &mut *tui;
     let Some(raster) = raster else {
@@ -226,6 +228,6 @@ fn paint(
         return;
     };
     if let Some(data) = image.data.as_mut() {
-        raster.paint(&dirty, data);
+        raster.paint(&dirty, data, &params);
     }
 }

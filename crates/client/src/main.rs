@@ -152,8 +152,11 @@ fn main() {
 
     // Rendering.
     app.insert_resource(render::DebugOverlay::from_env());
-    app.add_systems(Startup, (render::setup_camera, render::spawn_grid));
+    render::camera::add_camera(&mut app);
+    render::arena::add_arena(&mut app);
     app.add_systems(Update, render::apply_world_theme);
+    render::player::add_rider_look(&mut app);
+    render::debug::add_debug_draw(&mut app);
     render::add_smoothing(&mut app);
     render::add_fx(&mut app);
     render::add_fog(&mut app);

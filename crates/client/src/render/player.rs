@@ -10,7 +10,8 @@ use super::layers::Z_LABEL;
 use super::shape;
 use super::smooth::Rendered;
 use crate::theme::{Rgb, Theme};
-use crate::tui::panel::Panel;
+use crate::tui::panel::{K as PANEL_K, Panel};
+use crate::tui::raster::RasterParams;
 
 /// Radius of the outline drawn for a lightcycle, in world units.
 pub(super) const RIDER_RADIUS: f32 = 14.0;
@@ -24,6 +25,33 @@ const NAME_Y_OFFSET: f32 = 26.0;
 const NAME_CELL_H: f32 = 20.0;
 /// Fallback label when `DisplayName` is missing or empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
+
+/// How a rider and its name tag look, as a resource so the workbench can edit
+/// it. A new `panel_k` rebuilds the tags' images.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct RiderLookParams {
+    pub rider_radius: f32,
+    pub name_y_offset: f32,
+    pub name_cell_h: f32,
+    /// Font scale of a name tag's image (`tui::panel::K`).
+    pub panel_k: u32,
+}
+
+impl Default for RiderLookParams {
+    fn default() -> Self {
+        RiderLookParams {
+            rider_radius: RIDER_RADIUS,
+            name_y_offset: NAME_Y_OFFSET,
+            name_cell_h: NAME_CELL_H,
+            panel_k: PANEL_K,
+        }
+    }
+}
+
+/// Register [`RiderLookParams`].
+pub fn add_rider_look(app: &mut App) {
+    app.init_resource::<RiderLookParams>();
+}
 
 /// Local-only name tag entity tracking its rider.
 #[derive(Component)]
@@ -65,6 +93,7 @@ fn without_degenerate_segments(points: &[Vec2]) -> impl Iterator<Item = Vec2> + 
 pub fn draw_players(
     players: Query<(&Rendered, &Direction, &PlayerColor, &RiderShape, &IsAlive), With<Player>>,
     theme: Res<Theme>,
+    look: Res<RiderLookParams>,
     mut gizmos: Gizmos,
 ) {
     for (rendered, dir, color, rider_shape, alive) in &players {
@@ -76,7 +105,7 @@ pub fn draw_players(
             theme.dead_rider.bevy()
         };
         gizmos.linestrip_2d(
-            shape::placed(*rider_shape, head, heading, RIDER_RADIUS),
+            shape::placed(*rider_shape, head, heading, look.rider_radius),
             body,
         );
         if alive.0 {
@@ -102,6 +131,8 @@ pub fn draw_players(
 pub fn sync_name_labels(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
+    look: Res<RiderLookParams>,
+    raster: Res<RasterParams>,
     riders: Query<
         (
             Entity,
@@ -136,7 +167,11 @@ pub fn sync_name_labels(
             }
         });
         let tint = Rgb::from_u32(color.0).into();
-        let translation = Vec3::new(rendered.head.x, rendered.head.y + NAME_Y_OFFSET, Z_LABEL);
+        let translation = Vec3::new(
+            rendered.head.x,
+            rendered.head.y + look.name_y_offset,
+            Z_LABEL,
+        );
         let visibility = if alive.0 {
             Visibility::Visible
         } else {
@@ -150,24 +185,25 @@ pub fn sync_name_labels(
             else {
                 continue;
             };
-            if panel.cols() != cols {
-                *panel = Panel::new(cols, 1, &mut images);
+            if panel.cols() != cols || panel.k() != look.panel_k.max(1) {
+                *panel = Panel::new(cols, 1, look.panel_k, &mut images);
                 sprite.image = panel.image.clone();
-                sprite.custom_size = Some(tag_size(cols));
             }
+            // Cheap: keeps a changed `name_cell_h` in step with the tag.
+            sprite.custom_size = Some(tag_size(cols, look.name_cell_h));
             draw_name(&mut panel.buf, text, tint);
-            panel.flush(&mut images);
+            panel.flush(&mut images, &raster);
             transform.translation = translation;
             *vis = visibility;
         } else {
-            let mut panel = Panel::new(cols, 1, &mut images);
+            let mut panel = Panel::new(cols, 1, look.panel_k, &mut images);
             draw_name(&mut panel.buf, text, tint);
-            panel.flush(&mut images);
+            panel.flush(&mut images, &raster);
             commands.spawn((
                 NameLabel { rider },
                 Sprite {
                     image: panel.image.clone(),
-                    custom_size: Some(tag_size(cols)),
+                    custom_size: Some(tag_size(cols, look.name_cell_h)),
                     ..default()
                 },
                 panel,
@@ -184,8 +220,8 @@ pub fn sync_name_labels(
 }
 
 /// World size of a tag `cols` cells wide.
-fn tag_size(cols: u16) -> Vec2 {
-    Vec2::new(f32::from(cols) * NAME_CELL_H / 2.0, NAME_CELL_H)
+fn tag_size(cols: u16, cell_h: f32) -> Vec2 {
+    Vec2::new(f32::from(cols) * cell_h / 2.0, cell_h)
 }
 
 /// The name in the tag's single row.

@@ -8,10 +8,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::grid::Grid;
-use super::raster::{NATIVE_CELL, Raster};
+use super::raster::{NATIVE_CELL, Raster, RasterParams};
 
 /// Font scale of a panel's image (crisp when the sprite is drawn smaller).
-const K: u32 = 2;
+pub const K: u32 = 2;
 
 #[derive(Component)]
 pub struct Panel {
@@ -19,17 +19,21 @@ pub struct Panel {
     pub buf: Buffer,
     pub image: Handle<Image>,
     raster: Raster,
+    /// Font scale this panel was rasterised at.
+    k: u32,
 }
 
 impl Panel {
-    /// A transparent panel of `cols` x `rows` cells.
-    pub fn new(cols: u16, rows: u16, images: &mut Assets<Image>) -> Panel {
+    /// A transparent panel of `cols` x `rows` cells at font scale `k`
+    /// (default [`K`]).
+    pub fn new(cols: u16, rows: u16, k: u32, images: &mut Assets<Image>) -> Panel {
+        let k = k.max(1);
         let cell = NATIVE_CELL;
         let grid = Grid {
             cols,
             rows,
-            k: K,
-            cell: (cell.0 * K, cell.1 * K),
+            k,
+            cell: (cell.0 * k, cell.1 * k),
             margin: (0, 0),
         };
         let raster = Raster::new(&grid);
@@ -42,6 +46,7 @@ impl Panel {
             buf: Buffer::empty(Rect::new(0, 0, cols, rows)),
             image: images.add(image),
             raster,
+            k,
         }
     }
 
@@ -49,9 +54,14 @@ impl Panel {
         self.buf.area.width
     }
 
+    /// Font scale of the panel's image.
+    pub fn k(&self) -> u32 {
+        self.k
+    }
+
     /// Paint the cells of `buf` that changed since the last flush; nothing
     /// is uploaded when none did.
-    pub fn flush(&mut self, images: &mut Assets<Image>) {
+    pub fn flush(&mut self, images: &mut Assets<Image>, params: &RasterParams) {
         let dirty = self.raster.diff(&mut self.buf);
         if dirty.is_empty() {
             return;
@@ -59,7 +69,7 @@ impl Panel {
         if let Some(mut image) = images.get_mut(&self.image)
             && let Some(data) = image.data.as_mut()
         {
-            self.raster.paint(&dirty, data);
+            self.raster.paint(&dirty, data, params);
         }
     }
 }

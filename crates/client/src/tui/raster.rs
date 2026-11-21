@@ -13,6 +13,7 @@
 //! Do not use `Modifier::REVERSED` or blink on transparent cells: the alpha
 //! maths below reads the glyph colour from `fg`.
 
+use bevy::prelude::{Reflect, Resource};
 use ratatui::backend::Backend;
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::style::Color;
@@ -32,6 +33,24 @@ pub const BACKING: Color = Color::Black;
 const BACKING_ALPHA: f32 = 150.0;
 /// Glyph colour when a cell has no explicit RGB foreground.
 const DEFAULT_FG: [u8; 3] = [204, 204, 255];
+
+/// The rasteriser's numbers, as a resource so the workbench can edit them. A
+/// change shows on the cells painted from then on (not on a cell that stays
+/// as it is). `default_fg` is shown read-only: the panel edits no `u8`.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct RasterParams {
+    pub backing_alpha: f32,
+    pub default_fg: [u8; 3],
+}
+
+impl Default for RasterParams {
+    fn default() -> Self {
+        RasterParams {
+            backing_alpha: BACKING_ALPHA,
+            default_fg: DEFAULT_FG,
+        }
+    }
+}
 
 fn font() -> Font<'static> {
     // The bytes are embedded and checked by the tests.
@@ -59,10 +78,10 @@ impl Fill {
     }
 }
 
-fn rgb(color: Color) -> [u8; 3] {
+fn rgb(color: Color, default_fg: [u8; 3]) -> [u8; 3] {
     match color {
         Color::Rgb(r, g, b) => [r, g, b],
-        _ => DEFAULT_FG,
+        _ => default_fg,
     }
 }
 
@@ -118,7 +137,7 @@ impl Raster {
 
     /// Rasterise `dirty` into `rgba` (the image data, `size_px` wide, 4 bytes
     /// per pixel, zeroed at the start).
-    pub fn paint(&mut self, dirty: &[Dirty], rgba: &mut [u8]) {
+    pub fn paint(&mut self, dirty: &[Dirty], rgba: &mut [u8], params: &RasterParams) {
         // The backend knows nothing of alpha: it gets the glyph over black.
         let drawn: Vec<Dirty> = dirty
             .iter()
@@ -126,7 +145,7 @@ impl Raster {
                 let mut c = cell.clone();
                 if Fill::of(cell.bg) != Fill::Solid {
                     c.bg = Color::Rgb(0, 0, 0);
-                    let [r, g, b] = rgb(cell.fg);
+                    let [r, g, b] = rgb(cell.fg, params.default_fg);
                     c.fg = Color::Rgb(r, g, b);
                 }
                 (*x, *y, c)
@@ -137,22 +156,22 @@ impl Raster {
             .backend
             .draw(drawn.iter().map(|(x, y, cell)| (*x, *y, cell)));
         for (x, y, cell) in dirty {
-            self.blit(*x, *y, cell, rgba);
+            self.blit(*x, *y, cell, rgba, params);
             self.shown[(*x, *y)] = cell.clone();
         }
     }
 
     /// Copy one cell's pixels from the RGB pixmap to RGBA, adding alpha.
-    fn blit(&self, x: u16, y: u16, cell: &Cell, rgba: &mut [u8]) {
+    fn blit(&self, x: u16, y: u16, cell: &Cell, rgba: &mut [u8], params: &RasterParams) {
         let (cw, ch) = (self.backend.char_width, self.backend.char_height);
         let width = self.backend.get_pixmap_width();
         let pixmap = self.backend.get_pixmap_data();
         let fill = Fill::of(cell.bg);
-        let fg = rgb(cell.fg);
+        let fg = rgb(cell.fg, params.default_fg);
         // Glyph coverage is read from the brightest foreground channel.
         let key = (0..3).max_by_key(|&i| fg[i]).unwrap_or(0);
         let backing = if fill == Fill::Backing {
-            BACKING_ALPHA / 255.0
+            params.backing_alpha / 255.0
         } else {
             0.0
         };
@@ -236,7 +255,7 @@ mod tests {
         buf.set_string(1, 1, "Hi", ratatui::style::Style::new());
         let dirty = raster.diff(&mut buf);
         assert_eq!(dirty.len(), 2);
-        raster.paint(&dirty, &mut rgba);
+        raster.paint(&dirty, &mut rgba, &RasterParams::default());
         assert!(raster.diff(&mut buf).is_empty());
 
         buf[(1, 1)].set_char('o');
@@ -265,7 +284,7 @@ mod tests {
         buf[(1, 0)].set_char(' ').set_bg(BACKING);
         buf[(2, 0)].set_char(' ').set_bg(Color::Rgb(10, 20, 30));
         let dirty = raster.diff(&mut buf);
-        raster.paint(&dirty, &mut rgba);
+        raster.paint(&dirty, &mut rgba, &RasterParams::default());
 
         // A full block is solid glyph: opaque white.
         assert!(alphas(&raster, &rgba, 0, 0).iter().all(|&a| a == 255));
@@ -281,7 +300,7 @@ mod tests {
         let mut buf = frame(&raster);
         buf[(1, 0)].set_char('A').set_fg(Color::Rgb(0, 255, 204));
         let dirty = raster.diff(&mut buf);
-        raster.paint(&dirty, &mut rgba);
+        raster.paint(&dirty, &mut rgba, &RasterParams::default());
         assert!(alphas(&raster, &rgba, 0, 0).iter().all(|&a| a == 0));
         let a = alphas(&raster, &rgba, 1, 0);
         assert!(a.iter().any(|&a| a > 0) && a.contains(&0));
