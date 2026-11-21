@@ -23,6 +23,10 @@ pub mod telemetry;
 pub mod theme;
 pub mod tui;
 pub mod tutorial;
+#[cfg(all(feature = "workbench", target_family = "wasm"))]
+compile_error!("the `workbench` feature is desktop only; the web build never enables it");
+#[cfg(feature = "workbench")]
+pub mod workbench;
 
 use bevy::prelude::*;
 use lightyear::prelude::client::*;

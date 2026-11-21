@@ -30,54 +30,138 @@ pub enum Slot {
     Chat,
 }
 
+/// Menu screen appears cell by cell: duration.
+pub const SCREEN_COALESCE_MS: u32 = 150;
+/// Death panel: the panel coalesces over this long...
+pub const DEATH_COALESCE_MS: u32 = 300;
+/// ...while a glitch runs over it for this long.
+pub const DEATH_GLITCH_MS: u32 = 400;
+/// Share of the cells the death glitch touches.
+pub const GLITCH_CELL_RATIO: f32 = 0.15;
+/// Latest start of a glitch action after the effect begins (from 0).
+pub const GLITCH_DELAY_MAX_MS: u32 = 80;
+/// Shortest glitch action.
+pub const GLITCH_ACTION_MIN_MS: u32 = 60;
+/// Longest glitch action.
+pub const GLITCH_ACTION_MAX_MS: u32 = 160;
+/// The rubber gauge flashes white and settles over this long.
+pub const RUBBER_FADE_MS: u32 = 400;
+/// Round banner sweep: width of the soft edge.
+pub const BANNER_SWEEP_WIDTH: u16 = 8;
+/// Round banner sweep: randomness of the edge.
+pub const BANNER_SWEEP_RANDOMNESS: u16 = 0;
+/// Round banner sweep: duration.
+pub const BANNER_SWEEP_MS: u32 = 300;
+/// A new chat line fades in over this long.
+pub const CHAT_FADE_MS: u32 = 250;
+
+/// The numbers behind [`effect`]; a resource so the workbench can edit them.
+/// A change shows from the next effect started.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct FxParams {
+    pub screen_coalesce_ms: u32,
+    pub death_coalesce_ms: u32,
+    pub death_glitch_ms: u32,
+    pub glitch_cell_ratio: f32,
+    pub glitch_delay_max_ms: u32,
+    pub glitch_action_min_ms: u32,
+    pub glitch_action_max_ms: u32,
+    pub rubber_fade_ms: u32,
+    pub banner_sweep_width: u16,
+    pub banner_sweep_randomness: u16,
+    pub banner_sweep_ms: u32,
+    pub chat_fade_ms: u32,
+}
+
+impl Default for FxParams {
+    fn default() -> Self {
+        FxParams {
+            screen_coalesce_ms: SCREEN_COALESCE_MS,
+            death_coalesce_ms: DEATH_COALESCE_MS,
+            death_glitch_ms: DEATH_GLITCH_MS,
+            glitch_cell_ratio: GLITCH_CELL_RATIO,
+            glitch_delay_max_ms: GLITCH_DELAY_MAX_MS,
+            glitch_action_min_ms: GLITCH_ACTION_MIN_MS,
+            glitch_action_max_ms: GLITCH_ACTION_MAX_MS,
+            rubber_fade_ms: RUBBER_FADE_MS,
+            banner_sweep_width: BANNER_SWEEP_WIDTH,
+            banner_sweep_randomness: BANNER_SWEEP_RANDOMNESS,
+            banner_sweep_ms: BANNER_SWEEP_MS,
+            chat_fade_ms: CHAT_FADE_MS,
+        }
+    }
+}
+
+/// Register [`FxParams`], the manager and its systems.
+pub fn add_fx(app: &mut App) {
+    app.init_resource::<FxParams>();
+    app.init_resource::<Effects>();
+    app.add_systems(
+        Update,
+        (
+            sync_params.run_if(resource_changed::<FxParams>),
+            run.in_set(super::TuiSet::Fx),
+        )
+            .chain(),
+    );
+}
+
 #[derive(Resource)]
-/// The manager, and the part of a millisecond not yet fed to it (tachyonfx counts
-/// whole milliseconds).
-pub struct Effects(SyncCell<EffectManager<Slot>>, std::time::Duration);
+/// The manager, the part of a millisecond not yet fed to it (tachyonfx counts
+/// whole milliseconds) and a copy of the [`FxParams`] new effects are built
+/// from.
+pub struct Effects(SyncCell<EffectManager<Slot>>, std::time::Duration, FxParams);
 
 impl Default for Effects {
     fn default() -> Self {
-        Effects(SyncCell::new(EffectManager::default()), Default::default())
+        Effects(
+            SyncCell::new(EffectManager::default()),
+            Default::default(),
+            FxParams::default(),
+        )
     }
 }
 
 impl Effects {
     /// Start the effect for `kind` over `area` (the cells it may touch).
     pub fn start(&mut self, kind: Slot, area: Rect) {
-        self.0
-            .get()
-            .add_unique_effect(kind, effect(kind).with_area(area));
+        let effect = effect(kind, &self.2).with_area(area);
+        self.0.get().add_unique_effect(kind, effect);
     }
 }
 
+fn sync_params(params: Res<FxParams>, mut effects: ResMut<Effects>) {
+    effects.2 = params.clone();
+}
+
 /// The effect of each kind: short, and fixed in length.
-fn effect(kind: Slot) -> Effect {
+fn effect(kind: Slot, p: &FxParams) -> Effect {
     match kind {
         // A menu screen appears cell by cell.
-        Slot::Screen => fx::coalesce(150),
+        Slot::Screen => fx::coalesce(p.screen_coalesce_ms),
         Slot::Death => fx::parallel(&[
-            fx::coalesce(300),
+            fx::coalesce(p.death_coalesce_ms),
             fx::with_duration(
-                Duration::from_millis(400),
+                Duration::from_millis(p.death_glitch_ms),
                 Effect::new(
                     Glitch::builder()
-                        .cell_glitch_ratio(0.15)
-                        .action_start_delay_ms(0..80)
-                        .action_ms(60..160)
+                        .cell_glitch_ratio(p.glitch_cell_ratio)
+                        .action_start_delay_ms(0..p.glitch_delay_max_ms)
+                        .action_ms(p.glitch_action_min_ms..p.glitch_action_max_ms)
                         .build(),
                 ),
             ),
         ]),
         // The gauge flashes white and settles to its colour.
-        Slot::Rubber => fx::fade_from_fg(WHITE, (400, Interpolation::SineOut)),
+        Slot::Rubber => fx::fade_from_fg(WHITE, (p.rubber_fade_ms, Interpolation::SineOut)),
         Slot::Banner => fx::sweep_in(
             Motion::LeftToRight,
-            8,
-            0,
+            p.banner_sweep_width,
+            p.banner_sweep_randomness,
             BLACK,
-            (300, Interpolation::QuadOut),
+            (p.banner_sweep_ms, Interpolation::QuadOut),
         ),
-        Slot::Chat => fx::fade_from_fg(BLACK, (250, Interpolation::Linear)),
+        Slot::Chat => fx::fade_from_fg(BLACK, (p.chat_fade_ms, Interpolation::Linear)),
     }
 }
 

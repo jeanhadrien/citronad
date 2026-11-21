@@ -7,12 +7,41 @@
 //! blurry scaling. The leftover pixels (less than one cell) become a margin
 //! that centres the grid.
 
-use bevy::math::Vec2;
+use bevy::prelude::*;
 use ratatui::layout::Rect;
 
 /// Smallest grid every screen must fit in.
 pub const MIN_COLS: u32 = 80;
 pub const MIN_ROWS: u32 = 24;
+
+/// The smallest design grid, as a resource so the workbench can edit it. Read
+/// every frame by `tui::begin`.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq, Eq)]
+pub struct GridParams {
+    pub min_cols: u32,
+    pub min_rows: u32,
+}
+
+impl Default for GridParams {
+    fn default() -> Self {
+        GridParams {
+            min_cols: MIN_COLS,
+            min_rows: MIN_ROWS,
+        }
+    }
+}
+
+impl GridParams {
+    /// `(columns, rows)`, as [`Grid::fit`] takes it.
+    pub fn min(&self) -> (u32, u32) {
+        (self.min_cols, self.min_rows)
+    }
+}
+
+/// Register [`GridParams`].
+pub fn add_grid(app: &mut App) {
+    app.init_resource::<GridParams>();
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
@@ -28,10 +57,11 @@ pub struct Grid {
 
 impl Grid {
     /// The grid for a window of `win` physical pixels and a font whose native
-    /// cell is `native`. `None` while the window is smaller than one cell.
-    pub fn fit(win: (u32, u32), native: (u32, u32)) -> Option<Grid> {
-        let k = (win.0 / (MIN_COLS * native.0))
-            .min(win.1 / (MIN_ROWS * native.1))
+    /// cell is `native`, that must show at least `min` (columns, rows) cells
+    /// at 1x. `None` while the window is smaller than one cell.
+    pub fn fit(win: (u32, u32), native: (u32, u32), min: (u32, u32)) -> Option<Grid> {
+        let k = (win.0 / (min.0 * native.0).max(1))
+            .min(win.1 / (min.1 * native.1).max(1))
             .max(1);
         let cell = (native.0 * k, native.1 * k);
         let cols = u16::try_from(win.0 / cell.0).unwrap_or(u16::MAX);
@@ -90,10 +120,11 @@ mod tests {
     use super::*;
 
     const NATIVE: (u32, u32) = (8, 16);
+    const MIN: (u32, u32) = (MIN_COLS, MIN_ROWS);
 
     #[test]
     fn full_hd_gets_double_cells_and_a_wide_grid() {
-        let g = Grid::fit((1920, 1080), NATIVE).unwrap();
+        let g = Grid::fit((1920, 1080), NATIVE, MIN).unwrap();
         assert_eq!((g.k, g.cell, g.cols, g.rows), (2, (16, 32), 120, 33));
         // 1080 - 33 * 32 = 24 spare rows of pixels, split in two.
         assert_eq!(g.margin, (0, 12));
@@ -102,21 +133,32 @@ mod tests {
     #[test]
     fn the_scale_is_limited_by_the_tighter_axis() {
         // 1920 wide would allow 3x, 1152 high is the first that does.
-        assert_eq!(Grid::fit((1920, 1152), NATIVE).unwrap().k, 3);
-        assert_eq!(Grid::fit((1920, 1151), NATIVE).unwrap().k, 2);
+        assert_eq!(Grid::fit((1920, 1152), NATIVE, MIN).unwrap().k, 3);
+        assert_eq!(Grid::fit((1920, 1151), NATIVE, MIN).unwrap().k, 2);
     }
 
     #[test]
     fn small_windows_keep_1x_and_fewer_cells() {
-        let g = Grid::fit((500, 300), NATIVE).unwrap();
+        let g = Grid::fit((500, 300), NATIVE, MIN).unwrap();
         assert_eq!((g.k, g.cols, g.rows), (1, 62, 18));
-        assert_eq!(Grid::fit((7, 300), NATIVE), None);
-        assert_eq!(Grid::fit((0, 0), NATIVE), None);
+        assert_eq!(Grid::fit((7, 300), NATIVE, MIN), None);
+        assert_eq!(Grid::fit((0, 0), NATIVE, MIN), None);
+    }
+
+    #[test]
+    fn another_minimum_changes_the_scale() {
+        // 1920x1080 at 80x24 gets 2x; asking for 160 columns only fits 1x.
+        assert_eq!(Grid::fit((1920, 1080), NATIVE, (160, 24)).unwrap().k, 1);
+        assert_eq!(Grid::fit((1920, 1080), NATIVE, (40, 12)).unwrap().k, 5);
+        // A zero minimum cannot divide by zero (the grid is just huge cells).
+        let _ = Grid::fit((1920, 1080), NATIVE, (0, 0));
+        // The defaults are what `GridParams` holds.
+        assert_eq!(GridParams::default().min(), MIN);
     }
 
     #[test]
     fn pixels_map_to_cells_and_the_margin_to_none() {
-        let g = Grid::fit((1920, 1080), NATIVE).unwrap();
+        let g = Grid::fit((1920, 1080), NATIVE, MIN).unwrap();
         // 16x32 cells, 12 px margin above and below.
         assert_eq!(g.cell_at(Vec2::new(0.0, 11.0)), None);
         assert_eq!(g.cell_at(Vec2::new(0.0, 12.0)), Some((0, 0)));
@@ -132,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_cell_rect_lands_in_camera_space() {
-        let g = Grid::fit((1920, 1080), NATIVE).unwrap();
+        let g = Grid::fit((1920, 1080), NATIVE, MIN).unwrap();
         // The whole grid is centred on the window centre.
         let all = Rect::new(0, 0, g.cols, g.rows);
         let (c, s) = g.world_rect((1920, 1080), 1.0, all);
@@ -149,7 +191,7 @@ mod tests {
     #[test]
     fn the_grid_never_leaves_the_window() {
         for (w, h) in [(1280, 720), (1366, 768), (2560, 1440), (801, 599)] {
-            let g = Grid::fit((w, h), NATIVE).unwrap();
+            let g = Grid::fit((w, h), NATIVE, MIN).unwrap();
             let (pw, ph) = g.size_px();
             assert!(g.margin.0 * 2 + pw <= w && g.margin.1 * 2 + ph <= h);
             assert!(w - pw < g.cell.0 && h - ph < g.cell.1);

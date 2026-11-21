@@ -30,7 +30,7 @@ default:
 [windows]
 play profile="dev":
     @Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-server'; ./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p tron-zero-server"; \
-    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-client'; `$env:TRON_OTEL_REUSE = '1'; {{ if lowercase(profile) == "dev" { "`$env:RUSTC_BOOTSTRAP = '1'; `$env:RUSTFLAGS = '-Zshare-generics=no'; `$env:CARGO_TARGET_DIR = 'target/dyn'; " } else { "" } }}./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client"; \
+    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'tron-zero-client'; `$env:TRON_OTEL_REUSE = '1'; {{ if lowercase(profile) == "dev" { "`$env:RUSTC_BOOTSTRAP = '1'; `$env:RUSTFLAGS = '-Zshare-generics=no'; `$env:CARGO_TARGET_DIR = 'target/dyn'; " } else { "" } }}./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release --features workbench" } else if lowercase(profile) == "dev" { "--features dev,workbench" } else { error("profile is dev or release") } }} -p tron-zero-client"; \
     Write-Host 'Server and client launched (simulated RTT {{ sim_latency }} ms). Close both windows to stop.'
 
 # Server and client export telemetry to local SigNoz when it is there (scripts/with-otel.*;
@@ -49,7 +49,7 @@ play profile="dev":
     trap 'kill "$server_pid" 2>/dev/null || true' EXIT INT TERM
     echo "Server and client launching (simulated RTT {{ sim_latency }} ms). Close the client to stop."
     # The client keeps retrying until the server is up, so no sleep is needed.
-    TRON_OTEL_REUSE=1 scripts/with-otel.sh cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "--features dev" } else { error("profile is dev or release") } }} -p tron-zero-client
+    TRON_OTEL_REUSE=1 scripts/with-otel.sh cargo run {{ if lowercase(profile) == "release" { "--release --features workbench" } else if lowercase(profile) == "dev" { "--features dev,workbench" } else { error("profile is dev or release") } }} -p tron-zero-client
 
 # Local server on the PUBLIC prod lobby (advertises 127.0.0.1) + a client on it
 [env("ADVERTISED_HOST", "127.0.0.1")]
@@ -99,7 +99,7 @@ server *args:
 [env("CARGO_TARGET_DIR", "target/dyn")]
 [group('play')]
 client *args:
-    cargo run -p tron-zero-client --features dev {{ args }}
+    cargo run -p tron-zero-client --features dev,workbench {{ args }}
 
 # Lobby service on :3001
 [group('play')]
@@ -114,6 +114,7 @@ lobby:
 lint:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy -p tron-zero-client --features workbench --all-targets --locked -- -D warnings
 
 # Format the workspace
 [group('check')]

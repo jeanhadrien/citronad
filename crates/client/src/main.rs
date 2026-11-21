@@ -144,6 +144,8 @@ fn main() {
         EguiPrimaryContextPass,
         (render::debug_panel_ui, render::perf_overlay_ui).chain(),
     );
+    #[cfg(feature = "workbench")]
+    tron_zero_client::workbench::add_workbench(&mut app);
 
     // Input: buffer key presses every frame, consume per fixed tick.
     add_input_and_prediction(&mut app);

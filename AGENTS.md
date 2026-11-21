@@ -13,7 +13,7 @@ manually (Space). Enter opens the player chat.
 
 - **Engine/ECS:** Bevy 0.19 (`bevy_ecs`; full `bevy` on the client, `MinimalPlugins` on the server). Math via `glam::Vec2` (`f32` only in sim).
 - **Networking:** Lightyear 0.28 — server-authoritative, tick-based, client prediction + rollback, state replication. One server entity carries two transports: **raw UDP** for the desktop client (default `0.0.0.0:5000`, env `PORT`; unauthenticated, unencrypted) and **WebTransport** for browsers (UDP `WEB_PORT`, default 5001; self-signed ECDSA cert pinned by the `certHash` the server announces). Lightyear netcode connect tokens for the UDP path are planned, not wired.
-- **Client UI:** a terminal-style character grid (`ratatui` widgets rasterised by `soft_ratatui` with an embedded Terminus font, shown as one Bevy sprite, short `tachyonfx` effects on top; rider name tags are small floating grids; HUD, round bar, tutorial panel, scoreboard, death panel, chat and the menu). `bevy_egui` draws only the dev debug panel and the F3 overlay; server browser via `ehttp`. Plan: `plans/menu.md`. Rendering is Bevy 2D.
+- **Client UI:** a terminal-style character grid (`ratatui` widgets rasterised by `soft_ratatui` with an embedded Terminus font, shown as one Bevy sprite, short `tachyonfx` effects on top; rider name tags are small floating grids; HUD, round bar, tutorial panel, scoreboard, death panel, chat and the menu). `bevy_egui` draws only the dev debug panel, the F3 overlay and the workbench (feature `workbench`, desktop only); server browser via `ehttp`. Plan: `plans/workbench.md` for the live-tuning panel. Rendering is Bevy 2D.
 - **Lobby:** the server announces itself over HTTP to `server-manager/` (Bun + Express, in this repo): register, heartbeat, unregister, with a per-room bearer token.
 - **Other:** `serde` + `postcard` (wire), `tracing` (never `println!` in `crates/` non-test code; a clippy lint enforces it), `rand` (bot spawns, the client's network simulator, its random first-launch rider look and the telemetry instance id only, never in the sim), `metrics` facade + OpenTelemetry OTLP/HTTP (`crates/telemetry`).
 
@@ -80,7 +80,8 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `plans/telemetry.md` — observability plan (OTLP from servers and clients). P1-P4 done: `crates/telemetry`, server figures in `server::stats`, the F3 overlay, client export (`client::telemetry`), `just play` exports to the local SigNoz (`docs/guides/dev.md` § Telemetry).
 - `plans/bot-performance.md` — bot CPU and scale plan (tick atlas, attention-based detail levels, replan on news, 32+ riders); nothing implemented. Background in `docs/explorations/bot-planning-*.md` (not committed work).
 - `PRIVACY.md` — every field the client's telemetry sends and what it never sends, how to turn it off; linked from Settings and the web page. Keep it in step with `crates/client/src/telemetry.rs`.
-- `plans/menu.md` — terminal-style UI of every client screen (ratatui via soft_ratatui, tachyonfx effects): implemented, phases 0-6 (grid, HUD, in-game panels, menu, name tags, effects, kill feed); open items listed in its findings.
+- Terminal-style UI of every client screen (ratatui via soft_ratatui, tachyonfx effects): implemented, phases 0-6 (grid, HUD, in-game panels, menu, name tags, effects, kill feed). Its plan file `plans/menu.md` is no longer in the repo (never found in git history); `crates/client/AGENTS.md` (`tui/`) describes what exists.
+- `plans/workbench.md` — live tuning of game constants from the client (feature `workbench`, F10): client params (P1 done: grid and effects), match physics, room values, bots, tick rate. Normative for that work; phases and sub-plans inside.
 
 # Agent (you)
 

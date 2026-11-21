@@ -90,8 +90,8 @@ pub fn add_tui(app: &mut App) {
         ..default()
     });
     app.init_resource::<Tui>();
-    app.init_resource::<fx::Effects>();
-    app.add_systems(Update, fx::run.in_set(TuiSet::Fx));
+    grid::add_grid(app);
+    fx::add_fx(app);
     app.configure_sets(
         Update,
         (TuiSet::Begin, TuiSet::Draw, TuiSet::Fx, TuiSet::Raster).chain(),
@@ -157,13 +157,14 @@ fn begin(
     window: Query<&Window, With<PrimaryWindow>>,
     mut sprite: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<GridSprite>>,
     mut images: ResMut<Assets<Image>>,
+    params: Res<grid::GridParams>,
 ) {
     let Ok(window) = window.single() else {
         return;
     };
     let win = (window.physical_width(), window.physical_height());
     let scale = window.scale_factor();
-    let grid = Grid::fit(win, raster::NATIVE_CELL);
+    let grid = Grid::fit(win, raster::NATIVE_CELL, params.min());
     let rebuilt = grid != tui.grid;
     if rebuilt || (win, scale) != (tui.win, tui.scale) {
         let Ok((mut sprite, mut at, mut visibility)) = sprite.single_mut() else {

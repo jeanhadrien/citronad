@@ -137,6 +137,21 @@ reorders). When active the client logs a `NETWORK SIMULATION ACTIVE` warning
 and the in-game badge (top right) shows an amber `sim 20ms` next to the
 measured `ping`.
 
+## Workbench (live tuning)
+
+`just play` and `just client` build the client with the cargo feature
+`workbench` (desktop only; the web build never enables it, and a plain
+`cargo run -p tron-zero-client` does not have it: add `--features workbench`,
+with `--release` too). **F10** opens the panel (not while a key is being
+rebound or the chat box is open; nothing else is bound to F10). It is egui,
+over the game, and edits the client's params resources live: `GridParams`
+(`tui/grid.rs`) and `FxParams` (`tui/fx.rs`) so far. Each field shows its const
+name; sliders are only hints, a typed value is never clamped or checked.
+`reset` puts one field back to the default (the compiled consts), `Reset tab`
+the whole tab. `Export changes` writes `file: CONST old -> new` for every field
+that differs to the log (`info!`) and the clipboard, to paste into the code;
+making a value the new default is JH's call. Plan: `plans/workbench.md`.
+
 ## Telemetry (local SigNoz)
 
 The server exports metrics and its WARN/ERROR logs over OTLP/HTTP when

@@ -30,3 +30,6 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Clippy (client with the workbench feature)
+        run: cargo clippy -p tron-zero-client --features workbench --all-targets --locked -- -D warnings
