@@ -5,15 +5,14 @@ use bevy_reflect::Reflect;
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-use crate::constants::TRAIL_MAX_LENGTH;
-
 /// The corners of a rider's trail, oldest first: an anchor, then every turn
 /// vertex still (at least partly) inside the trail. Empty for a dead rider.
 ///
 /// Only what a client cannot infer is stored, so the component changes on a
 /// turn or when its oldest corner falls out of the trail, not every tick (it
 /// is replicated): the head is the rider's `Position`, and the tail is the
-/// point [`TRAIL_MAX_LENGTH`] back from the head along the corners. Use
+/// point `cap` (`TickParams::trail_max_length`) back from the head along the
+/// corners. Use
 /// [`Self::points`] for the drawn and collidable geometry.
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct Trail(pub Vec<Vec2>);
@@ -34,16 +33,16 @@ impl Trail {
     /// The full trail geometry with the rider at `head`: tail, live corners,
     /// head. Empty for an empty trail, at least two points otherwise. Leg `i`
     /// of the result is `len - 2 - i` legs back from the head.
-    pub fn points(&self, head: Vec2) -> Vec<Vec2> {
+    pub fn points(&self, head: Vec2, cap: f32) -> Vec<Vec2> {
         let mut out = Vec::with_capacity(self.0.len() + 1);
-        self.points_into(head, &mut out);
+        self.points_into(head, cap, &mut out);
         out
     }
 
     /// [`Self::points`] into a reused buffer (cleared first).
-    pub fn points_into(&self, head: Vec2, out: &mut Vec<Vec2>) {
+    pub fn points_into(&self, head: Vec2, cap: f32, out: &mut Vec<Vec2>) {
         out.clear();
-        let Some((first, tail)) = self.tail(head) else {
+        let Some((first, tail)) = self.tail(head, cap) else {
             return;
         };
         out.push(tail);
@@ -53,8 +52,8 @@ impl Trail {
 
     /// Drop the corners that lie wholly behind the tail. Never changes
     /// [`Self::points`]; call it once per tick with the rider's final head.
-    pub fn prune(&mut self, head: Vec2) {
-        if let Some((first, _)) = self.tail(head)
+    pub fn prune(&mut self, head: Vec2, cap: f32) {
+        if let Some((first, _)) = self.tail(head, cap)
             && first > 0
         {
             self.0.drain(..first);
@@ -62,11 +61,11 @@ impl Trail {
     }
 
     /// The tail: the oldest corner index still in the trail and the point
-    /// [`TRAIL_MAX_LENGTH`] back from `head`, or the anchor when the trail is
+    /// `cap` back from `head`, or the anchor when the trail is
     /// shorter. Walks back from the head so the result does not depend on the
     /// corners behind the tail: pruning them is exact. `+ - * /` only.
-    fn tail(&self, head: Vec2) -> Option<(usize, Vec2)> {
-        let mut left = TRAIL_MAX_LENGTH;
+    fn tail(&self, head: Vec2, cap: f32) -> Option<(usize, Vec2)> {
+        let mut left = cap;
         let mut end = head;
         for (i, &corner) in self.0.iter().enumerate().rev() {
             let length = end.distance(corner);
@@ -84,10 +83,10 @@ impl Trail {
 mod tests {
     use super::*;
 
-    const MAX: f32 = TRAIL_MAX_LENGTH;
+    const MAX: f32 = crate::constants::TRAIL_MAX_LENGTH;
 
     fn length(trail: &Trail, head: Vec2) -> f32 {
-        crate::polyline::length(&trail.points(head))
+        crate::polyline::length(&trail.points(head, MAX))
     }
 
     fn near(points: &[Vec2], expected: &[Vec2]) -> bool {
@@ -103,18 +102,21 @@ mod tests {
         let trail = Trail(vec![Vec2::ZERO, Vec2::new(100.0, 0.0)]);
         let head = Vec2::new(100.0, 50.0);
         assert_eq!(
-            trail.points(head),
+            trail.points(head, MAX),
             vec![Vec2::ZERO, Vec2::new(100.0, 0.0), head]
         );
-        assert_eq!(Trail::new(head).points(head), vec![head, head]);
-        assert!(Trail::default().points(head).is_empty());
+        assert_eq!(Trail::new(head).points(head, MAX), vec![head, head]);
+        assert!(Trail::default().points(head, MAX).is_empty());
     }
 
     #[test]
     fn a_straight_trail_keeps_the_full_length_behind_the_head() {
         let trail = Trail::new(Vec2::ZERO);
         let head = Vec2::new(MAX + 500.0, 0.0);
-        assert!(near(&trail.points(head), &[Vec2::new(500.0, 0.0), head]));
+        assert!(near(
+            &trail.points(head, MAX),
+            &[Vec2::new(500.0, 0.0), head]
+        ));
         assert!((length(&trail, head) - MAX).abs() < 1e-2);
     }
 
@@ -125,15 +127,15 @@ mod tests {
         let mut trail = Trail(vec![Vec2::ZERO, Vec2::new(0.0, 100.0)]);
         let head = Vec2::new(MAX - 40.0, 100.0);
         let expected = [Vec2::new(0.0, 60.0), Vec2::new(0.0, 100.0), head];
-        assert!(near(&trail.points(head), &expected));
-        trail.prune(head);
+        assert!(near(&trail.points(head, MAX), &expected));
+        trail.prune(head, MAX);
         assert_eq!(trail.0, vec![Vec2::ZERO, Vec2::new(0.0, 100.0)]);
 
         let head = Vec2::new(MAX + 40.0, 100.0);
-        let before = trail.points(head);
-        trail.prune(head);
+        let before = trail.points(head, MAX);
+        trail.prune(head, MAX);
         assert_eq!(trail.0, vec![Vec2::new(0.0, 100.0)]);
-        assert_eq!(trail.points(head), before);
+        assert_eq!(trail.points(head, MAX), before);
         assert!(near(&before, &[Vec2::new(40.0, 100.0), head]));
     }
 
@@ -152,11 +154,20 @@ mod tests {
         }
         let head = *corners.last().unwrap() + Vec2::new(0.0, 11.3);
         let mut trail = Trail(corners);
-        let before = trail.points(head);
-        trail.prune(head);
+        let before = trail.points(head, MAX);
+        trail.prune(head, MAX);
         assert!(trail.0.len() < 200);
-        assert_eq!(trail.points(head), before);
+        assert_eq!(trail.points(head, MAX), before);
         assert!((length(&trail, head) - MAX).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_cap_is_a_parameter() {
+        let trail = Trail::new(Vec2::ZERO);
+        let head = Vec2::new(2000.0, 0.0);
+        let capped = trail.points(head, 600.0);
+        assert!(near(&capped, &[Vec2::new(1400.0, 0.0), head]));
+        assert!((crate::polyline::length(&capped) - 600.0).abs() < 1e-2);
     }
 
     #[test]

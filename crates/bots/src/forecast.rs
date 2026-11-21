@@ -13,34 +13,34 @@
 //! wall, die, or stop the bot at a crossing.
 
 use glam::Vec2;
+use shared::TickParams;
 use shared::physics::{
     RiderState, RiderStep, Segment, StepBuffers, StepOutcome, normal_step, rubber_zone,
     step_riders_sensing,
 };
-use shared::{GRIND_ACCEL, GRIND_RANGE, MAX_SPEED_MULT, SPEED_DECAY, SPEED_RECOVER};
 
 use crate::atlas::Atlas;
 use crate::plan::Action;
 
-/// Most grind a rider can earn in one tick, per unit of `GRIND_ACCEL`: both
-/// sides at full strength, with room for rounding.
-const MAX_GRIND: f32 = 2.1;
 /// Extra reach kept beyond the bound, against rounding.
 const CULL_SLACK: f32 = 2.0;
 
 /// An upper bound of how far a rider starting at cruise multiplier `start` can
 /// get in `ticks` ticks, and of how fast it can ride at the end of them.
-fn reach_bound(start: f32, ticks: u32) -> (f32, f32) {
-    let cap = MAX_SPEED_MULT.max(start);
+///
+/// Grind per tick is bounded by `tick.max_grind` (both sides at full strength,
+/// walls included, with room for rounding).
+fn reach_bound(tick: &TickParams, start: f32, ticks: u32) -> (f32, f32) {
+    let cap = tick.max_speed_mult.max(start);
     let (mut cruise, mut reach) = (start.max(0.0), 0.0);
     for _ in 0..ticks {
-        reach += normal_step(cruise);
+        reach += normal_step(tick, cruise);
         let rate = if cruise < 1.0 {
-            SPEED_RECOVER
+            tick.speed_recover
         } else {
-            SPEED_DECAY
+            tick.speed_decay
         };
-        cruise = (cruise + GRIND_ACCEL * MAX_GRIND + (1.0 - cruise) * rate).min(cap);
+        cruise = (cruise + tick.grind_accel * tick.max_grind + (1.0 - cruise) * rate).min(cap);
     }
     (reach * 1.001, cap)
 }
@@ -66,16 +66,18 @@ struct Ghost {
 }
 
 impl Ghost {
-    fn ride(&mut self) {
+    fn ride(&mut self, cap: f32) {
         let step = self.step.min(self.left);
         self.left -= step;
         self.pos += self.dir * step;
-        self.trail.prune(self.pos);
+        self.trail.prune(self.pos, cap);
     }
 }
 
 /// A bot and its neighbours, stepped tick by tick.
 pub struct Rollout {
+    /// The physics the steps run on (the snapshot's).
+    tick: TickParams,
     /// The bot first, then the riders close enough to matter.
     steps: Vec<RiderStep>,
     /// Snapshot index of each step; the owner tag of its trail segments.
@@ -120,6 +122,7 @@ impl Rollout {
     pub fn new(atlas: &Atlas, me: usize, radius: f32, ticks: u32, stepped: usize) -> Option<Self> {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::RolloutNew);
         let world = &atlas.world;
+        let tick = world.physics;
         let bot = world.riders.get(me).filter(|r| r.alive)?;
         let mut near: Vec<(f32, usize)> = world
             .riders
@@ -146,7 +149,7 @@ impl Rollout {
                     trail: rider.trail.clone(),
                     pos: rider.pos,
                     dir: rider.dir,
-                    step: normal_step(rider.speed_mult),
+                    step: normal_step(&tick, rider.speed_mult),
                     left: atlas.facts(i).clear,
                     stable: (1, 0),
                 }
@@ -172,8 +175,8 @@ impl Rollout {
         let mut reach_of = Vec::with_capacity(ids.len());
         for &i in &ids {
             let rider = &world.riders[i];
-            let (reach, cap) = reach_bound(rider.target_speed_mult, ticks);
-            let extent = reach + rubber_zone(cap).max(GRIND_RANGE) + CULL_SLACK;
+            let (reach, cap) = reach_bound(&tick, rider.target_speed_mult, ticks);
+            let extent = reach + rubber_zone(&tick, cap).max(tick.grind_range) + CULL_SLACK;
             let (from, to) = (
                 rider.pos - Vec2::splat(extent),
                 rider.pos + Vec2::splat(extent),
@@ -197,6 +200,7 @@ impl Rollout {
         crate::kernel::count(crate::kernel::Kernel::Riders, ids.len() as u64);
         crate::kernel::count(crate::kernel::Kernel::Statics, statics.len() as u64);
         let mut rollout = Self {
+            tick,
             steps,
             sensed: vec![Vec::new(); ids.len()],
             fixed: vec![0; ids.len()],
@@ -231,8 +235,11 @@ impl Rollout {
             .zip(&self.ids)
             .zip(self.stable.iter_mut().zip(&self.reach))
         {
-            step.trail
-                .points_into(step.state.position, &mut self.points);
+            step.trail.points_into(
+                step.state.position,
+                self.tick.trail_max_length,
+                &mut self.points,
+            );
             // A leg that starts at least `reach` from the tail is never cut:
             // the tail retreats as far as the head rides, at most. Only the
             // tail point is interpolated, so such a leg's ends are corners.
@@ -250,7 +257,9 @@ impl Rollout {
         }
         let ticks = self.budget as f32;
         for ghost in &mut self.ghosts {
-            ghost.trail.points_into(ghost.pos, &mut self.points);
+            ghost
+                .trail
+                .points_into(ghost.pos, self.tick.trail_max_length, &mut self.points);
             let reach = ghost.step * ticks + CULL_SLACK;
             let mut from_tail = 0.0;
             ghost.stable = (1, 0);
@@ -313,15 +322,20 @@ impl Rollout {
             let _time = crate::kernel::Timer::start(crate::kernel::Kernel::StepLegs);
             self.legs.clear();
             for ((step, &id), &stable) in self.steps.iter().zip(&self.ids).zip(&self.stable) {
-                step.trail
-                    .points_into(step.state.position, &mut self.points);
+                step.trail.points_into(
+                    step.state.position,
+                    self.tick.trail_max_length,
+                    &mut self.points,
+                );
                 self.legs.extend(
                     Segment::trail_legs(&self.points, id as u64)
                         .filter(|s| !(stable.0..=stable.1).contains(&s.from_head)),
                 );
             }
             for ghost in &self.ghosts {
-                ghost.trail.points_into(ghost.pos, &mut self.points);
+                ghost
+                    .trail
+                    .points_into(ghost.pos, self.tick.trail_max_length, &mut self.points);
                 let stable = ghost.stable;
                 self.legs.extend(
                     Segment::trail_legs(&self.points, ghost.id as u64)
@@ -346,6 +360,7 @@ impl Rollout {
         self.steps[0].turn = turn.to_input();
         let sensed = &self.sensed;
         step_riders_sensing(
+            &self.tick,
             &mut self.steps,
             |i| &sensed[i][..],
             &mut self.outcomes,
@@ -355,7 +370,7 @@ impl Rollout {
             return false;
         }
         for ghost in &mut self.ghosts {
-            ghost.ride();
+            ghost.ride(self.tick.trail_max_length);
         }
         for (step, outcome) in self.steps.iter_mut().zip(&self.outcomes) {
             if outcome.died {

@@ -442,10 +442,10 @@ impl Lab {
             rubber: w.get::<Rubber>(e).unwrap().0,
             sliding: w.get::<Grinding>(e).unwrap().any(),
             colliding: w.get::<IsColliding>(e).unwrap().0,
-            trail: w
-                .get::<Trail>(e)
-                .unwrap()
-                .points(w.get::<Position>(e).unwrap().0),
+            trail: w.get::<Trail>(e).unwrap().points(
+                w.get::<Position>(e).unwrap().0,
+                shared::TickParams::DEFAULT.trail_max_length,
+            ),
             deaths: rider.deaths.clone(),
             is_bot: rider.bot.is_some(),
         }

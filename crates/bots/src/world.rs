@@ -12,8 +12,8 @@ use bevy_ecs::system::SystemParam;
 use glam::Vec2;
 use shared::physics::Segment;
 use shared::{
-    Arena, Direction, IsAlive, Player, Position, Rubber, SpeedMult, TargetSpeedMult, Trail,
-    TurnCooldown, TurnInterval, WallSegments,
+    Arena, ArenaSize, Direction, IsAlive, Player, Position, Rubber, SimParams, SpeedMult,
+    TICK_SECS, TargetSpeedMult, TickParams, Trail, TurnCooldown, TurnInterval, WallSegments,
 };
 
 #[derive(Clone, Debug)]
@@ -53,17 +53,34 @@ pub struct WorldSnapshot {
     pub walls: Arc<Vec<[f32; 4]>>,
     pub riders: Vec<RiderSnapshot>,
     pub tick: u32,
+    /// The match physics of the arena (its `SimParams` at the sim's tick
+    /// length): every bot module that models the physics reads it from here.
+    /// (Named `physics`: `tick` is the tick number.)
+    pub physics: TickParams,
+    /// The arena's size.
+    pub arena: ArenaSize,
     obstacles: OnceLock<Vec<Segment>>,
 }
 
 impl WorldSnapshot {
+    /// A snapshot under the default physics and arena size.
     pub fn new(walls: Arc<Vec<[f32; 4]>>, riders: Vec<RiderSnapshot>, tick: u32) -> Self {
         Self {
             walls,
             riders,
             tick,
+            physics: TickParams::DEFAULT,
+            arena: ArenaSize::default(),
             obstacles: OnceLock::new(),
         }
+    }
+
+    /// The same snapshot under another physics and arena size.
+    #[must_use]
+    pub fn with_params(mut self, physics: TickParams, arena: ArenaSize) -> Self {
+        self.physics = physics;
+        self.arena = arena;
+        self
     }
 
     pub fn index_of(&self, id: u64) -> Option<usize> {
@@ -80,7 +97,9 @@ impl WorldSnapshot {
             let mut points = Vec::new();
             for (i, rider) in self.riders.iter().enumerate() {
                 if rider.alive {
-                    rider.trail.points_into(rider.pos, &mut points);
+                    rider
+                        .trail
+                        .points_into(rider.pos, self.physics.trail_max_length, &mut points);
                     segments.extend(Segment::trail_legs(&points, i as u64));
                 }
             }
@@ -94,7 +113,16 @@ impl WorldSnapshot {
 /// is required so forecasting matches the sim's step exactly.
 #[derive(SystemParam)]
 pub struct WorldSnapshotBuilder<'w, 's> {
-    walls: Query<'w, 's, &'static WallSegments, With<Arena>>,
+    arena: Query<
+        'w,
+        's,
+        (
+            &'static WallSegments,
+            &'static SimParams,
+            &'static ArenaSize,
+        ),
+        With<Arena>,
+    >,
     riders: Query<
         'w,
         's,
@@ -116,13 +144,12 @@ pub struct WorldSnapshotBuilder<'w, 's> {
 
 impl WorldSnapshotBuilder<'_, '_> {
     pub fn build(&self, tick: u32) -> WorldSnapshot {
-        let walls = Arc::new(
-            self.walls
-                .iter()
-                .next()
-                .map(|w| w.0.clone())
-                .unwrap_or_default(),
-        );
+        let arena = self.arena.iter().next();
+        let walls = Arc::new(arena.map(|(w, ..)| w.0.clone()).unwrap_or_default());
+        let physics = arena.map_or(TickParams::DEFAULT, |(_, params, _)| {
+            TickParams::from(params, TICK_SECS)
+        });
+        let size = arena.map_or_else(ArenaSize::default, |(.., size)| *size);
         let riders = self
             .riders
             .iter()
@@ -154,6 +181,6 @@ impl WorldSnapshotBuilder<'_, '_> {
                 },
             )
             .collect();
-        WorldSnapshot::new(walls, riders, tick)
+        WorldSnapshot::new(walls, riders, tick).with_params(physics, size)
     }
 }

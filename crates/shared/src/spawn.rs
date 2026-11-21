@@ -5,13 +5,16 @@ use glam::Vec2;
 
 use crate::{
     Arena, ArenaSize, Direction, Grinding, IsAlive, IsColliding, PlayerInput, Position, Rubber,
-    ShouldHandleDeath, SpeedMult, TargetSpeedMult, Trail, WallSegments,
+    ShouldHandleDeath, SpeedMult, TargetSpeedMult, TickParams, Trail, WallSegments,
 };
 
 /// A rider (radius 14) starts well outside rubber/sliding range.
 pub const SPAWN_CLEARANCE: f32 = 80.0;
+/// Seconds of forward space a spawn needs (`SimParams::spawn_forward_secs`).
+/// Lives here, not in `constants.rs`, so `PROTOCOL_ID` does not move.
+pub const SPAWN_FORWARD_SECS: f32 = 1.0;
 /// One second of base-speed forward space, with clearance along the full path.
-pub const SPAWN_FORWARD: f32 = crate::BASE_SPEED;
+pub const SPAWN_FORWARD: f32 = crate::BASE_SPEED * SPAWN_FORWARD_SECS;
 pub const SPAWN_WALL_MARGIN: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -225,7 +228,7 @@ impl SpawnField {
         {
             if alive.0 {
                 field.heads.push(position.0);
-                field.occupy_trail(&trail.points(position.0));
+                field.occupy_trail(&trail.points(position.0, TickParams::DEFAULT.trail_max_length));
             }
         }
         Some(field)

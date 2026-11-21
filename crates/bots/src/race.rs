@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn the_nearer_rider_owns_more_of_the_room() {
-        let space = Space::build(&walls(400.0), &[]);
+        let space = Space::build(&shared::TickParams::DEFAULT, &walls(400.0), &[]);
         let mut scratch = RaceScratch::default();
         let lines = [stand(0, -300.0, 0.0), stand(1, 100.0, 0.0)];
         let cells = run(&space, &mut scratch, &[13, 13], &lines, u32::MAX);
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_line_walls_off_riders_that_arrive_late() {
-        let space = Space::build(&walls(400.0), &[]);
+        let space = Space::build(&shared::TickParams::DEFAULT, &walls(400.0), &[]);
         let mut scratch = RaceScratch::default();
         let foe = stand(1, 300.0, 0.0);
         let open = run(
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_horizon_hands_out_only_what_is_reached_before_it() {
-        let space = Space::build(&walls(1000.0), &[]);
+        let space = Space::build(&shared::TickParams::DEFAULT, &walls(1000.0), &[]);
         let mut scratch = RaceScratch::default();
         let lines = [stand(0, -500.0, 0.0), stand(1, 500.0, 0.0)];
         let all = run(&space, &mut scratch, &[13, 13], &lines, u32::MAX);

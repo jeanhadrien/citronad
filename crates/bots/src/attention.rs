@@ -20,7 +20,6 @@ use crate::atlas::Atlas;
 use crate::news::Seen;
 use crate::planner::Params;
 use crate::schedule::Level;
-use crate::space::STEP;
 
 /// The level of a look of bot `me` that plans anew. `seen` is what its last
 /// plan saw (none before the first look); `variety` is the build's own, not the
@@ -35,7 +34,7 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
     let world = &atlas.world;
     let rider = &world.riders[me];
     let min_cruise = params.tuning.room.min_cruise;
-    let pace = STEP * rider.target_speed_mult.max(min_cruise);
+    let pace = world.physics.base_step * rider.target_speed_mult.max(min_cruise);
     let (mut nearest, mut contact) = (f32::INFINITY, f32::INFINITY);
     for (i, other) in world.riders.iter().enumerate() {
         if i == me || !other.alive {
@@ -43,7 +42,7 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
         }
         let distance = rider.pos.distance(other.pos);
         nearest = nearest.min(distance);
-        let theirs = STEP
+        let theirs = world.physics.base_step
             * other
                 .speed_mult
                 .max(other.target_speed_mult)

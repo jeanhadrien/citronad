@@ -6,8 +6,8 @@ use std::f32::consts::{PI, TAU};
 
 use glam::Vec2;
 
-use crate::GRIND_RANGE;
 use crate::physics::{Segment, ray_hit};
+use crate::{GRIND_RANGE, TickParams};
 
 /// Proximity rule: radius of the circle around the rider that is always seen.
 pub const FOG_PROXIMITY_RADIUS: f32 = 90.0;
@@ -85,7 +85,10 @@ pub fn visibility_polygon(
             let dir = Vec2::from_angle(base + angle);
             let nearest = near
                 .iter()
-                .filter_map(|&i| ray_hit(eye, dir, segments[i].a, segments[i].b).map(|d| (d, i)))
+                .filter_map(|&i| {
+                    ray_hit(&TickParams::DEFAULT, eye, dir, segments[i].a, segments[i].b)
+                        .map(|d| (d, i))
+                })
                 .filter(|&(d, _)| d > EYE_GAP && d < range)
                 .min_by(|x, y| x.0.total_cmp(&y.0));
             match nearest {

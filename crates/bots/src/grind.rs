@@ -9,11 +9,8 @@
 //! but a bot that grinds its own coil only boxes itself in.
 
 use glam::Vec2;
-use shared::physics::{Segment, grind_strength};
-use shared::{
-    ARENA_WALL_GRIND, GRIND_ACCEL, GRIND_RANGE, MAX_SPEED_MULT, MIN_SPEED_MULT, SPEED_DECAY,
-    SPEED_RECOVER, TURN_SPEED_FACTOR, rotate_left, rotate_right,
-};
+use shared::physics::{Segment, grind_strength, turn_penalty};
+use shared::{TickParams, rotate_left, rotate_right};
 
 /// Distance between two samples of the strength along a leg.
 const SAMPLE: f32 = 12.0;
@@ -32,17 +29,22 @@ pub struct Speed {
 /// The speed of a rider that starts at `start` and rides `legs`, turning
 /// between them (and before the first one when `turns_first`).
 pub fn along(
+    tick: &TickParams,
     obstacles: &[Segment],
     legs: &[(Vec2, Vec2)],
     start: f32,
     step: f32,
     turns_first: bool,
 ) -> Speed {
-    let mut c = if turns_first { turned(start) } else { start };
+    let mut c = if turns_first {
+        turn_penalty(tick, start)
+    } else {
+        start
+    };
     let (mut weighted, mut ticks) = (0.0, 0.0);
     for (n, &(a, b)) in legs.iter().enumerate() {
         if n > 0 {
-            c = turned(c);
+            c = turn_penalty(tick, c);
         }
         let length = a.distance(b);
         if length < MIN_LEG {
@@ -50,14 +52,18 @@ pub fn along(
         }
         let dir = (b - a) / length;
         let sides = [rotate_left(dir), rotate_right(dir)]
-            .map(|side| strips(obstacles, a, dir, side, length));
+            .map(|side| strips(tick, obstacles, a, dir, side, length));
         let count = (length / SAMPLE).ceil().max(1.0) as usize;
         let dt = length / count as f32 / step;
         for k in 0..count {
             let at = (k as f32 + 0.5) * length / count as f32;
             let grind: f32 = sides.iter().map(|side| strength_at(side, at)).sum();
-            let rate = if c < 1.0 { SPEED_RECOVER } else { SPEED_DECAY };
-            c = (c + (GRIND_ACCEL * grind + (1.0 - c) * rate) * dt).min(MAX_SPEED_MULT);
+            let rate = if c < 1.0 {
+                tick.speed_recover
+            } else {
+                tick.speed_decay
+            };
+            c = (c + (tick.grind_accel * grind + (1.0 - c) * rate) * dt).min(tick.max_speed_mult);
             weighted += c * dt;
             ticks += dt;
         }
@@ -68,18 +74,20 @@ pub fn along(
     }
 }
 
-/// Cruise speed after one turn.
-fn turned(c: f32) -> f32 {
-    (c * TURN_SPEED_FACTOR).max(MIN_SPEED_MULT.min(c))
-}
-
 /// A stretch of a leg with a parallel obstacle beside it: `lo..hi` along the
 /// leg, and the strength it pays there.
 type Strip = (f32, f32, f32);
 
 /// The parallel obstacles within grind range on the `side` of the leg from `a`
 /// along `dir`, as strips of the leg.
-fn strips(obstacles: &[Segment], a: Vec2, dir: Vec2, side: Vec2, length: f32) -> Vec<Strip> {
+fn strips(
+    tick: &TickParams,
+    obstacles: &[Segment],
+    a: Vec2,
+    dir: Vec2,
+    side: Vec2,
+    length: f32,
+) -> Vec<Strip> {
     let mut found = Vec::new();
     for seg in obstacles {
         let edge = seg.b - seg.a;
@@ -87,7 +95,7 @@ fn strips(obstacles: &[Segment], a: Vec2, dir: Vec2, side: Vec2, length: f32) ->
             continue;
         }
         let lateral = (seg.a - a).dot(side);
-        if !(0.0..GRIND_RANGE).contains(&lateral) {
+        if !(0.0..tick.grind_range).contains(&lateral) {
             continue;
         }
         let (t1, t2) = ((seg.a - a).dot(dir), (seg.b - a).dot(dir));
@@ -96,11 +104,11 @@ fn strips(obstacles: &[Segment], a: Vec2, dir: Vec2, side: Vec2, length: f32) ->
             continue;
         }
         let pays = if seg.owner.is_none() {
-            ARENA_WALL_GRIND
+            tick.arena_wall_grind
         } else {
             1.0
         };
-        found.push((lo, hi, grind_strength(lateral) * pays));
+        found.push((lo, hi, grind_strength(tick, lateral) * pays));
     }
     found
 }
@@ -118,6 +126,8 @@ fn strength_at(strips: &[Strip], at: f32) -> f32 {
 mod tests {
     use super::*;
 
+    const TICK: TickParams = TickParams::DEFAULT;
+
     fn trail(a: Vec2, b: Vec2) -> Segment {
         Segment {
             a,
@@ -132,8 +142,8 @@ mod tests {
         let obstacles = [trail(Vec2::new(0.0, 8.0), Vec2::new(900.0, 8.0))];
         let beside = [(Vec2::ZERO, Vec2::new(600.0, 0.0))];
         let far = [(Vec2::new(0.0, -300.0), Vec2::new(600.0, -300.0))];
-        let near = along(&obstacles, &beside, 1.0, 3.0, false);
-        let free = along(&obstacles, &far, 1.0, 3.0, false);
+        let near = along(&TICK, &obstacles, &beside, 1.0, 3.0, false);
+        let free = along(&TICK, &obstacles, &far, 1.0, 3.0, false);
         assert!(near.end > 1.3, "{near:?}");
         assert!((free.end - 1.0).abs() < 1e-4, "{free:?}");
     }
@@ -145,10 +155,10 @@ mod tests {
             ..trail(Vec2::new(0.0, 8.0), Vec2::new(900.0, 8.0))
         };
         let beside = [(Vec2::ZERO, Vec2::new(600.0, 0.0))];
-        let on_wall = along(&[wall], &beside, 1.0, 3.0, false);
-        let on_trail = along(&[trail(wall.a, wall.b)], &beside, 1.0, 3.0, false);
+        let on_wall = along(&TICK, &[wall], &beside, 1.0, 3.0, false);
+        let on_trail = along(&TICK, &[trail(wall.a, wall.b)], &beside, 1.0, 3.0, false);
         assert!(on_wall.end > 1.0 && on_wall.end < on_trail.end);
-        let turned = along(&[], &beside, 1.0, 3.0, true);
+        let turned = along(&TICK, &[], &beside, 1.0, 3.0, true);
         assert!(turned.mean < 1.0);
     }
 }

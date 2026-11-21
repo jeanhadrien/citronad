@@ -1,0 +1,225 @@
+//! The match physics as data: [`SimParams`] (inputs, on the arena entity) and
+//! [`TickParams`] (the same inputs plus every value derived from them, what
+//! the physics reads).
+//!
+//! `constants.rs` keeps the compiled defaults (and fingerprints them in
+//! `PROTOCOL_ID`); `SimParams::DEFAULT` is built from them, so a default
+//! `TickParams` is bit-identical to the old constants (`tests` below).
+
+use bevy_ecs::prelude::*;
+use bevy_reflect::Reflect;
+use serde::{Deserialize, Serialize};
+
+use crate::constants::*;
+use crate::spawn::{SPAWN_CLEARANCE, SPAWN_FORWARD_SECS, SPAWN_WALL_MARGIN};
+
+/// Every tunable number of the match physics, in the units of
+/// `constants.rs`. Lives on the arena entity (`Arena` requires it). Rates are
+/// per second; `TickParams::from` turns them into per-tick values.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Reflect)]
+#[serde(default, deny_unknown_fields)]
+pub struct SimParams {
+    pub base_speed: f32,
+    pub max_speed_mult: f32,
+    pub min_speed_mult: f32,
+    pub turn_speed_factor: f32,
+    pub speed_decay_per_sec: f32,
+    pub speed_recover_per_sec: f32,
+    pub grind_range: f32,
+    pub grind_offset: f32,
+    pub arena_wall_grind: f32,
+    pub grind_accel_per_sec: f32,
+    /// A `u32` on the wire, a `usize` at use.
+    pub own_grind_min_from_head: u32,
+    pub base_rubber: f32,
+    pub rubber_cost: f32,
+    pub rubber_regen_per_sec: f32,
+    pub rubber_regen_floor: f32,
+    pub rubber_approach: f32,
+    pub slow_down_distance: f32,
+    pub trail_max_length: f32,
+    pub contact_epsilon: f32,
+    pub stop_margin: f32,
+    pub spawn_clearance: f32,
+    pub spawn_forward_secs: f32,
+    pub spawn_wall_margin: f32,
+}
+
+impl SimParams {
+    /// The compiled defaults, from the named consts.
+    pub const DEFAULT: Self = Self {
+        base_speed: BASE_SPEED,
+        max_speed_mult: MAX_SPEED_MULT,
+        min_speed_mult: MIN_SPEED_MULT,
+        turn_speed_factor: TURN_SPEED_FACTOR,
+        speed_decay_per_sec: SPEED_DECAY_PER_SEC,
+        speed_recover_per_sec: SPEED_RECOVER_PER_SEC,
+        grind_range: GRIND_RANGE,
+        grind_offset: GRIND_OFFSET,
+        arena_wall_grind: ARENA_WALL_GRIND,
+        grind_accel_per_sec: GRIND_ACCEL_PER_SEC,
+        own_grind_min_from_head: OWN_GRIND_MIN_FROM_HEAD as u32,
+        base_rubber: BASE_RUBBER,
+        rubber_cost: RUBBER_COST,
+        rubber_regen_per_sec: RUBBER_REGEN_PER_SEC,
+        rubber_regen_floor: RUBBER_REGEN_FLOOR,
+        rubber_approach: RUBBER_APPROACH,
+        slow_down_distance: SLOW_DOWN_DISTANCE,
+        trail_max_length: TRAIL_MAX_LENGTH,
+        contact_epsilon: CONTACT_EPSILON,
+        stop_margin: STOP_MARGIN,
+        spawn_clearance: SPAWN_CLEARANCE,
+        spawn_forward_secs: SPAWN_FORWARD_SECS,
+        spawn_wall_margin: SPAWN_WALL_MARGIN,
+    };
+}
+
+impl Default for SimParams {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// What the physics reads: the [`SimParams`] inputs the tick needs, the tick
+/// length, and the values derived from them. Each derived value is written
+/// with the expression and operation order of the code it replaced, so the
+/// defaults are bit-identical to the old constants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TickParams {
+    pub tick_secs: f32,
+    pub base_speed: f32,
+    pub max_speed_mult: f32,
+    pub min_speed_mult: f32,
+    pub turn_speed_factor: f32,
+    pub grind_range: f32,
+    pub grind_offset: f32,
+    pub arena_wall_grind: f32,
+    pub own_grind_min_from_head: usize,
+    pub base_rubber: f32,
+    pub rubber_cost: f32,
+    pub rubber_regen_floor: f32,
+    pub rubber_approach: f32,
+    pub slow_down_distance: f32,
+    pub trail_max_length: f32,
+    pub contact_epsilon: f32,
+    pub stop_margin: f32,
+    /// `1 / (1/offset - 1/(range + offset))`: scales the grind falloff to 1 touching.
+    pub grind_norm: f32,
+    /// `1 / (range + offset)`: the falloff's value at `grind_range`.
+    pub grind_far: f32,
+    pub grind_accel: f32,
+    pub speed_decay: f32,
+    pub speed_recover: f32,
+    pub rubber_regen: f32,
+    /// `base_speed * tick_secs`: one tick at base speed.
+    pub base_step: f32,
+    /// Bound of the grind both sides can pay at once: `2.1 * max(1, arena_wall_grind)`
+    /// (2.1 by default; a wall factor above 1 raises it).
+    pub max_grind: f32,
+    /// `base_speed * spawn_forward_secs`.
+    pub spawn_forward: f32,
+}
+
+impl TickParams {
+    /// The defaults at the compiled tick rate.
+    pub const DEFAULT: Self = Self::from(&SimParams::DEFAULT, TICK_SECS);
+
+    pub const fn from(p: &SimParams, tick_secs: f32) -> Self {
+        Self {
+            tick_secs,
+            base_speed: p.base_speed,
+            max_speed_mult: p.max_speed_mult,
+            min_speed_mult: p.min_speed_mult,
+            turn_speed_factor: p.turn_speed_factor,
+            grind_range: p.grind_range,
+            grind_offset: p.grind_offset,
+            arena_wall_grind: p.arena_wall_grind,
+            own_grind_min_from_head: p.own_grind_min_from_head as usize,
+            base_rubber: p.base_rubber,
+            rubber_cost: p.rubber_cost,
+            rubber_regen_floor: p.rubber_regen_floor,
+            rubber_approach: p.rubber_approach,
+            slow_down_distance: p.slow_down_distance,
+            trail_max_length: p.trail_max_length,
+            contact_epsilon: p.contact_epsilon,
+            stop_margin: p.stop_margin,
+            grind_norm: 1.0 / (1.0 / p.grind_offset - 1.0 / (p.grind_range + p.grind_offset)),
+            grind_far: 1.0 / (p.grind_range + p.grind_offset),
+            grind_accel: p.grind_accel_per_sec * tick_secs,
+            speed_decay: p.speed_decay_per_sec * tick_secs,
+            speed_recover: p.speed_recover_per_sec * tick_secs,
+            rubber_regen: p.rubber_regen_per_sec * tick_secs,
+            base_step: p.base_speed * tick_secs,
+            max_grind: 2.1 * p.arena_wall_grind.max(1.0),
+            spawn_forward: p.base_speed * p.spawn_forward_secs,
+        }
+    }
+}
+
+impl Default for TickParams {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spawn::SPAWN_FORWARD;
+
+    fn same(name: &str, derived: f32, old: f32) {
+        assert_eq!(derived.to_bits(), old.to_bits(), "{name}");
+    }
+
+    /// Every default `TickParams` field is the old constant, bit for bit.
+    #[test]
+    fn default_tick_params_equal_the_old_constants() {
+        let t = TickParams::from(&SimParams::DEFAULT, TICK_SECS);
+        assert_eq!(t, TickParams::DEFAULT);
+        same("tick_secs", t.tick_secs, TICK_SECS);
+        same("base_speed", t.base_speed, BASE_SPEED);
+        same("max_speed_mult", t.max_speed_mult, MAX_SPEED_MULT);
+        same("min_speed_mult", t.min_speed_mult, MIN_SPEED_MULT);
+        same("turn_speed_factor", t.turn_speed_factor, TURN_SPEED_FACTOR);
+        same("grind_range", t.grind_range, GRIND_RANGE);
+        same("grind_offset", t.grind_offset, GRIND_OFFSET);
+        same("arena_wall_grind", t.arena_wall_grind, ARENA_WALL_GRIND);
+        assert_eq!(t.own_grind_min_from_head, OWN_GRIND_MIN_FROM_HEAD);
+        same("base_rubber", t.base_rubber, BASE_RUBBER);
+        same("rubber_cost", t.rubber_cost, RUBBER_COST);
+        same(
+            "rubber_regen_floor",
+            t.rubber_regen_floor,
+            RUBBER_REGEN_FLOOR,
+        );
+        same("rubber_approach", t.rubber_approach, RUBBER_APPROACH);
+        same(
+            "slow_down_distance",
+            t.slow_down_distance,
+            SLOW_DOWN_DISTANCE,
+        );
+        same("trail_max_length", t.trail_max_length, TRAIL_MAX_LENGTH);
+        same("contact_epsilon", t.contact_epsilon, CONTACT_EPSILON);
+        same("stop_margin", t.stop_margin, STOP_MARGIN);
+        same("grind_norm", t.grind_norm, GRIND_NORM);
+        same("grind_far", t.grind_far, 1.0 / (GRIND_RANGE + GRIND_OFFSET));
+        same("grind_accel", t.grind_accel, GRIND_ACCEL);
+        same("speed_decay", t.speed_decay, SPEED_DECAY);
+        same("speed_recover", t.speed_recover, SPEED_RECOVER);
+        same("rubber_regen", t.rubber_regen, RUBBER_REGEN);
+        same("base_step", t.base_step, BASE_SPEED * TICK_SECS);
+        // The bots' old `MAX_GRIND` literal.
+        same("max_grind", t.max_grind, 2.1);
+        same("spawn_forward", t.spawn_forward, SPAWN_FORWARD);
+    }
+
+    #[test]
+    fn max_grind_bounds_any_wall_factor() {
+        let loud = SimParams {
+            arena_wall_grind: 1.5,
+            ..SimParams::DEFAULT
+        };
+        let t = TickParams::from(&loud, TICK_SECS);
+        assert_eq!(t.max_grind, 2.1 * 1.5);
+    }
+}

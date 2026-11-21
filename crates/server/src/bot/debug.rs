@@ -114,6 +114,7 @@ fn rays(world: &WorldSnapshot, index: usize) -> [f32; 8] {
         // As in the sim: only the front sensor uses forward semantics.
         let side = i != 0;
         out[i] = nearest(
+            &world.physics,
             world.obstacles(),
             Some(index as u64),
             me.pos,

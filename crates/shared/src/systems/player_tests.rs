@@ -39,7 +39,7 @@ fn sim_entities(world: &mut World) -> usize {
 }
 
 fn trail_length(trail: &Trail, head: Vec2) -> f32 {
-    crate::polyline::length(&trail.points(head))
+    crate::polyline::length(&trail.points(head, TRAIL_MAX_LENGTH))
 }
 
 /// Point-wise `near` for polylines: trail trimming accumulates float error.
@@ -91,22 +91,64 @@ fn human_turns_are_scoped_to_the_life_being_simulated() {
 
 #[test]
 fn ray_contacts_cover_zero_distance_collinear_and_endpoints() {
-    assert_eq!(ray_hit(Vec2::ZERO, Vec2::X, Vec2::ZERO, Vec2::Y), Some(0.0));
     assert_eq!(
-        ray_hit(Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::X),
+        ray_hit(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::ZERO,
+            Vec2::Y
+        ),
         Some(0.0)
     );
     assert_eq!(
-        ray_hit(Vec2::ZERO, Vec2::X, Vec2::X * 4.0, Vec2::X * 10.0),
+        ray_hit(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::NEG_X,
+            Vec2::X
+        ),
+        Some(0.0)
+    );
+    assert_eq!(
+        ray_hit(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::X * 4.0,
+            Vec2::X * 10.0
+        ),
         Some(4.0)
     );
     assert_eq!(
-        ray_hit(Vec2::ZERO, Vec2::X, Vec2::NEG_X * 4.0, Vec2::NEG_X),
+        ray_hit(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::NEG_X * 4.0,
+            Vec2::NEG_X
+        ),
         None
     );
-    assert_eq!(ray_hit(Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::Y * 4.0), None);
     assert_eq!(
-        ray_hit(Vec2::ZERO, Vec2::X, Vec2::X * 4.0, Vec2::X * 4.0),
+        ray_hit(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::Y,
+            Vec2::Y * 4.0
+        ),
+        None
+    );
+    assert_eq!(
+        ray_hit(
+            &TickParams::DEFAULT,
+            Vec2::ZERO,
+            Vec2::X,
+            Vec2::X * 4.0,
+            Vec2::X * 4.0
+        ),
         Some(4.0)
     );
 }
@@ -208,7 +250,7 @@ fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_left() {
 
 /// Grind strength of a trail `d` units to the side, as the sim defines it.
 fn strength_at(d: f32) -> f32 {
-    crate::physics::grind_strength(d)
+    crate::physics::grind_strength(&TickParams::DEFAULT, d)
 }
 
 #[test]
@@ -483,16 +525,19 @@ fn cornered_trail_consumes_oldest_end_gradually() {
     let mut trail = Trail(corners);
     let last = Vec2::new(20.0, 20.0);
     let head = last + Vec2::Y * (TRAIL_MAX_LENGTH - 15.0);
-    trail.prune(head);
+    trail.prune(head, TRAIL_MAX_LENGTH);
     near_points(
-        &trail.points(head),
+        &trail.points(head, TRAIL_MAX_LENGTH),
         &[Vec2::new(15.0, 10.0), Vec2::new(20.0, 10.0), last, head],
     );
     near(trail_length(&trail, head), TRAIL_MAX_LENGTH);
     let head = last + Vec2::Y * (TRAIL_MAX_LENGTH + 20.0);
-    trail.prune(head);
+    trail.prune(head, TRAIL_MAX_LENGTH);
     assert_eq!(trail.0, vec![last]);
-    near_points(&trail.points(head), &[last + Vec2::Y * 20.0, head]);
+    near_points(
+        &trail.points(head, TRAIL_MAX_LENGTH),
+        &[last + Vec2::Y * 20.0, head],
+    );
 }
 
 #[test]
@@ -510,7 +555,7 @@ fn simulation_caps_long_straight_trail_without_erasing_active_segment() {
     near(trail_length(trail, head), TRAIL_MAX_LENGTH);
     // A straight run never adds corners: the replicated value stays put.
     assert_eq!(trail.0, vec![Vec2::new(-3000.0, 0.0)]);
-    let points = trail.points(head);
+    let points = trail.points(head, TRAIL_MAX_LENGTH);
     assert_eq!(points.len(), 2);
     assert!(points[0].distance(points[1]) > 0.0);
     assert!(world.get::<IsAlive>(entity).unwrap().0);
@@ -935,11 +980,11 @@ fn a_rider_stopped_before_a_crossing_lays_no_trail_there() {
     let a = mv(-0.5, 0.0, Vec2::X);
     let b = mv(0.0, -0.3, Vec2::Y);
     let c = mv(1.0, -2.4, Vec2::Y);
-    let lengths = resolve_crossings(&[a, b, c]);
+    let lengths = resolve_crossings(&TickParams::DEFAULT, &[a, b, c]);
     assert!(lengths[0].is_some_and(|l| l < 0.5));
     assert_eq!(lengths[1], None);
     assert_eq!(lengths[2], None);
-    let without_b = resolve_crossings(&[a, c]);
+    let without_b = resolve_crossings(&TickParams::DEFAULT, &[a, c]);
     assert_eq!(without_b[0], None);
     assert!(without_b[1].is_some_and(|l| l < 2.4));
 }

@@ -3,23 +3,19 @@
 //! Cells are about three ticks of riding wide, so the corridors this game
 //! produces (a few lanes of trail apart) are visible. Each cell remembers when
 //! it stops being blocked: arena walls never, a trail when its tail has passed
-//! (a trail is capped at `TRAIL_MAX_LENGTH`, so the tail retreats as fast as
+//! (a trail is capped at `trail_max_length`, so the tail retreats as fast as
 //! the head advances). The flood is timed the same way: a rider reaching a cell
 //! after the tail left it may use it, which is what makes a pocket closed by
 //! one's own trail open again.
 
 use glam::Vec2;
-use shared::{ARENA_WIDTH, BASE_SPEED, MAX_SPEED_MULT, TICK_SECS, TRAIL_MAX_LENGTH};
+use shared::{ARENA_WIDTH, TickParams};
 
 /// Cell side in world units.
 pub const CELL: f32 = 20.0;
 /// Cells per axis. The arena is square (bots assume it).
 pub const N: usize = (ARENA_WIDTH / CELL) as usize;
 const CELLS: usize = N * N;
-/// Distance covered in one tick at base speed.
-pub const STEP: f32 = BASE_SPEED * TICK_SECS;
-/// Ticks to cross one cell at base speed.
-const CELL_TICKS: f32 = CELL / STEP;
 /// A cell that never frees up.
 const FOREVER: u16 = u16::MAX;
 
@@ -30,6 +26,8 @@ pub struct Space {
     /// The same grid at `COARSE` times the cell size, a cell freeing up when
     /// the last of its fine cells does: the board of the territory race.
     coarse: Vec<u16>,
+    /// Ticks to cross one cell at base speed (`CELL / base_step`).
+    cell_ticks: f32,
 }
 
 /// Fine cells per coarse cell side.
@@ -96,12 +94,14 @@ const AXIS_NOISE: f32 = 1e-2;
 /// still under its trail and lies on no newer leg: the leg it is found on is
 /// the one it rode on. Half that length at the speed cap, against a speed
 /// above the cap.
-const MAX_FOLLOW_GAP: u32 = (TRAIL_MAX_LENGTH / (STEP * MAX_SPEED_MULT * 2.0)) as u32;
+fn max_follow_gap(tick: &TickParams) -> u32 {
+    (tick.trail_max_length / (tick.base_step * tick.max_speed_mult * 2.0)) as u32
+}
 
 /// The cells one trail occupies, followed from tick to tick: each cell it
 /// passes through (in order, oldest first) and the odometer reading at which
 /// the trail leaves it, the head's for the cell the head is in. A cell frees
-/// up once the tail passes that reading: the tail is `TRAIL_MAX_LENGTH` behind
+/// up once the tail passes that reading: the tail is `trail_max_length` behind
 /// the head, and a trail shorter than that does not shrink until it is full.
 #[derive(Clone, Debug, Default)]
 struct Ring {
@@ -154,7 +154,7 @@ impl Ring {
     /// Follow the trail to `points` (tail first) from where it was last seen:
     /// the path from the old head through the corners since to the new head.
     /// `false` when it does not continue this ring.
-    fn follow(&mut self, points: &[Vec2]) -> bool {
+    fn follow(&mut self, points: &[Vec2], cap: f32) -> bool {
         let Some(at) = (0..points.len().saturating_sub(1))
             .rev()
             .find(|&j| on_leg(self.head, points[j], points[j + 1]))
@@ -171,7 +171,7 @@ impl Ring {
             .windows(2)
             .map(|p| f64::from(p[0].distance(p[1])))
             .sum();
-        let expected = (self.length + ridden).min(f64::from(TRAIL_MAX_LENGTH));
+        let expected = (self.length + ridden).min(f64::from(cap));
         if (total - expected).abs() > LENGTH_SLACK {
             return false;
         }
@@ -179,7 +179,7 @@ impl Ring {
             self.ride(to);
         }
         self.length = total;
-        let gone = f64::from(TRAIL_MAX_LENGTH);
+        let gone = f64::from(cap);
         while self
             .visits
             .front()
@@ -255,11 +255,12 @@ pub struct Rooms {
 impl Rooms {
     /// Follow every living trail of `riders` (id, alive, trail, head) to
     /// `tick` and return the grid of this tick. After more than
-    /// `MAX_FOLLOW_GAP` ticks (or going back in time) every trail is laid anew.
+    /// `max_follow_gap` ticks (or going back in time) every trail is laid anew.
     #[cfg_attr(feature = "profiling", inline(never))]
     pub fn update<'a>(
         &mut self,
         tick: u32,
+        params: &TickParams,
         walls: &[[f32; 4]],
         riders: impl Iterator<Item = (u64, bool, &'a shared::Trail, Vec2)> + Clone,
     ) -> Space {
@@ -269,7 +270,7 @@ impl Rooms {
         }
         if self
             .tick
-            .is_none_or(|last| tick < last || tick - last > MAX_FOLLOW_GAP)
+            .is_none_or(|last| tick < last || tick - last > max_follow_gap(params))
         {
             self.rings.clear();
         }
@@ -283,34 +284,34 @@ impl Rooms {
             if !alive {
                 continue;
             }
-            trail.points_into(head, &mut self.points);
+            trail.points_into(head, params.trail_max_length, &mut self.points);
             match self.rings.iter_mut().find(|ring| ring.id == id) {
                 Some(ring) => {
-                    if !ring.follow(&self.points) {
+                    if !ring.follow(&self.points, params.trail_max_length) {
                         ring.lay(&self.points);
                     }
                 }
                 None => self.rings.push(Ring::new(id, &self.points)),
             }
         }
-        self.space()
+        self.space(params)
     }
 
     /// The grid: walls, and each ring's cells by when the tail passes them.
-    fn space(&self) -> Space {
+    fn space(&self, params: &TickParams) -> Space {
         let mut free_at = self.base.clone();
-        let gone = f64::from(TRAIL_MAX_LENGTH);
+        let gone = f64::from(params.trail_max_length);
         let most = f64::from(FOREVER - 1);
         for ring in &self.rings {
             for &(cell, leave) in &ring.visits {
-                let frees = ((leave + gone - ring.odo) / f64::from(STEP))
+                let frees = ((leave + gone - ring.odo) / f64::from(params.base_step))
                     .ceil()
                     .clamp(0.0, most) as u16;
                 let at = &mut free_at[cell as usize];
                 *at = (*at).max(frees);
             }
         }
-        Space::from_fine(free_at)
+        Space::from_fine(free_at, CELL / params.base_step)
     }
 }
 
@@ -319,7 +320,7 @@ impl Space {
     /// the polyline of `Trail::points`, tail first. The same grid as
     /// [`Rooms::update`] gives for these trails.
     #[cfg_attr(feature = "profiling", inline(never))]
-    pub fn build(walls: &[[f32; 4]], trails: &[Vec<Vec2>]) -> Self {
+    pub fn build(params: &TickParams, walls: &[[f32; 4]], trails: &[Vec<Vec2>]) -> Self {
         let rooms = Rooms {
             walls: walls.to_vec(),
             base: walls_grid(walls),
@@ -331,11 +332,11 @@ impl Space {
             points: Vec::new(),
             tick: None,
         };
-        rooms.space()
+        rooms.space(params)
     }
 
     /// The grid of the fine cells `free_at`, and its coarse grid.
-    fn from_fine(free_at: Vec<u16>) -> Self {
+    fn from_fine(free_at: Vec<u16>, cell_ticks: f32) -> Self {
         // A coarse cell is the max of its `COARSE` x `COARSE` fine cells.
         let mut coarse = Vec::with_capacity(M * M);
         for row in free_at.chunks_exact(N * COARSE) {
@@ -351,7 +352,11 @@ impl Space {
                 coarse.push(frees);
             }
         }
-        Self { free_at, coarse }
+        Self {
+            free_at,
+            coarse,
+            cell_ticks,
+        }
     }
 
     /// Per coarse cell, the tick it frees up (see `race`).
@@ -475,14 +480,15 @@ impl Space {
         scratch.queue.push(start as u32);
         let (mut area, mut head) = (1, 0);
         // The queue holds the cells of one distance after the other; a cell
-        // one step further is reached `CELL_TICKS` later.
+        // one step further is reached `cell_ticks` later.
         let (mut level_end, mut depth) = (1, 0u16);
-        let mut arrive = at + CELL_TICKS as u32;
+        let cell_ticks = self.cell_ticks;
+        let mut arrive = at + cell_ticks as u32;
         'flood: while head < scratch.queue.len() && area < cap {
             if head == level_end {
                 level_end = scratch.queue.len();
                 depth += 1;
-                arrive = at + ((f32::from(depth) + 1.0) * CELL_TICKS) as u32;
+                arrive = at + ((f32::from(depth) + 1.0) * cell_ticks) as u32;
             }
             let cell = scratch.queue[head] as usize;
             head += 1;
@@ -569,6 +575,8 @@ fn side_cells(cell: usize) -> impl Iterator<Item = usize> {
 mod tests {
     use super::*;
 
+    const TICK: TickParams = TickParams::DEFAULT;
+
     fn walls(rect: [f32; 4]) -> Vec<[f32; 4]> {
         let [x0, y0, x1, y1] = rect;
         vec![
@@ -582,7 +590,7 @@ mod tests {
     #[test]
     fn a_closed_box_holds_its_own_cells_and_nothing_more() {
         // A 200 x 200 box: 10 x 10 cells, minus the ring its walls occupy.
-        let space = Space::build(&walls([-100.0, -100.0, 100.0, 100.0]), &[]);
+        let space = Space::build(&TICK, &walls([-100.0, -100.0, 100.0, 100.0]), &[]);
         let mut scratch = Scratch::default();
         let room = space.measure(&mut scratch, &[], Foes::Off, Vec2::ZERO, 0, 100_000);
         assert!((60..=100).contains(&room.area), "{}", room.area);
@@ -590,7 +598,7 @@ mod tests {
 
     #[test]
     fn a_line_in_the_open_does_not_hug_itself_but_hugs_a_wall() {
-        let space = Space::build(&walls([-300.0, -300.0, 300.0, 300.0]), &[]);
+        let space = Space::build(&TICK, &walls([-300.0, -300.0, 300.0, 300.0]), &[]);
         let mut scratch = Scratch::default();
         let open = [(Vec2::new(-100.0, 0.0), Vec2::new(100.0, 0.0))];
         let room = space.measure(&mut scratch, &open, Foes::Off, Vec2::new(0.0, 50.0), 0, 500);
@@ -602,7 +610,7 @@ mod tests {
 
     #[test]
     fn the_laid_trail_splits_a_region() {
-        let space = Space::build(&walls([-100.0, -100.0, 100.0, 100.0]), &[]);
+        let space = Space::build(&TICK, &walls([-100.0, -100.0, 100.0, 100.0]), &[]);
         let mut scratch = Scratch::default();
         let free = space.measure(
             &mut scratch,
@@ -636,7 +644,7 @@ mod tests {
         // there while an immediate one does not.
         let box_walls = walls([-300.0, -300.0, 300.0, 300.0]);
         let trail = vec![Vec2::new(0.0, -290.0), Vec2::new(0.0, 290.0)];
-        let space = Space::build(&box_walls, &[trail]);
+        let space = Space::build(&TICK, &box_walls, &[trail]);
         let mut scratch = Scratch::default();
         let now = space.measure(
             &mut scratch,
@@ -684,7 +692,7 @@ mod tests {
             'flood: while head < queue.len() && area < cap {
                 let cell = queue[head];
                 head += 1;
-                let arrive = at + ((f32::from(dist[cell]) + 1.0) * CELL_TICKS) as u32;
+                let arrive = at + ((f32::from(dist[cell]) + 1.0) * self.cell_ticks) as u32;
                 for next in side_cells(cell) {
                     let open =
                         scratch.laid[next] != stamp && u32::from(self.free_at[next]) <= arrive;
@@ -744,7 +752,7 @@ mod tests {
                     polyline(&mut rng, legs, 700.0)
                 })
                 .collect();
-            let space = Space::build(&arena, &trails);
+            let space = Space::build(&TICK, &arena, &trails);
             let legs = 1 + (rng.next(3.0) as usize);
             let path = polyline(&mut rng, legs, 200.0);
             let laid: Vec<(Vec2, Vec2)> = path.windows(2).map(|p| (p[0], p[1])).collect();
@@ -794,8 +802,7 @@ mod tests {
     /// trail over where its old one was); the followed grid, updated at
     /// irregular ticks with long gaps now and then (a room where no bot looks),
     /// against a grid built from nothing at the same ticks.
-    #[test]
-    fn the_followed_grid_is_the_grid_built_from_nothing() {
+    fn followed_grid_equals_fresh_grid(physics: TickParams) {
         use crate::plan::Action;
         use shared::physics::{RiderState, RiderStep, Segment, step_riders};
         use shared::{BASE_RUBBER, Trail, arena_walls};
@@ -854,11 +861,14 @@ mod tests {
             }
             let obstacles: Vec<Segment> = Segment::walls(&walls)
                 .chain(riders.iter().flat_map(|r| {
-                    Segment::trail_legs(&r.trail.points(r.state.position), r.owner.unwrap())
-                        .collect::<Vec<_>>()
+                    Segment::trail_legs(
+                        &r.trail.points(r.state.position, physics.trail_max_length),
+                        r.owner.unwrap(),
+                    )
+                    .collect::<Vec<_>>()
                 }))
                 .collect();
-            let outcomes = step_riders(&mut riders, &obstacles);
+            let outcomes = step_riders(&physics, &mut riders, &obstacles);
             for (i, outcome) in outcomes.iter().enumerate() {
                 if outcome.died {
                     riders[i] = spawn(&mut rng, i as u64);
@@ -893,6 +903,7 @@ mod tests {
             }
             let followed = rooms.update(
                 tick,
+                &physics,
                 &walls,
                 riders
                     .iter()
@@ -900,9 +911,9 @@ mod tests {
             );
             let trails: Vec<Vec<Vec2>> = riders
                 .iter()
-                .map(|r| r.trail.points(r.state.position))
+                .map(|r| r.trail.points(r.state.position, physics.trail_max_length))
                 .collect();
-            let fresh = Space::build(&walls, &trails);
+            let fresh = Space::build(&physics, &walls, &trails);
             for (cell, (&a, &b)) in followed.free_at.iter().zip(&fresh.free_at).enumerate() {
                 assert!(a.abs_diff(b) <= 1, "tick {tick} cell {cell}: {a} vs {b}");
             }
@@ -916,8 +927,23 @@ mod tests {
     }
 
     #[test]
+    fn the_followed_grid_is_the_grid_built_from_nothing() {
+        followed_grid_equals_fresh_grid(TICK);
+    }
+
+    /// The same at a shorter trail cap.
+    #[test]
+    fn the_followed_grid_is_the_grid_built_from_nothing_at_other_physics() {
+        let physics = shared::SimParams {
+            trail_max_length: 1200.0,
+            ..shared::SimParams::DEFAULT
+        };
+        followed_grid_equals_fresh_grid(TickParams::from(&physics, shared::TICK_SECS));
+    }
+
+    #[test]
     fn the_cap_is_strict() {
-        let space = Space::build(&walls([-300.0, -300.0, 300.0, 300.0]), &[]);
+        let space = Space::build(&TICK, &walls([-300.0, -300.0, 300.0, 300.0]), &[]);
         let mut scratch = Scratch::default();
         for cap in [2, 3, 50, 99] {
             let room = space.measure(&mut scratch, &[], Foes::Off, Vec2::ZERO, 0, cap);

@@ -214,6 +214,7 @@ impl Atlas {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Room);
         rooms.update(
             world.tick,
+            &world.physics,
             &world.walls,
             world
                 .riders
@@ -244,7 +245,11 @@ impl Atlas {
             .map(|r| crate::strategy::Source {
                 id: r.id,
                 pos: r.pos,
-                cost: crate::planner::cell_cost(r.speed_mult.max(r.target_speed_mult), min_cruise),
+                cost: crate::planner::cell_cost(
+                    self.world.physics.base_step,
+                    r.speed_mult.max(r.target_speed_mult),
+                    min_cruise,
+                ),
             })
             .collect()
     }
@@ -280,9 +285,10 @@ impl Atlas {
         side: bool,
     ) -> f32 {
         let (bucket, always) = self.gather(origin, dir);
-        nearest(bucket, owner, origin, dir, side)
-            .min(nearest(always, owner, origin, dir, side))
-            .min(nearest(extra, owner, origin, dir, side))
+        let tick = &self.world.physics;
+        nearest(tick, bucket, owner, origin, dir, side)
+            .min(nearest(tick, always, owner, origin, dir, side))
+            .min(nearest(tick, extra, owner, origin, dir, side))
     }
 
     /// `shared::physics::nearest` over the gathered obstacles.
@@ -387,7 +393,14 @@ mod tests {
                         for (dx, dy) in [(0.0, 0.0), (0.4, 0.7), (-400.0 - x as f32, 0.0)] {
                             let origin = Vec2::new(x as f32 + dx, y as f32 + dy);
                             for dir in dirs {
-                                let want = nearest(atlas.obstacles(), owner, origin, dir, side);
+                                let want = nearest(
+                                    &atlas.world.physics,
+                                    atlas.obstacles(),
+                                    owner,
+                                    origin,
+                                    dir,
+                                    side,
+                                );
                                 let got = atlas.nearest(owner, origin, dir, side);
                                 assert_eq!(want.to_bits(), got.to_bits(), "{origin} {dir}");
                             }

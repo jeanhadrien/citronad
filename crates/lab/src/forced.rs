@@ -24,8 +24,9 @@
 //! pocket, so it stays a pure self-kill; a pocket whose opponent walls are
 //! older than the window was entered knowingly and stays one too.
 
-use bots::space::{Foes, STEP, Scratch, Space};
+use bots::space::{Foes, Scratch, Space};
 use glam::Vec2;
+use shared::TickParams;
 
 use crate::sim::{Event, EventKind, RiderView};
 
@@ -37,6 +38,8 @@ const POCKET_CELLS: f32 = 300.0;
 const WINDOW: u32 = 240;
 /// The flood stops counting here.
 const CAP: u32 = 3000;
+/// The physics the attribution assumes (the lab's scenarios run the defaults).
+const TICK: TickParams = TickParams::DEFAULT;
 
 /// A trail segment, and whether it was laid during the last `WINDOW` ticks.
 struct Seg {
@@ -77,7 +80,7 @@ pub fn forced_by(
                     .map(|seg| vec![seg.a, seg.b])
             })
             .collect();
-        let space = Space::build(walls, &lines);
+        let space = Space::build(&TICK, walls, &lines);
         space
             .measure(&mut scratch, &[], Foes::Off, head, 0, CAP)
             .area
@@ -131,7 +134,7 @@ fn segments(rider: &RiderView, events: &[Event], tick: u32) -> Vec<Seg> {
             });
             continue;
         }
-        let reach = WINDOW as f32 * STEP * rider.speed.max(1.0);
+        let reach = WINDOW as f32 * TICK.base_step * rider.speed.max(1.0);
         let cut = a.lerp(b, (1.0 - reach / a.distance(b).max(0.001)).clamp(0.0, 1.0));
         segs.push(Seg {
             a,

@@ -269,8 +269,10 @@ impl Scene {
             {
                 return fail("a trail leg is not along x or y");
             }
-            if points.len() > 1 && shared::polyline::length(&points) > shared::TRAIL_MAX_LENGTH {
-                return fail("trail longer than TRAIL_MAX_LENGTH");
+            if points.len() > 1
+                && shared::polyline::length(&points) > shared::SimParams::DEFAULT.trail_max_length
+            {
+                return fail("trail longer than the trail cap");
             }
         }
         Ok(())

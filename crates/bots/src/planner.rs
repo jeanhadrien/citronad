@@ -9,8 +9,8 @@
 //! what it does.
 
 use glam::Vec2;
-use shared::physics::{Segment, nearest, normal_step, ray_hit, rubber_zone};
-use shared::{BASE_RUBBER, GRIND_RANGE, RUBBER_APPROACH, RUBBER_COST, rotate_left, rotate_right};
+use shared::physics::{Segment, nearest, normal_step, ray_hit, rubber_cost, rubber_zone};
+use shared::{rotate_left, rotate_right};
 
 use crate::atlas::Atlas;
 use crate::config::BotBuild;
@@ -22,7 +22,7 @@ use crate::objective::{Terms, Weights};
 use crate::plan::{Action, Kind, MAX_TURNS, Maneuver, Turn};
 use crate::race::{self, Cells, Laid, MAX_RACERS};
 use crate::schedule::Tier;
-use crate::space::{CELL, COARSE, Foes, STEP, Scratch, Space};
+use crate::space::{CELL, COARSE, Foes, Scratch, Space};
 use crate::style::{Figure, Progress};
 use crate::tuning::Tuning;
 use crate::world::{RiderSnapshot, WorldSnapshot};
@@ -289,13 +289,17 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         atlas,
         space: atlas.space(),
         params,
-        step: STEP * rider.target_speed_mult.max(t.room.min_cruise),
+        step: world.physics.base_step * rider.target_speed_mult.max(t.room.min_cruise),
         scale: 1.0 + params.noise * noise::unit(params.seed, world.tick, 0, 0),
         foes: Vec::new(),
         ramp: 1.0 + (params.age as f32 / t.engage.ramp).min(t.engage.max - 1.0),
         weights: params.weights,
-        figure: Figure::of(&params.weights, &t.artist)
-            .map(|figure| (figure, figure.progress(&rider.trail.points(rider.pos)))),
+        figure: Figure::of(&params.weights, &t.artist).map(|figure| {
+            let points = rider
+                .trail
+                .points(rider.pos, world.physics.trail_max_length);
+            (figure, figure.progress(&points))
+        }),
         map: None,
     };
     cx.foes = foes(&cx);
@@ -445,8 +449,8 @@ fn sort(scored: &mut [Scored]) {
 }
 
 /// Ticks a rider at `speed` (at least `min_cruise`) needs to cross one coarse cell.
-pub(crate) fn cell_cost(speed: f32, min_cruise: f32) -> u16 {
-    (CELL * COARSE as f32 / (STEP * speed.max(min_cruise)))
+pub(crate) fn cell_cost(base_step: f32, speed: f32, min_cruise: f32) -> u16 {
+    (CELL * COARSE as f32 / (base_step * speed.max(min_cruise)))
         .round()
         .max(1.0) as u16
 }
@@ -474,7 +478,7 @@ fn foes(cx: &Context) -> Vec<Foe> {
         .map(|(_, index)| {
             let r = &cx.world.riders[index];
             let speed = r.speed_mult.max(r.target_speed_mult);
-            let pace = STEP * speed.max(t.room.min_cruise);
+            let pace = cx.world.physics.base_step * speed.max(t.room.min_cruise);
             let hit = cx.atlas.facts(index).clear;
             Foe {
                 index,
@@ -485,7 +489,7 @@ fn foes(cx: &Context) -> Vec<Foe> {
                 pace,
                 rubber: r.rubber,
                 clear: hit,
-                cost: cell_cost(speed, t.room.min_cruise),
+                cost: cell_cost(cx.world.physics.base_step, speed, t.room.min_cruise),
             }
         })
         .collect()
@@ -608,11 +612,12 @@ fn race_top(
             // Grinding on the way changes how fast the line is ridden, and how
             // fast the bot rides on after it.
             let speed = scored[i].speed;
+            let base_step = cx.world.physics.base_step;
             let (pace, onward) = (
-                STEP * speed.mean.max(t.room.min_cruise),
-                STEP * speed.end.max(t.room.min_cruise),
+                base_step * speed.mean.max(t.room.min_cruise),
+                base_step * speed.end.max(t.room.min_cruise),
             );
-            let mut costs = vec![cell_cost(speed.end, t.room.min_cruise)];
+            let mut costs = vec![cell_cost(base_step, speed.end, t.room.min_cruise)];
             costs.extend(&foe_costs);
             let mut lines = laid_legs(path, pace);
             // The bot rides straight on after its maneuver.
@@ -657,7 +662,8 @@ fn race_top(
     let vulnerability = |foe: usize| {
         (1.0 + base[foe + 1] as f32).ln()
             + t.target.distance * me.distance(cx.foes[foe].pos) / 1000.0
-            - t.target.rubber * (1.0 - cx.foes[foe].rubber / BASE_RUBBER).clamp(0.0, 1.0)
+            - t.target.rubber
+                * (1.0 - cx.foes[foe].rubber / cx.world.physics.base_rubber).clamp(0.0, 1.0)
     };
     let best = (0..racers.len()).min_by(|&a, &b| vulnerability(a).total_cmp(&vulnerability(b)))?;
     // Only a foe the race covered can stay the target: the others have no cells.
@@ -713,7 +719,7 @@ fn cut_off(cx: &Context, mine: &[Laid], foe: &Foe) -> f32 {
     let cut = &cx.params.tuning.cut;
     let mut best = 0.0f32;
     for leg in mine {
-        let Some(along) = ray_hit(foe.pos, dir, leg.from, leg.to) else {
+        let Some(along) = ray_hit(&cx.world.physics, foe.pos, dir, leg.from, leg.to) else {
             continue;
         };
         if along > foe.clear {
@@ -1002,9 +1008,9 @@ fn lanes(cx: &Context, scratch: &mut Scratch) -> Vec<Maneuver> {
                     .filter(|s| s.owner != me)
                     .copied(),
             );
-            nearest(&scratch.gather, None, pos, side, true)
+            nearest(&cx.world.physics, &scratch.gather, None, pos, side, true)
         };
-        if !(GRIND_RANGE..lanes.lane_reach).contains(&beside) {
+        if !(cx.world.physics.grind_range..lanes.lane_reach).contains(&beside) {
             continue;
         }
         let at = ((beside - lanes.grind_gap) / cx.step).floor() as u32;
@@ -1135,10 +1141,11 @@ fn engage(cx: &Context, path: &Path) -> f32 {
 /// runs into an obstacle burns everything.
 fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
     if path.blocked {
-        return BASE_RUBBER;
+        return cx.world.physics.base_rubber;
     }
+    let tick = &cx.world.physics;
     let cruise = speed.mean.max(cx.params.tuning.room.min_cruise);
-    let (zone, normal) = (rubber_zone(cruise), normal_step(cruise));
+    let (zone, normal) = (rubber_zone(tick, cruise), normal_step(tick, cruise));
     let mut burn = 0.0;
     for (from, to) in path.legs() {
         let dir = (to - from).normalize_or_zero();
@@ -1146,11 +1153,11 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
         if ahead >= zone {
             continue;
         }
-        // Each tick in the zone closes `RUBBER_APPROACH` of the gap, so the
+        // Each tick in the zone closes `rubber_approach` of the gap, so the
         // gap shrinks geometrically from the zone's edge down to `ahead`.
-        let ticks = (zone / ahead.max(0.5)).ln() / -(1.0 - RUBBER_APPROACH).ln();
+        let ticks = (zone / ahead.max(0.5)).ln() / -(1.0 - tick.rubber_approach).ln();
         let lost = ticks * normal - (zone - ahead);
-        burn += lost.max(0.0) * RUBBER_COST * 2.0 / (1.0 + cruise);
+        burn += rubber_cost(tick, cruise, lost.max(0.0));
     }
     burn
 }
@@ -1218,12 +1225,13 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let (lo, hi) = path.bounds();
     scratch.gather.clear();
     cx.atlas.gather_box(
-        lo - Vec2::splat(GRIND_RANGE + 1.0),
-        hi + Vec2::splat(GRIND_RANGE + 1.0),
+        lo - Vec2::splat(cx.world.physics.grind_range + 1.0),
+        hi + Vec2::splat(cx.world.physics.grind_range + 1.0),
         |s| s.owner != Some(cx.me as u64),
         &mut scratch.gather,
     );
     let speed = grind::along(
+        &cx.world.physics,
         &scratch.gather,
         &laid,
         cx.rider.target_speed_mult,

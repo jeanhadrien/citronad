@@ -14,7 +14,6 @@ use glam::Vec2;
 use crate::atlas::Atlas;
 use crate::planner::{Mode, Outcome, Params, heat};
 use crate::schedule::Tier;
-use crate::space::STEP;
 use crate::style::Figure;
 use crate::tuning::Replan;
 
@@ -145,7 +144,8 @@ impl Seen {
         let world = &atlas.world;
         let age = world.tick.saturating_sub(self.tick);
         let rider = &world.riders[me];
-        let pace = STEP * rider.target_speed_mult.max(params.tuning.room.min_cruise);
+        let pace =
+            world.physics.base_step * rider.target_speed_mult.max(params.tuning.room.min_cruise);
         if !self.open
             || self.engaged
             || atlas.facts(me).clear < tuning.calm_ticks * pace

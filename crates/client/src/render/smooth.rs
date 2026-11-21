@@ -23,7 +23,11 @@ use lightyear::prelude::{
     RollbackSystems, SyncEvent, Tick, interpolation_fraction,
 };
 use shared::polyline::{arc_to_end, interpolate_trail, truncate_back};
-use shared::{IsAlive, LifeGeneration, Player, PlayerInput, Position, Trail};
+use shared::{IsAlive, LifeGeneration, Player, PlayerInput, Position, TickParams, Trail};
+
+/// The trail cap of the drawn geometry: the compiled default, until this reads
+/// the replicated `SimParams`.
+const TRAIL_CAP: f32 = TickParams::DEFAULT.trail_max_length;
 
 /// Time constant of the rollback-correction catch-up (4x it is about 100 ms).
 const LAG_DECAY_SECS: f32 = 0.025;
@@ -75,7 +79,7 @@ impl Rendered {
     /// fallback). Fills the existing buffer.
     fn snap(&mut self, trail: &Trail, head: Vec2) {
         self.head = head;
-        trail.points_into(head, &mut self.trail);
+        trail.points_into(head, TRAIL_CAP, &mut self.trail);
     }
 }
 
@@ -194,7 +198,7 @@ fn capture_predicted_head(mut riders: Query<&mut OwnRider>) {
 /// tick the prediction had reached, so the difference is the correction alone.
 fn measure_correction(mut riders: Query<(&Trail, &Position, &mut OwnRider)>) {
     for (trail, position, mut own) in &mut riders {
-        let corrected = trail.points(position.0);
+        let corrected = trail.points(position.0, TRAIL_CAP);
         own.lag = match correction_lag(&corrected, own.predicted_before_rollback) {
             Some(correction) => (own.lag + correction).min(MAX_LAG),
             None => 0.0,
@@ -248,7 +252,7 @@ fn update_own_riders(
         own.teleported = false;
 
         let head = own.prev.lerp(own.curr, fixed.overstep_fraction());
-        trail.points_into(position.0, &mut rendered.trail);
+        trail.points_into(position.0, TRAIL_CAP, &mut rendered.trail);
         rendered.head = draw_head(&mut rendered.trail, head, own.lag);
     }
 }
@@ -312,11 +316,13 @@ fn interpolated_points(
         .take_while(|&i| heads.get_nth_tick(i).is_some_and(|t| t <= tick))
         .last()?;
     let (start_tick, start_head) = heads.get_nth_present(before)?;
-    let start = trails.get_present(start_tick)?.points(start_head.0);
+    let start = trails
+        .get_present(start_tick)?
+        .points(start_head.0, TRAIL_CAP);
     let end = heads
         .get_nth_present(before + 1)
         .and_then(|(end_tick, end_head)| {
-            let end = trails.get_present(end_tick)?.points(end_head.0);
+            let end = trails.get_present(end_tick)?.points(end_head.0, TRAIL_CAP);
             Some((end_tick, end))
         });
     let Some((end_tick, end)) = end else {
@@ -369,7 +375,7 @@ mod tests {
                 .newest_present()
                 .unwrap()
                 .1
-                .points(Vec2::new(10.0, 4.0))
+                .points(Vec2::new(10.0, 4.0), TRAIL_CAP)
         );
     }
 

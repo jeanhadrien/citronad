@@ -160,7 +160,8 @@ pub fn render(lab: &Lab, view: View, pixels: u32) -> Pixmap {
     }
 
     for rider in lab.riders() {
-        let zone_px = shared::physics::rubber_zone(rider.target) * canvas.scale();
+        let zone_px = shared::physics::rubber_zone(&shared::TickParams::DEFAULT, rider.target)
+            * canvas.scale();
         let rgb = PALETTE[rider.index % PALETTE.len()].1;
         for death in &rider.deaths {
             let (d, r) = (*death, 5.0 / canvas.scale());

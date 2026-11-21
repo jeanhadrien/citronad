@@ -95,16 +95,24 @@ fn death_cause(victim: Entity, front: Option<Contact>) -> DeathCause {
 /// not separate confirmed/predicted copies.
 pub fn simulate_players(
     role: Res<SimulationRole>,
-    arena: Query<&WallSegments, With<Arena>>,
+    arena: Query<(&WallSegments, &SimParams), With<Arena>>,
     timeline: Option<Res<LocalTimeline>>,
     mut players: ParamSet<(ObstacleQuery, CycleQuery)>,
     mut deaths: Option<ResMut<DeathLog>>,
 ) {
     let tick = timeline.map(|t| t.tick() - 1);
     let mut obstacles = Vec::new();
-    for walls in &arena {
+    for (walls, _) in &arena {
         obstacles.extend(Segment::walls(&walls.0));
     }
+    let tick_params = TickParams::from(
+        arena
+            .iter()
+            .map(|(_, params)| params)
+            .next()
+            .unwrap_or(&SimParams::DEFAULT),
+        TICK_SECS,
+    );
     let mut points = Vec::new();
     for player in &players.p0() {
         let (trail, head, alive) = if *role == SimulationRole::Client && !player.predicted {
@@ -132,7 +140,7 @@ pub fn simulate_players(
         if !alive.0 {
             continue;
         }
-        trail.points_into(head.0, &mut points);
+        trail.points_into(head.0, tick_params.trail_max_length, &mut points);
         obstacles.extend(Segment::trail_legs(&points, player.entity.to_bits()));
     }
 
@@ -174,7 +182,7 @@ pub fn simulate_players(
 
     // On clients only the own rider is stepped, so crossings with opponents
     // are not predicted; the server's resolution arrives as a correction.
-    let outcomes = step_riders(&mut steps, &obstacles);
+    let outcomes = step_riders(&tick_params, &mut steps, &obstacles);
     let mut cycles = players.p1();
     for (((entity, before), step), outcome) in entities.into_iter().zip(steps).zip(outcomes) {
         let Ok(mut player) = cycles.get_mut(entity) else {

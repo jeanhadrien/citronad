@@ -10,8 +10,7 @@ use bevy_egui::{EguiContexts, egui};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Predicted};
 use shared::{
-    ARENA_WIDTH, BASE_SPEED, BotDebug, Direction, DisplayName, IsAlive, Player, PlayerInput,
-    TICK_SECS,
+    ARENA_WIDTH, BotDebug, Direction, DisplayName, IsAlive, Player, PlayerInput, TickParams,
 };
 
 use crate::connection::{ConnectionPhase, Session};
@@ -108,7 +107,7 @@ pub fn cell_center(gx: usize, gy: usize) -> Vec2 {
 
 /// The three one-step fork positions: Hold / Left / Right.
 pub fn fork_positions(pos: Vec2, dir: Vec2) -> [Vec2; 3] {
-    let step = BASE_SPEED * TICK_SECS;
+    let step = TickParams::DEFAULT.base_step;
     [
         pos + dir * step,
         pos + shared::rotate_left(dir) * step,
@@ -463,7 +462,7 @@ mod tests {
     #[test]
     fn forks_step_off_heading() {
         let forks = fork_positions(Vec2::ZERO, Vec2::X);
-        let step = BASE_SPEED * TICK_SECS;
+        let step = TickParams::DEFAULT.base_step;
         assert_eq!(forks[0], Vec2::new(step, 0.0));
         assert_eq!(forks[1], Vec2::new(0.0, step));
         assert_eq!(forks[2], Vec2::new(0.0, -step));

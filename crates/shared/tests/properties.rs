@@ -129,7 +129,10 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
             let alive = world.get::<IsAlive>(entity).unwrap().0;
             if alive {
                 let head = world.get::<Position>(entity).unwrap().0;
-                let trail = world.get::<Trail>(entity).unwrap().points(head);
+                let trail = world
+                    .get::<Trail>(entity)
+                    .unwrap()
+                    .points(head, TRAIL_MAX_LENGTH);
                 obstacles.extend(trail.windows(2).map(|w| [w[0], w[1]]));
             }
             before.push(Before {
@@ -184,7 +187,7 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
                 "tick {tick}: moved {} in one tick",
                 position.distance(before.position)
             );
-            let trail = corners.points(position);
+            let trail = corners.points(position, TRAIL_MAX_LENGTH);
             prop_assert_eq!(trail.last().copied(), Some(position));
             // Pruning leaves at most one corner behind the tail.
             prop_assert!(

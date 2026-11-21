@@ -9,6 +9,7 @@ pub mod constants;
 pub mod elimination;
 pub mod match_rules;
 pub mod math;
+pub mod params;
 pub mod physics;
 pub mod polyline;
 pub mod probe;
@@ -30,5 +31,6 @@ pub use match_rules::{
     EndRules, MatchFlow, MatchRules, MatchStep, Respawn, Roster, RoundEnd, round_winner, top_scorer,
 };
 pub use math::*;
+pub use params::*;
 pub use physics::*;
 pub use systems::player::*;

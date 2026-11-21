@@ -307,7 +307,8 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
                 cadence_looks,
                 quiet_looks,
                 pattern_len: patterned[seat],
-                ridden_len: stats.speed_sum * f64::from(shared::BASE_SPEED) / TICK_HZ,
+                ridden_len: stats.speed_sum * f64::from(shared::SimParams::DEFAULT.base_speed)
+                    / TICK_HZ,
                 build,
                 rounds: lab.rounds().len() as u32,
                 wins: lab
