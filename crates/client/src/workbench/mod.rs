@@ -25,6 +25,7 @@
 mod bots_tab;
 mod match_tab;
 mod panel;
+mod session_tab;
 pub mod value;
 
 use bevy::ecs::component::Mutable;
@@ -313,6 +314,7 @@ pub fn add_workbench(app: &mut App) {
     expose_client_params(app);
     match_tab::add_match_tab(app);
     bots_tab::add_bots_tab(app);
+    session_tab::add_session_tab(app);
 }
 
 /// The rest of the client inventory (`plans/workbench.md`, Category A).

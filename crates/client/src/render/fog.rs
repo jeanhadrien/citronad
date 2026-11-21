@@ -284,7 +284,7 @@ fn fog_lifecycle(
 /// Each frame: size the mask and the quad to the window, rebuild the visible
 /// area from the local rider's pose and every trail drawn.
 fn update_fog(
-    time: Res<Time>,
+    (time, rate): (Res<Time>, Option<Res<shared::TickRate>>),
     theme: Res<Theme>,
     view: Res<FogViewParams>,
     look: Res<ArenaLookParams>,
@@ -380,7 +380,7 @@ fn update_fog(
 
     let polygon = pose.map_or_else(Vec::new, |(eye, heading)| {
         visibility_polygon(
-            &TickParams::from(&sim, TICK_SECS),
+            &TickParams::from(&sim, rate.as_deref().map_or(TICK_SECS, |r| r.tick_secs())),
             eye,
             heading,
             rules.cone_angle,

@@ -29,6 +29,10 @@ pub enum Respawn {
 /// Ticks a dead automatic rider (a bot) waits before it rides again, in a
 /// round with respawns.
 pub const RESPAWN_DELAY_TICKS: u32 = 240;
+/// [`RESPAWN_DELAY_TICKS`] in seconds (at the compiled rate): what a session
+/// at another rate waits.
+pub const RESPAWN_DELAY_SECS: f64 = 2.0;
+const _: () = assert!(RESPAWN_DELAY_SECS * crate::constants::TICK_HZ == RESPAWN_DELAY_TICKS as f64);
 
 impl Respawn {
     /// Ticks between a death and an automatic respawn, `None` when riders
@@ -91,17 +95,18 @@ pub struct MatchRules {
     pub needs_human: bool,
 }
 
-/// `secs` seconds in ticks.
-pub fn secs_to_ticks(secs: u32) -> u32 {
-    (f64::from(secs) * TICK_HZ) as u32
+/// `secs` seconds in ticks at `hz` ticks per second.
+pub fn secs_to_ticks(secs: u32, hz: f64) -> u32 {
+    (f64::from(secs) * hz) as u32
 }
 
+// Serde defaults cannot know the session's rate: the compiled one.
 fn default_intermission() -> u32 {
-    secs_to_ticks(3)
+    secs_to_ticks(3, TICK_HZ)
 }
 
 fn default_final_intermission() -> u32 {
-    secs_to_ticks(8)
+    secs_to_ticks(8, TICK_HZ)
 }
 
 fn one_round() -> u32 {
@@ -401,10 +406,11 @@ impl MatchFlow {
         }
     }
 
-    /// Whole seconds left on this phase's clock, `None` without a limit.
-    pub fn secs_left(&self) -> Option<u16> {
+    /// Whole seconds left on this phase's clock at `hz` ticks per second,
+    /// `None` without a limit.
+    pub fn secs_left(&self, hz: f64) -> Option<u16> {
         self.clock_len().map(|len| {
-            let left = len.saturating_sub(self.ticks).div_ceil(TICK_HZ as u32);
+            let left = (f64::from(len.saturating_sub(self.ticks)) / hz).ceil() as u32;
             left.min(u32::from(u16::MAX)) as u16
         })
     }
@@ -789,16 +795,16 @@ mod tests {
 
     #[test]
     fn the_clock_counts_down_in_whole_seconds() {
-        let mut flow = MatchFlow::new(rounds_of(2, Some(secs_to_ticks(90))));
-        assert_eq!(flow.secs_left(), None);
+        let mut flow = MatchFlow::new(rounds_of(2, Some(secs_to_ticks(90, TICK_HZ))));
+        assert_eq!(flow.secs_left(TICK_HZ), None);
         let riders = entities(2);
         step(&mut flow, 2, &riders);
-        assert_eq!(flow.secs_left(), Some(1));
+        assert_eq!(flow.secs_left(TICK_HZ), Some(1));
         flow.enter(MatchPhase::Free, 0);
         playing(&mut flow, &riders);
-        assert_eq!(flow.secs_left(), Some(90));
-        idle(&mut flow, &riders, secs_to_ticks(1));
-        assert_eq!(flow.secs_left(), Some(89));
+        assert_eq!(flow.secs_left(TICK_HZ), Some(90));
+        idle(&mut flow, &riders, secs_to_ticks(1, TICK_HZ));
+        assert_eq!(flow.secs_left(TICK_HZ), Some(89));
     }
 
     #[test]

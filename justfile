@@ -13,6 +13,8 @@ prod_manager := "https://server-manager.tronzero.dev/"
 # `play` defaults; set the env var beforehand to override (0 = no simulated ping).
 sim_latency := env("TRON_SIM_LATENCY_MS", "20")
 local_config := env("SERVER_CONFIG", "crates/server/config/local.toml")
+# Tick rate of the session, the server and the client alike (they must agree); `TRON_TICK_HZ=60 just play`.
+tick_hz := env("TRON_TICK_HZ", "120")
 
 # List the tasks
 default:
@@ -25,6 +27,7 @@ default:
 # Server + bots + a client that joins by itself with a simulated 20 ms RTT; profile: dev | release
 [env("TRON_AUTOCONNECT", "127.0.0.1:5000")]
 [env("TRON_SIM_LATENCY_MS", sim_latency)]
+[env("TRON_TICK_HZ", tick_hz)]
 [env("SERVER_CONFIG", local_config)]
 [group('play')]
 [windows]
@@ -38,6 +41,7 @@ play profile="dev":
 # Server + bots + a client that joins by itself with a simulated 20 ms RTT; profile: dev | release
 [env("TRON_AUTOCONNECT", "127.0.0.1:5000")]
 [env("TRON_SIM_LATENCY_MS", sim_latency)]
+[env("TRON_TICK_HZ", tick_hz)]
 [env("SERVER_CONFIG", local_config)]
 [group('play')]
 [unix]

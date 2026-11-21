@@ -102,7 +102,7 @@ impl Default for MatchDraft {
     fn default() -> Self {
         // The embedded local config always parses (the server tests load it);
         // the compiled defaults stand in if it ever did not.
-        Self::from_tuning(&server::embedded::local_tuning().unwrap_or_default())
+        Self::from_tuning(&server::embedded::local_tuning(None).unwrap_or_default())
     }
 }
 
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn a_draft_round_trips_through_the_tuning() {
-        let mut tuning = server::embedded::local_tuning().unwrap();
+        let mut tuning = server::embedded::local_tuning(None).unwrap();
         tuning.physics.base_speed = 500.0;
         tuning.fog = Some(FogRules {
             glow_radius: Some(33.0),
@@ -977,7 +977,7 @@ mod tests {
 
     #[test]
     fn the_status_tells_applied_from_pending_from_unsent() {
-        let applied = server::embedded::local_tuning().unwrap();
+        let applied = server::embedded::local_tuning(None).unwrap();
         let mut state = TuningState::new(applied.clone());
         let mut draft = MatchDraft::from_tuning(&applied);
         assert_eq!(status(&draft, &state), DraftStatus::Applied);

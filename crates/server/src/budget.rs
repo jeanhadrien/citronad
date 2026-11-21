@@ -12,7 +12,8 @@ use shared::TICK_HZ;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Meter {
     /// `TurnBatch` messages: one per client tick while turns are unacked, so
-    /// 120/s at most; the allowance leaves room for catch-up bursts.
+    /// one per tick of the session's rate (120/s by default) at most; the
+    /// allowance leaves room for catch-up bursts.
     TurnBatches,
     /// Turn commands refused on receipt (stale life, dead rider, too far
     /// ahead, queue full). Resent copies of decided commands do not count.
@@ -52,9 +53,9 @@ impl Meter {
         }
     }
 
-    fn allowance_per_sec(self) -> u32 {
+    fn allowance_per_sec(self, hz: f64) -> u32 {
         match self {
-            Self::TurnBatches => 5 * TICK_HZ as u32,
+            Self::TurnBatches => 5 * hz.max(1.0) as u32,
             Self::TurnRejections => 60,
             Self::SessionRequests
             | Self::RespawnRequests
@@ -85,15 +86,34 @@ struct Window {
 }
 
 /// Lives on the client link entity, so it dies with the connection.
-#[derive(Component, Default, Debug)]
+#[derive(Component, Debug)]
 pub struct LinkBudget {
+    /// The session's tick rate: what a well-behaved client's per-tick
+    /// messages are counted against.
+    hz: f64,
     windows: [Window; Meter::COUNT],
     /// Leaky-bucket fill of the soft chat limit, as of `chat_at`.
     chat_fill: f64,
     chat_at: f64,
 }
 
+impl Default for LinkBudget {
+    fn default() -> Self {
+        Self::at(TICK_HZ)
+    }
+}
+
 impl LinkBudget {
+    /// A budget for a link of a session running at `hz`.
+    pub fn at(hz: f64) -> Self {
+        Self {
+            hz,
+            windows: [Window::default(); Meter::COUNT],
+            chat_fill: 0.0,
+            chat_at: 0.0,
+        }
+    }
+
     /// Soft chat limit: a leaky bucket of [`CHAT_BURST`] messages draining at
     /// [`CHAT_REFILL_PER_SEC`]. `false` means drop this message (the link
     /// stays open); a dropped message does not count against the bucket.
@@ -121,7 +141,7 @@ impl LinkBudget {
             };
         }
         window.used = window.used.saturating_add(n);
-        let allowed = window.used <= meter.allowance_per_sec();
+        let allowed = window.used <= meter.allowance_per_sec(self.hz);
         if !allowed {
             count_denied(meter.label());
         }
@@ -136,7 +156,7 @@ mod tests {
     #[test]
     fn allowance_resets_every_second_and_meters_are_independent() {
         let mut budget = LinkBudget::default();
-        let limit = Meter::SessionRequests.allowance_per_sec();
+        let limit = Meter::SessionRequests.allowance_per_sec(TICK_HZ);
         for _ in 0..limit {
             assert!(budget.spend(Meter::SessionRequests, 1, 10.0));
         }
@@ -148,7 +168,7 @@ mod tests {
     #[test]
     fn look_changes_have_their_own_meter() {
         let mut budget = LinkBudget::default();
-        for _ in 0..Meter::LookChanges.allowance_per_sec() {
+        for _ in 0..Meter::LookChanges.allowance_per_sec(TICK_HZ) {
             assert!(budget.spend(Meter::LookChanges, 1, 5.0));
         }
         assert!(!budget.spend(Meter::LookChanges, 1, 5.5));
@@ -159,7 +179,7 @@ mod tests {
     #[test]
     fn figure_subscriptions_have_their_own_meter() {
         let mut budget = LinkBudget::default();
-        for _ in 0..Meter::FigureSubscriptions.allowance_per_sec() {
+        for _ in 0..Meter::FigureSubscriptions.allowance_per_sec(TICK_HZ) {
             assert!(budget.spend(Meter::FigureSubscriptions, 1, 3.0));
         }
         assert!(!budget.spend(Meter::FigureSubscriptions, 1, 3.5));
@@ -187,5 +207,23 @@ mod tests {
             let now = f64::from(tick) / TICK_HZ;
             assert!(budget.spend(Meter::TurnBatches, 1, now));
         }
+    }
+
+    /// The turn-batch allowance follows the rate: one batch per tick of any
+    /// session stays far inside it.
+    #[test]
+    fn the_turn_batch_allowance_follows_the_tick_rate() {
+        for hz in [60.0, 120.0, 240.0, 1000.0] {
+            let mut budget = LinkBudget::at(hz);
+            for tick in 0..10 * hz as u32 {
+                assert!(budget.spend(Meter::TurnBatches, 1, f64::from(tick) / hz));
+            }
+        }
+        // 120/s is not enough for 240 Hz clients of a 60 Hz allowance.
+        let mut slow = LinkBudget::at(60.0);
+        let burst = (0..1000)
+            .filter(|_| !slow.spend(Meter::TurnBatches, 1, 5.0))
+            .count();
+        assert!(burst > 0, "a flood is still refused");
     }
 }

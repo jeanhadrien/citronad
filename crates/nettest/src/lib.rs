@@ -144,6 +144,29 @@ impl Net {
         }
     }
 
+    /// Like [`Net::new`], the whole session at `hz` ticks per second.
+    pub fn at_rate(hz: f64) -> Self {
+        let port = free_port();
+        Self {
+            server: TestServer::at_rate(port, hz, Impairment::NONE),
+            clients: Vec::new(),
+            port,
+            web: None,
+            impairment: Impairment::NONE,
+            last_step: Instant::now(),
+            server_wait: server_wait_from_env(),
+            last_server_update: Instant::now(),
+        }
+    }
+
+    /// Spawn a client running at `hz` ticks per second; returns its index.
+    pub fn add_client_at_rate(&mut self, hz: f64) -> usize {
+        let mut client = TestClient::at_rate(hz, self.impairment);
+        client.connect_as(self.port, "Player");
+        self.clients.push(client);
+        self.clients.len() - 1
+    }
+
     /// Like [`Net::new`], with the server playing matches by `rules`.
     pub fn with_rules(rules: shared::MatchRules) -> Self {
         let port = free_port();

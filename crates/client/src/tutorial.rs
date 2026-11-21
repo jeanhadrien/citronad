@@ -54,12 +54,23 @@ impl TutorialState {
 
 #[cfg(not(target_family = "wasm"))]
 impl TutorialState {
-    /// Start the tutorial server; the client joins it once it listens.
-    pub fn start(&mut self) {
+    /// Start the tutorial server; the client joins it once it listens. The
+    /// tutorial's script and judge are written for the compiled tick rate, so
+    /// a client running another (`TRON_TICK_HZ`, the workbench) is told so
+    /// instead of being refused at the hello.
+    pub fn start(&mut self, hz: f64) {
         if self.handle.is_some() {
             return;
         }
         self.error = None;
+        if (hz - shared::TICK_HZ).abs() > f64::EPSILON {
+            self.error = Some(format!(
+                "The tutorial runs at {} Hz and this client at {hz} Hz: restart the client                  without TRON_TICK_HZ (or Restart room at {} Hz) to play it.",
+                shared::TICK_HZ,
+                shared::TICK_HZ
+            ));
+            return;
+        }
         self.joined = false;
         self.stopping = false;
         self.status = None;
@@ -73,6 +84,8 @@ impl TutorialState {
         self.handle = Some(server::embedded::spawn(server::embedded::HostConfig {
             transport: server::embedded::Transport::udp_loopback(TUTORIAL_PORTS),
             mode: server::embedded::HostMode::Tutorial { text },
+            tick_hz: None,
+            carry: None,
         }));
     }
 }
@@ -90,7 +103,7 @@ fn steps_text() -> Result<String, String> {
 
 #[cfg(target_family = "wasm")]
 impl TutorialState {
-    pub fn start(&mut self) {}
+    pub fn start(&mut self, _hz: f64) {}
 }
 
 /// Registers the state everywhere, and on the desktop the systems that follow

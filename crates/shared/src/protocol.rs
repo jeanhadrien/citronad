@@ -118,6 +118,29 @@ const fn protocol_id() -> u32 {
 /// together even if nobody remembered to bump the version.
 pub const PROTOCOL_ID: u32 = protocol_id();
 
+/// The rate's part of the hello id: its `f32` bits, so a refused client can
+/// read the server's rate back out of the id (`rate_of_session_id`).
+fn rate_code(hz: f64) -> u32 {
+    (hz as f32).to_bits()
+}
+
+/// What peers compare in [`SessionHello`] at a session running at `hz`:
+/// [`PROTOCOL_ID`] mixed with the rate. At the compiled rate ([`TICK_HZ`]) it
+/// is [`PROTOCOL_ID`] itself, so default peers, probes and the lobby need no
+/// change; a peer at another rate never matches (the tick count of every
+/// stamp and history means another time there).
+pub fn session_protocol_id(hz: f64) -> u32 {
+    PROTOCOL_ID ^ rate_code(hz) ^ rate_code(TICK_HZ)
+}
+
+/// The whole-Hz rate a server's session id carries, when the id is
+/// [`PROTOCOL_ID`] mixed with one: `None` for a different build (whose id is
+/// unrelated) and for rates that are not whole numbers of Hz.
+pub fn rate_of_session_id(id: u32) -> Option<u32> {
+    let hz = f32::from_bits(id ^ PROTOCOL_ID ^ rate_code(TICK_HZ));
+    (hz.is_finite() && (1.0..=65_535.0).contains(&hz) && hz.fract() == 0.0).then_some(hz as u32)
+}
+
 /// Longest accepted player name, in characters.
 pub const MAX_NAME_CHARS: usize = 16;
 /// Name used when the requested one is empty or sanitizes to nothing.
@@ -127,7 +150,7 @@ pub const DEFAULT_NAME: &str = "Player";
 /// protocol. The server only spawns a rider after accepting it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionHello {
-    /// The sender's [`PROTOCOL_ID`].
+    /// The sender's [`session_protocol_id`]: [`PROTOCOL_ID`] at the default rate.
     pub protocol: u32,
     pub name: String,
 }
@@ -149,13 +172,32 @@ pub enum JoinRejection {
     AlreadyConnected,
 }
 
+impl JoinRejection {
+    /// The text for a client whose hello carried `own` ([`session_protocol_id`]
+    /// of its rate, or whatever a stale build sent). A mismatch between two
+    /// well-formed session ids is a tick rate mismatch and names the server's
+    /// rate; any other is a version mismatch.
+    pub fn describe(&self, own: u32) -> String {
+        match self {
+            Self::VersionMismatch { server } => {
+                match (rate_of_session_id(*server), rate_of_session_id(own)) {
+                    (Some(hz), Some(_)) => format!(
+                        "Tick rate mismatch: the server runs at {hz} Hz, your client at another rate. Restart the client with TRON_TICK_HZ={hz} or pick another server."
+                    ),
+                    _ => self.to_string(),
+                }
+            }
+            other => other.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for JoinRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::VersionMismatch { server } => write!(
                 f,
-                "Incompatible game version (server build {server:08x}, yours {PROTOCOL_ID:08x}). \
-                 Update the client or pick another server."
+                "Incompatible game version (server build {server:08x}, yours {PROTOCOL_ID:08x}). Update the client or pick another server."
             ),
             Self::ServerFull { max_players } => {
                 write!(f, "Server is full ({max_players} players).")
@@ -816,6 +858,42 @@ mod tests {
         assert_eq!(
             sanitize_name(&"é".repeat(40)).chars().count(),
             MAX_NAME_CHARS
+        );
+    }
+
+    /// The hello id is `PROTOCOL_ID` at the compiled rate and another id at
+    /// any other; a refused client reads the server's rate back out of it.
+    #[test]
+    fn the_hello_id_carries_the_session_rate() {
+        assert_eq!(session_protocol_id(TICK_HZ), PROTOCOL_ID);
+        for hz in [30.0, 60.0, 240.0, 1000.0] {
+            let id = session_protocol_id(hz);
+            assert_ne!(id, PROTOCOL_ID, "{hz}");
+            assert_eq!(rate_of_session_id(id), Some(hz as u32), "{hz}");
+        }
+        assert_ne!(session_protocol_id(60.0), session_protocol_id(240.0));
+        // A different build's id, or a fractional rate, names no rate.
+        assert_eq!(rate_of_session_id(PROTOCOL_ID.wrapping_add(1)), None);
+        assert_eq!(rate_of_session_id(session_protocol_id(59.94)), None);
+    }
+
+    #[test]
+    fn a_rate_mismatch_says_what_rate_the_server_runs_at() {
+        let refusal = JoinRejection::VersionMismatch {
+            server: session_protocol_id(60.0),
+        };
+        assert!(
+            refusal
+                .describe(session_protocol_id(120.0))
+                .contains("server runs at 60 Hz"),
+            "{refusal}"
+        );
+        let build = JoinRejection::VersionMismatch {
+            server: PROTOCOL_ID.wrapping_add(1),
+        };
+        assert!(
+            build.to_string().contains("Incompatible game version"),
+            "{build}"
         );
     }
 }

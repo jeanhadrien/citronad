@@ -232,6 +232,13 @@ pub struct Session {
     state: State,
 }
 
+impl Session {
+    /// Advertise the session id of a client running at `hz` in the hello.
+    pub fn set_rate(&mut self, hz: f64) {
+        self.protocol = shared::protocol::session_protocol_id(hz);
+    }
+}
+
 impl Default for Session {
     fn default() -> Self {
         Self {
@@ -427,7 +434,8 @@ impl Session {
     /// [`Session::disconnect`] because the server refused the hello; the
     /// refusal outlives the teardown (see [`Session::join_rejected`]).
     fn disconnect_refused(&mut self, reason: JoinRejection) {
-        self.leave(reason.to_string(), Some(reason), Ending::Rejected);
+        let text = reason.describe(self.protocol);
+        self.leave(text, Some(reason), Ending::Rejected);
     }
 
     /// [`Session::disconnect`] for a reason other than the player's.
@@ -706,6 +714,14 @@ pub fn add_lifecycle_systems(app: &mut App) {
     app.init_resource::<crate::look::Look>();
     app.init_resource::<crate::look::LookSync>();
     app.init_resource::<ClientNetParams>();
+    // The hello carries the session's rate; the app's `TickRate` was set by
+    // `add_network` (absent in a few unit tests: the compiled rate).
+    let hz = app
+        .world()
+        .get_resource::<shared::TickRate>()
+        .map_or(shared::TICK_HZ, |rate| rate.hz());
+    app.init_resource::<Session>();
+    app.world_mut().resource_mut::<Session>().set_rate(hz);
     crate::stats::add_server_figures(app);
     // Frame start: raw input is read, the monitor then sees this frame's
     // network messages and replicated entities.

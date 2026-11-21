@@ -29,6 +29,7 @@ from tick 0, read the trace and the PNG. It also measures bots.
 
 ## Map
 
+- The lab runs at the compiled 120 Hz only (goldens, `decisions.expected` and the tutorial judge exist at 120); it has no `tick_hz` scenario key (the plan's optional item was not done). `Brain::new` gets `TICK_HZ`.
 - `sim.rs` (the `Lab`), `scenario.rs` (lab keys around a `scene::Scene`: `until`, `arena = [w, h]` (any size, not square), `[physics]` (a `shared::SimParams` table, unknown keys refused, the defaults when absent: the room's physics for the sim and the bots), `seed`, `[match]`, `tier`, per rider `respawn_after`), `render.rs` (PNG), `builds.rs` (resolving builds and parameters by name, for suites, tune and ladder files; the build format is `bots::spec`).
 - `tournament.rs`, `bench.rs` (a candidate against a pool), `tune.rs`, `ladder.rs`.
 - `stats.rs`, `forced.rs` (forced kills), `pattern.rs` (pattern score).

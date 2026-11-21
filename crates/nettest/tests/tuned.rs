@@ -43,7 +43,7 @@ fn tuning() -> MatchTuning {
             height: 2400.0,
         },
         turn_interval_secs: shared::MIN_TURN_INTERVAL_SECS,
-        rules: MatchRulesDraft::from_rules(&rules),
+        rules: MatchRulesDraft::from_rules(&rules, shared::TICK_HZ),
         fog: None,
         net: NetParams {
             queue_cap: 24,
@@ -153,7 +153,7 @@ fn nonsense_values_apply_at_the_break_and_the_server_keeps_running() {
     let _guard = serial();
     let rules = two_rounds();
     let base = MatchTuning {
-        rules: MatchRulesDraft::from_rules(&rules),
+        rules: MatchRulesDraft::from_rules(&rules, shared::TICK_HZ),
         ..MatchTuning::default()
     };
     let mut net = Net::with_tuning(rules, base.clone());
@@ -215,7 +215,7 @@ fn the_turn_verdicts_follow_the_rooms_late_window() {
     let _guard = serial();
     let rules = TestServer::endless();
     let tuning = MatchTuning {
-        rules: MatchRulesDraft::from_rules(&rules),
+        rules: MatchRulesDraft::from_rules(&rules, shared::TICK_HZ),
         net: NetParams {
             late_window_ticks: WINDOW,
             ..NetParams::DEFAULT

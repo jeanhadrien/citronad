@@ -7,8 +7,8 @@ use bevy::prelude::*;
 use bevy_replicon::server::visibility::client_visibility::ClientVisibility;
 use lightyear::prelude::*;
 use shared::protocol::{
-    HelloReply, JoinRejection, MAX_NAME_CHARS, PROTOCOL_ID, SESSION_TIMEOUT_SECS, SessionChannel,
-    SessionHello, SessionTicket, name_key, sanitize_name,
+    HelloReply, JoinRejection, MAX_NAME_CHARS, SESSION_TIMEOUT_SECS, SessionChannel, SessionHello,
+    SessionTicket, name_key, sanitize_name,
 };
 use std::collections::HashMap;
 
@@ -125,15 +125,14 @@ fn check_ticket(
 /// the ticket's name wins over what the client typed.
 fn admit(
     hello: &SessionHello,
+    expected: u32,
     max: MaxPlayers,
     humans: usize,
     taken: &[String],
     ticket: impl FnOnce() -> Result<Option<Verified>, JoinRejection>,
 ) -> Result<Admitted, JoinRejection> {
-    if hello.protocol != PROTOCOL_ID {
-        return Err(JoinRejection::VersionMismatch {
-            server: PROTOCOL_ID,
-        });
+    if hello.protocol != expected {
+        return Err(JoinRejection::VersionMismatch { server: expected });
     }
     if humans >= max.0 as usize {
         return Err(JoinRejection::ServerFull { max_players: max.0 });
@@ -201,6 +200,7 @@ fn refresh_link_visibility(commands: &mut Commands, link: Entity) {
 pub(crate) fn handle_hello(
     time: Res<Time<Real>>,
     max: Res<MaxPlayers>,
+    rate: Option<Res<shared::TickRate>>,
     mut pending: Query<
         (
             Entity,
@@ -223,6 +223,9 @@ pub(crate) fn handle_hello(
     mut protocols: Local<Vec<u32>>,
     mut commands: Commands,
 ) {
+    // What a hello must carry: the build, mixed with the session's rate.
+    let expected =
+        shared::protocol::session_protocol_id(rate.map_or(shared::TICK_HZ, |rate| rate.hz()));
     let mut human_count = humans.iter().count();
     let mut taken: Vec<String> = names.iter().map(|name| name.0.clone()).collect();
     let mut connected: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
@@ -274,7 +277,7 @@ pub(crate) fn handle_hello(
                 check_ticket(&ranked.0, ticket, now_ms(), &mut nonces, &connected).map(Some)
             }
         };
-        match admit(&hello, *max, human_count, &taken, verify) {
+        match admit(&hello, expected, *max, human_count, &taken, verify) {
             Ok(Admitted { name, account }) => {
                 info!(?link, %name, ranked = account.is_some(), "Client admitted");
                 count_admission("accepted");
@@ -350,6 +353,7 @@ pub fn discard_late_handshakes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::protocol::PROTOCOL_ID;
 
     fn anonymous() -> Result<Option<Verified>, JoinRejection> {
         Ok(None)
@@ -432,17 +436,27 @@ mod tests {
         let state = ranked_state();
         let mut nonces = HashMap::new();
         let ticket = join("u1", "n1");
-        let full = admit(&hello(PROTOCOL_ID, "Typed"), MaxPlayers(1), 1, &[], || {
-            check_ticket(&state, ticket.clone(), now_ms(), &mut nonces, &[]).map(Some)
-        });
+        let full = admit(
+            &hello(PROTOCOL_ID, "Typed"),
+            PROTOCOL_ID,
+            MaxPlayers(1),
+            1,
+            &[],
+            || check_ticket(&state, ticket.clone(), now_ms(), &mut nonces, &[]).map(Some),
+        );
         assert_eq!(
             full.map(|a| a.name),
             Err(JoinRejection::ServerFull { max_players: 1 })
         );
         assert!(nonces.is_empty(), "full server must not consume the nonce");
-        let admitted = admit(&hello(PROTOCOL_ID, "Typed"), MaxPlayers(2), 0, &[], || {
-            check_ticket(&state, ticket, now_ms(), &mut nonces, &[]).map(Some)
-        })
+        let admitted = admit(
+            &hello(PROTOCOL_ID, "Typed"),
+            PROTOCOL_ID,
+            MaxPlayers(2),
+            0,
+            &[],
+            || check_ticket(&state, ticket, now_ms(), &mut nonces, &[]).map(Some),
+        )
         .unwrap();
         assert_eq!(admitted.name, "Neo");
         assert_eq!(admitted.account.map(|a| a.id), Some("u1".into()));
@@ -459,6 +473,7 @@ mod tests {
     fn version_mismatch_is_rejected_before_capacity() {
         let result = admit(
             &hello(PROTOCOL_ID.wrapping_add(1), "a"),
+            PROTOCOL_ID,
             MaxPlayers(1),
             5,
             &[],
@@ -476,11 +491,11 @@ mod tests {
     fn full_server_rejects_and_free_slot_admits() {
         let h = hello(PROTOCOL_ID, "a");
         assert_eq!(
-            admit(&h, MaxPlayers(2), 2, &[], anonymous).map(|a| a.name),
+            admit(&h, PROTOCOL_ID, MaxPlayers(2), 2, &[], anonymous).map(|a| a.name),
             Err(JoinRejection::ServerFull { max_players: 2 })
         );
         assert_eq!(
-            admit(&h, MaxPlayers(2), 1, &[], anonymous).map(|a| a.name),
+            admit(&h, PROTOCOL_ID, MaxPlayers(2), 1, &[], anonymous).map(|a| a.name),
             Ok("a".into())
         );
     }
@@ -490,6 +505,7 @@ mod tests {
         let taken = vec!["Neo".to_owned(), "neo 2".to_owned()];
         let result = admit(
             &hello(PROTOCOL_ID, " NEO\u{7} "),
+            PROTOCOL_ID,
             MaxPlayers(9),
             0,
             &taken,
@@ -497,7 +513,15 @@ mod tests {
         );
         assert_eq!(result.map(|a| a.name), Ok("NEO 3".into()));
         assert_eq!(
-            admit(&hello(PROTOCOL_ID, ""), MaxPlayers(9), 0, &[], anonymous).map(|a| a.name),
+            admit(
+                &hello(PROTOCOL_ID, ""),
+                PROTOCOL_ID,
+                MaxPlayers(9),
+                0,
+                &[],
+                anonymous
+            )
+            .map(|a| a.name),
             Ok(shared::protocol::DEFAULT_NAME.into())
         );
     }
@@ -508,6 +532,7 @@ mod tests {
         for sneaky in ["N\u{200B}eo", "\u{202E}NEO", "N e o"] {
             let name = admit(
                 &hello(PROTOCOL_ID, sneaky),
+                PROTOCOL_ID,
                 MaxPlayers(9),
                 0,
                 &taken,
@@ -525,5 +550,36 @@ mod tests {
         let name = unique_name(&long, std::slice::from_ref(&long));
         assert_eq!(name.chars().count(), MAX_NAME_CHARS);
         assert!(name.ends_with(" 2"));
+    }
+
+    /// A hello at another rate is refused with the server's own id, from
+    /// which the client reads the rate.
+    #[test]
+    fn a_hello_at_another_rate_is_refused_with_the_servers_rate() {
+        let server = shared::protocol::session_protocol_id(60.0);
+        let result = admit(
+            &hello(PROTOCOL_ID, "a"),
+            server,
+            MaxPlayers(4),
+            0,
+            &[],
+            anonymous,
+        );
+        let refusal = result.map(|a| a.name).unwrap_err();
+        assert_eq!(refusal, JoinRejection::VersionMismatch { server });
+        assert!(
+            refusal
+                .describe(shared::protocol::session_protocol_id(120.0))
+                .contains("server runs at 60 Hz")
+        );
+        let same = admit(
+            &hello(server, "a"),
+            server,
+            MaxPlayers(4),
+            0,
+            &[],
+            anonymous,
+        );
+        assert!(same.is_ok());
     }
 }

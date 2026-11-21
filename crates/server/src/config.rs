@@ -50,7 +50,16 @@
 //!
 //! [net]                       # optional table, every key optional: the turn
 //! late_window_ticks = 12      # timing, `shared::NetParams` (the `TURN_*`
-//! resend_ticks = 48           # constants by default)
+//! resend_ticks = 48           # constants by default: 0.1 s and 0.4 s at the
+//!                             # session's rate)
+//!
+//! [session]                   # optional table
+//! tick_hz = 120               # optional, ticks per second (120 by default). A
+//!                             # property of the session: clients must run the
+//!                             # same rate (`TRON_TICK_HZ`); the env var of the
+//!                             # same name overrides this key. Not a number a
+//!                             # timestep can be made of (0, negative, NaN):
+//!                             # the default is kept, with a warning.
 //! ```
 //!
 //! Every key is required unless marked optional. An invalid file stops the
@@ -66,7 +75,8 @@ use bots::config::BotBuild;
 use serde::Deserialize;
 use shared::match_rules::secs_to_ticks;
 use shared::{
-    ArenaSize, EndRules, FogRules, MatchRules, NetParams, Respawn, SimParams, TurnInterval,
+    ArenaSize, EndRules, FogRules, MatchRules, NetParams, Respawn, SimParams, TickRate,
+    TurnInterval,
 };
 
 /// Env var naming the config file.
@@ -88,9 +98,13 @@ pub struct ServerConfig {
     /// The arena size; every key optional, no range checks.
     #[serde(default)]
     pub arena: Arena,
-    /// Turn timing; every key optional, no range checks.
+    /// Turn timing; every key optional, no range checks. An absent key is the
+    /// default of the session's rate (`ServerConfig::net`).
     #[serde(default)]
-    pub net: NetParams,
+    pub net: NetOverrides,
+    /// Values of the session as a whole.
+    #[serde(default)]
+    pub session: Session,
     /// Directory relative paths resolve against: the file's.
     #[serde(skip)]
     dir: PathBuf,
@@ -102,6 +116,26 @@ pub struct ServerConfig {
 pub struct Room {
     pub name: String,
     pub max_players: u32,
+}
+
+/// `[session]`: what is true of the room for as long as it runs.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Session {
+    /// Ticks per second; absent: [`shared::TICK_HZ`].
+    pub tick_hz: Option<f64>,
+}
+
+/// `[net]` as written: every key optional, so the defaults can follow the
+/// rate (`NetParams::at`).
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetOverrides {
+    pub late_window_ticks: Option<u32>,
+    pub max_lead_ticks: Option<i32>,
+    pub queue_cap: Option<u32>,
+    pub batch_max: Option<u32>,
+    pub resend_ticks: Option<u32>,
 }
 
 /// The arena's size in world units.
@@ -152,7 +186,7 @@ pub struct Round {
 }
 
 fn respawn_delay_secs() -> f64 {
-    crate::tuning::secs_of(shared::match_rules::RESPAWN_DELAY_TICKS)
+    crate::tuning::secs_of(shared::match_rules::RESPAWN_DELAY_TICKS, shared::TICK_HZ)
 }
 
 fn turn_interval_secs() -> f64 {
@@ -269,28 +303,55 @@ impl ServerConfig {
         Ok(config)
     }
 
-    /// The match rules. A match always needs a human: bots alone never play.
-    /// Rules that cannot run are an error.
-    pub fn rules(&self) -> Result<MatchRules, String> {
+    /// The session's tick rate: `[session] tick_hz`, else the compiled one. A
+    /// value no timestep can be made of keeps the default, with a warning.
+    pub fn tick_rate(&self) -> TickRate {
+        match self.session.tick_hz {
+            None => TickRate::DEFAULT,
+            Some(hz) => {
+                let (rate, taken) = TickRate::DEFAULT.or_keep(hz);
+                if !taken {
+                    tracing::warn!(hz, "session.tick_hz is not a rate; keeping the default");
+                }
+                rate
+            }
+        }
+    }
+
+    /// The turn timing: the file's keys over the defaults of `hz`.
+    pub fn net(&self, hz: f64) -> NetParams {
+        let (set, base) = (&self.net, NetParams::at(hz));
+        NetParams {
+            late_window_ticks: set.late_window_ticks.unwrap_or(base.late_window_ticks),
+            max_lead_ticks: set.max_lead_ticks.unwrap_or(base.max_lead_ticks),
+            queue_cap: set.queue_cap.unwrap_or(base.queue_cap),
+            batch_max: set.batch_max.unwrap_or(base.batch_max),
+            resend_ticks: set.resend_ticks.unwrap_or(base.resend_ticks),
+        }
+    }
+
+    /// The match rules at `hz` ticks per second. A match always needs a
+    /// human: bots alone never play. Rules that cannot run are an error.
+    pub fn rules(&self, hz: f64) -> Result<MatchRules, String> {
         let respawn = match self.round.respawn {
             RespawnRule::Anytime => {
-                Respawn::After(crate::tuning::ticks_of(self.round.respawn_delay_secs))
+                Respawn::After(crate::tuning::ticks_of(self.round.respawn_delay_secs, hz))
             }
             RespawnRule::NextRound => Respawn::Never,
         };
         let rules = MatchRules {
             respawn,
             end: EndRules {
-                time_limit: (self.round.secs > 0).then(|| secs_to_ticks(self.round.secs)),
+                time_limit: (self.round.secs > 0).then(|| secs_to_ticks(self.round.secs, hz)),
                 last_standing: self.round.last_standing,
                 no_human_left: self
                     .round
                     .end_without_humans
-                    .then(|| secs_to_ticks(self.round.end_without_humans_secs)),
+                    .then(|| secs_to_ticks(self.round.end_without_humans_secs, hz)),
             },
             rounds: self.r#match.rounds,
-            intermission: secs_to_ticks(self.r#match.intermission_secs),
-            final_intermission: secs_to_ticks(self.r#match.end_screen_secs),
+            intermission: secs_to_ticks(self.r#match.intermission_secs, hz),
+            final_intermission: secs_to_ticks(self.r#match.end_screen_secs, hz),
             needs_human: true,
         };
         rules.validate()?;
@@ -310,28 +371,28 @@ impl ServerConfig {
 
     /// Everything a break can change, as the config gives it: the first
     /// `applied` of a room's tuning. Runs the file checks.
-    pub fn tuning(&self) -> Result<crate::tuning::MatchTuning, String> {
-        let rules = self.rules()?;
-        self.turn_interval()?;
+    pub fn tuning(&self, hz: f64) -> Result<crate::tuning::MatchTuning, String> {
+        let rules = self.rules(hz)?;
+        self.turn_interval(hz)?;
         Ok(crate::tuning::MatchTuning {
             physics: self.physics,
             arena: self.arena_size(),
             turn_interval_secs: self.round.turn_interval_secs,
-            rules: crate::tuning::MatchRulesDraft::from_rules(&rules),
+            rules: crate::tuning::MatchRulesDraft::from_rules(&rules, hz),
             fog: self.fog()?,
-            net: self.net,
+            net: self.net(hz),
         })
     }
 
-    /// The room's minimum turn interval, in ticks (rounded up).
-    pub fn turn_interval(&self) -> Result<TurnInterval, String> {
+    /// The room's minimum turn interval, in ticks of `hz` (rounded up).
+    pub fn turn_interval(&self, hz: f64) -> Result<TurnInterval, String> {
         let secs = self.round.turn_interval_secs;
         if !(secs > 0.0 && secs <= MAX_TURN_INTERVAL_SECS) {
             return Err(format!(
                 "round.turn_interval_secs must be in (0, {MAX_TURN_INTERVAL_SECS}], not {secs}"
             ));
         }
-        Ok(TurnInterval::from_secs(secs))
+        Ok(TurnInterval::from_secs(secs, hz))
     }
 
     /// The fog rules to replicate; `None` without a `[fog]` table or when it
@@ -388,9 +449,9 @@ mod tests {
             include_str!("../config/dev-cloud.toml"),
         ] {
             let config = ServerConfig::parse(text, Path::new("")).unwrap();
-            config.rules().unwrap();
+            config.rules(shared::TICK_HZ).unwrap();
             // No shipped config sets the new tables: the compiled defaults.
-            let tuning = config.tuning().unwrap();
+            let tuning = config.tuning(shared::TICK_HZ).unwrap();
             assert_eq!(tuning.physics, SimParams::DEFAULT);
             assert_eq!(tuning.arena, ArenaSize::default());
             assert_eq!(tuning.net, NetParams::DEFAULT);
@@ -432,10 +493,13 @@ roster = \"builtin\"
         let config = minimal("").unwrap();
         assert_eq!(config.physics, SimParams::DEFAULT);
         assert_eq!(config.arena_size(), ArenaSize::default());
-        assert_eq!(config.net, NetParams::DEFAULT);
-        let tuning = config.tuning().unwrap();
+        assert_eq!(config.net(shared::TICK_HZ), NetParams::DEFAULT);
+        let tuning = config.tuning(shared::TICK_HZ).unwrap();
         assert_eq!(tuning.physics, SimParams::DEFAULT);
-        assert_eq!(tuning.rules.to_rules(), config.rules().unwrap());
+        assert_eq!(
+            tuning.rules.to_rules(shared::TICK_HZ),
+            config.rules(shared::TICK_HZ).unwrap()
+        );
     }
 
     #[test]
@@ -468,12 +532,18 @@ resend_ticks = 0
             }
         );
         assert_eq!(
-            (config.net.late_window_ticks, config.net.resend_ticks),
+            (
+                config.net(shared::TICK_HZ).late_window_ticks,
+                config.net(shared::TICK_HZ).resend_ticks
+            ),
             (0, 0)
         );
-        assert_eq!(config.net.queue_cap, NetParams::DEFAULT.queue_cap);
+        assert_eq!(
+            config.net(shared::TICK_HZ).queue_cap,
+            NetParams::DEFAULT.queue_cap
+        );
         // The file checks are not run on these values.
-        assert!(config.tuning().is_ok());
+        assert!(config.tuning(shared::TICK_HZ).is_ok());
     }
 
     #[test]
@@ -505,17 +575,23 @@ batch = 3",
             ServerConfig::parse(&text, Path::new(""))
         };
         let rounds = "secs = 0\nrespawn = \"next_round\"\nlast_standing = true";
-        let rules = file(rounds).unwrap().rules().unwrap();
+        let rules = file(rounds).unwrap().rules(shared::TICK_HZ).unwrap();
         assert_eq!((rules.rounds, rules.end.time_limit), (7, None));
-        assert_eq!(rules.end.no_human_left, Some(secs_to_ticks(4)));
+        assert_eq!(
+            rules.end.no_human_left,
+            Some(secs_to_ticks(4, shared::TICK_HZ))
+        );
         assert!(rules.needs_human);
         let now = file(&format!("{rounds}\nend_without_humans_secs = 0")).unwrap();
-        assert_eq!(now.rules().unwrap().end.no_human_left, Some(0));
+        assert_eq!(
+            now.rules(shared::TICK_HZ).unwrap().end.no_human_left,
+            Some(0)
+        );
         let off = file(&format!("{rounds}\nend_without_humans = false")).unwrap();
-        assert_eq!(off.rules().unwrap().end.no_human_left, None);
+        assert_eq!(off.rules(shared::TICK_HZ).unwrap().end.no_human_left, None);
         // Last standing with respawns could never end a round.
         let bad = rounds.replace("next_round", "anytime");
-        assert!(file(&bad).unwrap().rules().is_err());
+        assert!(file(&bad).unwrap().rules(shared::TICK_HZ).is_err());
         assert!(file("secs = 90").is_err());
         assert!(file(&rounds.replace("next_round", "sometimes")).is_err());
     }
@@ -531,14 +607,20 @@ batch = 3",
             );
             ServerConfig::parse(&text, Path::new("")).unwrap()
         };
-        assert_eq!(file("").turn_interval(), Ok(TurnInterval::default()));
         assert_eq!(
-            file("turn_interval_secs = 0.25").turn_interval(),
-            Ok(TurnInterval::from_secs(0.25))
+            file("").turn_interval(shared::TICK_HZ),
+            Ok(TurnInterval::default())
+        );
+        assert_eq!(
+            file("turn_interval_secs = 0.25").turn_interval(shared::TICK_HZ),
+            Ok(TurnInterval::from_secs(0.25, shared::TICK_HZ))
         );
         for bad in ["0", "-0.1", "1.5", "nan"] {
             let config = file(&format!("turn_interval_secs = {bad}"));
-            assert!(config.turn_interval().is_err(), "{bad} accepted");
+            assert!(
+                config.turn_interval(shared::TICK_HZ).is_err(),
+                "{bad} accepted"
+            );
         }
     }
 
@@ -633,7 +715,7 @@ cone_angle = 400")
         let delay = |delay: &str| {
             ServerConfig::parse(&text(delay), Path::new(""))
                 .unwrap()
-                .rules()
+                .rules(shared::TICK_HZ)
                 .unwrap()
                 .respawn
         };
@@ -645,10 +727,10 @@ cone_angle = 400")
         // The draft the workbench edits carries it back in seconds.
         let rules = ServerConfig::parse(&text("respawn_delay_secs = 0.5"), Path::new(""))
             .unwrap()
-            .rules()
+            .rules(shared::TICK_HZ)
             .unwrap();
         assert_eq!(
-            crate::tuning::MatchRulesDraft::from_rules(&rules).respawn_delay_secs,
+            crate::tuning::MatchRulesDraft::from_rules(&rules, shared::TICK_HZ).respawn_delay_secs,
             0.5
         );
     }

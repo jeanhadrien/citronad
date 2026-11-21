@@ -106,7 +106,24 @@ pub struct NetParams {
     pub resend_ticks: u32,
 }
 
+/// The default late window (`TURN_LATE_WINDOW_TICKS` at 120 Hz) in seconds.
+pub const TURN_LATE_WINDOW_SECS: f64 = 0.1;
+/// The default resend span (`TURN_RESEND_TICKS` at 120 Hz) in seconds.
+pub const TURN_RESEND_SECS: f64 = 0.4;
+
 impl NetParams {
+    /// The defaults of a session running at `hz`: the two durations are the
+    /// same seconds at any rate (late window 0.1 s, resend 0.4 s), the counts
+    /// and the lead stay as they are. Equal to [`NetParams::DEFAULT`] at 120.
+    pub fn at(hz: f64) -> Self {
+        let ticks = |secs: f64| (secs * hz).round().max(0.0) as u32;
+        Self {
+            late_window_ticks: ticks(TURN_LATE_WINDOW_SECS),
+            resend_ticks: ticks(TURN_RESEND_SECS),
+            ..Self::DEFAULT
+        }
+    }
+
     /// The compiled defaults, from the `TURN_*` constants.
     pub const DEFAULT: Self = Self {
         late_window_ticks: TURN_LATE_WINDOW_TICKS,
@@ -264,5 +281,19 @@ mod tests {
         };
         let t = TickParams::from(&loud, TICK_SECS);
         assert_eq!(t.max_grind, 2.1 * 1.5);
+    }
+
+    /// The turn timing defaults are the same seconds at every rate and the
+    /// compiled ticks at 120.
+    #[test]
+    fn net_defaults_follow_the_rate_in_seconds() {
+        assert_eq!(NetParams::at(TICK_HZ), NetParams::DEFAULT);
+        let slow = NetParams::at(60.0);
+        assert_eq!((slow.late_window_ticks, slow.resend_ticks), (6, 24));
+        let fast = NetParams::at(240.0);
+        assert_eq!((fast.late_window_ticks, fast.resend_ticks), (24, 96));
+        assert_eq!(fast.queue_cap, NetParams::DEFAULT.queue_cap);
+        assert_eq!(fast.max_lead_ticks, NetParams::DEFAULT.max_lead_ticks);
+        assert!(slow.resend_ticks > slow.late_window_ticks);
     }
 }

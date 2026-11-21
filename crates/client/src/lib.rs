@@ -35,13 +35,72 @@ use lightyear::prelude::client::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::*;
 
-/// Lightyear client plugins at the shared tick rate, plus the protocol
+/// Lightyear client plugins at the session's tick rate, plus the protocol
 /// registration that must match the server's.
+///
+/// The rate is the [`shared::TickRate`] already on the app (a test or the
+/// workbench set it), else `TRON_TICK_HZ`, else the compiled 120 Hz. It must
+/// equal the server's: the hello carries it and a server at another rate
+/// refuses the join (see `shared::protocol::session_protocol_id`).
 pub fn add_network(app: &mut App) {
+    let rate = match app.world().get_resource::<shared::TickRate>() {
+        Some(rate) => *rate,
+        None => rate_from_env(),
+    };
+    app.insert_resource(rate);
     app.add_plugins(ClientPlugins {
-        tick_duration: core::time::Duration::from_secs_f64(1.0 / shared::TICK_HZ),
+        tick_duration: rate.duration(),
     });
     shared::protocol::register_protocol(app);
+}
+
+/// The rate `TRON_TICK_HZ` asks for, the compiled one without it. A value that
+/// is not a number or not a rate keeps the compiled rate, with a warning.
+fn rate_from_env() -> shared::TickRate {
+    let default = shared::TickRate::DEFAULT;
+    match shared::TickRate::from_env() {
+        Ok(None) => default,
+        Ok(Some(hz)) => {
+            let (rate, taken) = default.or_keep(hz);
+            if !taken {
+                warn!(hz, "TRON_TICK_HZ is not a rate; keeping {}", default.hz());
+            }
+            rate
+        }
+        Err(e) => {
+            warn!("{e}; keeping {}", default.hz());
+            default
+        }
+    }
+}
+
+/// Switch the client to `hz` ticks per second, before it connects: Bevy's
+/// fixed timestep, Lightyear's tick duration and the hello's id follow. A rate
+/// no timestep can be made of keeps the current one (`warn!`). Returns the rate
+/// in force.
+///
+/// Lightyear's `SetTickDuration` retimes only `Time<Fixed>`; every timeline,
+/// ping and input system reads the global `TickDuration` resource instead
+/// (checked in `lightyear_*-0.28.0`), which the event leaves alone, so both are
+/// set here. A rate is a property of a session: never call this while
+/// connected (the histories are counted in ticks of one length).
+pub fn set_tick_rate(world: &mut World, hz: f64) -> shared::TickRate {
+    let current = world
+        .get_resource::<shared::TickRate>()
+        .copied()
+        .unwrap_or_default();
+    let (rate, taken) = current.or_keep(hz);
+    if !taken {
+        warn!(hz, "Not a tick rate; keeping {}", current.hz());
+    }
+    world.insert_resource(rate);
+    world.trigger(lightyear::core::timeline::SetTickDuration(rate.duration()));
+    world.insert_resource(lightyear::core::tick::TickDuration(rate.duration()));
+    if let Some(mut session) = world.get_resource_mut::<connection::Session>() {
+        session.set_rate(rate.hz());
+    }
+    info!(hz = rate.hz(), "Tick rate set");
+    rate
 }
 
 /// Keyboard → turn commands and local prediction: input resources, the

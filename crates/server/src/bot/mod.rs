@@ -18,7 +18,8 @@ use bots::drive::{Run, Seat, drive_with};
 use bots::schedule::Level;
 use bots::world::WorldSnapshotBuilder;
 use lightyear::prelude::*;
-use shared::match_rules::RESPAWN_DELAY_TICKS;
+use shared::TickRate;
+use shared::match_rules::{RESPAWN_DELAY_SECS, RESPAWN_DELAY_TICKS};
 use shared::spawn::SpawnField;
 use shared::{ActionState, DisplayName, IsAlive, Player, PlayerColor, PlayerInput};
 
@@ -104,13 +105,19 @@ pub(crate) fn seat(id: String, name: String, slot: usize) -> impl Bundle {
 
 /// Spawn one bot per build of the roster, dead and due at once: `respawn_bots`
 /// places them on the first fixed tick, like any later respawn.
-pub fn setup_bots(mut commands: Commands, roster: Res<BotRoster>, debug_cfg: Res<BotDebugConfig>) {
+pub fn setup_bots(
+    mut commands: Commands,
+    roster: Res<BotRoster>,
+    debug_cfg: Res<BotDebugConfig>,
+    rate: Option<Res<TickRate>>,
+) {
+    let hz = rate.map_or(shared::TICK_HZ, |rate| rate.hz());
     for (slot, build) in roster.0.iter().enumerate() {
         let entity = commands
             .spawn((
                 seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
                 BotBrain {
-                    brain: Brain::new(build.clone(), rand::random(), slot, shared::TICK_HZ),
+                    brain: Brain::new(build.clone(), rand::random(), slot, hz),
                 },
                 RespawnIn(1),
             ))
@@ -148,12 +155,16 @@ pub(crate) fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated 
     let debug = world
         .get_resource::<BotDebugConfig>()
         .is_some_and(|cfg| cfg.enabled);
+    // The brains convert the roster's seconds at the session's rate.
+    let hz = world
+        .get_resource::<TickRate>()
+        .map_or(shared::TICK_HZ, |rate| rate.hz());
     let mut done = Reseated::default();
     for (slot, build) in builds.iter().enumerate() {
         if let Some((entity, seed)) = seats.remove(&slot) {
             let mut rider = world.entity_mut(entity);
             if let Some(mut bot) = rider.get_mut::<BotBrain>() {
-                bot.brain = Brain::new(build.clone(), seed, slot, shared::TICK_HZ);
+                bot.brain = Brain::new(build.clone(), seed, slot, hz);
             }
             rider.insert(DisplayName(build.name.clone()));
             done.rebuilt += 1;
@@ -161,7 +172,7 @@ pub(crate) fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated 
             let mut rider = world.spawn((
                 seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
                 BotBrain {
-                    brain: Brain::new(build.clone(), rand::random(), slot, shared::TICK_HZ),
+                    brain: Brain::new(build.clone(), rand::random(), slot, hz),
                 },
                 RespawnIn(1),
             ));
@@ -297,10 +308,14 @@ pub fn bot_brain_input(
 pub fn respawn_bots(world: &mut World) {
     let riders = crate::game::Riders::of(world);
     let allowed = crate::game::may_spawn(world, false, &riders);
+    // The rule's own delay, else two seconds of the session's ticks.
+    let default_delay = world
+        .get_resource::<TickRate>()
+        .map_or(RESPAWN_DELAY_TICKS, |rate| rate.ticks(RESPAWN_DELAY_SECS));
     let delay = world
         .get_resource::<crate::game::MatchState>()
         .and_then(|state| state.rules().respawn.delay())
-        .unwrap_or(RESPAWN_DELAY_TICKS);
+        .unwrap_or(default_delay);
     let bots: Vec<(Entity, bool, Option<u32>)> = world
         .query_filtered::<(Entity, &IsAlive, Option<&RespawnIn>), (With<BotBrain>, With<Player>)>()
         .iter(world)
@@ -325,7 +340,7 @@ pub fn respawn_bots(world: &mut World) {
         let mut bot = world.entity_mut(entity);
         let Some(spawn) = spawn else {
             warn!(?entity, "Bot respawn: no safe spawn, trying again later");
-            bot.insert(RespawnIn(RESPAWN_DELAY_TICKS));
+            bot.insert(RespawnIn(default_delay));
             continue;
         };
         bot.insert(spawn);

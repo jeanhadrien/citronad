@@ -778,6 +778,7 @@ pub struct Ctx<'w> {
     config: Res<'w, ManagerConfig>,
     servers: Res<'w, LocalServers>,
     host: ResMut<'w, HostState>,
+    rate: Option<Res<'w, shared::TickRate>>,
     tutorial: ResMut<'w, TutorialState>,
     ranked: ResMut<'w, RankedJoin>,
     standing: ResMut<'w, Standing>,
@@ -1006,7 +1007,13 @@ fn apply(
                 ctx.session.connect(endpoint, &join_name, now, commands);
             }
         }
-        UiAction::Host(HostAction::Start) => ctx.host.start(),
+        UiAction::Host(HostAction::Start) => {
+            let hz = ctx
+                .rate
+                .as_deref()
+                .map_or(shared::TICK_HZ, |rate| rate.hz());
+            ctx.host.start(hz);
+        }
         UiAction::Host(HostAction::Stop) => ctx.host.stop(&mut ctx.session),
         UiAction::JoinMine(port) => {
             if phase == ConnectionPhase::Offline {
@@ -1020,7 +1027,11 @@ fn apply(
         UiAction::Tutorial => {
             if phase == ConnectionPhase::Offline {
                 menu.block_this_frame = true;
-                ctx.tutorial.start();
+                let hz = ctx
+                    .rate
+                    .as_deref()
+                    .map_or(shared::TICK_HZ, |rate| rate.hz());
+                ctx.tutorial.start(hz);
                 if ctx.tutorial.error().is_none() {
                     ctx.session.status = "Starting the tutorial...".into();
                 }

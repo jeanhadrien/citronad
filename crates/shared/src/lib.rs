@@ -16,6 +16,7 @@ pub mod probe;
 pub mod protocol;
 pub mod spawn;
 pub mod systems;
+pub mod tick_rate;
 pub mod visibility;
 
 // Re-export everything at the crate root for ergonomic access.
@@ -34,3 +35,4 @@ pub use math::*;
 pub use params::*;
 pub use physics::*;
 pub use systems::player::*;
+pub use tick_rate::TickRate;

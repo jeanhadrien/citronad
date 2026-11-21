@@ -183,6 +183,7 @@ pub fn draw_bot_debug(
     overlay: Res<DebugOverlay>,
     params: Res<DebugDrawParams>,
     arena: Query<&SimParams, With<Arena>>,
+    rate: Option<Res<shared::TickRate>>,
     sizes: Query<&ArenaSize, With<Arena>>,
     locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
@@ -208,7 +209,8 @@ pub fn draw_bot_debug(
     draw_rays(&mut gizmos, pos.head, dir.0, dbg, params.ray_cap);
     draw_enemy_link(&mut gizmos, pos.head, dbg, params.foe_heading_len);
     draw_rings(&mut gizmos, pos.head, dbg, &params);
-    let step = TickParams::from(&room_physics(&arena), TICK_SECS).base_step;
+    let secs = rate.as_deref().map_or(TICK_SECS, |rate| rate.tick_secs());
+    let step = TickParams::from(&room_physics(&arena), secs).base_step;
     let size = room_arena(&sizes);
     draw_forks(&mut gizmos, pos.head, dir.0, dbg, step);
     draw_cells(&mut gizmos, &size, pos.head, dbg);

@@ -58,6 +58,24 @@ impl Transport {
 pub struct HostConfig {
     pub transport: Transport,
     pub mode: HostMode,
+    /// Ticks per second of a match (a tutorial always runs at the compiled
+    /// rate); `None`: the local config's `[session] tick_hz`, else the compiled
+    /// 120. A rate no timestep can be made of keeps the default
+    /// (`warn!`). The joining client must run the same rate.
+    pub tick_hz: Option<f64>,
+    /// What a restarted room starts with instead of the local config's own
+    /// values (the workbench's "Restart room"); `None` for a fresh host.
+    pub carry: Option<Carry>,
+}
+
+/// The room's values that survive a restart at another tick rate: the match
+/// tuning (its rules in seconds, so rate free) and the roster text.
+#[derive(Clone, Debug)]
+pub struct Carry {
+    /// Becomes the new server's first `applied`, taken as written.
+    pub tuning: MatchTuning,
+    /// The roster that plays, as text; `None`: the config's own.
+    pub roster: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -94,8 +112,10 @@ type TuningSlot = Arc<Mutex<Option<TuningCell>>>;
 
 /// What a hosted match starts with: the local-play config's room values (the
 /// first `applied` of [`HostMode::Play`]).
-pub fn local_tuning() -> Result<MatchTuning, String> {
-    ServerConfig::local()?.tuning()
+pub fn local_tuning(tick_hz: Option<f64>) -> Result<MatchTuning, String> {
+    let config = ServerConfig::local()?;
+    let hz = tick_hz.unwrap_or_else(|| config.tick_rate().hz());
+    config.tuning(hz)
 }
 
 /// A running (or starting, or finished) hosted server.
@@ -305,10 +325,32 @@ fn build(
     app.set_error_handler(bevy::ecs::error::warn);
     match &config.mode {
         &HostMode::Play { bots } => {
+            // The tutorial's script and judge are written for the compiled
+            // rate, so it always runs there; a match takes the asked one.
+            if let Some(hz) = config.tick_hz {
+                let (rate, taken) = shared::TickRate::DEFAULT.or_keep(hz);
+                if !taken {
+                    warn!(hz, "Host tick_hz is not a rate; keeping the default");
+                }
+                app.insert_resource(rate);
+            }
             let server = ServerConfig::local()?;
-            let roster = if bots { server.roster()? } else { Vec::new() };
+            let carried = config.carry.as_ref();
+            let roster = match carried.and_then(|c| c.roster.as_deref()) {
+                _ if !bots => Vec::new(),
+                Some(text) => bots::roster::parse(text).map_err(|e| format!("roster: {e}"))?,
+                None => server.roster()?,
+            };
+            if let Some(carry) = carried {
+                app.insert_resource(crate::tuning::InitialTuning(carry.tuning.clone()));
+            }
             let debug = crate::bot::BotDebugConfig::default();
             let cell = crate::add_game(&mut app, &server, bind, roster, debug)?;
+            if let Some(text) = carried.and_then(|c| c.roster.as_ref())
+                && bots
+            {
+                crate::tuning::lock(&cell).roster = text.clone();
+            }
             *lock(tuning) = Some(cell);
         }
         HostMode::Tutorial { text } => {
@@ -415,11 +457,13 @@ mod tests {
         let play = spawn(HostConfig {
             transport: Transport::udp_loopback([free_port()]),
             mode: HostMode::Play { bots: false },
+            tick_hz: None,
+            carry: None,
         });
         running(&play);
         let state = play.tuning().expect("a hosted match has a tuning cell");
         assert!(state.pending.is_none());
-        assert_eq!(state.applied, local_tuning().unwrap());
+        assert_eq!(state.applied, local_tuning(None).unwrap());
 
         // Nonsense is stored as given; with no round over it stays pending
         // (nothing applies in `Free`) and the server keeps running.
@@ -433,7 +477,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         let state = play.tuning().unwrap();
         assert_eq!(state.pending, Some(nonsense));
-        assert_eq!(state.applied, local_tuning().unwrap());
+        assert_eq!(state.applied, local_tuning(None).unwrap());
         assert!(matches!(play.status(), HostStatus::Running { .. }));
 
         let tutorial = spawn(HostConfig {
@@ -441,11 +485,13 @@ mod tests {
             mode: HostMode::Tutorial {
                 text: TUTORIAL.into(),
             },
+            tick_hz: None,
+            carry: None,
         });
         running(&tutorial);
         assert!(tutorial.tuning().is_none());
         // A proposal to a room without tuning is ignored, not an error.
-        tutorial.propose(local_tuning().unwrap());
+        tutorial.propose(local_tuning(None).unwrap());
         assert!(tutorial.tuning().is_none());
     }
 

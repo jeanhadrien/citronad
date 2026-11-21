@@ -28,10 +28,22 @@ use shared::{
 use crate::game::MatchState;
 use crate::turns::TurnRules;
 
-/// Ticks (0.5 s) of a break that must be left for a change to apply: the
-/// clients must receive the new values before any rider is alive, which is
-/// longer than a rollback.
-pub const TUNING_HOLD_TICKS: u32 = 60;
+/// Seconds of a break that must be left for a change to apply: the clients
+/// must receive the new values before any rider is alive, which is longer than
+/// a rollback (60 ticks at 120 Hz).
+pub const TUNING_HOLD_SECS: f64 = 0.5;
+
+/// [`TUNING_HOLD_SECS`] in ticks of `hz`.
+pub fn hold_ticks(hz: f64) -> u32 {
+    ticks_of(TUNING_HOLD_SECS, hz)
+}
+
+/// The tick rate of the room this world runs.
+pub(crate) fn rate_of(world: &World) -> f64 {
+    world
+        .get_resource::<shared::TickRate>()
+        .map_or(TICK_HZ, |rate| rate.hz())
+}
 /// Notes kept, newest last.
 const NOTES_MAX: usize = 16;
 /// An arena side from which the server warns about the bots' cost.
@@ -56,50 +68,55 @@ pub struct MatchRulesDraft {
     pub end_screen_secs: f64,
 }
 
-/// `secs` in ticks, rounded; a negative or NaN value is 0, a huge one saturates.
-pub(crate) fn ticks_of(secs: f64) -> u32 {
-    (secs * TICK_HZ).round().max(0.0) as u32
+/// `secs` in ticks at `hz`, rounded; a negative or NaN value is 0, a huge one
+/// saturates.
+pub(crate) fn ticks_of(secs: f64, hz: f64) -> u32 {
+    (secs * hz).round().max(0.0) as u32
 }
 
-pub(crate) fn secs_of(ticks: u32) -> f64 {
-    f64::from(ticks) / TICK_HZ
+pub(crate) fn secs_of(ticks: u32, hz: f64) -> f64 {
+    f64::from(ticks) / hz
 }
 
 impl MatchRulesDraft {
-    pub fn from_rules(rules: &MatchRules) -> Self {
+    /// The rules in seconds, at `hz` ticks per second.
+    pub fn from_rules(rules: &MatchRules, hz: f64) -> Self {
         Self {
             rounds: rules.rounds,
-            round_secs: rules.end.time_limit.map_or(0.0, secs_of),
+            round_secs: rules.end.time_limit.map_or(0.0, |ticks| secs_of(ticks, hz)),
             respawn_anytime: matches!(rules.respawn, Respawn::After(_)),
-            respawn_delay_secs: secs_of(rules.respawn.delay().unwrap_or(RESPAWN_DELAY_TICKS)),
+            respawn_delay_secs: secs_of(rules.respawn.delay().unwrap_or(RESPAWN_DELAY_TICKS), hz),
             last_standing: rules.end.last_standing,
             end_without_humans: rules.end.no_human_left.is_some(),
             end_without_humans_secs: rules
                 .end
                 .no_human_left
-                .map_or(crate::config::NO_HUMAN_DELAY_SECS.into(), secs_of),
-            intermission_secs: secs_of(rules.intermission),
-            end_screen_secs: secs_of(rules.final_intermission),
+                .map_or(crate::config::NO_HUMAN_DELAY_SECS.into(), |ticks| {
+                    secs_of(ticks, hz)
+                }),
+            intermission_secs: secs_of(rules.intermission, hz),
+            end_screen_secs: secs_of(rules.final_intermission, hz),
         }
     }
 
-    pub fn to_rules(&self) -> MatchRules {
+    /// The rules in ticks of `hz`.
+    pub fn to_rules(&self, hz: f64) -> MatchRules {
         MatchRules {
             respawn: if self.respawn_anytime {
-                Respawn::After(ticks_of(self.respawn_delay_secs))
+                Respawn::After(ticks_of(self.respawn_delay_secs, hz))
             } else {
                 Respawn::Never
             },
             end: EndRules {
-                time_limit: (self.round_secs > 0.0).then(|| ticks_of(self.round_secs)),
+                time_limit: (self.round_secs > 0.0).then(|| ticks_of(self.round_secs, hz)),
                 last_standing: self.last_standing,
                 no_human_left: self
                     .end_without_humans
-                    .then(|| ticks_of(self.end_without_humans_secs)),
+                    .then(|| ticks_of(self.end_without_humans_secs, hz)),
             },
             rounds: self.rounds,
-            intermission: ticks_of(self.intermission_secs),
-            final_intermission: ticks_of(self.end_screen_secs),
+            intermission: ticks_of(self.intermission_secs, hz),
+            final_intermission: ticks_of(self.end_screen_secs, hz),
             needs_human: true,
         }
     }
@@ -126,7 +143,7 @@ impl Default for MatchTuning {
             physics: SimParams::DEFAULT,
             arena: ArenaSize::default(),
             turn_interval_secs: shared::MIN_TURN_INTERVAL_SECS,
-            rules: MatchRulesDraft::from_rules(&MatchRules::default()),
+            rules: MatchRulesDraft::from_rules(&MatchRules::default(), TICK_HZ),
             fog: None,
             net: NetParams::DEFAULT,
         }
@@ -215,6 +232,12 @@ impl TuningSource {
         }
     }
 }
+
+/// Values a room starts with instead of its config's: put on the app before
+/// `add_game` (a restarted room carries the workbench's values over). Taken as
+/// written, no file checks.
+#[derive(Resource, Clone, Debug)]
+pub struct InitialTuning(pub MatchTuning);
 
 /// The room's source of tuning, a resource of every match server.
 #[derive(Resource, Clone)]
@@ -329,7 +352,8 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
         }
     }
 
-    let interval = TurnInterval::from_secs(tuning.turn_interval_secs);
+    let hz = rate_of(world);
+    let interval = TurnInterval::from_secs(tuning.turn_interval_secs, hz);
     if let Some(mut rules) = world.get_resource_mut::<TurnRules>()
         && rules.interval != interval
     {
@@ -396,14 +420,16 @@ pub(crate) fn apply_pending(world: &mut World) {
         )
     };
     let in_break = left.is_some();
+    let hz = rate_of(world);
+    let hold = hold_ticks(hz);
 
     if !pending.parts_done && in_break {
-        if len.is_some_and(|len| len < TUNING_HOLD_TICKS) {
+        if len.is_some_and(|len| len < hold) {
             lock(&cell).note(format!(
                 "pending: breaks shorter than {:.1} s, so nothing can apply",
-                secs_of(TUNING_HOLD_TICKS)
+                secs_of(hold, hz)
             ));
-        } else if left.is_some_and(|left| left >= TUNING_HOLD_TICKS) {
+        } else if left.is_some_and(|left| left >= hold) {
             let mut notes = Vec::new();
             guard_notes(&tuning, &mut notes);
             let changes = apply_parts(world, &tuning);
@@ -428,7 +454,7 @@ pub(crate) fn apply_pending(world: &mut World) {
     }
 
     // The rules wait for a break between two matches.
-    let rules = tuning.rules.to_rules();
+    let rules = tuning.rules.to_rules(hz);
     let rules_done = rules == flow_rules;
     if !rules_done && matches!(phase, MatchPhase::Starting | MatchPhase::MatchOver) {
         info!(?rules, "Tuning applied: match rules");
@@ -465,6 +491,9 @@ pub fn install(app: &mut App, source: TuningSource) {
 mod tests {
     use super::*;
 
+    /// The hold at the compiled rate, which the test rooms run at.
+    const TUNING_HOLD_TICKS: u32 = 60;
+
     #[test]
     fn rules_round_trip_through_their_draft() {
         let rules = MatchRules {
@@ -479,7 +508,10 @@ mod tests {
             final_intermission: 960,
             needs_human: true,
         };
-        assert_eq!(MatchRulesDraft::from_rules(&rules).to_rules(), rules);
+        assert_eq!(
+            MatchRulesDraft::from_rules(&rules, TICK_HZ).to_rules(TICK_HZ),
+            rules
+        );
         let never = MatchRules {
             respawn: Respawn::Never,
             end: EndRules {
@@ -489,16 +521,19 @@ mod tests {
             },
             ..rules
         };
-        assert_eq!(MatchRulesDraft::from_rules(&never).to_rules(), never);
+        assert_eq!(
+            MatchRulesDraft::from_rules(&never, TICK_HZ).to_rules(TICK_HZ),
+            never
+        );
     }
 
     #[test]
     fn a_draft_with_nonsense_seconds_still_converts() {
-        let mut draft = MatchRulesDraft::from_rules(&MatchRules::default());
+        let mut draft = MatchRulesDraft::from_rules(&MatchRules::default(), TICK_HZ);
         draft.round_secs = f64::NAN;
         draft.intermission_secs = -3.0;
         draft.end_screen_secs = f64::INFINITY;
-        let rules = draft.to_rules();
+        let rules = draft.to_rules(TICK_HZ);
         assert_eq!(rules.end.time_limit, None);
         assert_eq!(rules.intermission, 0);
         assert_eq!(rules.final_intermission, u32::MAX);
@@ -546,7 +581,7 @@ mod tests {
             physics: SimParams::DEFAULT,
             arena: ArenaSize::default(),
             turn_interval_secs: shared::MIN_TURN_INTERVAL_SECS,
-            rules: MatchRulesDraft::from_rules(rules),
+            rules: MatchRulesDraft::from_rules(rules, TICK_HZ),
             fog: None,
             net: NetParams::DEFAULT,
         }

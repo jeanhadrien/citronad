@@ -113,6 +113,8 @@ impl WorldSnapshot {
 /// is required so forecasting matches the sim's step exactly.
 #[derive(SystemParam)]
 pub struct WorldSnapshotBuilder<'w, 's> {
+    /// The session's tick rate; the compiled one when absent (lab, tests).
+    rate: Option<Res<'w, shared::TickRate>>,
     arena: Query<
         'w,
         's,
@@ -147,7 +149,11 @@ impl WorldSnapshotBuilder<'_, '_> {
         let arena = self.arena.iter().next();
         let walls = Arc::new(arena.map(|(w, ..)| w.0.clone()).unwrap_or_default());
         let physics = arena.map_or(TickParams::DEFAULT, |(_, params, _)| {
-            TickParams::from(params, TICK_SECS)
+            let secs = self
+                .rate
+                .as_deref()
+                .map_or(TICK_SECS, |rate| rate.tick_secs());
+            TickParams::from(params, secs)
         });
         let size = arena.map_or_else(ArenaSize::default, |(.., size)| *size);
         let riders = self

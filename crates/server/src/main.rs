@@ -145,6 +145,21 @@ fn main() {
     });
     // The bot debug gate is read once from the environment.
     let debug = bot::BotDebugConfig::from_env();
+    // `TRON_TICK_HZ` (dev loops) overrides the config's `[session] tick_hz`.
+    match shared::TickRate::from_env() {
+        Ok(Some(hz)) => {
+            let (rate, taken) = config.tick_rate().or_keep(hz);
+            if !taken {
+                tracing::warn!(hz, "TRON_TICK_HZ is not a rate; keeping {}", rate.hz());
+            }
+            app.insert_resource(rate);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("Invalid configuration: {e}");
+            std::process::exit(2);
+        }
+    }
     let bind = ([0, 0, 0, 0], announce_cfg.port).into();
     add_game(&mut app, &config, bind, roster, debug).unwrap_or_else(|e| {
         tracing::error!("Invalid configuration: {e}");

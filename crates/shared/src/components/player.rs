@@ -39,10 +39,10 @@ pub struct Player;
 pub struct TurnInterval(pub u16);
 
 impl TurnInterval {
-    /// `secs` in ticks, rounded up (a turn never comes sooner than `secs`),
-    /// at least one tick.
-    pub const fn from_secs(secs: f64) -> Self {
-        let exact = secs * TICK_HZ;
+    /// `secs` in ticks at `hz` ticks per second, rounded up (a turn never
+    /// comes sooner than `secs`), at least one tick.
+    pub const fn from_secs(secs: f64, hz: f64) -> Self {
+        let exact = secs * hz;
         let whole = if exact > 0.0 { exact as u64 } else { 0 };
         // Rounded up, with slack for `0.1 * 120.0` landing a hair above 12.
         let ticks = if (whole as f64) < exact - 1e-9 {
@@ -61,7 +61,7 @@ impl TurnInterval {
 
 impl Default for TurnInterval {
     fn default() -> Self {
-        Self::from_secs(MIN_TURN_INTERVAL_SECS)
+        Self::from_secs(MIN_TURN_INTERVAL_SECS, TICK_HZ)
     }
 }
 

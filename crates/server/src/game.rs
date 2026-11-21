@@ -34,6 +34,8 @@ pub struct MatchState {
     pub(crate) fog: Option<FogRules>,
     /// Fixed-clock time the current round began (`metric::ROUND_DURATION`).
     round_started: Option<f64>,
+    /// Ticks per second of the session: the clock shown in seconds.
+    hz: f64,
 }
 
 impl MatchState {
@@ -45,7 +47,15 @@ impl MatchState {
             status: None,
             fog: None,
             round_started: None,
+            hz: shared::TICK_HZ,
         }
+    }
+
+    /// The same match in a session running at `hz` ticks per second.
+    #[must_use]
+    pub fn at_rate(mut self, hz: f64) -> Self {
+        self.hz = hz;
+        self
     }
 
     /// Already playing round 1 (unit tests of the respawn paths).
@@ -100,7 +110,7 @@ impl MatchState {
             rounds: self.flow.rules().rounds,
             round: self.flow.round(),
             phase: self.flow.phase(),
-            secs_left: self.flow.secs_left(),
+            secs_left: self.flow.secs_left(self.hz),
             winner: self.winner.clone(),
             respawn_now: self.may_spawn(true, riders),
         }

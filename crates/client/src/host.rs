@@ -89,6 +89,30 @@ pub struct HostState {
     seeded: bool,
     #[cfg(not(target_family = "wasm"))]
     handle: Option<server::embedded::HostHandle>,
+    /// A restart at another tick rate in progress ([`HostState::restart`]).
+    #[cfg(not(target_family = "wasm"))]
+    restart: Option<Restart>,
+}
+
+/// "Restart room": the hosted server is stopped, the client switches its tick
+/// rate, a new server starts at it with the old one's values, and the client
+/// joins it again.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Debug)]
+struct Restart {
+    /// The rate the room restarts at.
+    hz: f64,
+    carry: server::embedded::Carry,
+    phase: RestartPhase,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestartPhase {
+    /// Leaving the session and waiting for the server thread to end.
+    Stopping,
+    /// The new server is starting; join it once it listens.
+    Starting,
 }
 
 impl HostState {
@@ -104,8 +128,13 @@ impl HostState {
 
 #[cfg(not(target_family = "wasm"))]
 impl HostState {
-    /// Start hosting: bots on, all interfaces, first free local-scan port.
-    pub fn start(&mut self) {
+    /// Start hosting at `hz` ticks per second (the client's own rate: the
+    /// hello must match): bots on, all interfaces, first free local-scan port.
+    pub fn start(&mut self, hz: f64) {
+        self.spawn(hz, None);
+    }
+
+    fn spawn(&mut self, hz: f64, carry: Option<server::embedded::Carry>) {
         if self.handle.is_some() {
             return;
         }
@@ -114,7 +143,48 @@ impl HostState {
         self.handle = Some(server::embedded::spawn(server::embedded::HostConfig {
             transport: server::embedded::Transport::udp_any(crate::local_scan::LOCAL_PORTS),
             mode: server::embedded::HostMode::Play { bots: true },
+            tick_hz: Some(hz),
+            carry,
         }));
+    }
+
+    /// Restart the hosted room at `hz`, keeping its values (the pending match
+    /// tuning, else what plays, and the roster that plays; the net timing is
+    /// kept in seconds, not ticks). The client leaves the room, switches its
+    /// tick rate once the server is gone, and joins the new one. False when
+    /// no match is hosted, or a restart is already under way.
+    pub fn restart(&mut self, hz: f64, current_hz: f64, session: &mut Session) -> bool {
+        if self.restart.is_some() {
+            return false;
+        }
+        // Connected to another server: the client cannot change its rate.
+        if !self.joined && session.phase() != ConnectionPhase::Offline {
+            return false;
+        }
+        let Some(state) = self.tuning() else {
+            return false;
+        };
+        let mut tuning = state.pending.unwrap_or(state.applied);
+        // The turn timing is ticks: the same seconds at the new rate.
+        let scale = |ticks: u32| (f64::from(ticks) * hz / current_hz).round() as u32;
+        tuning.net.late_window_ticks = scale(tuning.net.late_window_ticks);
+        tuning.net.resend_ticks = scale(tuning.net.resend_ticks);
+        let roster = state.pending_roster.unwrap_or(state.roster);
+        self.restart = Some(Restart {
+            hz,
+            carry: server::embedded::Carry {
+                tuning,
+                roster: (!roster.is_empty()).then_some(roster),
+            },
+            phase: RestartPhase::Stopping,
+        });
+        self.stop(session);
+        true
+    }
+
+    /// Whether a restart is under way (the Session tab says so).
+    pub fn restarting(&self) -> bool {
+        self.restart.is_some()
     }
 
     /// What the hosted match plays, waits for and says (a snapshot); `None`
@@ -160,9 +230,17 @@ impl HostState {
 
 #[cfg(target_family = "wasm")]
 impl HostState {
-    pub fn start(&mut self) {}
+    pub fn start(&mut self, _hz: f64) {}
 
     pub fn stop(&mut self, _session: &mut Session) {}
+
+    pub fn restart(&mut self, _hz: f64, _current_hz: f64, _session: &mut Session) -> bool {
+        false
+    }
+
+    pub fn restarting(&self) -> bool {
+        false
+    }
 }
 
 /// Registers the state everywhere, and the systems that follow the thread on
@@ -175,7 +253,10 @@ pub fn add_host(app: &mut App) {
         app.init_resource::<MatchDraft>();
         app.init_resource::<crate::draft::RoomView>();
         app.add_message::<ApplyMatchDraft>();
-        app.add_systems(PreUpdate, (poll_host, seed_draft).chain());
+        app.add_systems(
+            PreUpdate,
+            (poll_host, drive_restart, rejoin_restarted, seed_draft).chain(),
+        );
         app.add_systems(Update, (apply_draft, crate::draft::read_room));
         app.add_systems(Last, stop_host_on_exit);
     }
@@ -252,6 +333,77 @@ fn poll_host(mut host: ResMut<HostState>, session: Res<Session>) {
     host.view = view;
 }
 
+/// The old server is gone: switch the client's tick rate, start the new
+/// server at it with the carried values. A server that failed to stop cleanly
+/// ends the restart (the failure stays on the menu).
+#[cfg(not(target_family = "wasm"))]
+fn drive_restart(world: &mut World) {
+    let offline = world.resource::<Session>().phase() == ConnectionPhase::Offline;
+    let go = {
+        let host = world.resource::<HostState>();
+        match &host.restart {
+            Some(r) if offline && r.phase == RestartPhase::Stopping && host.handle.is_none() => {
+                Some((
+                    r.hz,
+                    r.carry.clone(),
+                    matches!(host.view, HostView::Failed(_)),
+                ))
+            }
+            _ => None,
+        }
+    };
+    let Some((hz, carry, failed)) = go else {
+        return;
+    };
+    if failed {
+        warn!("Room restart cancelled: the old server failed");
+        world.resource_mut::<HostState>().restart = None;
+        return;
+    }
+    let rate = crate::set_tick_rate(world, hz);
+    let mut host = world.resource_mut::<HostState>();
+    host.spawn(rate.hz(), Some(carry));
+    if let Some(r) = host.restart.as_mut() {
+        r.phase = RestartPhase::Starting;
+    }
+    info!(hz = rate.hz(), "Room restarting");
+}
+
+/// The new server listens: join it, like "Join my server".
+#[cfg(not(target_family = "wasm"))]
+fn rejoin_restarted(
+    mut host: ResMut<HostState>,
+    mut session: ResMut<Session>,
+    name: Res<crate::settings::PlayerName>,
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+) {
+    let host = host.bypass_change_detection();
+    if !matches!(&host.restart, Some(r) if r.phase == RestartPhase::Starting) {
+        return;
+    }
+    match host.view.clone() {
+        HostView::Running { port } => {
+            host.restart = None;
+            if session.phase() == ConnectionPhase::Offline {
+                host.joined_own();
+                let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+                session.connect(
+                    addr,
+                    &shared::protocol::sanitize_name(&name.0),
+                    time.elapsed_secs_f64(),
+                    &mut commands,
+                );
+            }
+        }
+        HostView::Failed(reason) => {
+            warn!(%reason, "Room restart failed: the new server did not start");
+            host.restart = None;
+        }
+        _ => {}
+    }
+}
+
 /// The view for a thread status. A finished thread never shows a live status.
 #[cfg(not(target_family = "wasm"))]
 fn resolve_view(status: HostStatus, finished: bool) -> HostView {
@@ -316,6 +468,8 @@ mod tests {
         let handle = spawn(HostConfig {
             transport: Transport::udp_loopback([port]),
             mode: HostMode::Play { bots: false },
+            tick_hz: None,
+            carry: None,
         });
         let end = Instant::now() + Duration::from_secs(15);
         while handle.tuning().is_none() && Instant::now() < end {

@@ -760,11 +760,15 @@ fn an_interval_of_one_tick_allows_a_turn_every_tick() {
 
 #[test]
 fn turn_intervals_round_up_to_whole_ticks() {
-    assert_eq!(TurnInterval::from_secs(0.1), TurnInterval(12));
-    assert_eq!(TurnInterval::from_secs(0.105), TurnInterval(13));
-    assert_eq!(TurnInterval::from_secs(0.001), TurnInterval(1));
-    assert_eq!(TurnInterval::from_secs(0.0), TurnInterval(1));
-    assert_eq!(TurnInterval::from_secs(1.0), TurnInterval(120));
+    assert_eq!(TurnInterval::from_secs(0.1, TICK_HZ), TurnInterval(12));
+    assert_eq!(TurnInterval::from_secs(0.105, TICK_HZ), TurnInterval(13));
+    assert_eq!(TurnInterval::from_secs(0.001, TICK_HZ), TurnInterval(1));
+    assert_eq!(TurnInterval::from_secs(0.0, TICK_HZ), TurnInterval(1));
+    assert_eq!(TurnInterval::from_secs(1.0, TICK_HZ), TurnInterval(120));
+    // The same seconds at other rates.
+    assert_eq!(TurnInterval::from_secs(0.1, 60.0), TurnInterval(6));
+    assert_eq!(TurnInterval::from_secs(0.04, 60.0), TurnInterval(3));
+    assert_eq!(TurnInterval::from_secs(0.04, 240.0), TurnInterval(10));
 }
 
 #[test]

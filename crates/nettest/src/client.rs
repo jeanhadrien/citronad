@@ -104,8 +104,20 @@ pub struct TestClient {
 
 impl TestClient {
     pub fn new(impairment: Impairment) -> Self {
+        Self::build(None, impairment)
+    }
+
+    /// A client running at `hz` ticks per second (its hello says so).
+    pub fn at_rate(hz: f64, impairment: Impairment) -> Self {
+        Self::build(Some(hz), impairment)
+    }
+
+    fn build(hz: Option<f64>, impairment: Impairment) -> Self {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
+        if let Some(hz) = hz {
+            app.insert_resource(shared::TickRate::new(hz).expect("a tick rate"));
+        }
         app.add_plugins(bevy::state::app::StatesPlugin);
         app.add_plugins(bevy::input::InputPlugin);
         tc::add_network(&mut app);

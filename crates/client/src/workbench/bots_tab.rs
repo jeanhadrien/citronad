@@ -432,7 +432,7 @@ mod tests {
             Step::Key("search".into()),
             Step::Key("race_horizon_secs".into()),
         ];
-        *get_mut(&mut tree, &steps).unwrap() = Value::Integer(500);
+        *get_mut(&mut tree, &steps).unwrap() = Value::Float(4.5);
         let build = [
             Step::Key("build".into()),
             Step::Index(1),
@@ -454,7 +454,7 @@ mod tests {
         );
         // A reset goes back to the server's value, in the tree and the text.
         draft.reset_path(&steps);
-        assert_eq!(get(&draft.tree, &steps), Some(&Value::Integer(400)));
+        assert_eq!(get(&draft.tree, &steps), Some(&Value::Float(3.5)));
         assert_eq!(draft.changes().len(), 1);
         draft.reset_all();
         assert_eq!(draft.text, ROSTER);

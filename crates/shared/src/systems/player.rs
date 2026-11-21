@@ -97,6 +97,7 @@ pub fn simulate_players(
     role: Res<SimulationRole>,
     arena: Query<(&WallSegments, &SimParams), With<Arena>>,
     timeline: Option<Res<LocalTimeline>>,
+    rate: Option<Res<TickRate>>,
     mut players: ParamSet<(ObstacleQuery, CycleQuery)>,
     mut deaths: Option<ResMut<DeathLog>>,
 ) {
@@ -111,7 +112,7 @@ pub fn simulate_players(
             .map(|(_, params)| params)
             .next()
             .unwrap_or(&SimParams::DEFAULT),
-        TICK_SECS,
+        rate.map_or(TICK_SECS, |rate| rate.tick_secs()),
     );
     let mut points = Vec::new();
     for player in &players.p0() {

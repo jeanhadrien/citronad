@@ -85,15 +85,16 @@ pub mod label {
     pub const OP: &str = "op";
 }
 
-/// The time one fixed tick may take: 1 / `TICK_HZ`, in milliseconds.
+/// The time one fixed tick may take at the compiled rate: 1 / `TICK_HZ`, in
+/// milliseconds. A session at another rate has its own (`Samples::at`).
 pub const TICK_BUDGET_MS: f32 = (1000.0 / shared::TICK_HZ) as f32;
 
 /// Seconds between two computations of [`ServerStats`] (and two publishes).
 pub const STATS_PERIOD_SECS: f64 = 1.0;
 
-/// Most samples kept per period and kind: four periods' worth of ticks, so a
-/// stalled period cannot grow the buffers without bound.
-const SAMPLE_CAP: usize = 4 * shared::TICK_HZ as usize;
+/// Periods' worth of ticks kept per kind: a stalled period cannot grow the
+/// buffers without bound.
+const SAMPLE_PERIODS: usize = 4;
 
 /// Histogram bucket bounds, set when the recorder is installed (OTLP's
 /// defaults, 0-5-10-25-50..., hide everything under the tick budget).
@@ -276,23 +277,45 @@ pub struct PeriodSamples {
 }
 
 /// Raw timings collected between two stats periods.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug)]
 pub struct Samples {
+    /// What one tick may take, in milliseconds (1000 / rate).
+    budget_ms: f32,
+    /// Most samples kept per period and kind.
+    cap: usize,
     tick_started: Option<Instant>,
     tick_ms: Vec<f32>,
     bot_plan_ms: Vec<f32>,
     overruns: u64,
 }
 
-impl Samples {
-    /// One run of the bots' planner took `ms`.
-    pub fn bot_plan(&mut self, ms: f32) {
-        push_capped(&mut self.bot_plan_ms, ms);
+impl Default for Samples {
+    fn default() -> Self {
+        Self::at(shared::TICK_HZ)
     }
 }
 
-fn push_capped(samples: &mut Vec<f32>, value: f32) {
-    if samples.len() < SAMPLE_CAP {
+impl Samples {
+    /// Samples of a session running at `hz` ticks per second.
+    pub fn at(hz: f64) -> Self {
+        Self {
+            budget_ms: (1000.0 / hz) as f32,
+            cap: SAMPLE_PERIODS * hz as usize,
+            tick_started: None,
+            tick_ms: Vec::new(),
+            bot_plan_ms: Vec::new(),
+            overruns: 0,
+        }
+    }
+
+    /// One run of the bots' planner took `ms`.
+    pub fn bot_plan(&mut self, ms: f32) {
+        push_capped(&mut self.bot_plan_ms, ms, self.cap);
+    }
+}
+
+fn push_capped(samples: &mut Vec<f32>, value: f32, cap: usize) {
+    if samples.len() < cap {
         samples.push(value);
     }
 }
@@ -314,7 +337,11 @@ fn sorted(samples: &[f32]) -> Vec<f32> {
 
 /// Compute [`ServerStats`] on every server. Call from `add_core`.
 pub fn add(app: &mut App) {
-    app.init_resource::<Samples>();
+    let hz = app
+        .world()
+        .get_resource::<shared::TickRate>()
+        .map_or(shared::TICK_HZ, |r| r.hz());
+    app.insert_resource(Samples::at(hz));
     app.init_resource::<ServerStats>();
     // The whole fixed schedule of a tick: Lightyear's input, the sim, bots,
     // the director.
@@ -343,10 +370,11 @@ fn end_tick(mut samples: ResMut<Samples>) {
         return;
     };
     let ms = started.elapsed().as_secs_f32() * 1000.0;
-    if ms > TICK_BUDGET_MS {
+    if ms > samples.budget_ms {
         samples.overruns += 1;
     }
-    push_capped(&mut samples.tick_ms, ms);
+    let cap = samples.cap;
+    push_capped(&mut samples.tick_ms, ms, cap);
 }
 
 /// Once per [`STATS_PERIOD_SECS`]: fold the period's samples and the current

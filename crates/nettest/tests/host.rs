@@ -24,6 +24,8 @@ fn host(ports: &[u16]) -> HostHandle {
     spawn(HostConfig {
         transport: Transport::udp_any(ports.iter().copied()),
         mode: HostMode::Play { bots: true },
+        tick_hz: None,
+        carry: None,
     })
 }
 
@@ -77,6 +79,8 @@ fn a_tutorial_host_places_its_one_player_after_the_countdown() {
         mode: HostMode::Tutorial {
             text: tron_zero_server::embedded::TUTORIAL.into(),
         },
+        tick_hz: None,
+        carry: None,
     });
     assert_eq!(settled(&host), HostStatus::Running { port });
 
@@ -121,6 +125,8 @@ fn a_step_wall_reaches_the_client_and_stops_the_predicted_rider() {
         mode: HostMode::Tutorial {
             text: WALLED_STEP.into(),
         },
+        tick_hz: None,
+        carry: None,
     });
     assert_eq!(settled(&host), HostStatus::Running { port });
 
@@ -188,6 +194,8 @@ fn a_tutorial_scene_rider_reaches_the_client_and_is_reseated() {
         mode: HostMode::Tutorial {
             text: GUIDED_STEP.into(),
         },
+        tick_hz: None,
+        carry: None,
     });
     assert_eq!(settled(&host), HostStatus::Running { port });
 

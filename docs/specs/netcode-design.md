@@ -487,7 +487,7 @@ See `NETWORK.md` for what remains open.
 Client and server share a fixed-tick simulation. Cross-platform determinism and
 impaired-network behavior still require verification.
 
-- **Fixed Timestep:** Both client and server simulate at 120 Hz (approximately 8.33 ms per tick).
+- **Fixed Timestep:** Both client and server simulate at the session's tick rate, 120 Hz by default (approximately 8.33 ms per tick). The rate is a property of a session (`shared::TickRate`: the server's `[session] tick_hz` or `TRON_TICK_HZ`, the client's `TRON_TICK_HZ` or the workbench's "Restart room"). The hello's id mixes the rate, so a client at another rate is refused with "server runs at N Hz". Lightyear's `SetTickDuration` retimes only `Time<Fixed>`; the `TickDuration` resource every timeline reads is overwritten by hand (`client::set_tick_rate`), verified by `nettest/tests/rate.rs` (60 Hz client and server, rollback-free). Late window and resend follow the rate in seconds (0.1 s, 0.4 s).
 - **Accumulator Pattern:** The game loop translates variable render frames into fixed simulation ticks using an accumulator with rollover and remainder
 - **ECS Integration:** Gameplay runs in Bevy `FixedUpdate`, not variable-rate `Update`. Fixed stepping alone does not guarantee identical outcomes when available inputs or collision geometry differ.
 

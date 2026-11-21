@@ -105,6 +105,7 @@ pub fn spawn_server_arena_and_start(
 pub fn on_client_connected(
     trigger: On<Add, ClientOf>,
     awaiting: Query<(), With<AwaitingHello>>,
+    rate: Option<Res<shared::TickRate>>,
     mut commands: Commands,
 ) {
     let mut lease = SessionLease::default();
@@ -115,7 +116,7 @@ pub fn on_client_connected(
     }
     commands.entity(trigger.entity).insert((
         lease,
-        LinkBudget::default(),
+        LinkBudget::at(rate.map_or(shared::TICK_HZ, |rate| rate.hz())),
         crate::turns::TurnQueue::default(),
         LinkLook::default(),
         AwaitingHello::default(),

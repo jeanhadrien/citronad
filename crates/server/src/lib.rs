@@ -62,15 +62,39 @@ pub fn add_game(
     roster: Vec<bots::config::BotBuild>,
     debug: bot::BotDebugConfig,
 ) -> Result<tuning::TuningCell, String> {
-    let rules = config.rules()?;
+    // A rate set on the app (the embedded host, the binary's env var) wins
+    // over the config's `[session]`.
+    let rate = app
+        .world()
+        .get_resource::<shared::TickRate>()
+        .copied()
+        .unwrap_or_else(|| config.tick_rate());
+    app.insert_resource(rate);
+    let hz = rate.hz();
+    tracing::info!(hz, "Tick rate");
+    // A restarted room brings its own values; they are taken as written. A
+    // room from a file runs the file's checks.
+    let (start, rules, fog, interval) =
+        match app.world_mut().remove_resource::<tuning::InitialTuning>() {
+            Some(tuning::InitialTuning(start)) => {
+                let rules = start.rules.to_rules(hz);
+                let interval = shared::TurnInterval::from_secs(start.turn_interval_secs, hz);
+                let fog = start.fog;
+                (start, rules, fog, interval)
+            }
+            None => (
+                config.tuning(hz)?,
+                config.rules(hz)?,
+                config.fog()?,
+                config.turn_interval(hz)?,
+            ),
+        };
     tracing::info!(?rules, "Match rules");
     app.insert_resource(admission::MaxPlayers(config.server.max_players));
-    let fog = config.fog()?;
-    let interval = config.turn_interval()?;
     tracing::info!(ticks = interval.0, "Minimum turn interval");
     app.insert_resource(turns::TurnRules { interval });
     // Before `add_core`: the arena is spawned at startup from the tuning.
-    let source = tuning::TuningSource::cell(config.tuning()?);
+    let source = tuning::TuningSource::cell(start);
     let cell = source.state();
     tuning::install(app, source);
     add_core(app, bind, Director::Match(rules));
@@ -97,8 +121,15 @@ pub enum Director {
 pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) {
     // Required by lightyear replication internals.
     app.add_plugins(bevy::state::app::StatesPlugin);
+    // The session's rate: set by whoever built the app, else the compiled one.
+    let rate = app
+        .world()
+        .get_resource::<shared::TickRate>()
+        .copied()
+        .unwrap_or_default();
+    app.insert_resource(rate);
     app.add_plugins(ServerPlugins {
-        tick_duration: Duration::from_secs_f64(1.0 / shared::TICK_HZ),
+        tick_duration: rate.duration(),
     });
     // Register components + input type so protocol checksums match.
     shared::protocol::register_protocol(app);
@@ -180,7 +211,7 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     match director {
         Director::Match(rules) => {
             app.insert_resource(game::Respawns::ByMatch);
-            app.insert_resource(game::MatchState::new(rules));
+            app.insert_resource(game::MatchState::new(rules).at_rate(rate.hz()));
             app.add_systems(
                 FixedUpdate,
                 game::advance_match

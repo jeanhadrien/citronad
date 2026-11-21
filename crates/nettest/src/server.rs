@@ -62,6 +62,14 @@ impl TestServer {
         Self::build_tuned(port, None, rules, Some(tuning), impairment)
     }
 
+    /// A server running [`TestServer::endless`] at `hz` ticks per second.
+    pub fn at_rate(port: u16, hz: f64, impairment: Impairment) -> Self {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(shared::TickRate::new(hz).expect("a tick rate"));
+        Self::finish_build(app, port, None, Self::endless(), None, impairment)
+    }
+
     /// A server that also accepts WebTransport sessions on `web_port`, with a
     /// fresh self-signed certificate (its digest is `endpoint.cert_hash`).
     pub fn with_web(port: u16, web: ts::web::WebEndpoint, impairment: Impairment) -> Self {
@@ -99,6 +107,17 @@ impl TestServer {
     ) -> Self {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
+        Self::finish_build(app, port, web, rules, tuning, impairment)
+    }
+
+    fn finish_build(
+        mut app: App,
+        port: u16,
+        web: Option<ts::web::WebEndpoint>,
+        rules: shared::MatchRules,
+        tuning: Option<ts::tuning::MatchTuning>,
+        impairment: Impairment,
+    ) -> Self {
         let cell = tuning.map(|tuning| {
             // As `add_game` does: before the core, so the arena is spawned
             // with the room's values.
