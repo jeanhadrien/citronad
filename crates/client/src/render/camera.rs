@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::camera::ScalingMode;
 use bevy::prelude::*;
-use shared::{Direction, Player};
+use shared::{Arena, Direction, IsAlive, Player, SimParams, SpeedMult};
 
 use super::layers::{CAMERA_FAR, CAMERA_Z};
 use super::smooth::{OwnRider, Rendered};
@@ -19,10 +19,10 @@ pub(super) const CAMERA_VIEW_HEIGHT: f32 = 800.0;
 const RESPAWN_EASE_SECS: f32 = 0.2;
 /// How long the camera position takes to settle on the rider (0 = locked to it).
 const FOLLOW_SMOOTH_SECS: f32 = 0.15;
-/// Spring damping of the position: 1 settles without overshoot, below 1 swings.
-const FOLLOW_DAMPING: f32 = 1.0;
-/// World units the camera aims ahead of the rider along its way, which cancels
-/// the lag on a straight (about speed x smooth time).
+/// World units the camera aims ahead of the rider along the view's direction
+/// (the chord of `ROTATE_WINDOW`, which does not jump on a turn). It offsets
+/// the lag on a straight (speed x smooth time); the leash caps what is left,
+/// so a lead past `FOLLOW_MAX_OFFSET` plus that lag changes nothing.
 const FOLLOW_LEAD: f32 = 0.0;
 /// The camera never lags farther than this behind the rider (a quarter of the
 /// view height).
@@ -52,7 +52,6 @@ pub struct CameraParams {
     pub rotate_window: f32,
     pub rotate_heading_mix: f32,
     pub follow_smooth_secs: f32,
-    pub follow_damping: f32,
     pub follow_lead: f32,
     pub follow_max_offset: f32,
     pub spectate_delay_secs: f32,
@@ -68,7 +67,6 @@ impl Default for CameraParams {
             rotate_window: ROTATE_WINDOW,
             rotate_heading_mix: ROTATE_HEADING_MIX,
             follow_smooth_secs: FOLLOW_SMOOTH_SECS,
-            follow_damping: FOLLOW_DAMPING,
             follow_lead: FOLLOW_LEAD,
             follow_max_offset: FOLLOW_MAX_OFFSET,
             spectate_delay_secs: SPECTATE_DELAY_SECS,
@@ -130,63 +128,100 @@ pub fn apply_camera_params(
     }
 }
 
-/// Glide in progress after a respawn teleport or a change of followed rider,
-/// and the spring the camera position rides on the rest of the time.
+/// What the camera chases this frame.
+#[derive(Clone, Copy)]
+struct Chase {
+    /// The rider, led by `follow_lead`.
+    aim: Vec2,
+    /// The drawn head, where the leash is anchored.
+    head: Vec2,
+    /// The rider's velocity.
+    vel: Vec2,
+}
+
+/// The camera position: a critically damped spring chasing the aim (corners of
+/// the rider's path become curves, because position and velocity both ease).
+/// A glide is an offset on top that fades out: the spring runs underneath from
+/// its first frame, so the glide ends at the spring's speed, whatever it is.
 #[derive(Default)]
-pub struct RespawnEase {
-    from: Vec2,
-    left: f32,
+pub struct Follow {
     /// Who the camera followed last frame.
     focus: Option<Entity>,
-    spring: Spring,
-}
-
-/// Longest step the spring integrates in one go (stable for any stiffness the
-/// workbench allows; a slow frame is split into several).
-const SPRING_STEP: f32 = 1.0 / 240.0;
-/// Most sub-steps in a frame (a stalled frame must not spin).
-const SPRING_MAX_STEPS: u32 = 32;
-
-/// The camera position as a damped spring chasing the aim: corners of the
-/// rider's path become curves, because position and velocity both ease.
-#[derive(Default)]
-struct Spring {
     pos: Vec2,
     vel: Vec2,
-    /// Placed on the first frame (it snaps there instead of flying in).
-    seeded: bool,
+    /// The aim of the last frame.
+    aim: Vec2,
+    glide_from: Vec2,
+    /// Share of the glide still to go, from 1 down to 0.
+    glide_left: f32,
 }
 
-impl Spring {
-    /// One frame toward `aim`; `rider` is where the leash is anchored.
-    fn follow(&mut self, aim: Vec2, rider: Vec2, dt: f32, params: &CameraParams) {
-        if !self.seeded || params.follow_smooth_secs <= 0.0 || !dt.is_finite() {
-            *self = Spring {
-                pos: aim,
-                vel: Vec2::ZERO,
-                seeded: true,
-            };
+impl Follow {
+    /// Put the spring where it would have settled behind `to`, at its speed.
+    fn snap(&mut self, to: Chase, params: &CameraParams) {
+        self.pos = to.aim - to.vel * params.follow_smooth_secs.max(0.0);
+        self.vel = to.vel;
+        self.aim = to.aim;
+        self.glide_left = 0.0;
+        self.leash(to, params);
+    }
+
+    /// Snap to `to`, and ease what is shown over from `shown`.
+    fn glide(&mut self, shown: Vec2, to: Chase, params: &CameraParams) {
+        self.snap(to, params);
+        self.glide_from = shown - self.pos;
+        self.glide_left = 1.0;
+    }
+
+    /// One frame of the spring, solved exactly for an aim that moved at a
+    /// constant speed over the frame: the same path at any frame rate, and
+    /// stable for any smooth time. On a straight it settles speed x smooth
+    /// time behind the aim.
+    fn step(&mut self, to: Chase, dt: f32, params: &CameraParams) {
+        if dt <= 0.0 {
             return;
         }
-        // Critically damped when `damping` is 1; settles in about the smooth time.
-        let omega = 2.0 / params.follow_smooth_secs;
-        let zeta = params.follow_damping.max(0.0);
-        let steps = ((dt / SPRING_STEP).ceil() as u32).clamp(1, SPRING_MAX_STEPS);
-        let h = dt / steps as f32;
-        for _ in 0..steps {
-            let accel = (aim - self.pos) * (omega * omega) - self.vel * (2.0 * zeta * omega);
-            self.vel += accel * h;
-            self.pos += self.vel * h;
+        let smooth = params.follow_smooth_secs.max(0.0);
+        let omega = 2.0 / smooth;
+        let aim_vel = (to.aim - self.aim) / dt;
+        let rest = -aim_vel * smooth;
+        let decay = (-omega * dt).exp();
+        if decay == 0.0 {
+            // No smoothing, or so little that it has settled within the frame.
+            self.pos = to.aim + rest;
+            self.vel = aim_vel;
+        } else {
+            let off = self.pos - self.aim - rest;
+            let drift = self.vel - aim_vel;
+            let pull = (drift + off * omega) * dt;
+            self.pos = to.aim + rest + (off + pull) * decay;
+            self.vel = aim_vel + (drift - pull * omega) * decay;
         }
-        // The leash: never farther from the rider than `follow_max_offset`.
-        let off = self.pos - rider;
+        self.aim = to.aim;
+        self.leash(to, params);
+    }
+
+    /// Never farther from the rider than `follow_max_offset`; held there, the
+    /// spring keeps the rider's speed and loses only what pulls it farther.
+    fn leash(&mut self, to: Chase, params: &CameraParams) {
+        let off = self.pos - to.head;
         let max = params.follow_max_offset.max(0.0);
         if off.length_squared() > max * max
             && let Some(out) = off.try_normalize()
         {
-            self.pos = rider + out * max;
-            self.vel -= out * self.vel.dot(out).max(0.0);
+            self.pos = to.head + out * max;
+            self.vel -= out * (self.vel - to.vel).dot(out).max(0.0);
         }
+    }
+
+    /// Where the camera is shown, `dt` further into the glide if one runs.
+    fn position(&mut self, dt: f32, params: &CameraParams) -> Vec2 {
+        self.glide_left = if params.respawn_ease_secs > 0.0 {
+            (self.glide_left - dt / params.respawn_ease_secs).max(0.0)
+        } else {
+            0.0
+        };
+        self.pos + self.glide_from * smoothstep(self.glide_left)
     }
 }
 
@@ -240,88 +275,91 @@ type Followable = (
     Entity,
     &'static Rendered,
     &'static Direction,
+    &'static SpeedMult,
+    &'static IsAlive,
     Option<&'static OwnRider>,
 );
 
-/// Lock the camera to the followed rider's render head (the same value the
-/// body is drawn at, so it never jitters against it): the spectated rider when
-/// the local one is dead and someone is being watched, else the local rider.
-/// A respawn teleport and a change of followed rider are eased; death, resync
-/// and first sight snap. With rotation on, the view turns to that rider's
-/// heading.
+/// Move the camera with the followed rider's render head: the spectated rider
+/// when the local one is dead and someone is being watched, else the local
+/// rider. A respawn teleport and a change of followed rider glide, first sight
+/// snaps, and with nobody to follow the camera is back on the origin. With
+/// rotation on, the view turns to that rider's heading while it lives.
 pub fn follow_player(
     time: Res<Time>,
     params: Res<CameraParams>,
     settings: Res<CameraSettings>,
     spectator: Res<Spectator>,
     mut angle: ResMut<CameraAngle>,
+    arena: Query<&SimParams, With<Arena>>,
     riders: Query<Followable, With<Player>>,
     mut camera: Query<&mut Transform, (With<Camera2d>, Without<UiCamera>)>,
-    mut ease: Local<RespawnEase>,
+    mut follow: Local<Follow>,
 ) {
-    let own = riders.iter().find(|rider| rider.3.is_some());
-    let watched = spectator
-        .target()
-        .and_then(|target| riders.get(target).ok());
-    let focus = watched.or(own);
-    let (target, heading, teleported, entity) = match focus {
-        Some((_, rendered, _, _)) if !rendered.is_finite() => return,
-        Some((entity, rendered, direction, own)) => (
-            rendered.head,
-            Some(view_heading(
-                &rendered.trail,
-                rendered.heading(direction.0),
-                params.rotate_window,
-                params.rotate_heading_mix,
-            )),
-            own.is_some_and(OwnRider::teleported),
-            Some(entity),
-        ),
-        None => (Vec2::ZERO, None, false, None),
-    };
     // One position for every camera (fog adds more), eased from the first.
     let Some(shown) = camera.iter().next().map(|t| t.translation.truncate()) else {
         return;
     };
-    let switched = ease.focus.is_some() && entity.is_some() && ease.focus != entity;
-    ease.focus = entity;
-    if (teleported || switched) && params.respawn_ease_secs > 0.0 {
-        ease.from = shown;
-        ease.left = params.respawn_ease_secs;
-    }
-    // The point the camera chases: the rider, a little ahead along its way.
-    let aim = target + heading.unwrap_or(Vec2::ZERO) * params.follow_lead;
+    let own = riders.iter().find(|(.., own)| own.is_some());
+    let watched = spectator
+        .target()
+        .and_then(|target| riders.get(target).ok());
     let dt = time.delta_secs();
-    let at = if ease.left > 0.0 {
-        // A glide: the spring starts from wherever it ends.
-        ease.left = (ease.left - dt).max(0.0);
-        let progress = 1.0 - ease.left / params.respawn_ease_secs;
-        ease.spring = Spring {
-            pos: ease.from.lerp(aim, smoothstep(progress)),
-            vel: Vec2::ZERO,
-            seeded: true,
+
+    // Where to turn the view; `None` holds it as it is.
+    let mut forward = None;
+    let at = if let Some((entity, rendered, direction, speed, alive, own)) = watched.or(own) {
+        if !rendered.is_finite() {
+            return;
+        }
+        let heading = view_heading(
+            &rendered.trail,
+            rendered.heading(direction.0),
+            params.rotate_window,
+            params.rotate_heading_mix,
+        );
+        // The dead have no trail, so no way to face: the crash is watched as is.
+        forward = alive.0.then_some(heading);
+        let base_speed = arena
+            .single()
+            .map_or(SimParams::DEFAULT.base_speed, |sim| sim.base_speed);
+        // The velocity comes from the sim: the drawn head's own jumps on
+        // rollback corrections, and the aim's swings with the lead.
+        let chase = Chase {
+            aim: rendered.head + heading * params.follow_lead,
+            head: rendered.head,
+            vel: direction.0 * speed.0 * base_speed,
         };
-        ease.spring.pos
+        match follow.focus.replace(entity) {
+            None => follow.snap(chase, &params),
+            Some(last) if last != entity || own.is_some_and(OwnRider::teleported) => {
+                follow.glide(shown, chase, &params);
+            }
+            Some(_) => follow.step(chase, dt, &params),
+        }
+        follow.position(dt, &params)
     } else {
-        ease.spring.follow(aim, target, dt, &params);
-        ease.spring.pos
+        *follow = Follow::default();
+        Vec2::ZERO
     };
 
     // The view turns to the heading when on; back to north when switched off.
-    let goal = match (settings.rotate, heading) {
-        (true, Some(heading)) => roll_for(heading),
-        (true, None) => angle.0,
-        (false, _) => 0.0,
+    let goal = if settings.rotate {
+        forward.map(roll_for)
+    } else {
+        Some(0.0)
     };
-    let rolled = approach_angle(
-        angle.0,
-        goal,
-        time.delta_secs(),
-        params.rotate_smooth_secs,
-        params.rotate_max_deg_per_sec.to_radians(),
-    );
-    if rolled != angle.0 {
-        angle.0 = rolled;
+    if let Some(goal) = goal {
+        let rolled = approach_angle(
+            angle.0,
+            goal,
+            dt,
+            params.rotate_smooth_secs,
+            params.rotate_max_deg_per_sec.to_radians(),
+        );
+        if rolled != angle.0 {
+            angle.0 = rolled;
+        }
     }
     let rotation = Quat::from_rotation_z(angle.0);
     for mut transform in &mut camera {
@@ -375,45 +413,39 @@ mod tests {
     fn the_spring_settles_without_overshoot_stays_on_the_leash_and_snaps_when_off() {
         let params = CameraParams {
             follow_smooth_secs: 0.2,
-            follow_damping: 1.0,
             follow_max_offset: 1000.0,
             ..CameraParams::default()
         };
-        let mut spring = Spring::default();
-        spring.follow(Vec2::ZERO, Vec2::ZERO, 1.0 / 60.0, &params);
-        assert_eq!(spring.pos, Vec2::ZERO, "the first frame snaps");
+        let still = |at: Vec2| Chase {
+            aim: at,
+            head: at,
+            vel: Vec2::ZERO,
+        };
+        let mut follow = Follow::default();
+        follow.snap(still(Vec2::ZERO), &params);
+        assert_eq!(follow.pos, Vec2::ZERO, "the first frame snaps");
         let goal = Vec2::new(100.0, 0.0);
         let mut peak = 0.0_f32;
         for _ in 0..240 {
-            spring.follow(goal, goal, 1.0 / 60.0, &params);
-            peak = peak.max(spring.pos.x);
+            follow.step(still(goal), 1.0 / 60.0, &params);
+            peak = peak.max(follow.pos.x);
         }
-        assert!((spring.pos.x - 100.0).abs() < 0.5, "{}", spring.pos);
+        assert!((follow.pos.x - 100.0).abs() < 0.5, "{}", follow.pos);
         assert!(peak <= 100.01, "critically damped never overshoots: {peak}");
         // The leash holds the camera near a rider that ran far ahead.
         let tight = CameraParams {
             follow_max_offset: 20.0,
             ..params.clone()
         };
-        spring.follow(
-            Vec2::new(5000.0, 0.0),
-            Vec2::new(5000.0, 0.0),
-            1.0 / 60.0,
-            &tight,
-        );
-        assert!(spring.pos.distance(Vec2::new(5000.0, 0.0)) <= 20.01);
+        follow.step(still(Vec2::new(5000.0, 0.0)), 1.0 / 60.0, &tight);
+        assert!(follow.pos.distance(Vec2::new(5000.0, 0.0)) <= 20.01);
         // Zero smoothing is the old locked camera.
         let locked = CameraParams {
             follow_smooth_secs: 0.0,
             ..params
         };
-        spring.follow(
-            Vec2::new(7.0, 3.0),
-            Vec2::new(7.0, 3.0),
-            1.0 / 60.0,
-            &locked,
-        );
-        assert_eq!(spring.pos, Vec2::new(7.0, 3.0));
+        follow.step(still(Vec2::new(7.0, 3.0)), 1.0 / 60.0, &locked);
+        assert_eq!(follow.pos, Vec2::new(7.0, 3.0));
     }
 
     #[test]

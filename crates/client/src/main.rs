@@ -169,8 +169,9 @@ fn main() {
             render::draw_bot_debug,
             render::draw_trails,
             render::draw_players,
-            render::sync_name_labels,
             render::follow_player,
+            // The tags turn against this frame's roll.
+            render::sync_name_labels.after(render::follow_player),
         )
             .in_set(render::RenderSet::Draw),
     );
