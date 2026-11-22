@@ -93,38 +93,22 @@ fn without_degenerate_segments(points: &[Vec2]) -> impl Iterator<Item = Vec2> + 
     })
 }
 
-/// Draw every lightcycle: its shape outline plus a short heading line.
+/// Draw every living lightcycle's shape outline; a dead rider is not drawn.
 pub fn draw_players(
     players: Query<(&Rendered, &Direction, &PlayerColor, &RiderShape, &IsAlive), With<Player>>,
-    theme: Res<Theme>,
     look: Res<RiderLookParams>,
     mut gizmos: Gizmos,
 ) {
     for (rendered, dir, color, rider_shape, alive) in &players {
-        if !rendered.is_finite() {
+        if !alive.0 || !rendered.is_finite() {
             continue;
         }
         let head = rendered.head;
         let heading = rendered.heading(dir.0);
-        let body = if alive.0 {
-            Color::srgb_u32(color.0)
-        } else {
-            theme.dead_rider.bevy()
-        };
         gizmos.linestrip_2d(
             shape::placed(*rider_shape, head, heading, look.rider_radius),
-            body,
+            Color::srgb_u32(color.0),
         );
-        if alive.0 {
-            gizmos.line_2d(head, head + heading * 28.0, body);
-        } else {
-            gizmos.line_2d(head - Vec2::splat(18.0), head + Vec2::splat(18.0), body);
-            gizmos.line_2d(
-                head + Vec2::new(-18.0, 18.0),
-                head + Vec2::new(18.0, -18.0),
-                body,
-            );
-        }
     }
 }
 
