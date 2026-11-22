@@ -25,6 +25,8 @@ use shared::{
     SimParams, TICK_HZ, TurnInterval, WallSegments, arena_walls,
 };
 
+use scene::room::{secs_of, ticks_of};
+
 use crate::game::MatchState;
 use crate::turns::TurnRules;
 
@@ -68,16 +70,6 @@ pub struct MatchRulesDraft {
     pub end_screen_secs: f64,
 }
 
-/// `secs` in ticks at `hz`, rounded; a negative or NaN value is 0, a huge one
-/// saturates.
-pub(crate) fn ticks_of(secs: f64, hz: f64) -> u32 {
-    (secs * hz).round().max(0.0) as u32
-}
-
-pub(crate) fn secs_of(ticks: u32, hz: f64) -> f64 {
-    f64::from(ticks) / hz
-}
-
 impl MatchRulesDraft {
     /// The rules in seconds, at `hz` ticks per second.
     pub fn from_rules(rules: &MatchRules, hz: f64) -> Self {
@@ -91,7 +83,7 @@ impl MatchRulesDraft {
             end_without_humans_secs: rules
                 .end
                 .no_human_left
-                .map_or(crate::config::NO_HUMAN_DELAY_SECS.into(), |ticks| {
+                .map_or(scene::room::NO_HUMAN_DELAY_SECS.into(), |ticks| {
                     secs_of(ticks, hz)
                 }),
             intermission_secs: secs_of(rules.intermission, hz),

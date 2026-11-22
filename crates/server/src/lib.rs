@@ -86,7 +86,7 @@ pub fn add_game(
                 config.tuning(hz)?,
                 config.rules(hz)?,
                 config.fog()?,
-                config.turn_interval(hz)?,
+                config.game.turn_interval(hz)?,
             ),
         };
     tracing::info!(?rules, "Match rules");
@@ -99,10 +99,10 @@ pub fn add_game(
     tuning::install(app, source);
     add_core(app, bind, Director::Match(rules));
     app.world_mut().resource_mut::<game::MatchState>().fog = fog;
-    tracing::info!(roster = %config.bots.roster, bots = roster.len(), "Bot roster");
+    tracing::info!(roster = %config.game.bots.roster, bots = roster.len(), "Bot roster");
     // The roster's text, for the workbench's Bots tab; none in a room without bots.
     if !roster.is_empty() {
-        tuning::lock(&cell).roster = config.roster_text().unwrap_or_default();
+        tuning::lock(&cell).roster = config.game.roster_text().unwrap_or_default();
     }
     bot::add_bots(app, roster, debug);
     Ok(cell)

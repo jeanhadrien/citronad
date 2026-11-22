@@ -45,8 +45,10 @@
 
 use std::path::Path;
 
+use bots::config::BotBuild;
 use bots::schedule::Tier;
-use scene::Scene;
+use scene::room::GameConfig;
+use scene::{Rider, Scene};
 use serde::Deserialize;
 use shared::{MatchRules, SimParams};
 use toml::{Table, Value};
@@ -157,6 +159,48 @@ impl Scenario {
             tier: keys.tier,
             scene: Scene::from_table(table, scene::Time::Ticks)?,
             respawn_after,
+        };
+        scenario.validate()?;
+        Ok(scenario)
+    }
+
+    /// The game part of a room's config file as a scenario: its arena, its
+    /// physics, its rules (in ticks of the lab's 120 Hz; `needs_human` off,
+    /// the lab's riders are all bots) and one bot rider per build, in order,
+    /// each on a safe spawn seeded by `seed`. `builds` is usually
+    /// `config.roster()`; a caller may pass others (more riders, stand-ins for
+    /// humans). `until` is the hard cap in ticks.
+    pub fn from_config(
+        config: &GameConfig,
+        builds: Vec<BotBuild>,
+        seed: u64,
+        until: u32,
+    ) -> Result<Self, String> {
+        let size = config.arena_size();
+        let riders: Vec<Rider> = builds
+            .into_iter()
+            .map(|build| Rider {
+                name: build.name.clone(),
+                at: None,
+                speed: 1.0,
+                rubber: config.physics.base_rubber,
+                trail: Vec::new(),
+                script: Default::default(),
+                bot: Some(build),
+            })
+            .collect();
+        let scenario = Self {
+            until,
+            arena: Some([size.width, size.height]),
+            physics: Some(config.physics),
+            seed,
+            rules: Some(config.rules(shared::TICK_HZ, false)?),
+            tier: None,
+            respawn_after: vec![None; riders.len()],
+            scene: Scene {
+                walls: Vec::new(),
+                riders,
+            },
         };
         scenario.validate()?;
         Ok(scenario)

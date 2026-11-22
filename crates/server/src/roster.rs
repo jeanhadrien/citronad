@@ -14,7 +14,9 @@ use toml::{Table, Value};
 
 use crate::bot::swap_roster;
 use crate::game::MatchState;
-use crate::tuning::{Tuning, hold_ticks, lock, rate_of, secs_of};
+use scene::room::secs_of;
+
+use crate::tuning::{Tuning, hold_ticks, lock, rate_of};
 
 /// Prefix of every note this module leaves.
 const NOTE_PREFIX: &str = "roster: ";

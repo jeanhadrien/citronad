@@ -32,9 +32,12 @@
 //!
 //! [`Scene::place`] decides where each rider begins; runners apply it.
 //!
-//! [`step`] is the tutorial's step file, built on scenes.
+//! [`step`] is the tutorial's step file, built on scenes. [`room`] is the
+//! game part of a room's config file (rules, physics, arena, roster), which
+//! every runner of a room reads the same way.
 
 mod place;
+pub mod room;
 pub mod step;
 
 pub use place::{Placement, brain_seed, rider_seed};

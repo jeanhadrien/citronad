@@ -78,6 +78,7 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `EXPLORATION.md` (Armagetron ideas), `BOT-AI-EXPLORATION.md` (bot research) — not committed work.
 - `TODO.md` — things to do later, per scope (bot ideas, audio, spectator mode).
 - `plans/telemetry.md` — observability plan (OTLP from servers and clients). P1-P4 done: `crates/telemetry`, server figures in `server::stats`, the F3 overlay, client export (`client::telemetry`), `just play` exports to the local SigNoz (`docs/guides/dev.md` § Telemetry).
+- `plans/perf.md` — benchmarks and profiling (Bencher history, Tracy spans, samply, fixes to `just profile`); draft, nothing implemented. Prep work first: `plans/perf-prep.md` (the game part of the server config moves to `scene` so the lab can play it; seeded server matches).
 - `plans/bot-performance.md` — bot CPU and scale plan (tick atlas, attention-based detail levels, replan on news, 32+ riders); nothing implemented. Background in `docs/explorations/bot-planning-*.md` (not committed work).
 - `PRIVACY.md` — every field the client's telemetry sends and what it never sends, how to turn it off; linked from Settings and the web page. Keep it in step with `crates/client/src/telemetry.rs`.
 - Terminal-style UI of every client screen (ratatui via soft_ratatui, tachyonfx effects): implemented, phases 0-6 (grid, HUD, in-game panels, menu, name tags, effects, kill feed). Its plan file `plans/menu.md` is no longer in the repo (never found in git history); `crates/client/AGENTS.md` (`tui/`) describes what exists.

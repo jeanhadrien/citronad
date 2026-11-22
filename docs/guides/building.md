@@ -13,7 +13,7 @@ deployment settings from env vars.
 
 **Config file** (`SERVER_CONFIG=path`; unset: the official config built into
 the binary, `crates/server/config/official.toml`). Every key is required unless marked optional; a
-parse error (an unknown key, a wrong type) or a failed rule check stops the server (exit 2); the optional `[physics]`, `[arena]` and `[net]` tables have no value checks. Format in `crates/server/src/config.rs`.
+parse error (an unknown key, a wrong type) or a failed rule check stops the server (exit 2); the optional `[physics]`, `[arena]` and `[net]` tables have no value checks. Format in `crates/server/src/config.rs`; the game's tables (`[match]`, `[round]`, `[bots]`, `[physics]`, `[arena]`) are read by `crates/scene/src/room.rs`, which the lab uses too (`Scenario::from_config`).
 
 | Key | Effect |
 |-----|--------|

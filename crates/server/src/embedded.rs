@@ -339,7 +339,7 @@ fn build(
             let roster = match carried.and_then(|c| c.roster.as_deref()) {
                 _ if !bots => Vec::new(),
                 Some(text) => bots::roster::parse(text).map_err(|e| format!("roster: {e}"))?,
-                None => server.roster()?,
+                None => server.game.roster()?,
             };
             if let Some(carry) = carried {
                 app.insert_resource(crate::tuning::InitialTuning(carry.tuning.clone()));

@@ -139,7 +139,7 @@ fn main() {
     if let Some(state) = ranked_state {
         app.insert_resource(ranked::RankedMode(state));
     }
-    let roster = config.roster().unwrap_or_else(|e| {
+    let roster = config.game.roster().unwrap_or_else(|e| {
         tracing::error!("Invalid configuration: bots.roster: {e}");
         std::process::exit(2);
     });
