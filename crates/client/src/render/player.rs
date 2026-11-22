@@ -6,6 +6,7 @@ use ratatui::style::{Color as Tint, Style};
 use ratatui::text::Line;
 use shared::{Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
 
+use super::camera::CameraAngle;
 use super::layers::Z_LABEL;
 use super::shape;
 use super::smooth::Rendered;
@@ -139,6 +140,7 @@ pub fn sync_name_labels(
     mut images: ResMut<Assets<Image>>,
     look: Res<RiderLookParams>,
     raster: Res<RasterParams>,
+    angle: Res<CameraAngle>,
     riders: Query<
         (
             Entity,
@@ -176,9 +178,13 @@ pub fn sync_name_labels(
             continue;
         }
         let tint = Rgb::from_u32(color.0).into();
+        // The tag sits "above" the rider on screen and stays upright, so its
+        // offset and its roll follow the camera's.
+        let upright = Quat::from_rotation_z(angle.0);
+        let above = (upright * Vec3::new(0.0, look.name_y_offset, 0.0)).truncate();
         let translation = Vec3::new(
-            rendered.head.x,
-            rendered.head.y + look.name_y_offset,
+            rendered.head.x + above.x,
+            rendered.head.y + above.y,
             Z_LABEL,
         );
         let visibility = if alive.0 {
@@ -203,6 +209,7 @@ pub fn sync_name_labels(
             draw_name(&mut panel.buf, text, tint);
             panel.flush(&mut images, &raster);
             transform.translation = translation;
+            transform.rotation = upright;
             *vis = visibility;
         } else {
             let mut panel = Panel::new(cols, 1, look.panel_k, &mut images);
@@ -216,7 +223,7 @@ pub fn sync_name_labels(
                     ..default()
                 },
                 panel,
-                Transform::from_translation(translation),
+                Transform::from_translation(translation).with_rotation(upright),
                 visibility,
             ));
         }

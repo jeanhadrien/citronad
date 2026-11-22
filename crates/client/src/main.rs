@@ -53,6 +53,7 @@ fn main() {
     app.insert_resource(saved.bindings());
     app.insert_resource(saved.theme());
     app.insert_resource(saved.fx());
+    app.insert_resource(saved.camera());
     app.insert_resource(saved.overlay());
     let (look, rolled) = saved.look();
     if rolled {
@@ -153,6 +154,7 @@ fn main() {
     // Rendering.
     app.insert_resource(render::DebugOverlay::from_env());
     render::camera::add_camera(&mut app);
+    render::add_spectate(&mut app);
     render::arena::add_arena(&mut app);
     app.add_systems(Update, render::apply_world_theme);
     render::player::add_rider_look(&mut app);

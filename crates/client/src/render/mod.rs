@@ -12,9 +12,10 @@ pub mod round;
 pub mod scoreboard;
 pub(crate) mod shape;
 pub mod smooth;
+pub mod spectate;
 
 pub use arena::{apply_world_theme, draw_arena, spawn_grid};
-pub use camera::{follow_player, setup_camera};
+pub use camera::{CameraSettings, follow_player, setup_camera};
 pub use death::add_death;
 pub use debug::{DebugOverlay, debug_panel_ui, draw_bot_debug};
 pub use fog::add_fog;
@@ -25,3 +26,4 @@ pub use player::{draw_players, draw_trails, sync_name_labels};
 pub use round::add_round;
 pub use scoreboard::add_scoreboard;
 pub use smooth::{RenderSet, add_smoothing};
+pub use spectate::add_spectate;

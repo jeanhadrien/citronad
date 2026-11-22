@@ -17,7 +17,7 @@ use shared::{PlayerColor, RiderShape};
 
 use crate::account::{Accounts, SavedAccount};
 use crate::look::{Look, random_look};
-use crate::render::{FxSettings, OverlayLevel};
+use crate::render::{CameraSettings, FxSettings, OverlayLevel};
 use crate::settings::{Binding, PlayerName, TurnBindings};
 use crate::telemetry::TelemetryChoice;
 use crate::theme::{Theme, ThemeId};
@@ -42,6 +42,8 @@ pub struct SavedConfig {
     pub theme: Option<ThemeId>,
     /// Particle effects on or off; `None` means on.
     pub effects: Option<bool>,
+    /// The camera turns with the followed rider; `None` means no.
+    pub camera_rotation: Option<bool>,
     /// Performance overlay level (F3); `None` (or a level this build does
     /// not know) means off.
     #[serde(deserialize_with = "lenient")]
@@ -75,6 +77,13 @@ impl SavedConfig {
     pub fn fx(&self) -> FxSettings {
         FxSettings {
             enabled: self.effects.unwrap_or(true),
+        }
+    }
+
+    /// Camera setting to start with.
+    pub fn camera(&self) -> CameraSettings {
+        CameraSettings {
+            rotate: self.camera_rotation.unwrap_or(false),
         }
     }
 
@@ -255,6 +264,7 @@ pub fn persist_preferences(
     bindings: Res<TurnBindings>,
     theme: Res<Theme>,
     fx: Res<FxSettings>,
+    camera: Res<CameraSettings>,
     overlay: Res<OverlayLevel>,
     telemetry: Res<TelemetryChoice>,
     look: Res<Look>,
@@ -271,6 +281,7 @@ pub fn persist_preferences(
         || bindings.is_changed()
         || theme.is_changed()
         || fx.is_changed()
+        || camera.is_changed()
         || overlay.is_changed()
         || telemetry.is_changed()
         || look.is_changed()
@@ -295,6 +306,7 @@ pub fn persist_preferences(
         manager_url: prefs.manager_url.clone(),
         theme: Some(theme.id),
         effects: Some(fx.enabled),
+        camera_rotation: Some(camera.rotate),
         overlay: Some(*overlay),
         telemetry: Some(telemetry.0),
         rider_color: Some(look.color),
@@ -329,6 +341,7 @@ mod tests {
             manager_url: Some("http://lobby.example:3001".into()),
             theme: Some(ThemeId::Grid82),
             effects: Some(false),
+            camera_rotation: Some(true),
             overlay: Some(OverlayLevel::Net),
             telemetry: Some(false),
             rider_color: Some(0x12_34AB),
@@ -490,6 +503,7 @@ mod tests {
         world.insert_resource(PlayerName("Neo".into()));
         world.init_resource::<Theme>();
         world.init_resource::<FxSettings>();
+        world.init_resource::<CameraSettings>();
         world.init_resource::<OverlayLevel>();
         world.init_resource::<TelemetryChoice>();
         world.init_resource::<Look>();
@@ -555,6 +569,7 @@ mod tests {
             manager_url: None,
             theme: None,
             effects: None,
+            camera_rotation: None,
             overlay: None,
             telemetry: None,
             rider_color: None,

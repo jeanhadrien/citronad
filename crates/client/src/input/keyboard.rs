@@ -199,6 +199,12 @@ pub struct RespawnUi {
     life: Option<(Entity, u128)>,
 }
 
+/// Net left/right presses made while the local rider is dead (right is +1),
+/// for the spectator to switch rider with. The presses still queue as turns:
+/// a death the prediction takes back must not swallow them.
+#[derive(Resource, Default)]
+pub struct SpectateSteps(pub i32);
+
 type InputReady = (
     With<InputMarker<PlayerInput>>,
     With<NativeBuffer<PlayerInput>>,
@@ -211,6 +217,7 @@ pub fn buffer_keyboard_input(
     mut respawn: ResMut<RespawnUi>,
     mut bindings: ResMut<TurnBindings>,
     mut rebind: ResMut<RebindState>,
+    mut spectate: ResMut<SpectateSteps>,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
     clients: Query<
@@ -300,6 +307,12 @@ pub fn buffer_keyboard_input(
             None
         };
         if let Some(direction) = direction {
+            if !alive.0 {
+                spectate.0 += match direction {
+                    TurnDirection::Left => -1,
+                    TurnDirection::Right => 1,
+                };
+            }
             // A rider without a life tag cannot turn authoritatively.
             if let Some(life) = life {
                 pending.0.push_back(PendingPress {
@@ -492,6 +505,7 @@ mod tests {
         world.init_resource::<TurnAckState>();
         world.init_resource::<TurnOutbox>();
         world.init_resource::<RespawnUi>();
+        world.init_resource::<SpectateSteps>();
         world.init_resource::<ChatState>();
         world.insert_resource(MenuState {
             open: false,

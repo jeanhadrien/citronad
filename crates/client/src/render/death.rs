@@ -1,27 +1,30 @@
-//! Centered death prompt, a boxed panel in the terminal grid.
+//! What a dead local rider sees: no box over the arena, two lines at the
+//! bottom centre saying who is being spectated and what the keys do (the
+//! respawn prompt included). The round bar and banner stay at the top.
 
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, ControlledBy, Predicted};
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Constraint, Rect};
+use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
-use shared::{IsAlive, MatchPhase, MatchStatus, Player, PlayerInput};
+use shared::{DisplayName, IsAlive, MatchPhase, MatchStatus, Player, PlayerColor, PlayerInput};
 
-use super::round::PanelParams;
 use super::scoreboard::{ScoreboardShown, draw_scoreboard};
+use super::spectate::Spectator;
 use crate::connection::{ConnectionPhase, Session};
 use crate::input::RespawnUi;
 use crate::menu::MenuState;
-use crate::theme::Theme;
+use crate::theme::{Rgb, Theme};
 use crate::tui::fx::{Effects, Slot};
-use crate::tui::widgets::{panel, stack, text};
+use crate::tui::widgets::{backed, stack, text};
 use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialState;
 
-/// Narrowest panel, in cells.
-pub(super) const MIN_WIDTH: u16 = 40;
+/// Shown for a rider whose name has not replicated yet.
+const FALLBACK_NAME: &str = "Player";
+/// Joins the parts of the hint line.
+const HINT_SEPARATOR: &str = "  |  ";
 
 pub fn prompt(alive: bool, respawn: &RespawnUi) -> &'static str {
     if alive {
@@ -69,31 +72,37 @@ pub fn death_message(
     }
 }
 
-// Headline of the panel: a crash when Space brings the rider back, merely
-// being out when it waits for the next round (a late joiner has not crashed).
-fn title(round: Option<&MatchStatus>) -> &'static str {
-    if round.is_some_and(|status| !status.respawn_now) {
-        "OUT OF THE ROUND"
-    } else {
-        "YOU DIED"
+/// The lines under a dead rider: who is watched (`watching` is `None` with
+/// nobody alive; no line at all before the spectator has started) and the
+/// hint (the respawn prompt, then what the turn keys do).
+fn spectate_lines(
+    theme: &Theme,
+    spectating: bool,
+    watching: Option<(&str, Rgb)>,
+    prompt: &str,
+    switchable: bool,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if spectating {
+        lines.push(backed(match watching {
+            Some((name, color)) => vec![
+                text("SPECTATING ", theme.body),
+                text(name.to_owned(), color),
+            ],
+            None => vec![text("NOBODY LEFT TO WATCH", theme.body)],
+        }));
     }
-}
-
-/// A centred box: the headline in the danger colour, then the prompt.
-fn draw_panel(buf: &mut Buffer, theme: &Theme, head: &str, msg: &str, min_width: u16) -> Rect {
-    let lines = vec![
-        Line::from(text(head, theme.danger)),
-        Line::default(),
-        Line::from(text(msg, theme.body)),
-    ];
-    let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
-    let area = buf.area.centered(
-        Constraint::Length(wide.max(min_width)),
-        Constraint::Length(lines.len() as u16 + 2),
-    );
-    let inner = panel(buf, area, theme);
-    stack(buf, inner, Alignment::Center, false, lines);
-    area
+    let mut hint = Vec::new();
+    if !prompt.is_empty() {
+        hint.push(prompt);
+    }
+    if spectating && switchable {
+        hint.push("Turn keys: switch rider");
+    }
+    if !hint.is_empty() {
+        lines.push(backed(vec![text(hint.join(HINT_SEPARATOR), theme.body)]));
+    }
+    lines
 }
 
 pub fn draw_death(
@@ -101,7 +110,6 @@ pub fn draw_death(
     session: Res<Session>,
     menu: Res<MenuState>,
     theme: Res<Theme>,
-    params: Res<PanelParams>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     players: Query<
         (&IsAlive, Option<&ControlledBy>),
@@ -111,6 +119,8 @@ pub fn draw_death(
             With<InputMarker<PlayerInput>>,
         ),
     >,
+    watched: Query<(Option<&DisplayName>, &PlayerColor), With<Player>>,
+    spectator: Res<Spectator>,
     respawn: Res<RespawnUi>,
     round: Option<Single<&MatchStatus>>,
     scoreboard: Res<ScoreboardShown>,
@@ -129,26 +139,47 @@ pub fn draw_death(
             .iter()
             .find(|(_, controlled)| controlled.is_none_or(|c| c.owner == client))
     });
-    let msg = death_message(
-        session.phase(),
-        menu.open,
-        local.map(|(alive, _)| alive.0),
-        &respawn,
-        round,
-    );
-    if !msg.is_empty() {
-        let area = draw_panel(
-            &mut tui.buf,
+    let dead = local.map(|(alive, _)| alive.0);
+    // Between rounds the prompt is empty and the banner above says what is
+    // going on; the lines below still say who is watched.
+    let prompt = death_message(session.phase(), menu.open, dead, &respawn, round);
+    let shown = !menu.open && session.phase() == ConnectionPhase::Playing && dead == Some(false);
+    let lines = if shown {
+        let watching = spectator
+            .target()
+            .and_then(|target| watched.get(target).ok())
+            .map(|(name, color)| {
+                let name = name.map_or(FALLBACK_NAME, |n| n.0.as_str());
+                (name, Rgb::from_u32(color.0))
+            });
+        spectate_lines(
             &theme,
-            title(round),
-            msg,
-            params.death_min_width,
+            spectator.active(),
+            watching,
+            prompt,
+            spectator.watchable() > 1,
+        )
+    } else {
+        Vec::new()
+    };
+    let up = !lines.is_empty();
+    if up {
+        let area = tui.area().inner(Margin::new(1, 1));
+        let top = area.bottom().saturating_sub(lines.len() as u16);
+        let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
+        let wide = wide.min(area.width);
+        let at = Rect::new(
+            area.x + (area.width - wide) / 2,
+            top,
+            wide,
+            lines.len() as u16,
         );
+        stack(&mut tui.buf, area, Alignment::Center, true, lines);
         if !*was_up {
-            fx.start(Slot::Death, area);
+            fx.start(Slot::Death, at);
         }
     }
-    *was_up = !msg.is_empty();
+    *was_up = up;
 }
 
 pub fn add_death(app: &mut App) {
@@ -165,21 +196,31 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use lightyear::prelude::{Controlled, PeerId, RemoteId};
 
+    fn flat(lines: &[Line<'static>]) -> Vec<String> {
+        lines.iter().map(ToString::to_string).collect()
+    }
+
     #[test]
-    fn the_panel_is_a_centred_box_with_headline_and_prompt() {
-        use crate::tui::widgets::row_text;
-        use ratatui::layout::Rect;
-        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
-        draw_panel(
-            &mut buf,
-            &Theme::default(),
-            "YOU DIED",
-            "Press Space to respawn",
-            MIN_WIDTH,
+    fn the_lines_name_who_is_watched_then_say_what_the_keys_do() {
+        let theme = Theme::default();
+        let who = Some(("trapper", Rgb(1, 2, 3)));
+        let both = spectate_lines(&theme, true, who, "Press Space to respawn", true);
+        assert_eq!(
+            flat(&both),
+            [
+                "SPECTATING trapper",
+                "Press Space to respawn  |  Turn keys: switch rider"
+            ]
         );
-        assert!(row_text(&buf, 11).contains("YOU DIED"));
-        assert!(row_text(&buf, 13).contains("Press Space to respawn"));
-        assert_eq!(buf[(20, 10)].symbol(), "\u{250c}");
+        // One rider left: nothing to switch to. Between rounds: no prompt.
+        let alone = spectate_lines(&theme, true, who, "", false);
+        assert_eq!(flat(&alone), ["SPECTATING trapper"]);
+        let nobody = spectate_lines(&theme, true, None, "", false);
+        assert_eq!(flat(&nobody), ["NOBODY LEFT TO WATCH"]);
+        // Before the spectator starts only the prompt shows, and no key hint.
+        let early = spectate_lines(&theme, false, None, "Press Space to respawn", true);
+        assert_eq!(flat(&early), ["Press Space to respawn"]);
+        assert!(spectate_lines(&theme, false, None, "", false).is_empty());
     }
 
     #[test]

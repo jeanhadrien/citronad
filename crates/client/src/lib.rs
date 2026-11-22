@@ -112,6 +112,8 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.init_resource::<input::TurnAckState>();
     app.init_resource::<input::TurnOutbox>();
     app.init_resource::<input::RespawnUi>();
+    // The turn keys also switch the spectated rider while dead.
+    app.init_resource::<input::SpectateSteps>();
     app.init_resource::<chat::ChatState>();
     app.init_resource::<chat::ChatLog>();
     // receive_chat reads it; `add_chat` inits it too.

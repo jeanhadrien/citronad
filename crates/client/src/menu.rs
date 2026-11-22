@@ -27,7 +27,7 @@ use crate::host::{HostAction, HostPanel, HostState};
 use crate::input::PendingInput;
 use crate::local_scan::LocalServers;
 use crate::look::{Look, random_look};
-use crate::render::{FxSettings, OverlayLevel, shape};
+use crate::render::{CameraSettings, FxSettings, OverlayLevel, shape};
 use crate::settings::{
     MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
 };
@@ -163,6 +163,7 @@ enum UiAction {
     ResetBindings,
     SetTheme(ThemeId),
     SetEffects(bool),
+    SetCameraRotation(bool),
     SetOverlay(OverlayLevel),
     SetTelemetry(bool),
     /// Open PRIVACY.md (what the telemetry sends) in the browser.
@@ -183,6 +184,7 @@ enum Cmd {
     Name,
     Theme,
     Effects,
+    CameraRotation,
     Overlay,
     Telemetry,
     Keys(TurnSide),
@@ -282,6 +284,8 @@ struct View<'a> {
     rooms: &'a [BrowserRow],
     config: &'a ManagerConfig,
     effects: bool,
+    /// The camera turns with the followed rider.
+    camera_rotation: bool,
     overlay: OverlayLevel,
     telemetry: bool,
     /// Set when this launch exports nothing whatever the toggle says.
@@ -456,6 +460,16 @@ fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
             },
         ),
         Cmd::Effects,
+    );
+    b.add(
+        Row::new(
+            "Camera rotation",
+            Kind::Choice {
+                opts: vec![Opt::new("Off"), Opt::new("On")],
+                cur: usize::from(v.camera_rotation),
+            },
+        ),
+        Cmd::CameraRotation,
     );
     let levels = OverlayLevel::ALL.map(|l| Opt::new(l.label())).into();
     let cur = OverlayLevel::ALL
@@ -695,6 +709,7 @@ fn resolve(cmd: &Cmd, act: Act, hsv: Hsva) -> UiAction {
         (Cmd::Keys(side), Act::Remove(_, chip)) => UiAction::RemoveKey(*side, chip),
         (Cmd::Theme, Act::Pick(_, k)) => UiAction::SetTheme(ThemeId::ALL[k]),
         (Cmd::Effects, Act::Pick(_, k)) => UiAction::SetEffects(k == 1),
+        (Cmd::CameraRotation, Act::Pick(_, k)) => UiAction::SetCameraRotation(k == 1),
         (Cmd::Overlay, Act::Pick(_, k)) => UiAction::SetOverlay(OverlayLevel::ALL[k]),
         (Cmd::Telemetry, Act::Pick(_, k)) => UiAction::SetTelemetry(k == 1),
         (Cmd::Preset, Act::Pick(_, k)) => UiAction::SetLookColor(PRESETS[k]),
@@ -770,6 +785,7 @@ pub struct Ctx<'w> {
     rebind: ResMut<'w, RebindState>,
     theme: ResMut<'w, Theme>,
     fx: ResMut<'w, FxSettings>,
+    camera: ResMut<'w, CameraSettings>,
     overlay: ResMut<'w, OverlayLevel>,
     telemetry: ResMut<'w, TelemetryChoice>,
     export: Option<Res<'w, TelemetryExport>>,
@@ -818,6 +834,7 @@ impl Ctx<'_> {
             rooms: &rooms,
             config: &self.config,
             effects: self.fx.enabled,
+            camera_rotation: self.camera.rotate,
             overlay: *self.overlay,
             telemetry: self.telemetry.0,
             telemetry_off: self
@@ -1105,6 +1122,11 @@ fn apply(
         UiAction::SetEffects(enabled) => {
             if ctx.fx.enabled != enabled {
                 ctx.fx.enabled = enabled;
+            }
+        }
+        UiAction::SetCameraRotation(rotate) => {
+            if ctx.camera.rotate != rotate {
+                ctx.camera.rotate = rotate;
             }
         }
         // A re-pick of the active value must not rewrite the config.
@@ -1400,6 +1422,7 @@ mod tests {
             rooms: &[],
             config: &config,
             effects: true,
+            camera_rotation: false,
             overlay: OverlayLevel::Off,
             telemetry: true,
             telemetry_off: None,
@@ -1464,12 +1487,12 @@ mod tests {
             ),
             _ => panic!("a chip row"),
         };
-        let (left, keys) = texts(&settings.rows[5]);
+        let (left, keys) = texts(&settings.rows[6]);
         assert_eq!((left.len(), keys), (5, 4), "four keys and the +");
         assert_eq!(left.last().unwrap(), "+");
-        let (right, _) = texts(&settings.rows[6]);
+        let (right, _) = texts(&settings.rows[7]);
         assert_eq!(right[1], "press key...");
-        assert!(matches!(cmds[5], Cmd::Keys(TurnSide::Left)));
+        assert!(matches!(cmds[6], Cmd::Keys(TurnSide::Left)));
     }
 
     #[test]

@@ -22,13 +22,12 @@ const BANNER_TOP: u16 = 4;
 /// Narrowest banner, in cells.
 const BANNER_MIN_WIDTH: u16 = 40;
 
-/// The in-game panels' numbers (round banner, death panel, scoreboard), as a
+/// The in-game panels' numbers (round banner, scoreboard), as a
 /// resource so the workbench can edit them. Widths are cells.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct PanelParams {
     pub banner_top: u16,
     pub banner_min_width: u16,
-    pub death_min_width: u16,
     pub scoreboard_name_max: u16,
     pub kills_w: u16,
     pub deaths_w: u16,
@@ -42,7 +41,6 @@ impl Default for PanelParams {
         PanelParams {
             banner_top: BANNER_TOP,
             banner_min_width: BANNER_MIN_WIDTH,
-            death_min_width: super::death::MIN_WIDTH,
             scoreboard_name_max: super::scoreboard::NAME_MAX,
             kills_w: super::scoreboard::KILLS_W,
             deaths_w: super::scoreboard::DEATHS_W,
