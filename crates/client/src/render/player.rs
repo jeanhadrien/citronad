@@ -16,9 +16,6 @@ use crate::tui::raster::RasterParams;
 
 /// Radius of the outline drawn for a lightcycle, in world units.
 pub(super) const RIDER_RADIUS: f32 = 9.0;
-/// Trail points closer than this to the previous one are dropped before
-/// drawing: a zero-length segment gives a line joint no direction.
-const MIN_SEGMENT: f32 = 0.01;
 /// World-space Y offset of the name label above the rider.
 const NAME_Y_OFFSET: f32 = 30.0;
 /// World height of a name tag's cell (twice its width); small relative to the
@@ -76,21 +73,20 @@ pub fn draw_trails(
             theme.dead_trail.bevy()
         };
         // One strip, not loose segments, so the corners get joints.
-        gizmos.linestrip_2d(without_degenerate_segments(&rendered.trail), trail_color);
+        gizmos.linestrip_2d(without_repeated_points(&rendered.trail), trail_color);
     }
 }
 
-/// The trail points, minus any that sit on top of the previous one (right
-/// after a turn the head can coincide with the corner).
-fn without_degenerate_segments(points: &[Vec2]) -> impl Iterator<Item = Vec2> + '_ {
-    let mut last: Option<Vec2> = None;
-    points.iter().copied().filter(move |&point| {
-        let keep = last.is_none_or(|prev| prev.distance(point) >= MIN_SEGMENT);
-        if keep {
-            last = Some(point);
-        }
-        keep
-    })
+/// The trail points without exact repeats (right after a turn the head sits on
+/// the corner), which give a line joint no direction. A short leg is never
+/// dropped: it is what makes a U-turn two right angles, and the miter joint of
+/// the reversal left without it is infinitely long.
+fn without_repeated_points(points: &[Vec2]) -> impl Iterator<Item = Vec2> + '_ {
+    let mut last = None;
+    points
+        .iter()
+        .copied()
+        .filter(move |&point| last.replace(point) != Some(point))
 }
 
 /// Draw every living lightcycle's shape outline; a dead rider is not drawn.
@@ -253,7 +249,7 @@ mod tests {
             Vec2::new(100.0, 50.0),
             Vec2::new(100.0, 50.0),
         ];
-        let kept: Vec<Vec2> = without_degenerate_segments(&points).collect();
+        let kept: Vec<Vec2> = without_repeated_points(&points).collect();
         assert_eq!(
             kept,
             vec![
@@ -262,5 +258,21 @@ mod tests {
                 Vec2::new(100.0, 50.0)
             ]
         );
+    }
+
+    /// A U-turn squeezed against a wall: without its tiny middle leg it would
+    /// be a full reversal, whose miter joint is infinitely long.
+    #[test]
+    fn the_tiny_middle_leg_of_a_u_turn_is_kept() {
+        for gap in [0.002, 0.000_2] {
+            let points = [
+                Vec2::new(1200.0 - gap, 0.0),
+                Vec2::new(1200.0 - gap, 815.0),
+                Vec2::new(1200.0, 815.0),
+                Vec2::new(1200.0, 378.0),
+            ];
+            let kept: Vec<Vec2> = without_repeated_points(&points).collect();
+            assert_eq!(kept, points, "gap {gap}");
+        }
     }
 }
