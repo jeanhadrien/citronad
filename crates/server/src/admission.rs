@@ -221,6 +221,7 @@ pub(crate) fn handle_hello(
     ranked: Option<Res<RankedMode>>,
     mut nonces: Local<HashMap<String, u64>>,
     mut protocols: Local<Vec<u32>>,
+    mut admitted: Local<u64>,
     mut commands: Commands,
 ) {
     // What a hello must carry: the build, mixed with the session's rate.
@@ -294,7 +295,9 @@ pub(crate) fn handle_hello(
                     remote.0,
                     name.clone(),
                     look.copied().unwrap_or_default(),
+                    crate::seed::AdmissionOrder(*admitted),
                 );
+                *admitted += 1;
                 if let Some(account) = account {
                     connected.push(account.id.clone());
                     commands.entity(rider).insert(account);

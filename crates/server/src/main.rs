@@ -187,6 +187,18 @@ fn main() {
     if let Some(threads) = bot::BotThreads::from_env() {
         app.insert_resource(threads);
     }
+    // `BOT_VALVE=off` (benchmarks): the bots keep their own detail level.
+    match bot::BotValve::from_env() {
+        Ok(Some(valve)) => {
+            tracing::info!("Bot valve off: the detail level is never capped");
+            app.insert_resource(valve);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("Invalid configuration: {e}");
+            std::process::exit(2);
+        }
+    }
 
     app.run();
 

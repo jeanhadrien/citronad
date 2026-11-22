@@ -18,6 +18,7 @@ mod look;
 pub mod probe;
 pub mod ranked;
 pub mod roster;
+pub mod seed;
 pub mod session;
 pub mod stats;
 pub mod systems;
@@ -90,6 +91,11 @@ pub fn add_game(
             ),
         };
     tracing::info!(?rules, "Match rules");
+    // A seeded session replays what the server decides alone (`seed`).
+    if let Some(seed) = config.session.seed {
+        tracing::info!(seed, "Session seed: bot brains and spawn spots are seeded");
+        app.insert_resource(seed::SessionSeed(seed));
+    }
     app.insert_resource(admission::MaxPlayers(config.server.max_players));
     tracing::info!(ticks = interval.0, "Minimum turn interval");
     app.insert_resource(turns::TurnRules { interval });

@@ -1,6 +1,6 @@
 # Production Build
 
-Status: updated 2026-11-15. Shipping builds and runtime configuration. Dev
+Status: updated 2026-11-23. Shipping builds and runtime configuration. Dev
 builds live in `docs/guides/dev.md`; releases and hosting for friends in `docs/guides/release.md`.
 
 ## Ports and configuration
@@ -24,6 +24,8 @@ parse error (an unknown key, a wrong type) or a failed rule check stops the serv
 | `physics.*` | Optional `[physics]` table, every key optional: the match physics (`shared::SimParams` field names: `base_speed`, `max_speed_mult`, `grind_range`, `base_rubber`, `trail_max_length`, `spawn_clearance`, ...); the default of each is its `constants.rs` number. Replicated to clients with the arena. Not range checked: a value applies as written, nonsense included. |
 | `arena.*` | Optional `[arena]` table: `arena.width`, `arena.height` (default 1500 x 1100, any size). Unchecked. The bots' grids follow the arena (`bots::space::Grid`, any size, non-square). |
 | `net.*` | Optional `[net]` table: the turn timing in ticks (`late_window_ticks`, `max_lead_ticks`, `queue_cap`, `batch_max`, `resend_ticks`; defaults the `TURN_*` constants). Replicated to clients; the server queue and client outbox read the constants until the turn-timing phase of `plans/workbench.md`. Unchecked. |
+| `session.tick_hz` | Optional: ticks per second of the session (120); `TRON_TICK_HZ` overrides it. Clients must run the same rate. |
+| `session.seed` | Optional integer: seeds every draw the server makes alone (bot brains, bot and human spawn spots, round-start spots; `crates/server/src/seed.rs`), from the seed, what is drawn, the round or life, and the bot's seat or the human's admission order. The same config and seed replay a match's bot decisions and spawns (when humans act still varies). Absent: random draws, as in production. |
 | `bots.roster` | `builtin` (`crates/bots/rosters/default.toml`) or a roster file path, relative to the config file. One bot per build. |
 
 The official config plays five 90-second last-standing rounds. Other files there: `local.toml` (the same rules, `just play`), `dev-cloud.toml` (`just dev-cloud`).
@@ -45,6 +47,8 @@ The official config plays five 90-second last-standing rounds. Other files there
 | `WEB_MAX_UPTIME_HOURS` | `288` | Self-signed only (certificates die after 14 days). Past this many hours the server exits cleanly (after unregistering) at the first moment no human is connected; at the hard limit (+24 h, at most 332 h) it exits regardless. A supervisor must restart it with a fresh certificate: systemd `Restart=always` around `docker run --rm` on GCE (a plain `docker run --rm` alone would not come back). Clamped to 1..=331 with a warning. |
 | `ADVERTISED_SECURE` | unset | `true` marks the room `secure` in the lobby. Informational: no client acts on it (browsers always use WebTransport over TLS). |
 | `ALLOW_LOOPBACK_ANNOUNCE` | unset | `1`/`true` (dev only) turns the loopback refusal into a warning. |
+| `BOT_THREADS` | cores, at most 4 | Threads the bots' looks run on; below 2: in order. The decisions do not depend on it, the timings do. |
+| `BOT_VALVE` | `on` | `off`: the load valve never caps the bots' detail level (benchmarks: the bots' work then does not follow the machine's speed). Any value other than `on`/`off` stops the server (exit 2). With the valve on, `BotValve::capped_ticks` counts the looking ticks planned under a cap. |
 | `TRON_BOT_DEBUG` | unset | Truthy: replicate bot decision snapshots for the client debug overlay (extra bandwidth; not for public servers). |
 | `RUST_LOG` | `info` | Standard Bevy/tracing filter. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL for metrics and WARN/ERROR logs (production: `https://telemetry.tronzero.dev`, once deployed). Unset: telemetry fully off. See `docs/guides/dev.md` § Telemetry. |

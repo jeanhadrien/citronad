@@ -16,6 +16,7 @@ use shared::{
     ShouldHandleDeath, SpeedMult, TargetSpeedMult, Trail, round_winner,
 };
 
+use crate::seed::{AdmissionOrder, Draw, RiderIndex, SessionSeed};
 use crate::stats::{label, metric};
 use crate::systems::{Human, InitialSpawn};
 
@@ -309,7 +310,26 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
     };
     info!(round, riders = riders.all.len(), "Match: round starts");
 
-    for &(entity, ..) in &riders.all {
+    // Seeded: riders are placed in the order of their index (bots by seat,
+    // then humans by admission), each with its own draw, so neither the
+    // entities' bits nor their spawn order move a spot. Unseeded: entity
+    // order and seeds, as always.
+    let seed = crate::seed::of(world);
+    let mut order: Vec<(Entity, Option<RiderIndex>)> = riders
+        .all
+        .iter()
+        .map(|&(entity, ..)| (entity, rider_index(world, entity)))
+        .collect();
+    if seed.is_some() {
+        order.sort_by_key(|&(entity, index)| (index.is_none(), index, entity));
+    }
+    for (entity, index) in order {
+        let spot = match (seed, index) {
+            (Some(SessionSeed(seed)), Some(index)) => {
+                crate::seed::draw(seed, Draw::RoundSpot, begun, index)
+            }
+            _ => entity.to_bits().wrapping_add(begun),
+        };
         let mut rider = world.entity_mut(entity);
         rider.remove::<InitialSpawn>();
         if new_match && let Some(mut score) = rider.get_mut::<Score>() {
@@ -323,14 +343,15 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
         {
             rider.insert(life);
         }
-        let seed = entity.to_bits().wrapping_add(begun);
-        match field.place(seed) {
+        match field.place(spot) {
             Some(spawn) => {
                 rider.insert(field.placed(&spawn));
                 // A bot starts the round with a fresh brain: no plan, no
                 // target, and its engagement clock back at zero.
                 if let Some(mut bot) = rider.get_mut::<crate::bot::BotBrain>() {
-                    bot.brain = bot.brain.reborn_for_round(rand::random());
+                    let seat = RiderIndex::Seat(bot.brain.slot());
+                    let brain = crate::seed::pick(seed, Draw::RoundBrain, begun, seat);
+                    bot.brain = bot.brain.reborn_for_round(brain);
                 }
             }
             None => warn!(
@@ -339,6 +360,18 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
             ),
         }
     }
+}
+
+/// The index a rider's seeded draws use: a bot's seat, a human's admission
+/// order; `None` for a rider with neither (only in bare test worlds).
+fn rider_index(world: &World, entity: Entity) -> Option<RiderIndex> {
+    let rider = world.get_entity(entity).ok()?;
+    if let Some(bot) = rider.get::<crate::bot::BotBrain>() {
+        return Some(RiderIndex::Seat(bot.brain.slot()));
+    }
+    rider
+        .get::<AdmissionOrder>()
+        .map(|order| RiderIndex::Admitted(order.0))
 }
 
 /// Mirror the match into the replicated status entity.

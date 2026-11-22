@@ -10,6 +10,7 @@ use shared::spawn::SpawnField;
 use crate::admission::{AwaitingHello, MAX_UNADMITTED_LINKS};
 use crate::budget::{LinkBudget, Meter};
 use crate::look::LinkLook;
+use crate::seed::{AdmissionOrder, Draw, RiderIndex, SessionSeed};
 use crate::session::SessionLease;
 
 #[derive(Component)]
@@ -132,6 +133,7 @@ pub(crate) fn spawn_human(
     peer: PeerId,
     name: String,
     look: LinkLook,
+    order: AdmissionOrder,
 ) -> Entity {
     // (Split insert: the 15-component tuple Bundle limit is already reached.)
     commands
@@ -163,6 +165,7 @@ pub(crate) fn spawn_human(
             look.shape,
             shared::Score::default(),
             shared::RoundTrip::default(),
+            order,
         ))
         .id()
 }
@@ -266,13 +269,16 @@ fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> Res
             &ControlledBy,
             &shared::IsAlive,
             &shared::LifeGeneration,
+            Option<&AdmissionOrder>,
         ), (With<Human>, With<shared::Player>)>()
         .iter(world)
-        .filter(|(_, controlled, _, _)| controlled.owner == owner)
-        .map(|(entity, _, alive, generation)| (entity, alive.0, generation.0))
+        .filter(|(_, controlled, ..)| controlled.owner == owner)
+        .map(|(entity, _, alive, generation, order)| {
+            (entity, alive.0, generation.0, order.copied())
+        })
         .collect();
     // An ambiguous/missing owner mapping must never create another rider.
-    let [(entity, false, generation)] = eligible.as_slice() else {
+    let [(entity, false, generation, order)] = eligible.as_slice() else {
         return RespawnOutcome::NotEligible;
     };
     if *generation != request.generation {
@@ -286,7 +292,15 @@ fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> Res
     let Some(mut field) = SpawnField::with_living(world) else {
         return RespawnOutcome::NoSafeSpace;
     };
-    let Some(spawn) = field.place(owner.to_bits().wrapping_add(generation as u64)) else {
+    // The life counter is the generation's low half (`LifeGeneration`).
+    let life = generation as u64;
+    let spot = match (crate::seed::of(world), order) {
+        (Some(SessionSeed(seed)), Some(AdmissionOrder(order))) => {
+            crate::seed::draw(seed, Draw::HumanSpot, life, RiderIndex::Admitted(*order))
+        }
+        _ => owner.to_bits().wrapping_add(life),
+    };
+    let Some(spawn) = field.place(spot) else {
         return RespawnOutcome::NoSafeSpace;
     };
     world

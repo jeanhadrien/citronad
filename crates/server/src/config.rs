@@ -36,6 +36,9 @@
 //!                             # same name overrides this key. Not a number a
 //!                             # timestep can be made of (0, negative, NaN):
 //!                             # the default is kept, with a warning.
+//! seed = 42                   # optional: bot brains and spawn spots come
+//!                             # from this seed (`crate::seed`), so a match
+//!                             # replays; absent: random, as in production.
 //! ```
 //!
 //! Every key is required unless marked optional. An invalid file stops the
@@ -96,6 +99,9 @@ pub struct Room {
 pub struct Session {
     /// Ticks per second; absent: [`shared::TICK_HZ`].
     pub tick_hz: Option<f64>,
+    /// Seeds every draw the server makes alone (`crate::seed`); absent:
+    /// random draws.
+    pub seed: Option<u64>,
 }
 
 /// `[net]` as written: every key optional, so the defaults can follow the

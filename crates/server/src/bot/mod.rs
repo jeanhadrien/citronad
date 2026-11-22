@@ -27,6 +27,8 @@ pub use bots::schedule::SchedulerConfig;
 pub use debug::BotDebugConfig;
 pub use load::{BotThreads, BotValve};
 
+use crate::seed::{Draw, RiderIndex, SessionSeed};
+
 const BOT_COLORS: [u32; 8] = [
     0xFF4444, 0x44FF44, 0x4488FF, 0xFFCC00, 0xFF44FF, 0x44FFFF, 0xFF8800, 0x8844FF,
 ];
@@ -40,6 +42,11 @@ pub struct BotBrain {
 /// Ticks left before a dead bot is placed again.
 #[derive(Component)]
 struct RespawnIn(u32);
+
+/// Times a roster bot was placed by [`respawn_bots`]: the life its seeded
+/// draws use (absent: none yet).
+#[derive(Component, Clone, Copy, Debug, Default)]
+struct BotLives(u64);
 
 /// The builds the server seats, one bot each.
 #[derive(Resource)]
@@ -110,14 +117,17 @@ pub fn setup_bots(
     roster: Res<BotRoster>,
     debug_cfg: Res<BotDebugConfig>,
     rate: Option<Res<TickRate>>,
+    seed: Option<Res<SessionSeed>>,
 ) {
     let hz = rate.map_or(shared::TICK_HZ, |rate| rate.hz());
+    let seed = seed.as_deref().copied();
     for (slot, build) in roster.0.iter().enumerate() {
+        let brain_seed = crate::seed::pick(seed, Draw::SeatBrain, 0, RiderIndex::Seat(slot));
         let entity = commands
             .spawn((
                 seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
                 BotBrain {
-                    brain: Brain::new(build.clone(), rand::random(), slot, hz),
+                    brain: Brain::new(build.clone(), brain_seed, slot, hz),
                 },
                 RespawnIn(1),
             ))
@@ -159,6 +169,7 @@ pub(crate) fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated 
     let hz = world
         .get_resource::<TickRate>()
         .map_or(shared::TICK_HZ, |rate| rate.hz());
+    let session_seed = crate::seed::of(world);
     let mut done = Reseated::default();
     for (slot, build) in builds.iter().enumerate() {
         if let Some((entity, seed)) = seats.remove(&slot) {
@@ -169,10 +180,11 @@ pub(crate) fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated 
             rider.insert(DisplayName(build.name.clone()));
             done.rebuilt += 1;
         } else {
+            let seed = crate::seed::pick(session_seed, Draw::SeatBrain, 0, RiderIndex::Seat(slot));
             let mut rider = world.spawn((
                 seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
                 BotBrain {
-                    brain: Brain::new(build.clone(), rand::random(), slot, hz),
+                    brain: Brain::new(build.clone(), seed, slot, hz),
                 },
                 RespawnIn(1),
             ));
@@ -316,12 +328,27 @@ pub fn respawn_bots(world: &mut World) {
         .get_resource::<crate::game::MatchState>()
         .and_then(|state| state.rules().respawn.delay())
         .unwrap_or(default_delay);
-    let bots: Vec<(Entity, bool, Option<u32>)> = world
-        .query_filtered::<(Entity, &IsAlive, Option<&RespawnIn>), (With<BotBrain>, With<Player>)>()
+    let seed = crate::seed::of(world);
+    // In seat order, so seeded respawns of one tick place in the same order
+    // whatever the entities' order.
+    let mut bots: Vec<(usize, Entity, bool, Option<u32>, u64)> = world
+        .query_filtered::<(
+            Entity,
+            &BotBrain,
+            &IsAlive,
+            Option<&RespawnIn>,
+            Option<&BotLives>,
+        ), With<Player>>()
         .iter(world)
-        .map(|(entity, alive, timer)| (entity, alive.0, timer.map(|t| t.0)))
+        .map(|(entity, bot, alive, timer, lives)| {
+            let lives = lives.map_or(0, |lives| lives.0);
+            (bot.brain.slot(), entity, alive.0, timer.map(|t| t.0), lives)
+        })
         .collect();
-    for (entity, alive, timer) in bots {
+    if seed.is_some() {
+        bots.sort_by_key(|&(slot, entity, ..)| (slot, entity));
+    }
+    for (slot, entity, alive, timer, lives) in bots {
         if alive || !allowed {
             if timer.is_some() {
                 world.entity_mut(entity).remove::<RespawnIn>();
@@ -333,8 +360,10 @@ pub fn respawn_bots(world: &mut World) {
             world.entity_mut(entity).insert(RespawnIn(left));
             continue;
         }
+        let (life, rider) = (lives + 1, RiderIndex::Seat(slot));
+        let spot = crate::seed::pick(seed, Draw::RespawnSpot, life, rider);
         let spawn = SpawnField::with_living(world).and_then(|mut field| {
-            let spawn = field.place(rand::random())?;
+            let spawn = field.place(spot)?;
             Some(field.placed(&spawn))
         });
         let mut bot = world.entity_mut(entity);
@@ -343,10 +372,12 @@ pub fn respawn_bots(world: &mut World) {
             bot.insert(RespawnIn(default_delay));
             continue;
         };
-        bot.insert(spawn);
+        bot.insert((spawn, BotLives(life)));
         bot.remove::<RespawnIn>();
         if let Some(mut bot) = bot.get_mut::<BotBrain>() {
-            bot.brain = bot.brain.reborn(rand::random());
+            bot.brain = bot
+                .brain
+                .reborn(crate::seed::pick(seed, Draw::RespawnBrain, life, rider));
         }
     }
 }
