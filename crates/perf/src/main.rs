@@ -284,6 +284,11 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
             ));
         }
     };
+    // A timing build is 8-10% slower: only its kernel counters are kept, under
+    // names of their own, so they never mix with the plain build's times.
+    if instruments.contains(&Instrument::Timing) {
+        lab_runs = lab_runs.iter().map(kernels_only).collect();
+    }
     push(Target::Lab, lab_runs);
     push(
         Target::Server,
@@ -385,6 +390,18 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
         )),
     }
     Ok(())
+}
+
+/// The `kernel/*` entries of a lab BMF.
+fn kernels_only(bmf: &Value) -> Value {
+    let kept = bmf
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| name.starts_with("kernel/"))
+        .map(|(name, v)| (name.clone(), v.clone()))
+        .collect();
+    Value::Object(kept)
 }
 
 /// The folded numbers, one per line, latencies in microseconds.
