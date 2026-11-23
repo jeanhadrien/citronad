@@ -47,7 +47,7 @@ Code style is enforced by `cargo fmt -- --check` and `cargo clippy --workspace -
 
 ## Dev loops (details in `docs/guides/dev.md`)
 
-Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pwsh`). Add a recipe there rather than a new script in `scripts/`; keep a script only when a task needs real logic (`scripts/with-otel.*`), or put the logic in a workspace binary the recipe calls (`crates/perf`).
+Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pwsh`, and a `.env` at the repo root feeds every recipe through `set dotenv-load`, in any shell). Add a recipe there rather than a new script in `scripts/`; keep a script only when a task needs real logic (`scripts/with-otel.*`), or put the logic in a workspace binary the recipe calls (`crates/perf`).
 
 - `just lint` — `cargo fmt --all -- --check` and clippy `--locked`, the CI gate (`.github/workflows/lint.yml`).
 - `just test-sim` (`cargo nextest run -p tron-zero-shared`) — sim core (unit, property, rollback); fast.

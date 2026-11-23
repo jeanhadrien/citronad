@@ -115,6 +115,14 @@ Environment variables (all opt-in, read by the client; `TRON_BOT_DEBUG=1` is rea
 | `TRON_TUTORIAL` | Play this step file instead of the shipped tutorial (`docs/guides/run.md` § 1c). |
 | `MANAGER_URL` | Lobby base URL for the server browser (see Settings file for precedence). |
 
+Any of these can live in a `.env` at the repo root instead of your shell: `just`
+loads it (`set dotenv-load` in the justfile) into every recipe and the processes
+it starts, so one file covers cmd, PowerShell and bash, with no `set VAR=x` /
+`$env:VAR = 'x'` difference between them. Copy `.env.example` to `.env` and
+uncomment what you need (`.env` is gitignored). A variable set in your shell wins
+over the file, so `TRON_TICK_HZ=60 just play` still overrides it; a bare
+`cargo run` outside `just` reads neither.
+
 Server game settings (room name and capacity, match rules, bot roster) come
 from a config file: `SERVER_CONFIG=path`, else the official one built into the
 binary (`crates/server/config/official.toml`, five last-standing rounds).

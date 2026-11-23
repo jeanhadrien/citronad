@@ -3,3 +3,6 @@
 /web/dist
 /plans
 .rtk/
+/.env
+/.env.*
+!/.env.example

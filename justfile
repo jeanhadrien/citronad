@@ -5,12 +5,18 @@
 set windows-shell := ["pwsh.exe", "-NoLogo", "-NoProfile", "-Command"]
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# A `.env` in the repo root (or any ancestor of where `just` runs) is loaded
+# into the environment of every recipe and of the processes it starts, whatever
+# shell you typed `just` in. Variables already set in your shell win unless
+# `set dotenv-override := true` is added. Keys: `.env.example`.
+set dotenv-load := true
+
 # Each Windows recipe line is its own pwsh -Command. Env a child process must
 # see belongs in an [env] attribute, not an assignment earlier in the recipe:
 # a split line would otherwise launch without it.
 
 prod_manager := "https://server-manager.tronzero.dev/"
-# `play` defaults; set the env var beforehand to override (0 = no simulated ping).
+# `play` defaults; set the env var beforehand (shell or `.env`) to override (0 = no simulated ping).
 sim_latency := env("TRON_SIM_LATENCY_MS", "20")
 local_config := env("SERVER_CONFIG", "crates/server/config/local.toml")
 # Tick rate of the session, the server and the client alike (they must agree); `TRON_TICK_HZ=60 just play`.
