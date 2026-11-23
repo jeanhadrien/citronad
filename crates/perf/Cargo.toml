@@ -1,0 +1,22 @@
+[package]
+name = "tron-zero-perf"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Benchmarks and profiles: builds the game's programs, runs them as child processes on a bench file's workload, uploads to Bencher (plans/perf.md)."
+
+# Links none of the game crates: it drives `lab`, the server and the
+# simulated humans as processes, through their command lines, env vars and
+# files only.
+[[bin]]
+name = "perf"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde.workspace = true
+serde_json = "1"
+toml = "0.9"
+
+[lints]
+workspace = true

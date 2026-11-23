@@ -13,6 +13,7 @@ pub mod builds;
 pub mod decisions;
 pub mod forced;
 pub mod ladder;
+pub mod matches;
 pub mod pattern;
 pub mod render;
 pub mod scenario;

@@ -42,6 +42,8 @@ enum Command {
     Tune(TuneArgs),
     /// Build a difficulty ladder and write it as a roster file
     Ladder(LadderArgs),
+    /// Play matches of a server config as the server would, and time them
+    Match(MatchArgs),
 }
 
 /// Run a scenario: the JSONL trace and a summary go to stdout.
@@ -130,6 +132,35 @@ struct LadderArgs {
     /// Write the roster file to PATH (default: print it after the report)
     #[arg(long, value_name = "PATH")]
     out: Option<PathBuf>,
+}
+
+/// `lab match`: the `perf` tool's lab target (`tron_zero_lab::matches`).
+#[derive(Args)]
+struct MatchArgs {
+    /// Server config file (TOML): its game tables (`[match]`, `[round]`,
+    /// `[physics]`, `[arena]`, `[bots] roster`); the rest is ignored
+    config: PathBuf,
+    /// The room's humans, played by every build of this roster file, after the config's bots
+    #[arg(long, value_name = "ROSTER")]
+    humans: Option<PathBuf>,
+    /// The room's humans, played by N idle riders (after --humans)
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    idle: usize,
+    /// Matches to play; match k plays with spawn seed SEED + k
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    matches: u32,
+    /// Spawn seed of the first match
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    seed: u64,
+    /// The bots' looks on N threads (0 or 1: in order, the benchmark setting)
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    threads: usize,
+    /// Write the times as Bencher Metric Format (JSON) to PATH
+    #[arg(long, value_name = "PATH")]
+    bmf: Option<PathBuf>,
+    /// Write what was played (counts, decision hash) as JSON to PATH
+    #[arg(long, value_name = "PATH")]
+    json: Option<PathBuf>,
 }
 
 /// Flags of the commands that play many matches.
@@ -317,12 +348,58 @@ fn run_ladder(args: LadderArgs) -> Result<(), String> {
     }
 }
 
+fn run_match(args: MatchArgs) -> Result<(), String> {
+    use tron_zero_lab::matches::{self, Stand};
+    let (config, _) = scene::room::GameConfig::load(&args.config)?;
+    let bots = config.roster()?;
+    let mut humans: Vec<Stand> = match &args.humans {
+        Some(path) => bots::roster::load(path)?
+            .into_iter()
+            .map(|build| Stand::Bot(Box::new(build)))
+            .collect(),
+        None => Vec::new(),
+    };
+    humans.extend((1..=args.idle).map(|i| Stand::Idle(format!("Idle {i}"))));
+    let report = matches::play(&config, bots, humans, args.matches, args.seed, args.threads)?;
+    if let Some(path) = &args.bmf {
+        #[allow(unused_mut)]
+        let mut bmf = report.bmf();
+        // Built with the kernel timers: their totals too, under their own names.
+        #[cfg(feature = "timing")]
+        if let (Some(all), serde_json::Value::Object(kernels)) =
+            (bmf.as_object_mut(), matches::MatchReport::kernel_bmf())
+        {
+            all.extend(kernels);
+        }
+        let text = serde_json::to_string_pretty(&bmf).map_err(|e| e.to_string())?;
+        write(path, &text)?;
+    }
+    if let Some(path) = &args.json {
+        let text = serde_json::to_string_pretty(&report.summary()).map_err(|e| e.to_string())?;
+        write(path, &text)?;
+    }
+    print(&format!(
+        "# {} matches, {} rounds, {} ticks, {} riders ({} humans), decisions {:016x}
+",
+        report.matches,
+        report.rounds,
+        report.ticks,
+        report.riders,
+        report.humans,
+        report.decisions.value()
+    ))
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // Built for Tracy: the client the kernel zones and tick frames go to.
+    #[cfg(feature = "tracy")]
+    let _tracy = tracy_client::Client::start();
     let result = match cli.command {
         Some(Command::Tournament(args)) => run_tournament(args),
         Some(Command::Tune(args)) => run_tune(args),
         Some(Command::Ladder(args)) => run_ladder(args),
+        Some(Command::Match(args)) => run_match(args),
         // Without a command clap has already required the scenario.
         None => cli.run.map_or(Ok(()), run),
     };

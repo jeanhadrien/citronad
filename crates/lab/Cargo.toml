@@ -17,10 +17,15 @@ clap = { version = "4", features = ["derive"] }
 toml = "0.9"
 tiny-skia = "0.11"
 rayon = "1"
+# Feature `tracy` only: the client the kernel zones go to, and a frame mark per tick.
+tracy-client = { version = "=0.18.5", optional = true }
 
 [features]
-# Forwarded to the bots crate for `scripts/profile.ps1` (phases stay separate frames in a profile).
+# Forwarded to the bots crate: the planner phases stay separate frames in a samply profile (`inline(never)`).
 profiling = ["bots/profiling"]
+# Tracy profiling (`perf profile <bench> --with tracy`): a zone per bot kernel
+# (`bots/tracy`) and a frame per tick.
+tracy = ["bots/tracy", "dep:tracy-client"]
 # Per-kernel timers of the planner, printed to stderr after any command.
 timing = ["bots/timing"]
 

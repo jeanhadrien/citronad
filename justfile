@@ -158,11 +158,15 @@ test-net *args:
 lab *args:
     cargo run --release -p tron-zero-lab -- {{ args }}
 
-# samply CPU profile: server [-Secs 40] | client | lab [lab args] (Windows)
+# Benchmark a bench file (crates/perf/benches), upload to Bencher: `just perf ffa [--only lab,server] [--set riders=32] [--with timing]`
 [group('tools')]
-[windows]
-profile target *args:
-    & ./scripts/profile.ps1 {{ target }} {{ args }}
+perf bench *args:
+    cargo run -q -p tron-zero-perf -- run {{ bench }} {{ args }}
+
+# One profiled run, captures in target/perf/<run>/: `just profile ffa --only server --with samply|tracy`
+[group('tools')]
+profile bench *args:
+    cargo run -q -p tron-zero-perf -- profile {{ bench }} {{ args }}
 
 # Browser client into web/dist (args go to web/build.ps1, e.g. -CargoProfile release)
 [group('tools')]

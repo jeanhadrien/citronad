@@ -6,6 +6,7 @@
 
 pub mod admission;
 pub mod announce;
+pub mod bench;
 pub mod bot;
 pub mod budget;
 pub mod chat;

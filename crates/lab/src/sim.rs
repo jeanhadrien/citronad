@@ -237,6 +237,11 @@ pub struct Lab {
     decisions: DecisionHash,
     /// Decide as the server does (see [`ServerPath`]).
     path: Option<Arc<ServerPath>>,
+    /// Per rider: counts as a human for the match rules (see `with_humans`).
+    humans: Vec<bool>,
+    /// Wall-clock nanoseconds of each tick's `simulate_players`. Not
+    /// deterministic: for cost reports only.
+    sim_nanos: Vec<u32>,
 }
 
 impl Lab {
@@ -331,6 +336,8 @@ impl Lab {
             memory: bots::atlas::Memory::default(),
             decisions: DecisionHash::default(),
             path: env_server_path(),
+            humans: vec![false; specs.len()],
+            sim_nanos: Vec::new(),
         };
         if let Some(round) = lab.flow.as_ref().map(MatchFlow::round) {
             lab.push_match(EventKind::RoundStart { round });
@@ -344,6 +351,19 @@ impl Lab {
     #[must_use]
     pub fn with_server_path(mut self, threads: usize) -> Self {
         self.path = Some(Arc::new(ServerPath::new(threads)));
+        self
+    }
+
+    /// The last `count` riders count as humans for the match rules (stand-ins
+    /// a bot or a script plays): a round with `no_human_left` ends when the
+    /// last of them is out, as on the server. Without it the lab has no
+    /// humans.
+    #[must_use]
+    pub fn with_humans(mut self, count: usize) -> Self {
+        let first = self.humans.len().saturating_sub(count);
+        for (i, human) in self.humans.iter_mut().enumerate() {
+            *human = i >= first;
+        }
         self
     }
 
@@ -386,6 +406,12 @@ impl Lab {
     /// deterministic: for cost reports only.
     pub fn tick_nanos(&self) -> &[u32] {
         &self.tick_nanos
+    }
+
+    /// Wall-clock nanoseconds of `simulate_players`, one entry per tick run.
+    /// Not deterministic: for cost reports only.
+    pub fn sim_nanos(&self) -> &[u32] {
+        &self.sim_nanos
     }
 
     /// Looks per detail level, indexed by `Level::index`.
@@ -558,7 +584,10 @@ impl Lab {
                 .0 = input;
         }
 
+        let started = Instant::now();
         self.schedule.run(&mut self.world);
+        self.sim_nanos
+            .push(u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX));
         // The sim reports what each dying rider was draining against.
         let deaths = std::mem::take(&mut self.world.resource_mut::<DeathLog>().0);
         self.resolve_eliminations(&deaths);
@@ -640,6 +669,8 @@ impl Lab {
         }
         let next_round = self.close_round();
         self.tick += 1;
+        #[cfg(feature = "tracy")]
+        tracy_client::frame_mark();
         if next_round {
             self.begin_round();
         }
@@ -658,24 +689,36 @@ impl Lab {
     /// End the round if the match flow says so, after the tick's deaths.
     /// Returns whether the next round begins (the flow has no break here).
     fn close_round(&mut self) -> bool {
-        let Some(flow) = self.flow.as_mut() else {
+        if self.flow.is_none() {
             return false;
-        };
+        }
         let alive: Vec<Entity> = self
             .riders
             .iter()
             .filter(|r| self.world.get::<IsAlive>(r.entity).unwrap().0)
             .map(|r| r.entity)
             .collect();
-        let MatchStep::RoundOver { reason, winner } =
-            flow.advance(&Roster::riders(self.riders.len(), &alive))
-        else {
+        let flow = self.flow.as_mut().expect("checked above");
+        let humans = self.humans.iter().filter(|&&human| human).count();
+        let humans_alive = self
+            .riders
+            .iter()
+            .zip(&self.humans)
+            .filter(|&(r, &human)| human && alive.contains(&r.entity))
+            .count();
+        let roster = Roster {
+            riders: self.riders.len(),
+            humans,
+            alive: &alive,
+            humans_alive,
+        };
+        let MatchStep::RoundOver { reason, winner } = flow.advance(&roster) else {
             return false;
         };
         let round = flow.round();
         let finished = flow.phase() == MatchPhase::MatchOver;
         if !finished {
-            let next = flow.advance(&Roster::riders(self.riders.len(), &alive));
+            let next = flow.advance(&roster);
             assert_eq!(next, MatchStep::Begin { new_match: false });
         }
         let winner = winner.and_then(|entity| self.riders.iter().position(|r| r.entity == entity));

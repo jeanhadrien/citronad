@@ -14,6 +14,7 @@
 
 pub mod analysis;
 pub mod client;
+pub mod humans;
 pub mod server;
 
 use std::net::UdpSocket;

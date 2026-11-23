@@ -49,6 +49,8 @@ The official config plays five 90-second last-standing rounds. Other files there
 | `ALLOW_LOOPBACK_ANNOUNCE` | unset | `1`/`true` (dev only) turns the loopback refusal into a warning. |
 | `BOT_THREADS` | cores, at most 4 | Threads the bots' looks run on; below 2: in order. The decisions do not depend on it, the timings do. |
 | `BOT_VALVE` | `on` | `off`: the load valve never caps the bots' detail level (benchmarks: the bots' work then does not follow the machine's speed). Any value other than `on`/`off` stops the server (exit 2). With the valve on, `BotValve::capped_ticks` counts the looking ticks planned under a cap. |
+| `BENCH_MATCHES` | unset | Benchmark mode (`crates/perf`): play this many matches of the config, write the main loop's timings as BMF to `BENCH_BMF`, exit. Never announces. A value that is not a positive number, or no `BENCH_BMF`, stops the server (exit 2). |
+| `BENCH_BMF` | unset | With `BENCH_MATCHES`: where the BMF goes. |
 | `TRON_BOT_DEBUG` | unset | Truthy: replicate bot decision snapshots for the client debug overlay (extra bandwidth; not for public servers). |
 | `RUST_LOG` | `info` | Standard Bevy/tracing filter. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL for metrics and WARN/ERROR logs (production: `https://telemetry.tronzero.dev`, once deployed). Unset: telemetry fully off. See `docs/guides/dev.md` § Telemetry. |

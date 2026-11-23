@@ -7,12 +7,16 @@ description = "Headless server + client(s) over real UDP loopback with a link co
 
 [dependencies]
 shared = { path = "../shared", package = "tron-zero-shared" }
+# Bot brains at the keys of the simulated humans (`humans`, benchmarks only).
+bots = { path = "../bots", package = "tron-zero-bots" }
 tron-zero-server = { path = "../server" }
 tron-zero-client = { path = "../client" }
 bevy.workspace = true
 glam.workspace = true
 lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "webtransport"] }
 lightyear_transport.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
 
 [lints]
 workspace = true

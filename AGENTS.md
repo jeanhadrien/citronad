@@ -29,7 +29,8 @@ one for the area you are about to work in, and keep it current in the same chang
 - **`crates/telemetry/`** — leaf crate (knows no game crate): resource attributes, privacy scrub, OTLP export of metrics and WARN/ERROR logs: `otlp` (server, native, SDK threads) and `pull` (client, native and wasm, flushed by a Bevy system as OTLP/JSON). Installed only by a binary's `main`. Server: off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; client: see `PRIVACY.md`.
 - **`crates/client/`** — desktop (UDP) and browser (wasm32, WebTransport) client: connection, input, render, UI.
 - **`crates/lab/`** — headless deterministic runner: scenarios, goldens, bot tournaments, tune, ladder. How an agent "plays" the game.
-- **`crates/nettest/`** — real server and clients over loopback UDP; the end-to-end netcode tests.
+- **`crates/nettest/`** — real server and clients over loopback UDP; the end-to-end netcode tests, and the simulated humans of the benchmarks (`humans`).
+- **`crates/perf/`** — the benchmark and profiling driver (`perf`): builds the programs and runs them as child processes; links no game crate.
 - **`server-manager/`** — lobby service (Bun/TypeScript): rooms, accounts, tickets, Elo.
 
 Lib + bin pairs keep logic in the lib so `nettest` can run the real apps.
@@ -38,7 +39,7 @@ Lib + bin pairs keep logic in the lib so `nettest` can run the real apps.
 
 Code style is enforced by `cargo fmt -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` (workspace lints in `Cargo.toml`, test exemptions in `clippy.toml`, CI on PRs to `main` in `.github/workflows/lint.yml`); run both before committing.
 
-- **Dependency direction:** `shared` <- `bots` <- `scene` <- (`server`, `lab`); `telemetry` is a leaf used by `server` and `client`, never by `shared`, `bots`, `scene` or `lab`, which only write to the `metrics` facade if anything; `client` knows `shared`, and on desktop only `server::embedded` (the hosted server, `host.rs`; never in the wasm build). `shared/` knows nobody (no mention of a runner, even in comments). `server/` and `lab/` are two runners of the same game and never know each other. The test for each piece: is it a rule of the game that holds whoever runs it (rider reset, spawn search, match flow)? Then it lives in `shared/` (or `bots/` for bot logic) and the runners call it. Does it describe how one runner drives or observes the game (env vars, replication, sessions, ranked reports; traces, metrics, seeds, TOML files)? Then it stays in that runner. Never mirror one runner's logic in the other: move it down.
+- **Dependency direction:** `shared` <- `bots` <- `scene` <- (`server`, `lab`); `telemetry` is a leaf used by `server` and `client`, never by `shared`, `bots`, `scene` or `lab`, which only write to the `metrics` facade if anything; `perf` links no game crate (it runs them as processes); `client` knows `shared`, and on desktop only `server::embedded` (the hosted server, `host.rs`; never in the wasm build). `shared/` knows nobody (no mention of a runner, even in comments). `server/` and `lab/` are two runners of the same game and never know each other. The test for each piece: is it a rule of the game that holds whoever runs it (rider reset, spawn search, match flow)? Then it lives in `shared/` (or `bots/` for bot logic) and the runners call it. Does it describe how one runner drives or observes the game (env vars, replication, sessions, ranked reports; traces, metrics, seeds, TOML files)? Then it stays in that runner. Never mirror one runner's logic in the other: move it down.
 - **Determinism:** the sim and the bots use no `rand`, no wall clock, no unsorted `HashMap` iteration. Randomness stays server-side outside the predicted state, or is seeded.
 - **Constants:** gameplay and tuning numbers are named consts, never inlined at call sites. They are the defaults: the live match values (`SimParams`, `NetParams`, `ArenaSize`) are replicated on the Arena, and every reader of a room value takes it from there. A new gameplay or tuning number is editable from the start: a `SimParams`/`NetParams`/room-config field (physics, room), a `[tuning]` key (bots) or a params resource (client), exposed in the workbench; only structural values stay plain consts (`plans/workbench.md` § Decided 2).
 - **Logging:** `tracing` only (never `println!` in `crates/` library code). `warn!` = denied/degraded, `info!` = lifecycle, `debug!` = per-tick noise.
@@ -46,14 +47,15 @@ Code style is enforced by `cargo fmt -- --check` and `cargo clippy --workspace -
 
 ## Dev loops (details in `docs/guides/dev.md`)
 
-Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pwsh`). Add a recipe there rather than a new script in `scripts/`; keep a script only when a task needs real logic (`scripts/profile.ps1`).
+Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pwsh`). Add a recipe there rather than a new script in `scripts/`; keep a script only when a task needs real logic (`scripts/with-otel.*`), or put the logic in a workspace binary the recipe calls (`crates/perf`).
 
 - `just lint` — `cargo fmt --all -- --check` and clippy `--locked`, the CI gate (`.github/workflows/lint.yml`).
 - `just test-sim` (`cargo nextest run -p tron-zero-shared`) — sim core (unit, property, rollback); fast.
 - `just test-lab` (`cargo nextest run -p tron-zero-lab`) — mechanics + golden traces; bless intended changes with `just bless` (`LAB_BLESS=1`).
 - `just test-net` (`cargo nextest run -p tron-zero-nettest`) — netcode over real UDP (about 1-2 min; serialized by `.config/nextest.toml`).
 - `just play [release]` — server + bots + auto-joining client with simulated 20 ms RTT (`TRON_SIM_*`, `TRON_AUTOCONNECT`); server and client export telemetry to the local SigNoz when it is reachable (`scripts/with-otel.*`).
-- `just profile server|client|lab` (`scripts\profile.ps1`) — samply CPU profile on the `profiling` cargo profile, saved under `target/profiles/`; text reading with `profiler-cli` (`docs/guides/dev.md` § Profiling).
+- `just perf <bench> [--only T] [--set k=v] [--with timing]` (`crates/perf`) — a bench file's workload (`crates/perf/benches/`: x matches of a server config, a roster, z simulated humans) played by each target (`lab`, `server`, `client-net`, `client-frame`), release builds, the median of the repeats uploaded to Bencher (`BENCHER_API_KEY`); run directory `target/perf/<run>/` (`docs/guides/dev.md` § Benchmarks).
+- `just profile <bench> --with samply|tracy [--only T]` — one run of the same workload under samply (profiling build) or Tracy (feature `tracy`), captures in the run directory, never uploaded (`docs/guides/dev.md` § Profiling).
 - `bacon` (`bacon.toml`) — clippy watch loop by default; `bacon server` / `bacon client` restart on save.
 - `just dev-cloud [config]` — local server (room from `crates/server/config/dev-cloud.toml` by default) announcing to the Cloud Run manager (`ALLOW_LOOPBACK_ANNOUNCE=1`, so it advertises 127.0.0.1 on a public list).
 - `just lobby` (`cd server-manager && bun run dev`) — local lobby on `:3001`.
@@ -78,7 +80,7 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `EXPLORATION.md` (Armagetron ideas), `BOT-AI-EXPLORATION.md` (bot research) — not committed work.
 - `TODO.md` — things to do later, per scope (bot ideas, audio, spectator mode).
 - `plans/telemetry.md` — observability plan (OTLP from servers and clients). P1-P4 done: `crates/telemetry`, server figures in `server::stats`, the F3 overlay, client export (`client::telemetry`), `just play` exports to the local SigNoz (`docs/guides/dev.md` § Telemetry).
-- `plans/perf.md` — benchmarks and profiling (Bencher history, Tracy spans, samply, fixes to `just profile`); draft, nothing implemented. Prep work first: `plans/perf-prep.md` (the game part of the server config moves to `scene` so the lab can play it; seeded server matches).
+- `plans/perf.md` — benchmarks and profiling (Bencher history, Tracy spans, samply): implemented in `crates/perf` (status per phase in its Implementation notes; `client-frame` headless not done). Prep: `plans/perf-prep.md` (done: the game part of the server config in `scene::room`, seeded server matches).
 - `plans/bot-performance.md` — bot CPU and scale plan (tick atlas, attention-based detail levels, replan on news, 32+ riders); nothing implemented. Background in `docs/explorations/bot-planning-*.md` (not committed work).
 - `PRIVACY.md` — every field the client's telemetry sends and what it never sends, how to turn it off; linked from Settings and the web page. Keep it in step with `crates/client/src/telemetry.rs`.
 - Terminal-style UI of every client screen (ratatui via soft_ratatui, tachyonfx effects): implemented, phases 0-6 (grid, HUD, in-game panels, menu, name tags, effects, kill feed). Its plan file `plans/menu.md` is no longer in the repo (never found in git history); `crates/client/AGENTS.md` (`tui/`) describes what exists.

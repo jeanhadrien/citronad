@@ -16,8 +16,9 @@ from tick 0, read the trace and the PNG. It also measures bots.
   driving): call the shared code, or move the logic down to `shared/` / `bots/`.
 - Lab-only by nature and staying here: traces, metrics, forced-kill
   attribution, pattern score, tournaments, seeds, TOML file formats.
-- Wall clock is allowed only for the decision-cost timing, reported apart from
-  the deterministic output. `rayon` results must not depend on the thread count.
+- Wall clock is allowed only for the decision-cost timing (and the
+  `simulate_players` time of `Lab::sim_nanos`), reported apart from the
+  deterministic output. `rayon` results must not depend on the thread count.
 
 ## Commands (prefix with `cargo run --release -p tron-zero-lab --`)
 
@@ -25,6 +26,7 @@ from tick 0, read the trace and the PNG. It also measures bots.
 - `tournament <suite.toml> --quick` — builds against each other, metric tables per build. `--quick` is the normal way to measure; full seed counts are for a rare final check.
 - `tune <file>` — one-parameter-at-a-time sweep of knobs and weights by name; flags dead knobs.
 - `ladder <file>` — degrade a build into difficulty rungs, write a roster file.
+- `match <server-config.toml> [--humans R] [--idle N] [--matches X] [--seed S] [--threads T] [--bmf P] [--json P]` — the `perf` tool's `lab` target (`matches.rs`): X matches of the config's game tables (match k with seed S + k), its roster's bots plus the room's humans played by stand-ins (each build of roster file R, or N idle riders; they count as humans for the rules, `Lab::with_humans`, so `end_without_humans` ends a round as on the server; with no stand-in the rule is dropped), the bots on the server path with T threads; writes the per-tick bot time (whole `drive_with`) and `simulate_players` time as BMF, and the counts and decision hash as JSON. Built with `--features timing`, the BMF also has `kernel/<name>` (each timer's total and calls, each work counter's total).
 - Every command has `--help`. Tournament, tune and ladder use half the cores unless `--threads N`.
 
 ## Map
@@ -36,6 +38,7 @@ from tick 0, read the trace and the PNG. It also measures bots.
 - `decisions.rs` — `DecisionHash`, a hash of every bot decision of a run; a tournament report carries one per setup, and `tests/decisions.rs` checks them against `tests/decisions.expected` (the oracle for refactors that must keep the bots exact; `LAB_BLESS=1`, or `just bless`, re-blesses it, with a `bots::PLANNER_VERSION` bump when behaviour changed).
 - `tutorial.rs` — plays a tutorial step with a player script and the step's `scene::step::Judge`, placed with `scene::step::SEED` (`tests/tutorial.rs`: every shipped step passes with its solution, not idle or with its `must_fail` scripts; the scene fixtures replay identically, with the same expectations as the server's tests). Starts come from `scene::Scene::place`, seeds from `scene::{rider_seed, brain_seed}`.
 - A tournament report also has, per build and setup, the cadence looks and the share of them in a world with no news (`Decision::quiet`).
+- Built with `--features tracy`: a Tracy zone per bot kernel (`bots/tracy`) and a frame mark per tick, a Tracy client started by `main` (`just profile <bench> --only lab --with tracy`).
 - Built with `--features timing`, any command also prints a per-kernel table to stderr after the run (`bots::kernel`: atlas, evaluate, flood, race, rollout and its steps, with work counters; totals over all threads, inclusive; timing only, never in a normal build). Note the per-look and per-tick figures time `look.act()` only: the world snapshot and the atlas of a tick are built before it and are not in them.
 - `LAB_SERVER_PATH=<threads>` (or `Lab::with_server_path`): the bots decide through `bots::drive::drive_with`, as the server system does (looks in order for 0 or 1, else on a rayon pool of that many threads), and the per-tick time is the whole call, snapshot and atlas included (the figures above time `look.act()` only). Same decisions whatever the threads; use `--threads 1` so games do not compete. Per-look time is not collected on this path.
 - A tournament report also has the bot cost per setup (per look and per tick: mean, p99, p99.9, worst), the looks per detail level (skip, reflex, tactical, full) and, for last-standing setups, the deaths after the round heat is full. Wall-clock parts are timing only.

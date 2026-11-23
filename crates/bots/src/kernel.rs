@@ -1,7 +1,10 @@
-//! Per-kernel cost counters, for measuring only. Without the `timing`
-//! feature every item here is empty and optimises away, so the planner stays
-//! free of any clock. With it, a [`Timer`] adds the time of its scope to a
-//! global counter; the lab prints them (`report`) after a run. Times are
+//! Per-kernel cost counters, for measuring only. Without the `timing` and
+//! `tracy` features every item here is empty and optimises away, so the
+//! planner stays free of any clock. With `timing`, a [`Timer`] adds the time
+//! of its scope to a global counter; the lab prints them (`report`) after a
+//! run. With `tracy`, the same timer opens a Tracy zone named after its
+//! kernel (the per-step kernels excepted: millions of zones a second), so one
+//! instrumentation point feeds both the totals and the timeline. Times are
 //! inclusive (a flood inside an evaluation counts in both) and never feed a
 //! decision.
 
@@ -91,27 +94,34 @@ mod on {
     static NANOS: [AtomicU64; super::KERNELS] = [const { AtomicU64::new(0) }; super::KERNELS];
     static CALLS: [AtomicU64; super::KERNELS] = [const { AtomicU64::new(0) }; super::KERNELS];
 
-    /// Times its scope.
-    pub struct Timer(Kernel, Instant);
-
-    impl Timer {
-        pub fn start(kernel: Kernel) -> Self {
-            Self(kernel, Instant::now())
-        }
-    }
-
-    impl Drop for Timer {
-        fn drop(&mut self) {
-            let at = self.0 as usize;
-            NANOS[at].fetch_add(self.1.elapsed().as_nanos() as u64, Relaxed);
-            CALLS[at].fetch_add(1, Relaxed);
-        }
+    /// Adds the time since `started` to a timer.
+    pub(super) fn add(kernel: Kernel, started: Instant) {
+        let at = kernel as usize;
+        NANOS[at].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
+        CALLS[at].fetch_add(1, Relaxed);
     }
 
     /// Adds `n` to a work counter.
     pub fn count(kernel: Kernel, n: u64) {
         CALLS[kernel as usize].fetch_add(1, Relaxed);
         NANOS[kernel as usize].fetch_add(n, Relaxed);
+    }
+
+    /// Every counter so far: its name (lower case), calls, and its total
+    /// (nanoseconds for a timer, the work count for a work counter), and
+    /// whether it is a work counter.
+    pub fn totals() -> Vec<(String, u64, u64, bool)> {
+        Kernel::ALL
+            .iter()
+            .map(|&kernel| {
+                (
+                    format!("{kernel:?}").to_lowercase(),
+                    CALLS[kernel as usize].load(Relaxed),
+                    NANOS[kernel as usize].load(Relaxed),
+                    kernel as usize >= Kernel::Riders as usize,
+                )
+            })
+            .collect()
     }
 
     /// One line per kernel: calls, total milliseconds, mean microseconds.
@@ -141,25 +151,65 @@ mod on {
 }
 
 #[cfg(feature = "timing")]
-pub use on::{Timer, count, report};
+pub use on::{count, report, totals};
+
+/// Times its scope (`timing`) and opens a Tracy zone for it (`tracy`);
+/// without either, nothing.
+pub struct Timer {
+    #[cfg(feature = "timing")]
+    timed: (Kernel, std::time::Instant),
+    #[cfg(feature = "tracy")]
+    _zone: Option<tracy_client::Span>,
+}
+
+impl Timer {
+    #[inline(always)]
+    pub fn start(kernel: Kernel) -> Self {
+        let _ = kernel;
+        Self {
+            #[cfg(feature = "timing")]
+            timed: (kernel, std::time::Instant::now()),
+            #[cfg(feature = "tracy")]
+            _zone: zone(kernel),
+        }
+    }
+}
+
+#[cfg(feature = "timing")]
+impl Drop for Timer {
+    fn drop(&mut self) {
+        on::add(self.timed.0, self.timed.1);
+    }
+}
+
+/// A Tracy zone for `kernel` while a Tracy client runs; none for the
+/// per-step kernels and the work counters.
+#[cfg(feature = "tracy")]
+fn zone(kernel: Kernel) -> Option<tracy_client::Span> {
+    let name = match kernel {
+        Kernel::Atlas => "bots::atlas",
+        Kernel::Evaluate => "bots::evaluate",
+        Kernel::Flood => "bots::flood",
+        Kernel::Race => "bots::race",
+        Kernel::RolloutNew => "bots::rollout_new",
+        Kernel::Rollout => "bots::rollout",
+        Kernel::Index => "bots::index",
+        Kernel::Room => "bots::room",
+        Kernel::Snapshot => "bots::snapshot",
+        Kernel::Strategy => "bots::strategy",
+        _ => return None,
+    };
+    tracy_client::Client::running()
+        .map(|client| client.span_alloc(Some(name), "", file!(), line!(), 0))
+}
 
 #[cfg(not(feature = "timing"))]
 mod off {
     use super::Kernel;
-
-    /// Times nothing.
-    pub struct Timer;
-
-    impl Timer {
-        #[inline(always)]
-        pub fn start(_: Kernel) -> Self {
-            Self
-        }
-    }
 
     #[inline(always)]
     pub fn count(_: Kernel, _: u64) {}
 }
 
 #[cfg(not(feature = "timing"))]
-pub use off::{Timer, count};
+pub use off::count;

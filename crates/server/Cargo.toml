@@ -40,8 +40,11 @@ base64 = "0.22"
 ctrlc = { version = "3", features = ["termination"] }
 
 [features]
-# Forwarded to the bots crate for `scripts/profile.ps1` (phases stay separate frames in a profile).
+# Forwarded to the bots crate: the planner phases stay separate frames in a samply profile (`inline(never)`).
 profiling = ["bots/profiling"]
+# Tracy profiling (`perf profile <bench> --with tracy`): a span per Bevy system
+# and schedule, and a zone per bot kernel (`bots/tracy`).
+tracy = ["bevy/trace_tracy", "bots/tracy"]
 
 [lints]
 workspace = true

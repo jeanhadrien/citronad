@@ -9,7 +9,7 @@ Day-to-day development on Windows. Builds run natively on Windows for fast itera
 - **Windows Rust** — install via `https://win.rustup.rs/x86_64` (MSVC host). Pins to `stable` via `rust-toolchain.toml`.
 - **MSVC C++ build tools** — Visual Studio 2022 Build Tools with the `VC.Tools.x86.x64` workload. rustup detects it automatically.
 - **bacon** and **cargo-nextest** — `cargo install --locked bacon cargo-nextest` (watch loop and test runner).
-- **just** — `winget install Casey.Just` (or `cargo install --locked just`): the task runner. `just` in the repo lists the tasks of the root `justfile` (play, dev-cloud, lint, tests, lab, profile, web, lobby); on Windows they run in PowerShell 7 (`pwsh`).
+- **just** — `winget install Casey.Just` (or `cargo install --locked just`): the task runner. `just` in the repo lists the tasks of the root `justfile` (play, dev-cloud, lint, tests, lab, perf, profile, web, lobby); on Windows they run in PowerShell 7 (`pwsh`).
 - Open a **new** shell after install so `%USERPROFILE%\.cargo\bin` is on PATH. Verify: `where cargo` prints `C:\Users\<you>\.cargo\bin\cargo.exe`.
 
 ## Repo location
@@ -663,69 +663,142 @@ Tests: `cargo nextest run -p tron-zero-shared` (unit, property and rollback test
 scenario; a scenario without a golden fails). After an intended behaviour change, regenerate goldens with
 `LAB_BLESS=1 cargo nextest run -p tron-zero-lab` and review the diff.
 
-## Profiling (samply)
+## Benchmarks (perf)
 
-CPU flamegraphs of the server with its bots, the client, or the lab, recorded
-with [samply](https://github.com/mstange/samply) on the `profiling` cargo
-profile (release + debug info, `target/profiling/`; the real `release` build is
-untouched). The script builds with the `profiling` cargo feature (`bots`, forwarded by
-`lab` and `server`), which keeps the race, `Space::build` and the flood as
-separate frames (`#[inline(never)]`; no behaviour change).
+`crates/perf` (binary `perf`, `crates/perf/AGENTS.md`) answers "did it get
+slower?": it plays a fixed workload the same way every time, folds the
+repeats and uploads the numbers to [Bencher](https://bencher.dev/perf/tron-zero-rust)
+(public project `tron-zero-rust`, testbed `jh-desktop`), so a regression shows
+on a plot per commit. `just perf` and `just profile` only call it.
 
-One-time setup (Windows):
+A workload is a bench file (`crates/perf/benches/*.toml`, format in
+`crates/perf/src/bench.rs`): x matches of a server config (`config`, with
+`[overrides]`) with a roster (`roster`, cycled up to `bots` seats) and z
+simulated humans (`[humans]`: `count`, `behaviour = "idle"` or
+`"bot:<build>"`, `rtt_ms`). Each target is one process of that match:
 
-- `cargo install --locked samply`
-- The Windows Performance Toolkit (samply drives `xperf`): download the ADK
-  installer (`https://go.microsoft.com/fwlink/?linkid=2243390`) and tick only
-  "Windows Performance Toolkit", or run it silently as administrator with
-  `adksetup.exe /features OptionId.WindowsPerformanceToolkit /quiet`.
-- For text reports: `npm install -g @firefox-devtools/profiler-cli`.
+| Target | What runs | Numbers (BMF) |
+|---|---|---|
+| `lab` | `lab match`: the match offline, the humans played by stand-ins of their build, the bots on the server's path, one thread | `bots/tick/*` (the whole `drive_with` of a tick), `sim/tick/*` (`simulate_players`); the decision hash goes to the manifest |
+| `server` | the release server in bench mode (`BENCH_MATCHES`, `BENCH_BMF`, `BOT_VALVE=off`, `BOT_THREADS`) and the `humans` process (`crates/nettest`) | `update/*` (a main-loop iteration that ran a tick: receive, ticks, bots, replication, send), `tick/*`, `bots/tick/*`, `busy` (% of the wall time spent in iterations), `rounds` |
+| `client-net` | the same session's headless humans | `frame/*` (each client's `app.update()`), `rollbacks`, `replayed_ticks` |
+| `client-frame` | the real client as one of the humans, windowed, vsync off | `frame/*` (`FrameStats`' frame times) |
 
-Record (builds first; first build in the profile is a full rebuild):
-
-```
-just profile server [-Secs 40]      # server + 6 bots, one idle headless human joined
-just profile client                 # client window with a local server; close the window to stop
-just profile lab [lab args...]      # default: tournament ffa8.toml --quick
-```
-
-The profile lands in `target\profiles\<target>-<time>.json.gz` (+ a
-`.syms.json` with the symbols; keep both together; `target/` is not
-committed). The server needs a connected human or its bots stay off, so the
-`server` target starts `idle_human` (`crates/nettest/examples/`), and uses the
-official config (one long round, respawns), like the deployed server;
-`SERVER_CONFIG` overrides. Samply records the whole machine's kernel trace
-(about 1 GB per minute, written next to the profile and removed after) and
-needs an elevation (UAC) each time: keep recordings to a minute or two.
-
-Read in the browser (flame graph, call tree, inlined frames):
+Latencies are nanoseconds (`*/mean`, `/p99`, `/p999`, `/max`), measured
+only while a round is played. Benchmark names are `<label>/<target>/<name>`,
+the label being the bench name plus every `--set` value that differs from the
+file (`ffa.riders=32`), so runs with other parameters never share a history.
 
 ```
-samply load target\profiles\server-<time>.json.gz
+just perf ffa                                     # lab, server, client-net; uploaded
+just perf ffa --only lab --set riders=32          # 31 bots and the human
+just perf ffa --only lab --with timing            # plus the bot kernel counters (kernel/<name>)
+just perf ffa --only server --set round.secs=30   # any key not of the bench file is a config override
+just perf ffa --no-upload                         # local only
 ```
 
-Read as text (for an agent or a terminal):
+Each run writes `target/perf/<date>-<sha>[-dirty]-<label>/`: `manifest.json`
+(sha, dirty flag, parameters, targets, instruments, build commands, threads,
+testbed, the lab's decision hash, the upload's result), `input/` (the config,
+roster and humans every target was given), `<target>/<n>.bmf|.log|.json` per
+repeat, and `bencher.bmf` (the medians, the smallest and largest repeat as
+bounds). `repeat` (default 5; `server.repeat = 3` in `ffa`: a server run is a
+match in real time) is how many times each target plays.
+
+- Builds: release, one package at a time (`cargo build -p X --bin Y`), never
+  `bots/profiling`; `--with timing` builds the lab with `bots/timing` (8-10%
+  slower; its numbers only under `kernel/`).
+- Upload: needs `BENCHER_API_KEY` (the project key `bencher_run_...` or a user
+  key; `BENCHER_API_TOKEN` is read too) and the `bencher` CLI
+  (`irm https://bencher.dev/download/install-cli.ps1 | iex`). Never from a
+  dirty tree unless `--allow-dirty` (the numbers would be filed under HEAD),
+  never for `just profile`; `--branch` sets the Bencher branch (default: the
+  git branch). Each upload sets a t-test threshold on `latency` (upper
+  boundary 0.99): an alert marks the plot, a run never fails on it.
+- Decisions: the lab's decision hash is compared with the last run of the
+  same label; a change is a warning (the bots decide differently, so the
+  times are not comparable).
+- Noise: the lab is deterministic and within about 1% run to run; the server
+  and the clients run on the wall clock over real UDP (a wider spread, fewer
+  repeats). Server, humans and client share the machine: keep z and the
+  machine fixed.
+
+## Profiling
+
+`just profile <bench> --with samply|tracy [--only T]` is one run of the same
+workload under a profiler, captures in the run directory, nothing uploaded.
+The usual path: a Bencher plot shows a regression, Tracy shows which system or
+kernel grew, samply shows which lines.
+
+### samply (CPU sampling)
+
+[samply](https://github.com/mstange/samply) samples the call stacks about
+1000 times a second, with no code change. `--with samply` builds the measured
+program with `--profile profiling` (release plus debug info,
+`target/profiling/`; `release` is untouched) and records it with `samply
+record --save-only`, started from the binary's folder so it finds the
+`.pdb`; symbols are read from the PDB when the profile is loaded, every
+thread is kept. The capture is `<target>/<n>.json.gz`.
 
 ```
-profiler-cli load target\profiles\server-<time>.json.gz --with-samply   # symbolicates through samply
-profiler-cli thread list                                  # threads by CPU
-profiler-cli thread samples                               # hot functions, self and total time
+just profile ffa --only lab --with samply
+just profile ffa --only server --with samply      # the humans are not profiled
+```
+
+One-time setup (Windows): `cargo install --locked samply`; the Windows
+Performance Toolkit (samply drives `xperf`: the ADK installer,
+`https://go.microsoft.com/fwlink/?linkid=2243390`, "Windows Performance
+Toolkit" only); for text reports `npm install -g
+@firefox-devtools/profiler-cli`. samply asks for elevation (UAC) on each
+recording and writes a kernel trace of the whole machine next to the profile
+(about 1 GB a minute, removed after): keep recordings to a match or two.
+
+```
+samply load target\perf\<run>\lab\1.json.gz       # browser: flame graph, call tree, inlined frames
+profiler-cli load target\perf\<run>\lab\1.json.gz --with-samply
+profiler-cli thread list                          # threads by CPU: read every busy one
+profiler-cli thread select t-N
+profiler-cli thread samples                       # hot functions, self and total time
 profiler-cli thread functions --search tron_zero --limit 30
-profiler-cli thread samples-top-down --max-lines 60       # call tree
-profiler-cli stop --all                                   # always: the daemon locks target\profiles
+profiler-cli thread samples-top-down --max-lines 60
+profiler-cli stop --all                           # always: the daemon locks the folder
 ```
 
-Samples include time spent waiting: on the server, drop the sleeping main loop
-with `--excludes-function <f-N>` (the handle of `NtWaitForSingleObject` in the
-first listing) so the percentages are of the CPU time used. The first
-unfiltered listing also shows the thread to select (`thread select t-N`).
+The server's bot looks run on `BOT_THREADS` workers (1 in `ffa`): read the
+main thread and every busy worker, not one of them. Samples include waiting:
+drop the server's sleeping main loop with `--excludes-function <f-N>` (the
+handle of `NtWaitForSingleObject`) so the shares are of the CPU used. To keep
+the planner's phases (race, `Space::build`, flood) as separate frames, build
+by hand with `--features profiling` (`inline(never)`: it changes the code it
+measures, so never in a benchmark).
 
-Pitfalls: samply only finds our `.pdb` when started from the folder that holds
-it, which `profile.ps1` does (so relative paths given to the profiled program
-must exist and are made absolute for you); started by hand elsewhere, every
-frame of our code is a bare `fun_<address>`. Linux and macOS: the same
-`samply record --save-only` and `samply load` work with `--profile profiling`
-binaries; `profile.ps1` is Windows only.
+### Tracy (instrumentation, timeline)
+
+[Tracy](https://github.com/wolfpld/tracy) shows named spans on a timeline:
+which system or kernel ran in which tick, spikes, frame to frame. The feature
+`tracy` of `lab`, `server` and `client` turns on Bevy's `trace_tracy` (a span
+per system and schedule; server and client) and a zone per bot kernel
+(`bots/tracy`, on the same `kernel::Timer` the `timing` counters use; the
+per-step kernels are left out), plus a frame per lab tick. `--with tracy`
+builds with it, runs `tracy-capture` beside the program (`TRACY_NO_EXIT=1`,
+so nothing is lost at exit) and keeps `<target>/<n>.tracy`.
+
+```
+just profile ffa --only lab --with tracy
+just profile ffa --only server --with tracy
+```
+
+The GUI and `tracy-capture` must be the release the client speaks to:
+`tracy-client` 0.18.5 / `tracy-client-sys` 0.29.0 (pinned in
+`crates/bots/Cargo.toml`) is **Tracy 0.14.0**. Download
+`windows-0.14.0.zip` from the
+[v0.14.0 release](https://github.com/wolfpld/tracy/releases/tag/v0.14.0),
+unpack it outside the repo (e.g. `%LOCALAPPDATA%\tools\tracy-0.14.0`) and put
+`tracy-capture.exe` on `PATH` or its path in `TRACY_CAPTURE`. Open a capture
+with `tracy-profiler.exe <file>.tracy`; `tracy-csvexport <file>.tracy` lists
+the zones as text. A Bevy bump can move `tracy-client`: bump the pin and the
+GUI together. Tracy's own sampling on Windows needs an elevated process; not
+used.
 
 ## Gameplay smoke check
 

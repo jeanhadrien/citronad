@@ -3,7 +3,9 @@
 use bevy::prelude::*;
 use std::sync::Arc;
 use telemetry::{KeyValue, Telemetry};
-use tron_zero_server::{add_game, add_web, announce, bot, config, new_app, ranked, stats, web};
+use tron_zero_server::{
+    add_game, add_web, announce, bench, bot, config, new_app, ranked, stats, web,
+};
 
 /// Crates whose WARN/ERROR events are exported as logs. Libraries are left
 /// out: the exporter's own HTTP stack would feed itself, and network crates
@@ -82,6 +84,11 @@ fn main() {
         tracing::error!("Invalid configuration: {e}");
         std::process::exit(2);
     });
+    // Benchmark mode (`BENCH_MATCHES`, the `perf` tool): x matches, then exit.
+    let bench = bench::Bench::from_env().unwrap_or_else(|e| {
+        tracing::error!("Invalid configuration: {e}");
+        std::process::exit(2);
+    });
     let mut announce_cfg = announce::AnnounceConfig::from_env(&config.server);
     // Browser players: a WebTransport listener beside the UDP one. A config
     // that cannot work (e.g. WEB_PORT == PORT) stops the server; a failure to
@@ -128,13 +135,16 @@ fn main() {
         .as_ref()
         .map(|_| Arc::new(ranked::RankedState::new()));
 
-    // Detached announcer thread; handle intentionally never joined.
-    let _announcer = announce::spawn_announcer(
-        announce_cfg.clone(),
-        Arc::clone(&counts),
-        Arc::clone(&announce_handle),
-        ranked_state.clone(),
-    );
+    // Detached announcer thread; handle intentionally never joined. A bench
+    // server is never listed.
+    if bench.is_none() {
+        let _announcer = announce::spawn_announcer(
+            announce_cfg.clone(),
+            Arc::clone(&counts),
+            Arc::clone(&announce_handle),
+            ranked_state.clone(),
+        );
+    }
 
     if let Some(state) = ranked_state {
         app.insert_resource(ranked::RankedMode(state));
@@ -198,6 +208,14 @@ fn main() {
             tracing::error!("Invalid configuration: {e}");
             std::process::exit(2);
         }
+    }
+
+    if let Some(bench) = bench {
+        tracing::info!(
+            matches = bench.matches,
+            "Bench mode: playing the config's match, then exiting"
+        );
+        bench::add(&mut app, bench);
     }
 
     app.run();

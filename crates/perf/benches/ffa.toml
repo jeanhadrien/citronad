@@ -1,0 +1,37 @@
+# Free-for-all on the official config: the built-in roster's six bots and one
+# simulated human (a bot brain at its keys, 20 ms RTT), three rounds of at
+# most 60 seconds. `plans/perf.md`; keys: `crates/perf/src/bench.rs`.
+#
+#   just perf ffa                          lab, server and client-net, uploaded
+#   just perf ffa --only lab --set riders=32
+#   just profile ffa --only server --with samply
+
+matches = 1
+seed = 1
+config = "crates/server/config/official.toml"
+roster = "crates/bots/rosters/default.toml"
+bots = 6
+repeat = 5
+targets = ["lab", "server", "client-net"]
+
+[overrides]
+"match.rounds" = 3
+"round.secs" = 60
+"server.max_players" = 32
+
+[humans]
+count = 1
+behaviour = "bot:Moth"
+rtt_ms = 20
+
+[lab]
+threads = 1
+
+[server]
+bot_threads = 1
+# Real time: a run is the match's length (about two minutes).
+repeat = 3
+
+[client-frame]
+headless = false
+secs = 30
