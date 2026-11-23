@@ -42,8 +42,8 @@ impl Scene {
         for rider in &self.riders {
             if let Some(at) = rider.at {
                 field.occupy(at.position);
-                let mut trail = rider.trail.clone();
-                trail.push(at.position);
+                let mut trail: Vec<_> = rider.trail.iter().map(|p| p.as_dvec2()).collect();
+                trail.push(at.position.as_dvec2());
                 field.occupy_trail(&trail);
             }
         }

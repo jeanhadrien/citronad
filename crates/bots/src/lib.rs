@@ -44,7 +44,7 @@ use style::Figure;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 10;
+pub const PLANNER_VERSION: u32 = 11;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.

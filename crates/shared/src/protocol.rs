@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 22;
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -75,13 +75,12 @@ sim_constants! {
     TURN_SPEED_FACTOR: f32,
     MIN_SPEED_MULT: f32,
     MIN_TURN_INTERVAL_SECS: f64,
+    RUBBER_APPROACH_PER_SEC: f32,
     RUBBER_APPROACH: f32,
     RUBBER_COST: f32,
     RUBBER_REGEN_FLOOR: f32,
     RUBBER_REGEN_PER_SEC: f32,
     RUBBER_REGEN: f32,
-    CONTACT_EPSILON: f32,
-    STOP_MARGIN: f32,
     TURN_LATE_WINDOW_TICKS: u32,
     TURN_MAX_LEAD_TICKS: i32,
     TURN_QUEUE_CAP: usize,

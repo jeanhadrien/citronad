@@ -1,6 +1,7 @@
 use super::*;
 use crate::physics::ray_hit;
 use bevy_ecs::resource::IsResource;
+use glam::{DVec2, Vec2};
 use lightyear::prelude::{HistoryState, Tick};
 
 fn setup() -> (World, Schedule) {
@@ -12,7 +13,7 @@ fn setup() -> (World, Schedule) {
     (world, schedule)
 }
 
-fn cycle(world: &mut World, position: Vec2, direction: Vec2) -> Entity {
+fn cycle(world: &mut World, position: DVec2, direction: Vec2) -> Entity {
     world
         .spawn((
             Player,
@@ -26,7 +27,8 @@ fn cycle(world: &mut World, position: Vec2, direction: Vec2) -> Entity {
         .id()
 }
 
-fn near(a: f32, b: f32) {
+fn near(a: impl Into<f64>, b: impl Into<f64>) {
+    let (a, b) = (a.into(), b.into());
     assert!((a - b).abs() < 0.01, "{a} != {b}");
 }
 
@@ -38,12 +40,16 @@ fn sim_entities(world: &mut World) -> usize {
         .count()
 }
 
-fn trail_length(trail: &Trail, head: Vec2) -> f32 {
-    crate::polyline::length(&trail.points(head, TRAIL_MAX_LENGTH))
+fn length(points: &[DVec2]) -> f64 {
+    points.windows(2).map(|w| w[0].distance(w[1])).sum()
+}
+
+fn trail_length(trail: &Trail, head: DVec2) -> f64 {
+    length(&trail.points(head, TRAIL_MAX_LENGTH))
 }
 
 /// Point-wise `near` for polylines: trail trimming accumulates float error.
-fn near_points(actual: &[Vec2], expected: &[Vec2]) {
+fn near_points(actual: &[DVec2], expected: &[DVec2]) {
     assert_eq!(actual.len(), expected.len(), "{actual:?} != {expected:?}");
     for (a, e) in actual.iter().zip(expected) {
         assert!(a.distance(*e) < 0.01, "{actual:?} != {expected:?}");
@@ -53,11 +59,11 @@ fn near_points(actual: &[Vec2], expected: &[Vec2]) {
 #[test]
 fn cardinal_velocity_preserves_300_units_per_second() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     schedule.run(&mut world);
     near(world.get::<Position>(entity).unwrap().0.x, 2.5);
     near(
-        trail_length(world.get::<Trail>(entity).unwrap(), Vec2::X * 2.5),
+        trail_length(world.get::<Trail>(entity).unwrap(), DVec2::X * 2.5),
         2.5,
     );
 }
@@ -73,7 +79,7 @@ fn a_non_default_sim_params_on_the_arena_changes_the_sim() {
         params.base_speed = 720.0;
         params.trail_max_length = 5.0;
     }
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     for _ in 0..3 {
         schedule.run(&mut world);
     }
@@ -81,13 +87,13 @@ fn a_non_default_sim_params_on_the_arena_changes_the_sim() {
     near(world.get::<Position>(entity).unwrap().0.x, 18.0);
     let head = world.get::<Position>(entity).unwrap().0;
     let trail = world.get::<Trail>(entity).unwrap();
-    near(crate::polyline::length(&trail.points(head, 5.0)), 5.0);
+    near(length(&trail.points(head, 5.0)), 5.0);
 }
 
 #[test]
 fn human_turns_are_scoped_to_the_life_being_simulated() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world
         .entity_mut(entity)
         .insert((LifeGeneration(2), ActionState(PlayerInput::TurnLeftFor(1))));
@@ -113,79 +119,81 @@ fn human_turns_are_scoped_to_the_life_being_simulated() {
 
 #[test]
 fn ray_contacts_cover_zero_distance_collinear_and_endpoints() {
+    let o = DVec2::ZERO;
+    assert_eq!(ray_hit(o, Vec2::X, DVec2::ZERO, DVec2::Y), Some(0.0));
+    assert_eq!(ray_hit(o, Vec2::X, DVec2::NEG_X, DVec2::X), Some(0.0));
     assert_eq!(
-        ray_hit(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            Vec2::ZERO,
-            Vec2::Y
-        ),
-        Some(0.0)
+        ray_hit(o, Vec2::X, DVec2::X * 4.0, DVec2::X * 10.0),
+        Some(4.0)
     );
+    assert_eq!(ray_hit(o, Vec2::X, DVec2::NEG_X * 4.0, DVec2::NEG_X), None);
+    assert_eq!(ray_hit(o, Vec2::X, DVec2::Y, DVec2::Y * 4.0), None);
     assert_eq!(
-        ray_hit(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            Vec2::NEG_X,
-            Vec2::X
-        ),
-        Some(0.0)
+        ray_hit(o, Vec2::X, DVec2::X * 4.0, DVec2::X * 4.0),
+        Some(4.0)
     );
+    // A segment end exactly on the ray's line is met; one a hair past is not.
     assert_eq!(
-        ray_hit(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            Vec2::X * 4.0,
-            Vec2::X * 10.0
-        ),
+        ray_hit(o, Vec2::X, DVec2::new(4.0, 0.0), DVec2::new(4.0, 5.0)),
         Some(4.0)
     );
     assert_eq!(
         ray_hit(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            Vec2::NEG_X * 4.0,
-            Vec2::NEG_X
+            o,
+            Vec2::NEG_Y,
+            DVec2::new(-2.0, -3.0),
+            DVec2::new(2.0, -3.0)
         ),
-        None
+        Some(3.0)
     );
-    assert_eq!(
-        ray_hit(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            Vec2::Y,
-            Vec2::Y * 4.0
-        ),
-        None
-    );
-    assert_eq!(
-        ray_hit(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            Vec2::X * 4.0,
-            Vec2::X * 4.0
-        ),
-        Some(4.0)
-    );
+}
+
+/// No tolerance: one representable step off a trail is off it, even far
+/// from the origin where that step is coarse.
+#[test]
+fn ray_contacts_are_exact_at_one_float_step() {
+    for x in [0.5f64, 37.0, 600.0, 1400.0, 12000.0] {
+        let next = f64::from_bits(x.to_bits() + 1);
+        let trail = (DVec2::new(next, -50.0), DVec2::new(next, 50.0));
+        // Parallel one step aside: free, both ways along it.
+        assert_eq!(
+            ray_hit(DVec2::new(x, 0.0), Vec2::Y, trail.0, trail.1),
+            None,
+            "{x}"
+        );
+        assert_eq!(
+            ray_hit(DVec2::new(x, 0.0), Vec2::NEG_Y, trail.0, trail.1),
+            None,
+            "{x}"
+        );
+        // Facing it: met one step ahead, never at 0.
+        let hit = ray_hit(DVec2::new(x, 0.0), Vec2::X, trail.0, trail.1).unwrap();
+        assert!(hit > 0.0, "{x}: {hit}");
+        // On its line: met.
+        assert_eq!(
+            ray_hit(DVec2::new(next, -60.0), Vec2::Y, trail.0, trail.1),
+            Some(10.0)
+        );
+    }
 }
 
 #[test]
 fn wall_rubber_drains_then_death_clears_trail_once() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::new(ARENA_WIDTH * 0.5 - 1.0, 0.0), Vec2::X);
+    let entity = cycle(
+        &mut world,
+        DVec2::new(f64::from(ARENA_WIDTH) * 0.5 - 1.0, 0.0),
+        Vec2::X,
+    );
     world.get_mut::<Rubber>(entity).unwrap().0 = 10.0;
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(entity).unwrap().0);
     assert!(world.get::<IsAlive>(entity).unwrap().0);
-    // One unit from the wall the rider closes 28% of the gap and pays for the
-    // rest of its 2.5-unit step.
-    let lost = BASE_SPEED * TICK_SECS - RUBBER_APPROACH;
+    // One unit from the wall the rider moves the approach's step and pays for
+    // the rest of its normal step.
+    let tick = TickParams::DEFAULT;
+    let normal = BASE_SPEED * TICK_SECS;
+    let lost = normal - crate::physics::approach_step(&tick, 1.0, normal) as f32;
     let expected = 10.0 + (10.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN - lost * RUBBER_COST;
     near(world.get::<Rubber>(entity).unwrap().0, expected);
     for _ in 0..3 {
@@ -205,7 +213,7 @@ fn entering_the_slowdown_zone_never_speeds_the_rider_up() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(
         &mut world,
-        Vec2::new(ARENA_WIDTH * 0.5 - 11.9, 0.0),
+        DVec2::new(f64::from(ARENA_WIDTH) * 0.5 - 11.9, 0.0),
         Vec2::X,
     );
     schedule.run(&mut world);
@@ -219,8 +227,8 @@ fn entering_the_slowdown_zone_never_speeds_the_rider_up() {
 #[test]
 fn escape_regenerates_rubber_and_keeps_the_speed() {
     let (mut world, mut schedule) = setup();
-    let edge = ARENA_WIDTH * 0.5;
-    let entity = cycle(&mut world, Vec2::new(edge - 1.0, 0.0), Vec2::X);
+    let edge = f64::from(ARENA_WIDTH) * 0.5;
+    let entity = cycle(&mut world, DVec2::new(edge - 1.0, 0.0), Vec2::X);
     world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
     world.get_mut::<Rubber>(entity).unwrap().0 = 70.0;
     schedule.run(&mut world);
@@ -246,7 +254,7 @@ fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_left() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(
         &mut world,
-        Vec2::new(0.0, ARENA_HEIGHT * 0.5 - 5.0),
+        DVec2::new(0.0, f64::from(ARENA_HEIGHT) * 0.5 - 5.0),
         Vec2::X,
     );
     world.get_mut::<Rubber>(entity).unwrap().0 = 20.0;
@@ -272,7 +280,7 @@ fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_left() {
 
 /// Grind strength of a trail `d` units to the side, as the sim defines it.
 fn strength_at(d: f32) -> f32 {
-    crate::physics::grind_strength(&TickParams::DEFAULT, d)
+    crate::physics::grind_strength(&TickParams::DEFAULT, f64::from(d))
 }
 
 #[test]
@@ -288,11 +296,11 @@ fn grind_strength_is_full_inside_the_range_and_zero_from_it() {
 /// listed side (`1.0` = left, `-1.0` = right).
 fn first_tick_target(sides: &[f32]) -> f32 {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     for &side in sides {
-        let head = Vec2::new(400.0, 3.0 * side);
+        let head = DVec2::new(400.0, 3.0 * f64::from(side));
         let other = cycle(&mut world, head, Vec2::X);
-        *world.get_mut::<Trail>(other).unwrap() = Trail(vec![head - Vec2::X * 800.0]);
+        *world.get_mut::<Trail>(other).unwrap() = Trail(vec![head - DVec2::X * 800.0]);
     }
     schedule.run(&mut world);
     world.get::<TargetSpeedMult>(entity).unwrap().0
@@ -313,7 +321,7 @@ fn grinding_converges_on_the_terminal_speed() {
     let mut walls = world.query::<&mut WallSegments>();
     walls.single_mut(&mut world).unwrap().0 = arena_walls(8000.0, 8000.0);
     let edge = 4000.0;
-    let entity = cycle(&mut world, Vec2::new(-edge + 100.0, edge - 6.0), Vec2::X);
+    let entity = cycle(&mut world, DVec2::new(-edge + 100.0, edge - 6.0), Vec2::X);
     let mut last = 1.0;
     for _ in 0..(10.0 * TICK_HZ) as usize {
         schedule.run(&mut world);
@@ -333,7 +341,7 @@ fn slide_boosts_next_tick_and_open_space_decays_exponentially() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(
         &mut world,
-        Vec2::new(0.0, ARENA_HEIGHT * 0.5 - 5.0),
+        DVec2::new(0.0, f64::from(ARENA_HEIGHT) * 0.5 - 5.0),
         Vec2::X,
     );
     schedule.run(&mut world);
@@ -343,8 +351,8 @@ fn slide_boosts_next_tick_and_open_space_decays_exponentially() {
     assert!(target > 1.0);
     schedule.run(&mut world);
     near(world.get::<SpeedMult>(entity).unwrap().0, target);
-    world.get_mut::<Position>(entity).unwrap().0 = Vec2::ZERO;
-    *world.get_mut::<Trail>(entity).unwrap() = Trail::new(Vec2::ZERO);
+    world.get_mut::<Position>(entity).unwrap().0 = DVec2::ZERO;
+    *world.get_mut::<Trail>(entity).unwrap() = Trail::new(DVec2::ZERO);
     world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
     schedule.run(&mut world);
     assert!(!world.get::<Grinding>(entity).unwrap().any());
@@ -365,7 +373,7 @@ fn slide_boosts_next_tick_and_open_space_decays_exponentially() {
 #[test]
 fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
     world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
     schedule.run(&mut world);
@@ -406,9 +414,9 @@ fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
 #[test]
 fn opponent_active_trail_can_be_a_sliding_wall() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
-    let other = cycle(&mut world, Vec2::new(100.0, 5.0), Vec2::Y);
-    *world.get_mut::<Trail>(other).unwrap() = Trail(vec![Vec2::new(-10.0, 5.0)]);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
+    let other = cycle(&mut world, DVec2::new(100.0, 5.0), Vec2::Y);
+    *world.get_mut::<Trail>(other).unwrap() = Trail(vec![DVec2::new(-10.0, 5.0)]);
     schedule.run(&mut world);
     let grinding = *world.get::<Grinding>(entity).unwrap();
     assert_eq!(grinding.left, Some(Contact::Trail(other)));
@@ -421,13 +429,13 @@ fn opponent_active_trail_can_be_a_sliding_wall() {
 fn grinding_names_the_owner_of_the_trail_even_its_own() {
     let (mut world, mut schedule) = setup();
     // A spiral: the oldest leg runs at y = 10, left of the head.
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![
-        Vec2::new(-100.0, 10.0),
-        Vec2::new(200.0, 10.0),
-        Vec2::new(200.0, -100.0),
-        Vec2::new(-100.0, -100.0),
-        Vec2::new(-100.0, 0.0),
+        DVec2::new(-100.0, 10.0),
+        DVec2::new(200.0, 10.0),
+        DVec2::new(200.0, -100.0),
+        DVec2::new(-100.0, -100.0),
+        DVec2::new(-100.0, 0.0),
     ]);
     schedule.run(&mut world);
     let grinding = *world.get::<Grinding>(entity).unwrap();
@@ -440,7 +448,7 @@ fn grinding_names_the_owner_of_the_trail_even_its_own() {
 fn exact_boundary_contact_blocks_outward_but_allows_escape_or_tangent() {
     for heading in [Vec2::X, Vec2::NEG_X, Vec2::Y] {
         let (mut world, mut schedule) = setup();
-        let start = Vec2::new(ARENA_WIDTH * 0.5, 0.0);
+        let start = DVec2::new(f64::from(ARENA_WIDTH) * 0.5, 0.0);
         let entity = cycle(&mut world, start, heading);
         schedule.run(&mut world);
         let blocked = heading == Vec2::X;
@@ -456,15 +464,15 @@ fn exact_boundary_contact_blocks_outward_but_allows_escape_or_tangent() {
 #[test]
 fn opponent_active_and_completed_segments_both_collide() {
     for points in [
-        vec![Vec2::new(5.0, -10.0), Vec2::new(5.0, 10.0)],
+        vec![DVec2::new(5.0, -10.0), DVec2::new(5.0, 10.0)],
         vec![
-            Vec2::new(5.0, -10.0),
-            Vec2::new(5.0, 10.0),
-            Vec2::new(20.0, 10.0),
+            DVec2::new(5.0, -10.0),
+            DVec2::new(5.0, 10.0),
+            DVec2::new(20.0, 10.0),
         ],
     ] {
         let (mut world, mut schedule) = setup();
-        let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+        let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
         let head = *points.last().unwrap();
         let other = cycle(&mut world, head, Vec2::Y);
         *world.get_mut::<Trail>(other).unwrap() = Trail(points[..points.len() - 1].to_vec());
@@ -478,19 +486,19 @@ fn opponent_active_and_completed_segments_both_collide() {
 #[test]
 fn old_self_segment_collides_but_own_active_and_turn_junction_do_not() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![
-        Vec2::new(5.0, -10.0),
-        Vec2::new(5.0, 10.0),
-        Vec2::new(-10.0, 10.0),
-        Vec2::new(-10.0, 0.0),
+        DVec2::new(5.0, -10.0),
+        DVec2::new(5.0, 10.0),
+        DVec2::new(-10.0, 10.0),
+        DVec2::new(-10.0, 0.0),
     ]);
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(entity).unwrap().0);
 
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
-    *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![Vec2::NEG_X * 10.0]);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
+    *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![DVec2::NEG_X * 10.0]);
     world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
     schedule.run(&mut world);
     near(world.get::<Position>(entity).unwrap().0.x, 0.0);
@@ -508,21 +516,21 @@ fn old_self_segment_collides_but_own_active_and_turn_junction_do_not() {
 #[test]
 fn reversing_into_own_active_segment_is_not_excluded() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::NEG_X);
-    *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![Vec2::NEG_X * 10.0]);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::NEG_X);
+    *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![DVec2::NEG_X * 10.0]);
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(entity).unwrap().0);
-    assert_eq!(world.get::<Position>(entity).unwrap().0, Vec2::ZERO);
+    assert_eq!(world.get::<Position>(entity).unwrap().0, DVec2::ZERO);
 }
 
 #[test]
 fn high_speed_cannot_tunnel_through_wall_or_trail() {
     for trail in [false, true] {
         let (mut world, mut schedule) = setup();
-        let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+        let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
         let barrier = if trail {
-            let other = cycle(&mut world, Vec2::new(50.0, 10.0), Vec2::Y);
-            *world.get_mut::<Trail>(other).unwrap() = Trail(vec![Vec2::new(50.0, -10.0)]);
+            let other = cycle(&mut world, DVec2::new(50.0, 10.0), Vec2::Y);
+            *world.get_mut::<Trail>(other).unwrap() = Trail(vec![DVec2::new(50.0, -10.0)]);
             50.0
         } else {
             1200.0
@@ -539,26 +547,26 @@ fn high_speed_cannot_tunnel_through_wall_or_trail() {
 fn cornered_trail_consumes_oldest_end_gradually() {
     // Zigzag corners 10 apart, then a long run: the tail eats the corners one
     // by one and the trail stays at the cap.
-    let mut corners = vec![Vec2::ZERO];
+    let mut corners = vec![DVec2::ZERO];
     for i in 1..=4 {
-        let step = if i % 2 == 1 { Vec2::X } else { Vec2::Y };
+        let step = if i % 2 == 1 { DVec2::X } else { DVec2::Y };
         corners.push(corners[i - 1] + step * 10.0);
     }
     let mut trail = Trail(corners);
-    let last = Vec2::new(20.0, 20.0);
-    let head = last + Vec2::Y * (TRAIL_MAX_LENGTH - 15.0);
+    let last = DVec2::new(20.0, 20.0);
+    let head = last + DVec2::Y * (f64::from(TRAIL_MAX_LENGTH) - 15.0);
     trail.prune(head, TRAIL_MAX_LENGTH);
     near_points(
         &trail.points(head, TRAIL_MAX_LENGTH),
-        &[Vec2::new(15.0, 10.0), Vec2::new(20.0, 10.0), last, head],
+        &[DVec2::new(15.0, 10.0), DVec2::new(20.0, 10.0), last, head],
     );
     near(trail_length(&trail, head), TRAIL_MAX_LENGTH);
-    let head = last + Vec2::Y * (TRAIL_MAX_LENGTH + 20.0);
+    let head = last + DVec2::Y * (f64::from(TRAIL_MAX_LENGTH) + 20.0);
     trail.prune(head, TRAIL_MAX_LENGTH);
     assert_eq!(trail.0, vec![last]);
     near_points(
         &trail.points(head, TRAIL_MAX_LENGTH),
-        &[last + Vec2::Y * 20.0, head],
+        &[last + DVec2::Y * 20.0, head],
     );
 }
 
@@ -568,7 +576,7 @@ fn simulation_caps_long_straight_trail_without_erasing_active_segment() {
     // The trail cap exceeds the default arena's width: ride in a bigger one.
     let mut walls = world.query::<&mut WallSegments>();
     walls.single_mut(&mut world).unwrap().0 = arena_walls(8000.0, 8000.0);
-    let entity = cycle(&mut world, Vec2::new(-3000.0, 0.0), Vec2::X);
+    let entity = cycle(&mut world, DVec2::new(-3000.0, 0.0), Vec2::X);
     for _ in 0..(TRAIL_MAX_LENGTH / (BASE_SPEED * TICK_SECS)) as usize + 50 {
         schedule.run(&mut world);
     }
@@ -576,7 +584,7 @@ fn simulation_caps_long_straight_trail_without_erasing_active_segment() {
     let head = world.get::<Position>(entity).unwrap().0;
     near(trail_length(trail, head), TRAIL_MAX_LENGTH);
     // A straight run never adds corners: the replicated value stays put.
-    assert_eq!(trail.0, vec![Vec2::new(-3000.0, 0.0)]);
+    assert_eq!(trail.0, vec![DVec2::new(-3000.0, 0.0)]);
     let points = trail.points(head, TRAIL_MAX_LENGTH);
     assert_eq!(points.len(), 2);
     assert!(points[0].distance(points[1]) > 0.0);
@@ -600,7 +608,7 @@ fn riding_straight_flags_neither_trail_nor_heading() {
     let (mut world, mut schedule) = setup();
     world.init_resource::<Flagged>();
     schedule.add_systems(count.after(simulate_players));
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     schedule.run(&mut world); // the spawn itself counts as a change
     *world.resource_mut::<Flagged>() = Flagged::default();
     for _ in 0..10 {
@@ -620,22 +628,22 @@ fn riding_straight_flags_neither_trail_nor_heading() {
 
 #[test]
 fn zero_length_turns_do_not_churn_vertices() {
-    let mut trail = Trail::new(Vec2::ZERO);
+    let mut trail = Trail::new(DVec2::ZERO);
     for _ in 0..10 {
-        trail.turn(Vec2::ZERO);
+        trail.turn(DVec2::ZERO);
     }
     assert_eq!(trail.0.len(), 1);
-    trail.turn(Vec2::X * 3.0);
-    trail.turn(Vec2::X * 3.0);
-    assert_eq!(trail.0, vec![Vec2::ZERO, Vec2::X * 3.0]);
+    trail.turn(DVec2::X * 3.0);
+    trail.turn(DVec2::X * 3.0);
+    assert_eq!(trail.0, vec![DVec2::ZERO, DVec2::X * 3.0]);
 }
 
 #[test]
 fn dead_opponents_are_not_obstacles() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
-    let other = cycle(&mut world, Vec2::new(1.0, 10.0), Vec2::Y);
-    *world.get_mut::<Trail>(other).unwrap() = Trail(vec![Vec2::new(1.0, -10.0)]);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
+    let other = cycle(&mut world, DVec2::new(1.0, 10.0), Vec2::Y);
+    *world.get_mut::<Trail>(other).unwrap() = Trail(vec![DVec2::new(1.0, -10.0)]);
     world.get_mut::<IsAlive>(other).unwrap().0 = false;
     schedule.run(&mut world);
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
@@ -646,16 +654,16 @@ fn dead_opponents_are_not_obstacles() {
 fn client_advances_only_predicted_player_and_has_no_trail_child_entities() {
     let (mut world, mut schedule) = setup();
     world.insert_resource(SimulationRole::Client);
-    let local = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let local = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.entity_mut(local).insert(Predicted);
-    let remote = cycle(&mut world, Vec2::new(100.0, 100.0), Vec2::Y);
+    let remote = cycle(&mut world, DVec2::new(100.0, 100.0), Vec2::Y);
     world.get_mut::<ActionState<PlayerInput>>(remote).unwrap().0 = PlayerInput::TurnLeft;
     schedule.run(&mut world);
     near(world.get::<Position>(local).unwrap().0.x, 2.5);
     near(world.get::<Position>(local).unwrap().0.y, 0.0);
     assert_eq!(
         world.get::<Position>(remote).unwrap().0,
-        Vec2::new(100.0, 100.0)
+        DVec2::new(100.0, 100.0)
     );
     assert_eq!(world.get::<Direction>(remote).unwrap().0, Vec2::Y);
     assert_eq!(sim_entities(&mut world), 3);
@@ -668,26 +676,26 @@ fn client_rollback_uses_historical_opponent_trails_not_future_render_state() {
     let mut timeline = LocalTimeline::default();
     timeline.apply_delta(11);
     world.insert_resource(timeline);
-    let local = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let local = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.entity_mut(local).insert(Predicted);
-    let remote = cycle(&mut world, Vec2::new(100.0, 100.0), Vec2::Y);
+    let remote = cycle(&mut world, DVec2::new(100.0, 100.0), Vec2::Y);
     let mut trails = ConfirmedHistory::<Trail>::default();
     trails.insert_explicit(
         Tick(10),
-        HistoryState::Updated(Trail(vec![Vec2::new(5.0, -10.0)])),
+        HistoryState::Updated(Trail(vec![DVec2::new(5.0, -10.0)])),
     );
     trails.insert_explicit(
         Tick(20),
-        HistoryState::Updated(Trail::new(Vec2::new(100.0, 100.0))),
+        HistoryState::Updated(Trail::new(DVec2::new(100.0, 100.0))),
     );
     let mut heads = ConfirmedHistory::<Position>::default();
     heads.insert_explicit(
         Tick(10),
-        HistoryState::Updated(Position(Vec2::new(5.0, 10.0))),
+        HistoryState::Updated(Position(DVec2::new(5.0, 10.0))),
     );
     heads.insert_explicit(
         Tick(20),
-        HistoryState::Updated(Position(Vec2::new(100.0, 100.0))),
+        HistoryState::Updated(Position(DVec2::new(100.0, 100.0))),
     );
     let mut lives = ConfirmedHistory::<IsAlive>::default();
     lives.insert_explicit(Tick(10), HistoryState::Updated(IsAlive(true)));
@@ -700,7 +708,7 @@ fn client_rollback_uses_historical_opponent_trails_not_future_render_state() {
 #[test]
 fn restoring_trail_snapshot_replays_turn_without_duplicate_geometry() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     schedule.run(&mut world);
     let trail = world.get::<Trail>(entity).unwrap().clone();
     let position = *world.get::<Position>(entity).unwrap();
@@ -722,7 +730,7 @@ fn restoring_trail_snapshot_replays_turn_without_duplicate_geometry() {
 #[test]
 fn a_turn_inside_the_interval_is_not_executed() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     let interval = TurnInterval::default().0;
     assert_eq!(interval, 4, "0.03 s at 120 Hz, rounded up");
     let mut turned = Vec::new();
@@ -748,7 +756,7 @@ fn a_turn_inside_the_interval_is_not_executed() {
 #[test]
 fn an_interval_of_one_tick_allows_a_turn_every_tick() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.entity_mut(entity).insert(TurnInterval(1));
     for expected in [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X] {
         world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
@@ -774,7 +782,7 @@ fn turn_intervals_round_up_to_whole_ticks() {
 #[test]
 fn death_and_a_new_placement_clear_the_cooldown() {
     let (mut world, mut schedule) = setup();
-    let entity = cycle(&mut world, Vec2::ZERO, Vec2::X);
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
     schedule.run(&mut world);
     assert!(world.get::<TurnCooldown>(entity).unwrap().0 > 0);
@@ -797,7 +805,7 @@ fn snapshot_collision_results_do_not_depend_on_spawn_order() {
     let run = |reverse: bool| {
         let (mut world, mut schedule) = setup();
         let mut entities = Vec::new();
-        let mut positions = vec![Vec2::ZERO, Vec2::new(5.0, 10.0)];
+        let mut positions = vec![DVec2::ZERO, DVec2::new(5.0, 10.0)];
         if reverse {
             positions.reverse();
         }
@@ -805,10 +813,10 @@ fn snapshot_collision_results_do_not_depend_on_spawn_order() {
             let entity = cycle(
                 &mut world,
                 p,
-                if p == Vec2::ZERO { Vec2::X } else { Vec2::Y },
+                if p == DVec2::ZERO { Vec2::X } else { Vec2::Y },
             );
-            if p != Vec2::ZERO {
-                *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![Vec2::new(5.0, -10.0)]);
+            if p != DVec2::ZERO {
+                *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![DVec2::new(5.0, -10.0)]);
             }
             entities.push((p, entity));
         }
@@ -838,10 +846,11 @@ fn seeded_spawns_are_repeatable_distinct_and_inside_centered_arena() {
 }
 
 /// Two riders whose trails end at their positions, coming from 50 units back.
-fn riders_with_tails(world: &mut World, riders: [(Vec2, Vec2); 2]) -> [Entity; 2] {
+fn riders_with_tails(world: &mut World, riders: [(DVec2, Vec2); 2]) -> [Entity; 2] {
     riders.map(|(position, direction)| {
         let entity = cycle(world, position, direction);
-        *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![position - direction * 50.0]);
+        *world.get_mut::<Trail>(entity).unwrap() =
+            Trail(vec![position - direction.as_dvec2() * 50.0]);
         entity
     })
 }
@@ -853,8 +862,8 @@ fn same_tick_crossing_blocks_the_later_arrival() {
     let [a, b] = riders_with_tails(
         &mut world,
         [
-            (Vec2::new(-1.0, 0.0), Vec2::X),
-            (Vec2::new(0.0, -2.0), Vec2::Y),
+            (DVec2::new(-1.0, 0.0), Vec2::X),
+            (DVec2::new(0.0, -2.0), Vec2::Y),
         ],
     );
     schedule.run(&mut world);
@@ -894,11 +903,11 @@ fn a_crossing_stop_keeps_the_full_trail_length() {
     let [_, b] = riders_with_tails(
         &mut world,
         [
-            (Vec2::new(-1.0, 0.0), Vec2::X),
-            (Vec2::new(0.0, -2.0), Vec2::Y),
+            (DVec2::new(-1.0, 0.0), Vec2::X),
+            (DVec2::new(0.0, -2.0), Vec2::Y),
         ],
     );
-    *world.get_mut::<Trail>(b).unwrap() = Trail(vec![Vec2::new(0.0, -3000.0)]);
+    *world.get_mut::<Trail>(b).unwrap() = Trail(vec![DVec2::new(0.0, -3000.0)]);
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(b).unwrap().0);
     let head = world.get::<Position>(b).unwrap().0;
@@ -914,8 +923,8 @@ fn equal_arrival_at_a_crossing_blocks_both() {
     let [a, b] = riders_with_tails(
         &mut world,
         [
-            (Vec2::new(-1.0, 0.0), Vec2::X),
-            (Vec2::new(0.0, -1.0), Vec2::Y),
+            (DVec2::new(-1.0, 0.0), Vec2::X),
+            (DVec2::new(0.0, -1.0), Vec2::Y),
         ],
     );
     schedule.run(&mut world);
@@ -935,8 +944,8 @@ fn equal_arrival_turning_away_survives_and_the_other_rider_goes_on() {
     let [a, b] = riders_with_tails(
         &mut world,
         [
-            (Vec2::new(-1.0, 0.0), Vec2::X),
-            (Vec2::new(0.0, -1.0), Vec2::Y),
+            (DVec2::new(-1.0, 0.0), Vec2::X),
+            (DVec2::new(0.0, -1.0), Vec2::Y),
         ],
     );
     schedule.run(&mut world);
@@ -957,8 +966,8 @@ fn boosted_head_on_stops_both_short_and_a_turn_still_escapes() {
     let [a, b] = riders_with_tails(
         &mut world,
         [
-            (Vec2::new(0.0, 0.0), Vec2::X),
-            (Vec2::new(10.0, 0.0), Vec2::NEG_X),
+            (DVec2::new(0.0, 0.0), Vec2::X),
+            (DVec2::new(10.0, 0.0), Vec2::NEG_X),
         ],
     );
     for e in [a, b] {
@@ -986,10 +995,10 @@ fn boosted_head_on_stops_both_short_and_a_turn_still_escapes() {
 #[test]
 fn long_segments_do_not_reach_past_their_corner() {
     let (mut world, mut schedule) = setup();
-    let b = cycle(&mut world, Vec2::new(500.0, 300.0), Vec2::Y);
+    let b = cycle(&mut world, DVec2::new(500.0, 300.0), Vec2::Y);
     *world.get_mut::<Trail>(b).unwrap() =
-        Trail(vec![Vec2::new(-500.0, 0.0), Vec2::new(500.0, 0.0)]);
-    let a = cycle(&mut world, Vec2::new(500.5, -11.0), Vec2::Y);
+        Trail(vec![DVec2::new(-500.0, 0.0), DVec2::new(500.0, 0.0)]);
+    let a = cycle(&mut world, DVec2::new(500.5, -11.0), Vec2::Y);
     for _ in 0..5 {
         schedule.run(&mut world);
         assert!(!world.get::<IsColliding>(a).unwrap().0);
@@ -999,8 +1008,8 @@ fn long_segments_do_not_reach_past_their_corner() {
 #[test]
 fn a_rider_stopped_before_a_crossing_lays_no_trail_there() {
     use crate::physics::{Move, resolve_crossings};
-    let mv = |x: f32, y: f32, direction: Vec2| Move {
-        from: Vec2::new(x, y),
+    let mv = |x: f64, y: f64, direction: Vec2| Move {
+        from: DVec2::new(x, y),
         direction,
         length: 3.0,
     };
@@ -1009,11 +1018,12 @@ fn a_rider_stopped_before_a_crossing_lays_no_trail_there() {
     let a = mv(-0.5, 0.0, Vec2::X);
     let b = mv(0.0, -0.3, Vec2::Y);
     let c = mv(1.0, -2.4, Vec2::Y);
-    let lengths = resolve_crossings(&TickParams::DEFAULT, &[a, b, c]);
-    assert!(lengths[0].is_some_and(|l| l < 0.5));
+    // Each stop is the distance to the meeting point.
+    let lengths = resolve_crossings(&[a, b, c]);
+    assert!(lengths[0].is_some_and(|l| l <= 0.5));
     assert_eq!(lengths[1], None);
     assert_eq!(lengths[2], None);
-    let without_b = resolve_crossings(&TickParams::DEFAULT, &[a, c]);
+    let without_b = resolve_crossings(&[a, c]);
     assert_eq!(without_b[0], None);
-    assert!(without_b[1].is_some_and(|l| l < 2.4));
+    assert!(without_b[1].is_some_and(|l| l <= 2.4));
 }

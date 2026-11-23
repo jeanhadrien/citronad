@@ -31,7 +31,7 @@ pub const RIGHT: KeyCode = KeyCode::ArrowRight;
 /// after a rollback this is the replayed value).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClientTick {
-    pub position: Vec2,
+    pub position: glam::DVec2,
     pub direction: Vec2,
     pub executed: PlayerInput,
 }
@@ -368,7 +368,7 @@ impl TestClient {
     }
 
     /// The local rider's predicted head, once it exists.
-    pub fn rider_position(&mut self) -> Option<glam::Vec2> {
+    pub fn rider_position(&mut self) -> Option<glam::DVec2> {
         let world = self.app.world_mut();
         let mut query =
             world.query_filtered::<&shared::Position, (With<Predicted>, With<Controlled>)>();

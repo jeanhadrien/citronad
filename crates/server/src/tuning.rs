@@ -838,7 +838,7 @@ mod tests {
         let mut room = room(rules);
         room.start();
         let mut nonsense = base(&rules);
-        nonsense.physics.rubber_approach = 0.0;
+        nonsense.physics.rubber_approach_per_sec = 0.0;
         nonsense.physics.spawn_clearance = 0.0;
         nonsense.arena = ArenaSize {
             width: 3000.0,
@@ -847,7 +847,7 @@ mod tests {
         room.propose(nonsense.clone());
         room.end_round();
         let (sim, size, _) = room.params();
-        assert_eq!(sim.rubber_approach, 0.0);
+        assert_eq!(sim.rubber_approach_per_sec, 0.0);
         assert_eq!(size, nonsense.arena);
         let notes = lock(&room.cell).notes.clone();
         assert!(

@@ -24,9 +24,9 @@ const _: () = {
 
 pub const BASE_SPEED: f32 = 200.0;
 pub const BASE_RUBBER: f32 = 120.0;
-/// Width of the rubber zone in front of a rider. The zone a step would widen
-/// (`step / RUBBER_APPROACH`, widest at the speed cap) stays below it, so this
-/// is the width at every speed.
+/// Width of the rubber zone in front of a rider (the contact flag). Where the
+/// approach starts braking (`v / k`, widest at the speed cap: 15 units) stays
+/// below it, so this is the width at every speed.
 pub const SLOW_DOWN_DISTANCE: f32 = 30.0;
 /// Wall left behind a rider: 10 s of base-speed riding, 1.3x the arena width.
 /// Long enough that 2-8 riders keep cutting each other off.
@@ -80,11 +80,14 @@ pub const MIN_TURN_INTERVAL_SECS: f64 = 0.03;
 
 // --- Rubber: a scarce panic buffer ----------------------------------------
 
-/// In the rubber zone the rider closes this fraction of the remaining gap
-/// per tick (Armagetron's `1 - e^(-40 dt)`, as a literal: no `exp` in the sim).
-/// The zone is as wide as the step that could not be taken without it
-/// (`step / RUBBER_APPROACH`), at least `SLOW_DOWN_DISTANCE`.
-pub const RUBBER_APPROACH: f32 = 0.28;
+/// Rate `k` (per second) of the rubber approach: a rider cruising at `v`
+/// rides at full speed down to a gap of `v / k` (5 units at base speed), then
+/// closes it at `k² g² / v`, so the gap is `(v / k) / (1 + k t)`: it keeps
+/// moving towards the obstacle and never reaches it (0.12 units after 1 s,
+/// 0.001 after 2 min). The same at every tick rate (`physics::approach_step`).
+pub const RUBBER_APPROACH_PER_SEC: f32 = 40.0;
+/// `k * dt` at `TICK_HZ`, what the physics reads.
+pub const RUBBER_APPROACH: f32 = RUBBER_APPROACH_PER_SEC * TICK_SECS;
 /// Rubber lost per unit of distance not travelled, at base speed; scaled by
 /// `2 / (1 + cruise)` so faster riders pay less per unit but still die sooner:
 /// ~28 ticks at base, ~18 at the cap, both after contact.
@@ -97,12 +100,3 @@ pub const RUBBER_REGEN_PER_SEC: f32 = 0.3;
 /// `rubber + floor`): 8 rubber is about 1.5 ticks of drain at the wall.
 pub const RUBBER_REGEN_FLOOR: f32 = 8.0;
 pub const RUBBER_REGEN: f32 = RUBBER_REGEN_PER_SEC * TICK_SECS;
-
-// --- Contact tolerances (physics.rs) ----------------------------------------
-
-/// Slack, in units, for ray/segment contact and collinearity tests.
-pub const CONTACT_EPSILON: f32 = 0.0001;
-/// How far short of another rider's new trail a crossing stops a rider. It
-/// must stay well outside `ray_hit`'s `CONTACT_EPSILON` bands, or a turn from
-/// there would read as collinear with that trail and could never escape.
-pub const STOP_MARGIN: f32 = 10.0 * CONTACT_EPSILON;

@@ -3,7 +3,7 @@
 use bevy_ecs::entity::{EntityMapper, MapEntities};
 use bevy_ecs::prelude::*;
 use bevy_reflect::Reflect;
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::ActionState;
@@ -88,9 +88,18 @@ pub struct DisplayName(pub String);
 )]
 pub struct RoundTrip(pub u16);
 
-/// World position.
+/// World position, in `f64`: the rubber approach closes in on an obstacle
+/// for minutes by steps far below `f32`'s resolution (`physics::approach_step`).
+/// Readers that only draw or plan take `Position::f32`.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct Position(pub Vec2);
+pub struct Position(pub DVec2);
+
+impl Position {
+    /// The position at drawing precision.
+    pub fn f32(self) -> Vec2 {
+        self.0.as_vec2()
+    }
+}
 
 /// Unit heading. Constrained to ±X / ±Y; turns are 90° component swaps.
 #[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]

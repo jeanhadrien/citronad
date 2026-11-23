@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use shared::physics::Segment;
 use shared::{
     Arena, ArenaSize, Direction, IsAlive, Player, Position, Rubber, SimParams, SpeedMult,
@@ -20,7 +20,9 @@ use shared::{
 pub struct RiderSnapshot {
     /// Entity bits.
     pub id: u64,
-    pub pos: Vec2,
+    /// Exact, as the sim has it: rollouts start from it. Planning math on
+    /// the grid takes [Self::spot].
+    pub pos: DVec2,
     pub dir: Vec2,
     /// Trail corners, as replicated: the head is `pos`.
     pub trail: Trail,
@@ -35,6 +37,11 @@ pub struct RiderSnapshot {
 }
 
 impl RiderSnapshot {
+    /// The head at planning precision.
+    pub fn spot(&self) -> Vec2 {
+        self.pos.as_vec2()
+    }
+
     /// The kinematic state the physics steps this rider from.
     pub fn state(&self) -> shared::physics::RiderState {
         shared::physics::RiderState {

@@ -15,6 +15,7 @@
 //!   around the interpolation time and its head slides between them
 //!   (`shared::polyline::interpolate_trail`); the body is drawn from its head.
 
+use bevy::math::DVec2;
 use bevy::prelude::*;
 use lightyear::prelude::client::InputTimelineConfig;
 use lightyear::prelude::input::native::InputMarker;
@@ -102,9 +103,9 @@ impl Rendered {
 
     /// The sim trail as is, with the rider at `head` (snaps, opponents'
     /// fallback). Fills the existing buffer.
-    fn snap(&mut self, trail: &Trail, head: Vec2, cap: f32) {
-        self.head = head;
-        trail.points_into(head, cap, &mut self.trail);
+    fn snap(&mut self, trail: &Trail, head: DVec2, cap: f32) {
+        self.head = head.as_vec2();
+        trail.points_f32_into(head, cap, &mut self.trail);
     }
 }
 
@@ -206,14 +207,14 @@ pub fn add_smoothing(app: &mut App) {
 
 fn remember_tick_start(mut riders: Query<(&Position, &mut OwnRider)>) {
     for (position, mut own) in &mut riders {
-        own.tick_start = position.0;
+        own.tick_start = position.f32();
     }
 }
 
 fn record_tick(mut riders: Query<(&Position, &mut OwnRider)>) {
     for (position, mut own) in &mut riders {
         own.prev = own.tick_start;
-        own.curr = position.0;
+        own.curr = position.f32();
     }
 }
 
@@ -238,7 +239,8 @@ fn measure_correction(
 ) {
     let cap = trail_cap(&arena);
     for (trail, position, mut own) in &mut riders {
-        let corrected = trail.points(position.0, cap);
+        let mut corrected = Vec::new();
+        trail.points_f32_into(position.0, cap, &mut corrected);
         own.lag = match correction_lag(&corrected, own.predicted_before_rollback, &params) {
             Some(correction) => (own.lag + correction).min(params.max_lag),
             None => 0.0,
@@ -280,14 +282,14 @@ fn update_own_riders(
             first.snap(trail, position.0, cap);
             commands
                 .entity(entity)
-                .insert((OwnRider::new(position.0, life), first));
+                .insert((OwnRider::new(position.f32(), life), first));
             continue;
         };
 
-        let teleported =
-            life.0 != own.life.0 && rendered.head.distance(position.0) > params.teleport_distance;
+        let teleported = life.0 != own.life.0
+            && rendered.head.distance(position.f32()) > params.teleport_distance;
         if own.life != life || !alive.0 {
-            *own = OwnRider::new(position.0, life);
+            *own = OwnRider::new(position.f32(), life);
             own.teleported = teleported;
             rendered.snap(trail, position.0, cap);
             continue;
@@ -295,7 +297,7 @@ fn update_own_riders(
         own.teleported = false;
 
         let head = own.prev.lerp(own.curr, fixed.overstep_fraction());
-        trail.points_into(position.0, cap, &mut rendered.trail);
+        trail.points_f32_into(position.0, cap, &mut rendered.trail);
         rendered.head = draw_head(&mut rendered.trail, head, own.lag);
     }
 }
@@ -335,7 +337,7 @@ fn update_other_riders(
         };
         match interpolated {
             Some(points) => {
-                rendered.head = points.last().copied().unwrap_or(position.0);
+                rendered.head = points.last().copied().unwrap_or(position.f32());
                 rendered.trail = points;
             }
             None => rendered.snap(trail, position.0, cap),
@@ -358,15 +360,20 @@ fn interpolated_points(
     overstep: f32,
     cap: f32,
 ) -> Option<Vec<Vec2>> {
+    let points = |trail: &Trail, head: DVec2| {
+        let mut out = Vec::new();
+        trail.points_f32_into(head, cap, &mut out);
+        out
+    };
     let before = (0..heads.len())
         .take_while(|&i| heads.get_nth_tick(i).is_some_and(|t| t <= tick))
         .last()?;
     let (start_tick, start_head) = heads.get_nth_present(before)?;
-    let start = trails.get_present(start_tick)?.points(start_head.0, cap);
+    let start = points(trails.get_present(start_tick)?, start_head.0);
     let end = heads
         .get_nth_present(before + 1)
         .and_then(|(end_tick, end_head)| {
-            let end = trails.get_present(end_tick)?.points(end_head.0, cap);
+            let end = points(trails.get_present(end_tick)?, end_head.0);
             Some((end_tick, end))
         });
     let Some((end_tick, end)) = end else {
@@ -411,8 +418,12 @@ mod tests {
         let mut heads = ConfirmedHistory::default();
         let mut trails = ConfirmedHistory::default();
         for (tick, corners, head) in snapshots {
-            heads.insert_explicit(Tick(*tick), HistoryState::Updated(Position(*head)));
-            trails.insert_explicit(Tick(*tick), HistoryState::Updated(Trail(corners.clone())));
+            heads.insert_explicit(
+                Tick(*tick),
+                HistoryState::Updated(Position(head.as_dvec2())),
+            );
+            let corners = corners.iter().map(|c| c.as_dvec2()).collect();
+            trails.insert_explicit(Tick(*tick), HistoryState::Updated(Trail(corners)));
         }
         (heads, trails)
     }
@@ -432,14 +443,13 @@ mod tests {
         assert_eq!(points.len(), 3);
         assert!(points[2].distance(Vec2::new(10.0, 1.0)) < 1e-3);
         let end = interpolated_points(&heads, &trails, Tick(11), 0.0, CAP).unwrap();
-        assert_eq!(
-            end,
-            trails
-                .newest_present()
-                .unwrap()
-                .1
-                .points(Vec2::new(10.0, 4.0), CAP)
-        );
+        let mut newest = Vec::new();
+        trails
+            .newest_present()
+            .unwrap()
+            .1
+            .points_f32_into(DVec2::new(10.0, 4.0), CAP, &mut newest);
+        assert_eq!(end, newest);
     }
 
     #[test]

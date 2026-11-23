@@ -438,7 +438,7 @@ mod tests {
     fn respawn_resets_same_entity_and_duplicate_is_ineligible_even_after_next_death() {
         let (mut world, owner, player) = setup();
         world.entity_mut(player).insert((
-            Position(Vec2::splat(999.0)),
+            Position(bevy::math::DVec2::splat(999.0)),
             Direction(Vec2::NEG_Y),
             SpeedMult(20.0),
             TargetSpeedMult(30.0),
@@ -449,7 +449,7 @@ mod tests {
             },
             IsColliding(true),
             ShouldHandleDeath(false),
-            Trail(vec![Vec2::ZERO, Vec2::X]),
+            Trail(vec![bevy::math::DVec2::ZERO, bevy::math::DVec2::X]),
             ActionState(PlayerInput::TurnLeftFor(7)),
             PlayerColor(0x123456),
             RiderShape::Hexagon,
@@ -547,7 +547,7 @@ mod tests {
         );
         let pos1 = world.get::<Position>(player).unwrap().0;
         let pos2 = world.get::<Position>(player2).unwrap().0;
-        assert!(pos1.distance(pos2) >= shared::spawn::SPAWN_CLEARANCE);
+        assert!(pos1.distance(pos2) >= f64::from(shared::spawn::SPAWN_CLEARANCE));
     }
 
     #[test]

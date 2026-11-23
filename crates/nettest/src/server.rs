@@ -20,7 +20,7 @@ use crate::{Impairment, install_conditioner};
 /// What the server knew about one rider at the end of one fixed tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ServerTick {
-    pub position: Vec2,
+    pub position: glam::DVec2,
     pub direction: Vec2,
     pub alive: bool,
     /// The `ActionState` `simulate_players` consumed: the executed turn.
@@ -280,7 +280,7 @@ impl TestServer {
             shared::DisplayName(name.into()),
             shared::PlayerColor(color),
             shape,
-            Position(Vec2::ZERO),
+            Position(glam::DVec2::ZERO),
             Direction(Vec2::X),
             IsAlive(true),
             Replicate::to_clients(NetworkTarget::All),
@@ -304,9 +304,9 @@ impl TestServer {
     pub fn place_rider(&mut self, player_id: &str, position: Vec2, direction: Vec2) {
         let (rider, _) = self.rider(player_id).expect("rider exists");
         self.app.world_mut().entity_mut(rider).insert((
-            Position(position),
+            Position(position.as_dvec2()),
             Direction(direction),
-            Trail::new(position),
+            Trail::new(position.as_dvec2()),
         ));
     }
 
@@ -316,7 +316,7 @@ impl TestServer {
         self.app
             .world_mut()
             .entity_mut(rider)
-            .insert(Trail(corners));
+            .insert(Trail(corners.iter().map(|c| c.as_dvec2()).collect()));
     }
 
     /// The authoritative `Trail` corners of a rider, by player id.

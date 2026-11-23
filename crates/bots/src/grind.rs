@@ -90,15 +90,17 @@ fn strips(
 ) -> Vec<Strip> {
     let mut found = Vec::new();
     for seg in obstacles {
-        let edge = seg.b - seg.a;
+        // Planning precision: the strip is a forecast, not the sim.
+        let (sa, sb) = (seg.a.as_vec2(), seg.b.as_vec2());
+        let edge = sb - sa;
         if dir.perp_dot(edge).abs() > 1e-3 {
             continue;
         }
-        let lateral = (seg.a - a).dot(side);
+        let lateral = (sa - a).dot(side);
         if !(0.0..tick.grind_range).contains(&lateral) {
             continue;
         }
-        let (t1, t2) = ((seg.a - a).dot(dir), (seg.b - a).dot(dir));
+        let (t1, t2) = ((sa - a).dot(dir), (sb - a).dot(dir));
         let (lo, hi) = (t1.min(t2).max(0.0), t1.max(t2).min(length));
         if lo >= hi {
             continue;
@@ -108,7 +110,7 @@ fn strips(
         } else {
             1.0
         };
-        found.push((lo, hi, grind_strength(tick, lateral) * pays));
+        found.push((lo, hi, grind_strength(tick, f64::from(lateral)) * pays));
     }
     found
 }
@@ -130,8 +132,8 @@ mod tests {
 
     fn trail(a: Vec2, b: Vec2) -> Segment {
         Segment {
-            a,
-            b,
+            a: a.as_dvec2(),
+            b: b.as_dvec2(),
             owner: Some(9),
             from_head: 10,
         }
@@ -156,7 +158,17 @@ mod tests {
         };
         let beside = [(Vec2::ZERO, Vec2::new(600.0, 0.0))];
         let on_wall = along(&TICK, &[wall], &beside, 1.0, 3.0, false);
-        let on_trail = along(&TICK, &[trail(wall.a, wall.b)], &beside, 1.0, 3.0, false);
+        let on_trail = along(
+            &TICK,
+            &[Segment {
+                owner: Some(9),
+                ..wall
+            }],
+            &beside,
+            1.0,
+            3.0,
+            false,
+        );
         assert!(on_wall.end > 1.0);
         assert_eq!(on_wall.end, on_trail.end);
         let turned = along(&TICK, &[], &beside, 1.0, 3.0, true);

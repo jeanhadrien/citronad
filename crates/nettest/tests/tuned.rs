@@ -119,7 +119,9 @@ fn a_client_runs_the_rooms_physics_from_its_first_tick_and_agrees_with_the_serve
     let client_trail = net.clients[0].trail_of(&id).unwrap();
     assert_eq!(client_trail, server_trail);
     let head = net.clients[0].rider_position().unwrap();
-    let length = shared::polyline::length(&server_trail.points(head, values.0.trail_max_length));
+    let mut points = Vec::new();
+    server_trail.points_f32_into(head, values.0.trail_max_length, &mut points);
+    let length = shared::polyline::length(&points);
     assert!(
         length <= values.0.trail_max_length + 1e-2 && length > 400.0,
         "{length}"
@@ -172,7 +174,7 @@ fn nonsense_values_apply_at_the_break_and_the_server_keeps_running() {
     // A zero rubber approach (riders stall at once), no spawn clearance, a
     // 10 x 10 arena.
     let mut nonsense = base.clone();
-    nonsense.physics.rubber_approach = 0.0;
+    nonsense.physics.rubber_approach_per_sec = 0.0;
     nonsense.physics.spawn_clearance = 0.0;
     nonsense.arena = ArenaSize {
         width: 10.0,

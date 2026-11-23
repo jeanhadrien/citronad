@@ -60,8 +60,9 @@ and the lab play the same file.
 ## Known facts
 
 - Inner walls stop riders from both sides in both windings
-  (`crates/lab/scenarios/inner_wall.toml`): riders stop 0.002 short, outside
-  the exact-contact escape of `contacts`.
+  (`crates/lab/scenarios/inner_wall.toml`): riders close in on them and never
+  touch (`physics::approach_step`), so the exact-contact escape of `contacts`
+  never applies.
 - Scene walls are owner-less segments: they grind at `ARENA_WALL_GRIND` (1.0).
 
 ## Test

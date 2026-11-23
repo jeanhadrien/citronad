@@ -1,7 +1,7 @@
 //! Shared fixed-tick mechanics with immutable start-of-tick obstacles.
 
 use bevy_ecs::{prelude::*, query::QueryData};
-use glam::Vec2;
+use glam::DVec2;
 use lightyear::prelude::{ConfirmedHistory, LocalTimeline, Predicted};
 
 use crate::physics::{RiderState, RiderStep, Segment, step_riders};
@@ -231,7 +231,7 @@ pub fn simulate_players(
 /// from the front, and one tick turns at most once. So any change moves the
 /// length or the last corner.
 #[derive(Clone, Copy, PartialEq)]
-struct CornersShape(usize, Option<Vec2>);
+struct CornersShape(usize, Option<DVec2>);
 
 impl CornersShape {
     fn of(trail: &Trail) -> Self {

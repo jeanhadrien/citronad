@@ -6,8 +6,8 @@ use std::f32::consts::{PI, TAU};
 
 use glam::Vec2;
 
-use crate::physics::{Segment, ray_hit};
-use crate::{GRIND_RANGE, TickParams};
+use crate::GRIND_RANGE;
+use crate::physics::Segment;
 
 /// Proximity rule: radius of the circle around the rider that is always seen.
 pub const FOG_PROXIMITY_RADIUS: f32 = 90.0;
@@ -25,6 +25,31 @@ const ARC_STEP: f32 = 0.035;
 const GRAZE: f32 = 1e-4;
 /// Hits closer than this are the viewer standing on its own trail: no block.
 const EYE_GAP: f32 = 0.01;
+/// Slack of a sight ray's contact and parallel tests. Sight rays run at any
+/// angle (the sim's rays are cardinal and exact), and sight is drawn, never
+/// simulated, so a band is harmless here.
+const SIGHT_EPSILON: f32 = 1e-4;
+
+/// Distance along a sight ray (any unit `direction`) to the segment `a`-`b`,
+/// collinear overlap included.
+fn sight_hit(origin: Vec2, direction: Vec2, a: Vec2, b: Vec2) -> Option<f32> {
+    let edge = b - a;
+    let offset = a - origin;
+    let cross = direction.perp_dot(edge);
+    if cross.abs() <= SIGHT_EPSILON {
+        if offset.perp_dot(direction).abs() > SIGHT_EPSILON {
+            return None;
+        }
+        let t1 = offset.dot(direction);
+        let t2 = (b - origin).dot(direction);
+        return (t1.max(t2) >= -SIGHT_EPSILON).then_some(t1.min(t2).max(0.0));
+    }
+    let distance = offset.perp_dot(edge) / cross;
+    let along = offset.perp_dot(direction) / cross;
+    let slack = SIGHT_EPSILON / edge.length();
+    (distance >= -SIGHT_EPSILON && (-slack..=1.0 + slack).contains(&along))
+        .then_some(distance.max(0.0))
+}
 
 /// One corner of the visibility polygon, which is a fan around the viewer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,13 +64,11 @@ pub struct Vertex {
 /// sorted by angle, from the cone's right edge to its left, the eye being the
 /// fan's centre and not listed. `heading` points where the cone looks,
 /// `cone_angle` is its full width in degrees. Every segment blocks, the
-/// viewer's own trail included. `physics` supplies the contact slack the
-/// rays share with the sim.
+/// viewer's own trail included.
 ///
 /// shortcut: O(rays x segments), switch to a sorted angular sweep if
 /// `just profile client` shows it.
 pub fn visibility_polygon(
-    physics: &TickParams,
     eye: Vec2,
     heading: Vec2,
     cone_angle: f32,
@@ -55,11 +78,16 @@ pub fn visibility_polygon(
     let half = cone_angle.to_radians() * 0.5;
     let base = heading.to_angle();
     // Broad phase: segments whose box meets the box of the range circle.
+    // Sight is drawn, not simulated: the segments at drawing precision.
     let (lo, hi) = (eye - Vec2::splat(range), eye + Vec2::splat(range));
-    let near: Vec<usize> = (0..segments.len())
+    let ends: Vec<[Vec2; 2]> = segments
+        .iter()
+        .map(|s| [s.a.as_vec2(), s.b.as_vec2()])
+        .collect();
+    let near: Vec<usize> = (0..ends.len())
         .filter(|&i| {
-            let s = &segments[i];
-            s.a.max(s.b).cmpge(lo).all() && s.a.min(s.b).cmple(hi).all()
+            let [a, b] = ends[i];
+            a.max(b).cmpge(lo).all() && a.min(b).cmple(hi).all()
         })
         .collect();
 
@@ -69,7 +97,7 @@ pub fn visibility_polygon(
     let steps = (2.0 * half / ARC_STEP).ceil() as usize;
     angles.extend((1..steps).map(|i| -half + i as f32 * 2.0 * half / steps as f32));
     for &i in &near {
-        for end in [segments[i].a, segments[i].b] {
+        for end in ends[i] {
             let rel = (end - eye).to_angle() - base;
             let rel = (rel + PI).rem_euclid(TAU) - PI;
             angles.extend(
@@ -87,9 +115,7 @@ pub fn visibility_polygon(
             let dir = Vec2::from_angle(base + angle);
             let nearest = near
                 .iter()
-                .filter_map(|&i| {
-                    ray_hit(physics, eye, dir, segments[i].a, segments[i].b).map(|d| (d, i))
-                })
+                .filter_map(|&i| sight_hit(eye, dir, ends[i][0], ends[i][1]).map(|d| (d, i)))
                 .filter(|&(d, _)| d > EYE_GAP && d < range)
                 .min_by(|x, y| x.0.total_cmp(&y.0));
             match nearest {
@@ -144,8 +170,8 @@ mod tests {
 
     fn wall(a: Vec2, b: Vec2) -> Segment {
         Segment {
-            a,
-            b,
+            a: a.as_dvec2(),
+            b: b.as_dvec2(),
             owner: Some(1),
             from_head: 5,
         }
@@ -158,7 +184,7 @@ mod tests {
 
     #[test]
     fn open_field_is_the_full_cone() {
-        let poly = visibility_polygon(&TickParams::DEFAULT, Vec2::ZERO, Vec2::Y, 90.0, 100.0, &[]);
+        let poly = visibility_polygon(Vec2::ZERO, Vec2::Y, 90.0, 100.0, &[]);
         assert!(poly.iter().all(|v| v.hit.is_none()));
         assert!(poly.iter().all(|v| (v.point.length() - 100.0).abs() < 1e-3));
         // Heading +Y is 90 degrees: the cone runs from 45 to 135.
@@ -171,14 +197,7 @@ mod tests {
     fn a_trail_blocks_what_is_behind_it() {
         // A vertical trail at x = 50 covers the whole 90 degree cone.
         let trail = [wall(Vec2::new(50.0, -100.0), Vec2::new(50.0, 100.0))];
-        let poly = visibility_polygon(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            90.0,
-            300.0,
-            &trail,
-        );
+        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &trail);
         assert!(poly.iter().all(|v| v.hit == Some(0)));
         assert!(poly.iter().all(|v| (v.point.x - 50.0).abs() < 1e-2));
     }
@@ -187,14 +206,7 @@ mod tests {
     fn what_is_outside_the_cone_or_range_is_not_seen() {
         let beside = wall(Vec2::new(0.0, 50.0), Vec2::new(0.0, 90.0));
         let far = wall(Vec2::new(500.0, -10.0), Vec2::new(500.0, 10.0));
-        let poly = visibility_polygon(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            90.0,
-            300.0,
-            &[beside, far],
-        );
+        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &[beside, far]);
         assert!(poly.iter().all(|v| v.hit.is_none()));
     }
 
@@ -203,14 +215,7 @@ mod tests {
         // The head leg ends on the eye; an older leg crosses the way ahead.
         let head_leg = wall(Vec2::new(-50.0, 0.0), Vec2::ZERO);
         let old_leg = wall(Vec2::new(100.0, -200.0), Vec2::new(100.0, 200.0));
-        let poly = visibility_polygon(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            90.0,
-            300.0,
-            &[head_leg, old_leg],
-        );
+        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &[head_leg, old_leg]);
         assert!(poly.iter().all(|v| v.hit == Some(1)));
     }
 
@@ -219,14 +224,7 @@ mod tests {
         // The 90 degree cone sees x = 50 from y = -50 to 50, of a segment
         // that runs from -100 to 100.
         let trail = [wall(Vec2::new(50.0, -100.0), Vec2::new(50.0, 100.0))];
-        let poly = visibility_polygon(
-            &TickParams::DEFAULT,
-            Vec2::ZERO,
-            Vec2::X,
-            90.0,
-            300.0,
-            &trail,
-        );
+        let poly = visibility_polygon(Vec2::ZERO, Vec2::X, 90.0, 300.0, &trail);
         let parts: Vec<_> = visible_parts(&poly).collect();
         assert!(parts.iter().all(|p| p.0 == 0));
         let seen: f32 = parts.iter().map(|p| p.1.distance(p.2)).sum();

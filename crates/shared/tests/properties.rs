@@ -12,7 +12,7 @@
 )]
 
 use bevy_ecs::prelude::*;
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use proptest::prelude::*;
 use tron_zero_shared::spawn::{SpawnRules, find_safe_spawn, spawn_is_safe};
 use tron_zero_shared::*;
@@ -66,7 +66,7 @@ fn rider() -> impl Strategy<Value = RiderPlan> {
 /// Independent oracle: does the move `p → q` properly cross segment `a–b`?
 /// Touching at the move's start (own corners, contact) does not count, and
 /// neither do parallel overlaps.
-fn crosses(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> bool {
+fn crosses(p: DVec2, q: DVec2, a: DVec2, b: DVec2) -> bool {
     let r = q - p;
     let s = b - a;
     let denom = r.perp_dot(s);
@@ -81,13 +81,13 @@ fn crosses(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> bool {
     t > 1e-3 && t <= 1.0 && (-slack..=1.0 + slack).contains(&u)
 }
 
-fn axis_aligned(a: Vec2, b: Vec2) -> bool {
+fn axis_aligned(a: DVec2, b: DVec2) -> bool {
     (a.x - b.x).abs() < 1e-3 || (a.y - b.y).abs() < 1e-3
 }
 
 struct Before {
     alive: bool,
-    position: Vec2,
+    position: DVec2,
     target_speed: f32,
 }
 
@@ -106,19 +106,24 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
             world
                 .spawn((
                     Player,
-                    Position(plan.position),
+                    Position(plan.position.as_dvec2()),
                     Direction(plan.direction),
                     TargetSpeedMult(plan.target_speed),
                     IsAlive(true),
                     ShouldHandleDeath(true),
-                    Trail::new(plan.position),
+                    Trail::new(plan.position.as_dvec2()),
                 ))
                 .id()
         })
         .collect();
-    let wall_segments: Vec<[Vec2; 2]> = all_walls
+    let wall_segments: Vec<[DVec2; 2]> = all_walls
         .iter()
-        .map(|w| [Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])])
+        .map(|w| {
+            [
+                Vec2::new(w[0], w[1]).as_dvec2(),
+                Vec2::new(w[2], w[3]).as_dvec2(),
+            ]
+        })
         .collect();
 
     for tick in 0..TICKS {
@@ -183,7 +188,9 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
             );
             prop_assert!(
                 position.distance(before.position)
-                    < SLOW_DOWN_DISTANCE.max(BASE_SPEED * before.target_speed * TICK_SECS + 1e-3),
+                    < f64::from(
+                        SLOW_DOWN_DISTANCE.max(BASE_SPEED * before.target_speed * TICK_SECS + 1e-3)
+                    ),
                 "tick {tick}: moved {} in one tick",
                 position.distance(before.position)
             );
@@ -195,9 +202,9 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
                 "tick {tick}: stale corners {:?} for {trail:?}",
                 corners.0
             );
-            let length = tron_zero_shared::polyline::length(&trail);
+            let length: f64 = trail.windows(2).map(|w| w[0].distance(w[1])).sum();
             prop_assert!(
-                length <= TRAIL_MAX_LENGTH + 0.01,
+                length <= f64::from(TRAIL_MAX_LENGTH) + 0.01,
                 "tick {tick}: trail {length}"
             );
             for w in trail.windows(2) {

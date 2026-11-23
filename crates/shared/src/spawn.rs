@@ -1,7 +1,7 @@
 //! Bounded authoritative spawn search against the current obstacle snapshot.
 
 use bevy_ecs::prelude::*;
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 
 use crate::{
     Arena, ArenaSize, Direction, Grinding, IsAlive, IsColliding, PlayerInput, Position, Rubber,
@@ -196,7 +196,8 @@ pub struct Start {
     pub spawn: SafeSpawn,
     pub speed: f32,
     pub rubber: f32,
-    pub trail: Vec<Vec2>,
+    /// Corners in sim precision, like Trail.
+    pub trail: Vec<DVec2>,
 }
 
 impl Start {
@@ -214,7 +215,7 @@ impl Start {
 /// Components of a rider placed at `start`: alive, no pending input, speed,
 /// rubber and trail as `start` says.
 pub fn placed_at(start: &Start) -> impl Bundle + use<> {
-    let head = start.spawn.position;
+    let head = start.spawn.position.as_dvec2();
     let trail = if start.trail.is_empty() {
         Trail::new(head)
     } else {
@@ -283,7 +284,7 @@ impl SpawnField {
             .iter(world)
         {
             if alive.0 {
-                field.heads.push(position.0);
+                field.heads.push(position.f32());
                 field.occupy_trail(&trail.points(position.0, field.trail_cap));
             }
         }
@@ -296,9 +297,9 @@ impl SpawnField {
     }
 
     /// Keep later spawns clear of a trail laid through `points`, in order.
-    pub fn occupy_trail(&mut self, points: &[Vec2]) {
+    pub fn occupy_trail(&mut self, points: &[DVec2]) {
         self.segments
-            .extend(points.windows(2).map(|p| [p[0], p[1]]));
+            .extend(points.windows(2).map(|p| [p[0].as_vec2(), p[1].as_vec2()]));
     }
 
     /// A safe spawn for `seed`. The spot is kept: the next one stays clear of it.
@@ -412,15 +413,15 @@ mod tests {
             .spawn((
                 crate::Player,
                 IsAlive(true),
-                Position(Vec2::ZERO),
-                Trail::new(Vec2::ZERO),
+                Position(DVec2::ZERO),
+                Trail::new(DVec2::ZERO),
             ))
             .id();
         world.spawn((
             crate::Player,
             IsAlive(false),
-            Position(Vec2::new(500.0, 0.0)),
-            Trail(vec![Vec2::new(500.0, -300.0), Vec2::new(500.0, 0.0)]),
+            Position(DVec2::new(500.0, 0.0)),
+            Trail(vec![DVec2::new(500.0, -300.0), DVec2::new(500.0, 0.0)]),
         ));
         let mut field = SpawnField::with_living(&mut world).unwrap();
         assert_eq!(field.heads, [Vec2::ZERO]);

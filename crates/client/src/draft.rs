@@ -213,11 +213,11 @@ pub const KEYS: &[Key] = &[
         50.0,
     ),
     key(
-        "physics.rubber_approach",
-        "RUBBER_APPROACH",
+        "physics.rubber_approach_per_sec",
+        "RUBBER_APPROACH_PER_SEC",
         CONSTANTS,
         0.0,
-        1.0,
+        200.0,
     ),
     key(
         "physics.slow_down_distance",
@@ -233,14 +233,6 @@ pub const KEYS: &[Key] = &[
         100.0,
         10000.0,
     ),
-    key(
-        "physics.contact_epsilon",
-        "CONTACT_EPSILON",
-        CONSTANTS,
-        0.0,
-        0.1,
-    ),
-    key("physics.stop_margin", "STOP_MARGIN", CONSTANTS, 0.0, 1.0),
     key(
         "physics.spawn_clearance",
         "SPAWN_CLEARANCE",

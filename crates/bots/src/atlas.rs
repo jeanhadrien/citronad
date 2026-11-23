@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use shared::ArenaSize;
 use shared::physics::{Segment, nearest};
 
@@ -25,8 +25,8 @@ use crate::world::WorldSnapshot;
 
 /// Bucket side in world units.
 const BUCKET: f32 = 32.0;
-/// Slack in world units around a segment's extent when it is bucketed. Contact
-/// tests have a slack of `CONTACT_EPSILON` (0.001): this is far wider.
+/// Slack in world units around a segment's extent when it is bucketed, against
+/// the rounding of the bucket arithmetic (contact tests themselves are exact).
 const MARGIN: f32 = 1.0;
 /// Segments shorter than this go to the always-scan list: their contact tests
 /// degrade to the collinear branch.
@@ -43,7 +43,7 @@ pub struct RiderFacts {
     /// The larger of its current and its target speed multiplier: its speed band.
     pub speed: f32,
     /// Its newest trail corner, if it has turned.
-    pub corner: Option<Vec2>,
+    pub corner: Option<DVec2>,
 }
 
 /// One axis' buckets: segments by the range of the coordinate along which the
@@ -73,7 +73,8 @@ impl Bounds {
     }
 
     /// The bucket along axis `k` holding the coordinate `v`.
-    fn of_coordinate(&self, k: usize, v: f32) -> usize {
+    fn of_coordinate(&self, k: usize, v: f64) -> usize {
+        let v = v as f32;
         (((v - self.origin[k]) / BUCKET).max(0.0) as usize).min(self.n[k] - 1)
     }
 
@@ -81,8 +82,8 @@ impl Bounds {
     fn span(&self, s: &Segment, k: usize) -> (usize, usize) {
         let (lo, hi) = (s.a[k].min(s.b[k]), s.a[k].max(s.b[k]));
         (
-            self.of_coordinate(k, lo - MARGIN),
-            self.of_coordinate(k, hi + MARGIN),
+            self.of_coordinate(k, lo - f64::from(MARGIN)),
+            self.of_coordinate(k, hi + f64::from(MARGIN)),
         )
     }
 }
@@ -128,7 +129,7 @@ struct Index {
 }
 
 fn cardinal(s: &Segment) -> bool {
-    (s.a.x == s.b.x || s.a.y == s.b.y) && s.a.distance(s.b) >= MIN_LEG
+    (s.a.x == s.b.x || s.a.y == s.b.y) && s.a.distance(s.b) >= f64::from(MIN_LEG)
 }
 
 impl Index {
@@ -166,7 +167,7 @@ impl Index {
         }
     }
 
-    fn bucket(&self, k: usize, v: f32) -> &[Segment] {
+    fn bucket(&self, k: usize, v: f64) -> &[Segment] {
         let family = &self.family[k];
         if family.start.is_empty() {
             &[]
@@ -297,7 +298,7 @@ impl Atlas {
             .filter(|r| r.alive)
             .map(|r| crate::strategy::Source {
                 id: r.id,
-                pos: r.pos,
+                pos: r.spot(),
                 cost: crate::planner::cell_cost(
                     self.world.physics.base_step,
                     self.space.grid().coarse_side(),
@@ -321,7 +322,7 @@ impl Atlas {
     /// Every obstacle a ray from `origin` along `dir` may touch, as two slices
     /// (the bucket and the always-scan list; the whole set when the ray does not
     /// run along an axis).
-    pub fn gather(&self, origin: Vec2, dir: Vec2) -> (&[Segment], &[Segment]) {
+    pub fn gather(&self, origin: DVec2, dir: Vec2) -> (&[Segment], &[Segment]) {
         match Index::lane(dir) {
             Some(k) => (self.index.bucket(k, origin[k]), &self.index.always),
             None => (self.world.obstacles(), &[]),
@@ -329,12 +330,14 @@ impl Atlas {
     }
 
     /// `shared::physics::nearest` over the gathered obstacles, with `extra`
-    /// segments (a line the rider would lay) counted as obstacles too.
+    /// segments (a line the rider would lay) counted as obstacles too. The ray
+    /// starts at sim precision (a head pinned a hair from a trail); the
+    /// distance comes back at planning precision.
     pub fn nearest_with(
         &self,
         extra: &[Segment],
         owner: Option<u64>,
-        origin: Vec2,
+        origin: DVec2,
         dir: Vec2,
         side: bool,
     ) -> f32 {
@@ -342,11 +345,11 @@ impl Atlas {
         let tick = &self.world.physics;
         nearest(tick, bucket, owner, origin, dir, side)
             .min(nearest(tick, always, owner, origin, dir, side))
-            .min(nearest(tick, extra, owner, origin, dir, side))
+            .min(nearest(tick, extra, owner, origin, dir, side)) as f32
     }
 
     /// `shared::physics::nearest` over the gathered obstacles.
-    pub fn nearest(&self, owner: Option<u64>, origin: Vec2, dir: Vec2, side: bool) -> f32 {
+    pub fn nearest(&self, owner: Option<u64>, origin: DVec2, dir: Vec2, side: bool) -> f32 {
         self.nearest_with(&[], owner, origin, dir, side)
     }
 
@@ -354,8 +357,8 @@ impl Atlas {
     /// touches the box `lo..=hi`, each once.
     pub fn gather_box(
         &self,
-        lo: Vec2,
-        hi: Vec2,
+        lo: DVec2,
+        hi: DVec2,
         keep: impl Fn(&Segment) -> bool,
         out: &mut Vec<Segment>,
     ) {
@@ -393,9 +396,9 @@ mod tests {
     fn rider(pos: Vec2, dir: Vec2, trail: Vec<Vec2>) -> RiderSnapshot {
         RiderSnapshot {
             id: 1,
-            pos,
+            pos: pos.as_dvec2(),
             dir,
-            trail: Trail(trail),
+            trail: Trail(trail.iter().map(|p| p.as_dvec2()).collect()),
             alive: true,
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,
@@ -455,11 +458,11 @@ mod tests {
                                     &atlas.world.physics,
                                     atlas.obstacles(),
                                     owner,
-                                    origin,
+                                    origin.as_dvec2(),
                                     dir,
                                     side,
-                                );
-                                let got = atlas.nearest(owner, origin, dir, side);
+                                ) as f32;
+                                let got = atlas.nearest(owner, origin.as_dvec2(), dir, side);
                                 assert_eq!(want.to_bits(), got.to_bits(), "{origin} {dir}");
                             }
                         }
@@ -487,6 +490,7 @@ mod tests {
             (Vec2::new(-450.0, 300.0), Vec2::new(-350.0, 320.0)),
             (Vec2::new(900.0, 900.0), Vec2::new(1200.0, 1200.0)),
         ] {
+            let (lo, hi) = (lo.as_dvec2(), hi.as_dvec2());
             let mut got = Vec::new();
             atlas.gather_box(lo, hi, |_| true, &mut got);
             let want = atlas

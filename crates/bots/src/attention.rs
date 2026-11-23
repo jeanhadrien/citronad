@@ -40,7 +40,7 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
         if i == me || !other.alive {
             continue;
         }
-        let distance = rider.pos.distance(other.pos);
+        let distance = rider.spot().distance(other.spot());
         nearest = nearest.min(distance);
         let theirs = world.physics.base_step
             * other
@@ -84,9 +84,9 @@ mod tests {
     fn rider(pos: Vec2) -> RiderSnapshot {
         RiderSnapshot {
             id: 1,
-            pos,
+            pos: pos.as_dvec2(),
             dir: Vec2::X,
-            trail: Trail(vec![pos - Vec2::X * 30.0]),
+            trail: Trail(vec![(pos - Vec2::X * 30.0).as_dvec2()]),
             alive: true,
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,

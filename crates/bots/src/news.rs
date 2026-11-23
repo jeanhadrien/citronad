@@ -30,7 +30,7 @@ struct Watched {
     id: u64,
     /// Its newest trail corner: pruning drops corners at the tail without any
     /// turn, so a corner count would not do.
-    corner: Option<Vec2>,
+    corner: Option<glam::DVec2>,
     band: i32,
 }
 
@@ -54,7 +54,7 @@ pub struct Seen {
     track: Vec<Own>,
     /// An artist's own newest corner: a figure turn made changes where it is
     /// in its figure.
-    own_corner: Option<Vec2>,
+    own_corner: Option<glam::DVec2>,
     /// The tick a figure turn beyond the plan will have entered the horizon,
     /// when it had not at `tick`.
     figure_at: Option<u32>,
@@ -90,13 +90,13 @@ impl Seen {
         let tuning = &params.tuning.replan;
         let world = &atlas.world;
         let tick = world.tick;
-        let origin = world.riders[me].pos;
+        let origin = world.riders[me].spot();
         let radius = radius(params);
         let near: Vec<Watched> = world
             .riders
             .iter()
             .enumerate()
-            .filter(|&(i, r)| i != me && r.alive && r.pos.distance(origin) <= radius)
+            .filter(|&(i, r)| i != me && r.alive && r.spot().distance(origin) <= radius)
             .map(|(i, r)| Watched {
                 id: r.id,
                 corner: atlas.facts(i).corner,
@@ -159,7 +159,7 @@ impl Seen {
         let Some(expected) = age.checked_sub(1).and_then(|k| self.track.get(k as usize)) else {
             return true;
         };
-        if rider.pos.distance(expected.pos) > tuning.drift
+        if rider.spot().distance(expected.pos) > tuning.drift
             || (rider.target_speed_mult - expected.speed).abs() > tuning.drift_speed
         {
             return true;
@@ -190,7 +190,7 @@ impl Seen {
                     }
                     watched += 1;
                 }
-                None if r.pos.distance(rider.pos) <= radius => return true,
+                None if r.spot().distance(rider.spot()) <= radius => return true,
                 None => {}
             }
         }

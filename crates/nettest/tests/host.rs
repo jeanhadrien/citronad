@@ -139,7 +139,7 @@ fn a_step_wall_reaches_the_client_and_stops_the_predicted_rider() {
         client.update();
         if client.rider_alive() {
             rode = true;
-            furthest = furthest.max(client.rider_position().unwrap().x);
+            furthest = furthest.max(client.rider_position().unwrap().x as f32);
         } else if rode {
             break;
         }

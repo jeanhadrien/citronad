@@ -62,13 +62,13 @@ pub fn build_debug(
 ) -> BotDebug {
     let me = &world.riders[index];
     let foe = nearest_foe(world, index);
-    let (target, foe_dir) = foe.map_or((Vec2::ZERO, Vec2::ZERO), |f| (f.pos, f.dir));
+    let (target, foe_dir) = foe.map_or((Vec2::ZERO, Vec2::ZERO), |f| (f.spot(), f.dir));
     let mut flags = 0u8;
     if let Some(foe) = foe {
-        if head_on(me.pos, me.dir, foe.pos, foe.dir) {
+        if head_on(me.spot(), me.dir, foe.spot(), foe.dir) {
             flags |= FLAG_HEAD_ON;
         }
-        if converging(me.pos, me.dir, foe.pos, foe.dir) {
+        if converging(me.spot(), me.dir, foe.spot(), foe.dir) {
             flags |= FLAG_CONVERGING;
         }
     }
@@ -77,7 +77,7 @@ pub fn build_debug(
         action: action.index() as u8,
         scores: report.scores,
         threat: foe.map_or(0.0, |f| {
-            (1.0 - me.pos.distance(f.pos) / THREAT_RANGE).clamp(0.0, 1.0)
+            (1.0 - me.spot().distance(f.spot()) / THREAT_RANGE).clamp(0.0, 1.0)
         }),
         area: report.area,
         open: report.open.min(u32::from(u8::MAX)) as u8,
@@ -120,7 +120,7 @@ fn rays(world: &WorldSnapshot, index: usize) -> [f32; 8] {
             me.pos,
             *direction,
             side,
-        );
+        ) as f32;
     }
     out
 }
@@ -216,9 +216,9 @@ mod tests {
     fn rider(id: u64, pos: Vec2, dir: Vec2) -> RiderSnapshot {
         RiderSnapshot {
             id,
-            pos,
+            pos: pos.as_dvec2(),
             dir,
-            trail: shared::Trail(vec![pos - dir * 10.0]),
+            trail: shared::Trail(vec![(pos - dir * 10.0).as_dvec2()]),
             alive: true,
             rubber: 0.0,
             speed_mult: 1.0,

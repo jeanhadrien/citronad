@@ -41,13 +41,13 @@ The game encourages risky play by rewarding players who ride close to existing t
 - **Inertia:** `TargetSpeedMult` is the rider's inertial cruise speed `c`. Each tick `c += GRIND_ACCEL * grind + (1 - c) * rate`, then `c = min(c, MAX_SPEED_MULT)`, where `rate` is `SPEED_DECAY` above base speed (the boost fades exponentially, `SPEED_DECAY_PER_SEC` 0.8/s) and `SPEED_RECOVER` below it (5/s). The terminal speed is `1 + GRIND_ACCEL_PER_SEC / SPEED_DECAY_PER_SEC * grind` (0.9/0.8): one trail in range 2.1x, the rim alone the same 2.1x (walls pay full), a tight tunnel approaches the 3.0x cap. `SpeedMult` is the realized speed of the tick (cruise, reduced by the rubber zone near an obstacle).
 - **Turn penalty:** every executed turn multiplies the cruise speed by `TURN_SPEED_FACTOR` (0.95), floored at `MIN_SPEED_MULT` (0.3) so turn spam cannot stall a rider; below base it recovers at `SPEED_RECOVER`. The penalty applies to the tick's own step.
 - **No crash bleed:** facing an obstacle does not change the cruise speed beyond the normal fade; only the step shrinks (section 5).
-- **Determinism:** the speed update and the rubber approach use only `+ - * /` and comparisons (no `powi`/`powf`/`exp`; `RUBBER_APPROACH` is a literal), so client and server stay bit-identical across platforms.
+- **Determinism:** the speed update and the rubber approach use only `+ - * /` and comparisons (no `powi`/`powf`/`exp`), so client and server stay bit-identical across platforms. Positions, trail corners and distances are `f64` (speeds, rates and rubber `f32`): the approach below closes in for hours before its step drops under a position's resolution, where `f32` froze a rider within seconds.
 
 ## 5. Collision & The "Rubber" System
 
 Directly hitting a wall or trail does not instantly kill the player. Instead, the game uses a "Rubber" system.
 
-- **Getting Stuck:** The rubber zone in front of a rider is as wide as the step it would cancel (`step / RUBBER_APPROACH`), at least `SLOW_DOWN_DISTANCE` (30 units) — the binding width from base speed to the cap, the step-derived zone topping out at ~27 units at the 3.0x cap. Inside it the rider closes `RUBBER_APPROACH` (0.28) of the remaining gap per tick (Armagetron's exponential approach, `1 - e^(-40 dt)`), never more than its normal step (no lurch at the zone edge) and never through the obstacle (`front - EPSILON`). The player is visually stopped but keeps creeping toward the wall.
+- **Getting Stuck:** The rider never stops. A rider cruising at `v` facing an obstacle `g` ahead closes the gap at `dg/dt = -k^2 g^2 / v` (`k` = `RUBBER_APPROACH_PER_SEC`, 40/s), never faster than its normal step: full speed down to a gap of `v / k` (5 units at base speed, 15 at the cap), then `g(t) = (v / k) / (1 + k t)`, which tends to the obstacle and never reaches it (0.12 units after 1 s, 0.001 after 2 min). One tick is the exact solution of that law (`1/g' = 1/g + (k dt)^2 / step`), so the approach is the same in seconds at every tick rate. The player is visually stopped but keeps creeping toward the wall, so a turn later always leaves along the obstacle, and two pins beside the same wall leave a corridor between them. The rubber zone (the contact flag) is `max(SLOW_DOWN_DISTANCE, step / (k dt))`, 30 units at every speed.
 - **Rubber Consumption:** The distance a tick could not travel (`normal step - actual step`) costs rubber: `lost * RUBBER_COST * 2 / (1 + cruise)`. The zone's outer edge is therefore free and the drain ramps up to full as the rider reaches the wall. Faster riders pay less per unit but lose more units, so they still die sooner: about 28 ticks after contact at base speed (0.23 s), ~18 at the 3.0x cap, which deliberately stays above the 12-tick netcode late-turn window so a correctly timed but late turn can still save a rider.
 - **Death:** If the Rubber meter reaches zero, the player dies and the lightcycle is disabled before movement in that tick. Its trail is cleared rather than remaining as a permanent obstacle.
 - **Rubber Regeneration:** Every tick, also while grinding or facing a wall, the meter regains `(rubber + RUBBER_REGEN_FLOOR) * RUBBER_REGEN` (`RUBBER_REGEN_PER_SEC` 0.3/s, floor 8), applied before the tick's drain and capped at the maximum. Regen is proportional to what is *left*: a rider who spent 20% (96 left) is back in ~0.7 s, one who spent 50% in ~2.1 s, one who spent 80% (24 left) needs ~4.6 s, and an empty one ~9 s. Burned riders stay fragile; light contact is nearly free. The floor only keeps a near-empty rider recovering at all.
@@ -66,9 +66,11 @@ arrival and head-on meetings stop both short of the meeting point, where either
 can still turn away. Being stopped costs the rubber of the distance lost, like a tick
 facing an obstacle, so two riders tied at a crossing play chicken rather than
 wait forever. A rider stopped before a crossing lays no trail there.
-Contact tolerances are world-space (0.0001 units; a crossing stops 0.001
-short), so a long straight never
-reaches past its corner.
+Contacts are exact: riders, trails and walls are axis-aligned, so every
+contact test is a subtraction of two coordinates and a comparison, with no
+tolerance. A rider any representable distance off a trail is off it, and a
+long straight never reaches past its corner. A crossing stop is an obstacle
+like any other: the later rider approaches the meeting point by the same law.
 
 ## 6. Human Death & Manual Respawn (Rust MVP)
 

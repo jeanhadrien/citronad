@@ -98,12 +98,12 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
             world
                 .spawn((
                     Player,
-                    Position(position),
+                    Position(position.as_dvec2()),
                     Direction(direction),
                     IsAlive(true),
                     ShouldHandleDeath(true),
                     LIFE,
-                    Trail::new(position),
+                    Trail::new(position.as_dvec2()),
                 ))
                 .id()
         })

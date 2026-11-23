@@ -12,7 +12,7 @@
 //! stepped rider that holds does, but blind: they never grind, slow down at a
 //! wall, die, or stop the bot at a crossing.
 
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use shared::TickParams;
 use shared::physics::{
     RiderState, RiderStep, Segment, StepBuffers, StepOutcome, normal_step, rubber_zone,
@@ -46,7 +46,7 @@ fn reach_bound(tick: &TickParams, start: f32, ticks: u32) -> (f32, f32) {
 }
 
 /// Whether the extent of `s` touches the box `lo..=hi`.
-fn touches(s: &Segment, lo: Vec2, hi: Vec2) -> bool {
+fn touches(s: &Segment, lo: DVec2, hi: DVec2) -> bool {
     s.a.min(s.b).cmple(hi).all() && s.a.max(s.b).cmpge(lo).all()
 }
 
@@ -55,11 +55,11 @@ fn touches(s: &Segment, lo: Vec2, hi: Vec2) -> bool {
 struct Ghost {
     id: usize,
     trail: shared::Trail,
-    pos: Vec2,
+    pos: DVec2,
     dir: Vec2,
     /// Distance per tick, and left to ride before its road ends.
-    step: f32,
-    left: f32,
+    step: f64,
+    left: f64,
     /// Its trail legs that stay as they are for the rest of the rollout (see
     /// `Rollout::stable`).
     stable: (usize, usize),
@@ -69,7 +69,7 @@ impl Ghost {
     fn ride(&mut self, cap: f32) {
         let step = self.step.min(self.left);
         self.left -= step;
-        self.pos += self.dir * step;
+        self.pos += self.dir.as_dvec2() * step;
         self.trail.prune(self.pos, cap);
     }
 }
@@ -83,10 +83,10 @@ pub struct Rollout {
     /// Snapshot index of each step; the owner tag of its trail segments.
     ids: Vec<usize>,
     /// The box each stepped rider can sense in (parallel to `steps`).
-    boxes: Vec<(Vec2, Vec2)>,
+    boxes: Vec<(DVec2, DVec2)>,
     /// How far each stepped rider can ride in the whole rollout (parallel to
     /// `steps`): its tail retreats no further.
-    reach: Vec<f32>,
+    reach: Vec<f64>,
     /// Per stepped rider, its trail legs that stay as they are for the rest
     /// of the rollout: `from_head` in `stable[j].0..=stable[j].1` (empty when
     /// the first is larger). Older legs may be cut by the retreating tail; the
@@ -105,10 +105,10 @@ pub struct Rollout {
     ghosts: Vec<Ghost>,
     /// The bot's newest corner: a turn renumbers every `from_head` of its
     /// trail, so its stable legs are renumbered with it.
-    corner: Option<Vec2>,
+    corner: Option<DVec2>,
     /// The stepped riders' changing trail legs of this tick.
     legs: Vec<Segment>,
-    points: Vec<Vec2>,
+    points: Vec<DVec2>,
     outcomes: Vec<StepOutcome>,
     buffers: StepBuffers,
     /// Steps left before the culled obstacles stop being a full picture.
@@ -129,7 +129,7 @@ impl Rollout {
             .iter()
             .enumerate()
             .filter(|&(i, r)| i != me && r.alive)
-            .map(|(i, r)| (r.pos.distance(bot.pos), i))
+            .map(|(i, r)| (r.spot().distance(bot.spot()), i))
             .filter(|&(d, _)| d <= radius)
             .collect();
         // Nearest first, ties by index; then each part in index order.
@@ -149,8 +149,8 @@ impl Rollout {
                     trail: rider.trail.clone(),
                     pos: rider.pos,
                     dir: rider.dir,
-                    step: normal_step(&tick, rider.speed_mult),
-                    left: atlas.facts(i).clear,
+                    step: f64::from(normal_step(&tick, rider.speed_mult)),
+                    left: f64::from(atlas.facts(i).clear),
                     stable: (1, 0),
                 }
             })
@@ -170,19 +170,20 @@ impl Rollout {
         // The box the stepped riders can sense in: where each can get to, plus
         // the farthest an obstacle still matters (the rubber zone ahead, the
         // grind range beside).
-        let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
         let mut boxes = Vec::with_capacity(ids.len());
         let mut reach_of = Vec::with_capacity(ids.len());
         for &i in &ids {
             let rider = &world.riders[i];
             let (reach, cap) = reach_bound(&tick, rider.target_speed_mult, ticks);
-            let extent = reach + rubber_zone(&tick, cap).max(tick.grind_range) + CULL_SLACK;
+            let extent =
+                f64::from(reach + rubber_zone(&tick, cap).max(tick.grind_range) + CULL_SLACK);
             let (from, to) = (
-                rider.pos - Vec2::splat(extent),
-                rider.pos + Vec2::splat(extent),
+                rider.pos - DVec2::splat(extent),
+                rider.pos + DVec2::splat(extent),
             );
             boxes.push((from, to));
-            reach_of.push(reach + CULL_SLACK);
+            reach_of.push(f64::from(reach + CULL_SLACK));
             lo = lo.min(from);
             hi = hi.max(to);
         }
@@ -255,12 +256,12 @@ impl Rollout {
                 from_tail += leg.a.distance(leg.b);
             }
         }
-        let ticks = self.budget as f32;
+        let ticks = f64::from(self.budget);
         for ghost in &mut self.ghosts {
             ghost
                 .trail
                 .points_into(ghost.pos, self.tick.trail_max_length, &mut self.points);
-            let reach = ghost.step * ticks + CULL_SLACK;
+            let reach = ghost.step * ticks + f64::from(CULL_SLACK);
             let mut from_tail = 0.0;
             ghost.stable = (1, 0);
             for leg in Segment::trail_legs(&self.points, ghost.id as u64) {
@@ -423,7 +424,7 @@ mod tests {
     use super::*;
     use crate::world::{RiderSnapshot, WorldSnapshot};
     use bevy_ecs::prelude::*;
-    use glam::Vec2;
+    use glam::{DVec2, Vec2};
     use shared::{
         ARENA_HEIGHT, ARENA_WIDTH, ActionState, Arena, Direction, IsAlive, Player, Position,
         Rubber, SimParams, SimulationRole, SpeedMult, TargetSpeedMult, Trail, WallSegments,
@@ -434,12 +435,12 @@ mod tests {
         world
             .spawn((
                 Player,
-                Position(position),
+                Position(position.as_dvec2()),
                 Direction(direction),
                 SpeedMult::base(),
                 IsAlive(true),
                 shared::ShouldHandleDeath(true),
-                Trail::new(position),
+                Trail::new(position.as_dvec2()),
             ))
             .id()
     }
@@ -485,7 +486,7 @@ mod tests {
         )
     }
 
-    fn sim_state(world: &World, entity: Entity) -> (Vec2, Vec2, f32) {
+    fn sim_state(world: &World, entity: Entity) -> (DVec2, Vec2, f32) {
         (
             world.get::<Position>(entity).unwrap().0,
             world.get::<Direction>(entity).unwrap().0,
@@ -493,7 +494,7 @@ mod tests {
         )
     }
 
-    fn rollout_state(state: &RiderState) -> (Vec2, Vec2, f32) {
+    fn rollout_state(state: &RiderState) -> (DVec2, Vec2, f32) {
         (state.position, state.direction, state.rubber)
     }
 
@@ -506,7 +507,7 @@ mod tests {
         let b = cycle(&mut world, Vec2::new(300.0, 400.0), Vec2::NEG_Y);
         // A cornered trail so turning and side-sliding both come into play.
         *world.get_mut::<Trail>(b).unwrap() =
-            Trail(vec![Vec2::new(200.0, 500.0), Vec2::new(300.0, 500.0)]);
+            Trail(vec![DVec2::new(200.0, 500.0), DVec2::new(300.0, 500.0)]);
 
         let mut schedule = Schedule::default();
         schedule.add_systems(simulate_players);
@@ -633,8 +634,8 @@ mod tests {
         // sim stops B, and the rollout must too.
         let a = cycle(&mut world, Vec2::new(-1.0, 0.0), Vec2::X);
         let b = cycle(&mut world, Vec2::new(0.0, -2.0), Vec2::Y);
-        *world.get_mut::<Trail>(a).unwrap() = Trail(vec![Vec2::new(-50.0, 0.0)]);
-        *world.get_mut::<Trail>(b).unwrap() = Trail(vec![Vec2::new(0.0, -50.0)]);
+        *world.get_mut::<Trail>(a).unwrap() = Trail(vec![DVec2::new(-50.0, 0.0)]);
+        *world.get_mut::<Trail>(b).unwrap() = Trail(vec![DVec2::new(0.0, -50.0)]);
         let mut schedule = Schedule::default();
         schedule.add_systems(simulate_players);
 

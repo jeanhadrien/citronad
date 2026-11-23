@@ -289,7 +289,7 @@ impl Rider {
             spawn,
             speed: self.speed,
             rubber: self.rubber,
-            trail: self.trail.clone(),
+            trail: self.trail.iter().map(|p| p.as_dvec2()).collect(),
         }
     }
 }

@@ -37,11 +37,9 @@ pub struct SimParams {
     pub rubber_cost: f32,
     pub rubber_regen_per_sec: f32,
     pub rubber_regen_floor: f32,
-    pub rubber_approach: f32,
+    pub rubber_approach_per_sec: f32,
     pub slow_down_distance: f32,
     pub trail_max_length: f32,
-    pub contact_epsilon: f32,
-    pub stop_margin: f32,
     pub spawn_clearance: f32,
     pub spawn_forward_secs: f32,
     pub spawn_wall_margin: f32,
@@ -64,11 +62,9 @@ impl SimParams {
         rubber_cost: RUBBER_COST,
         rubber_regen_per_sec: RUBBER_REGEN_PER_SEC,
         rubber_regen_floor: RUBBER_REGEN_FLOOR,
-        rubber_approach: RUBBER_APPROACH,
+        rubber_approach_per_sec: RUBBER_APPROACH_PER_SEC,
         slow_down_distance: SLOW_DOWN_DISTANCE,
         trail_max_length: TRAIL_MAX_LENGTH,
-        contact_epsilon: CONTACT_EPSILON,
-        stop_margin: STOP_MARGIN,
         spawn_clearance: SPAWN_CLEARANCE,
         spawn_forward_secs: SPAWN_FORWARD_SECS,
         spawn_wall_margin: SPAWN_WALL_MARGIN,
@@ -155,11 +151,11 @@ pub struct TickParams {
     pub base_rubber: f32,
     pub rubber_cost: f32,
     pub rubber_regen_floor: f32,
+    /// `rubber_approach_per_sec * tick_secs`: the approach rate `k` times
+    /// one tick (`physics::approach_step`).
     pub rubber_approach: f32,
     pub slow_down_distance: f32,
     pub trail_max_length: f32,
-    pub contact_epsilon: f32,
-    pub stop_margin: f32,
     pub grind_accel: f32,
     pub speed_decay: f32,
     pub speed_recover: f32,
@@ -190,11 +186,9 @@ impl TickParams {
             base_rubber: p.base_rubber,
             rubber_cost: p.rubber_cost,
             rubber_regen_floor: p.rubber_regen_floor,
-            rubber_approach: p.rubber_approach,
+            rubber_approach: p.rubber_approach_per_sec * tick_secs,
             slow_down_distance: p.slow_down_distance,
             trail_max_length: p.trail_max_length,
-            contact_epsilon: p.contact_epsilon,
-            stop_margin: p.stop_margin,
             grind_accel: p.grind_accel_per_sec * tick_secs,
             speed_decay: p.speed_decay_per_sec * tick_secs,
             speed_recover: p.speed_recover_per_sec * tick_secs,
@@ -248,8 +242,6 @@ mod tests {
             SLOW_DOWN_DISTANCE,
         );
         same("trail_max_length", t.trail_max_length, TRAIL_MAX_LENGTH);
-        same("contact_epsilon", t.contact_epsilon, CONTACT_EPSILON);
-        same("stop_margin", t.stop_margin, STOP_MARGIN);
         same("grind_accel", t.grind_accel, GRIND_ACCEL);
         same("speed_decay", t.speed_decay, SPEED_DECAY);
         same("speed_recover", t.speed_recover, SPEED_RECOVER);

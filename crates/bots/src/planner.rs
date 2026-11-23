@@ -8,7 +8,7 @@
 //! the next best. Misjudgment (`noise`) scales what the bot measures, never
 //! what it does.
 
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use shared::physics::{Segment, nearest, normal_step, ray_hit, rubber_cost};
 use shared::{rotate_left, rotate_right};
 
@@ -295,9 +295,10 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         ramp: 1.0 + (params.age as f32 / t.engage.ramp).min(t.engage.max - 1.0),
         weights: params.weights,
         figure: Figure::of(&params.weights, &t.artist).map(|figure| {
-            let points = rider
+            let mut points = Vec::new();
+            rider
                 .trail
-                .points(rider.pos, world.physics.trail_max_length);
+                .points_f32_into(rider.pos, world.physics.trail_max_length, &mut points);
             (figure, figure.progress(&points))
         }),
         map: None,
@@ -460,7 +461,7 @@ pub(crate) fn cell_cost(base_step: f32, coarse_side: f32, speed: f32, min_cruise
 /// nearest first: within `perception_range`, at most `perception_foes` (and
 /// never more than a race holds). Only those get their per-rider work done.
 fn foes(cx: &Context) -> Vec<Foe> {
-    let me = cx.rider.pos;
+    let me = cx.rider.spot();
     let horizon = cx.params.horizon as f32;
     let t = &cx.params.tuning;
     let range2 = t.search.perception_range * t.search.perception_range;
@@ -470,7 +471,7 @@ fn foes(cx: &Context) -> Vec<Foe> {
         .iter()
         .enumerate()
         .filter(|&(i, r)| i != cx.me && r.alive)
-        .map(|(i, r)| (me.distance_squared(r.pos), i))
+        .map(|(i, r)| (me.distance_squared(r.spot()), i))
         .filter(|&(d2, _)| d2 <= range2)
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -484,9 +485,9 @@ fn foes(cx: &Context) -> Vec<Foe> {
             Foe {
                 index,
                 id: r.id,
-                pos: r.pos,
-                future: r.pos + r.dir * hit.min(horizon * pace),
-                line_end: r.pos + r.dir * hit.min(t.search.race_ticks * pace),
+                pos: r.spot(),
+                future: r.spot() + r.dir * hit.min(horizon * pace),
+                line_end: r.spot() + r.dir * hit.min(t.search.race_ticks * pace),
                 pace,
                 rubber: r.rubber,
                 clear: hit,
@@ -516,7 +517,7 @@ fn strategy(cx: &Context) -> Option<(usize, Option<Vec2>)> {
             cx.foes
                 .iter()
                 .filter_map(|foe| map.waypoint(me, map.index_of(foe.id)?))
-                .filter(|cut| cut.pos.distance(cx.rider.pos) <= range)
+                .filter(|cut| cut.pos.distance(cx.rider.spot()) <= range)
                 .min_by_key(|cut| (cut.left, cut.arrive))
                 .map(|cut| cut.pos)
         })
@@ -582,7 +583,7 @@ fn race_top(
     scratch: &mut Scratch,
     focus: Option<u64>,
 ) -> Option<u64> {
-    let me = cx.rider.pos;
+    let me = cx.rider.spot();
     let t = &cx.params.tuning;
     // Far from every opponent, territory says nothing but "stay central".
     let contact = contact(cx, cx.foes.first()?.pos.distance(me));
@@ -727,7 +728,13 @@ fn cut_off(cx: &Context, mine: &[Laid], foe: &Foe) -> f32 {
     let cut = &cx.params.tuning.cut;
     let mut best = 0.0f32;
     for leg in mine {
-        let Some(along) = ray_hit(&cx.world.physics, foe.pos, dir, leg.from, leg.to) else {
+        let Some(along) = ray_hit(
+            foe.pos.as_dvec2(),
+            dir,
+            leg.from.as_dvec2(),
+            leg.to.as_dvec2(),
+        )
+        .map(|d| d as f32) else {
             continue;
         };
         if along > foe.clear {
@@ -881,7 +888,7 @@ fn first_death(
         if let (true, Some(trace)) = (lives, trace.as_deref_mut()) {
             let me = rollout.me();
             trace.push(Own {
-                pos: me.position,
+                pos: me.position.as_vec2(),
                 speed: me.target_speed,
             });
         }
@@ -1016,7 +1023,7 @@ fn lanes(cx: &Context, scratch: &mut Scratch) -> Vec<Maneuver> {
                     .filter(|s| s.owner != me)
                     .copied(),
             );
-            nearest(&cx.world.physics, &scratch.gather, None, pos, side, true)
+            nearest(&cx.world.physics, &scratch.gather, None, pos, side, true) as f32
         };
         if !(cx.world.physics.grind_range..lanes.lane_reach).contains(&beside) {
             continue;
@@ -1063,7 +1070,8 @@ struct Ride<'a> {
     extra: &'a [Segment],
     /// Index of the rider in the snapshot (the owner of its own trail).
     owner: usize,
-    pos: Vec2,
+    /// The start at sim precision: the first ray leaves the real head.
+    pos: DVec2,
     dir: Vec2,
     step: f32,
     horizon: u32,
@@ -1075,7 +1083,7 @@ impl Ride<'_> {
         let mut pos = self.pos;
         let mut dir = self.dir;
         let mut path = Path {
-            points: [pos; MAX_TURNS + 2],
+            points: [pos.as_vec2(); MAX_TURNS + 2],
             len: 1,
             end_dir: dir,
             free: 0.0,
@@ -1103,17 +1111,17 @@ impl Ride<'_> {
                     self.atlas
                         .nearest_with(self.extra, Some(self.owner as u64), pos, dir, false);
                 if hit < length {
-                    pos += dir * hit;
+                    pos += dir.as_dvec2() * f64::from(hit);
                     path.free += hit / self.step;
                     path.blocked = true;
-                    path.points[path.len] = pos;
+                    path.points[path.len] = pos.as_vec2();
                     path.len += 1;
                     break;
                 }
-                pos += dir * length;
+                pos += dir.as_dvec2() * f64::from(length);
                 path.free += (until - tick) as f32;
             }
-            path.points[path.len] = pos;
+            path.points[path.len] = pos.as_vec2();
             path.len += 1;
             tick = until;
         }
@@ -1154,20 +1162,23 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
     let tick = &cx.world.physics;
     let cruise = speed.mean.max(cx.params.tuning.room.min_cruise);
     let normal = normal_step(tick, cruise);
-    // Rubber is paid only once the closing (`rubber_approach` of the gap) is
-    // less than a full step: inside the zone, but below `normal / approach`,
-    // which the `SLOW_DOWN_DISTANCE` floor of the zone can sit far above.
+    // Rubber is paid only once the approach brakes (`physics::approach_step`):
+    // below a gap of `normal / (k dt)`, inside the zone, which the
+    // `SLOW_DOWN_DISTANCE` floor of the zone can sit far above.
     let paid = normal / tick.rubber_approach;
+    // Each tick there adds `c` to `1 / gap`.
+    let c = tick.rubber_approach * tick.rubber_approach / normal;
     let mut burn = 0.0;
     for (from, to) in path.legs() {
         let dir = (to - from).normalize_or_zero();
-        let ahead = cx.atlas.nearest(Some(cx.me as u64), to, dir, false);
+        let ahead = cx
+            .atlas
+            .nearest(Some(cx.me as u64), to.as_dvec2(), dir, false);
         if ahead >= paid {
             continue;
         }
-        // Each tick in the paid region closes `rubber_approach` of the gap, so
-        // the gap shrinks geometrically from `paid` down to `ahead`.
-        let ticks = (paid / ahead.max(0.5)).ln() / -(1.0 - tick.rubber_approach).ln();
+        // From `paid` down to `ahead`, `1 / gap` grows by `c` a tick.
+        let ticks = (1.0 / ahead.max(0.5) - 1.0 / paid) / c;
         let lost = ticks * normal - (paid - ahead);
         burn += rubber_cost(tick, cruise, lost.max(0.0));
     }
@@ -1182,7 +1193,7 @@ fn strategic_terms(cx: &Context, end: Vec2) -> (f32, f32) {
         return (0.0, 0.0);
     };
     let progress = cut.map_or(0.0, |cut| {
-        let (from, to) = (cx.rider.pos.distance(cut), end.distance(cut));
+        let (from, to) = (cx.rider.spot().distance(cut), end.distance(cut));
         // A bot that has arrived has nothing left to approach.
         if from < cx.space.grid().coarse_side() * cx.params.tuning.strategy.arrive_cells {
             0.0
@@ -1226,7 +1237,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         f32::INFINITY
     } else {
         cx.atlas
-            .nearest(Some(cx.me as u64), end, path.end_dir, false)
+            .nearest(Some(cx.me as u64), end.as_dvec2(), path.end_dir, false)
     };
     let clear = if path.blocked {
         0.0
@@ -1237,8 +1248,8 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let (lo, hi) = path.bounds();
     scratch.gather.clear();
     cx.atlas.gather_box(
-        lo - Vec2::splat(cx.world.physics.grind_range + 1.0),
-        hi + Vec2::splat(cx.world.physics.grind_range + 1.0),
+        (lo - Vec2::splat(cx.world.physics.grind_range + 1.0)).as_dvec2(),
+        (hi + Vec2::splat(cx.world.physics.grind_range + 1.0)).as_dvec2(),
         |s| s.owner != Some(cx.me as u64),
         &mut scratch.gather,
     );
@@ -1313,9 +1324,9 @@ mod tests {
     fn rider(pos: Vec2, dir: Vec2, trail: Vec<Vec2>) -> RiderSnapshot {
         RiderSnapshot {
             id: 1,
-            pos,
+            pos: pos.as_dvec2(),
             dir,
-            trail: Trail(trail),
+            trail: Trail(trail.iter().map(|p| p.as_dvec2()).collect()),
             alive: true,
             rubber: shared::BASE_RUBBER,
             speed_mult: 1.0,

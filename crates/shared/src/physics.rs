@@ -5,15 +5,17 @@
 //! sim reads the resulting state back into components; the forecaster applies
 //! it to a `WorldSnapshot`.
 
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 
 use crate::*;
 
-/// A ray blocker: an arena wall or a rider trail segment.
+/// A ray blocker: an arena wall or a rider trail segment. In `f64` like
+/// positions: geometry (positions, distances, steps) is `f64` in the sim,
+/// speeds, rates and rubber stay `f32`.
 #[derive(Clone, Copy, Debug)]
 pub struct Segment {
-    pub a: Vec2,
-    pub b: Vec2,
+    pub a: DVec2,
+    pub b: DVec2,
     /// Owning rider's entity bits, or `None` for arena walls.
     pub owner: Option<u64>,
     /// Distance in segments from the moving head (0 = active).
@@ -39,12 +41,16 @@ impl Segment {
     }
 
     /// The legs of a trail polyline (`Trail::points`) owned by `owner`, each
-    /// tagged with how many legs back from the head it is.
-    pub fn trail_legs(points: &[Vec2], owner: u64) -> impl Iterator<Item = Segment> + '_ {
+    /// tagged with how many legs back from the head it is. Points may be at
+    /// planning precision (`Vec2`, a line a bot would lay).
+    pub fn trail_legs<P: Copy + Into<DVec2>>(
+        points: &[P],
+        owner: u64,
+    ) -> impl Iterator<Item = Segment> + '_ {
         let n = points.len();
         points.windows(2).enumerate().map(move |(i, p)| Segment {
-            a: p[0],
-            b: p[1],
+            a: p[0].into(),
+            b: p[1].into(),
             owner: Some(owner),
             from_head: n - 2 - i,
         })
@@ -53,39 +59,58 @@ impl Segment {
     /// Wall segments (`WallSegments` rows, `x1, y1, x2, y2`) as obstacles.
     pub fn walls(walls: &[[f32; 4]]) -> impl Iterator<Item = Segment> + '_ {
         walls.iter().map(|w| Segment {
-            a: Vec2::new(w[0], w[1]),
-            b: Vec2::new(w[2], w[3]),
+            a: DVec2::new(w[0].into(), w[1].into()),
+            b: DVec2::new(w[2].into(), w[3].into()),
             owner: None,
             from_head: 0,
         })
     }
 }
 
-/// Nearest ray/segment contact, including collinear overlap and zero distance.
-pub fn ray_hit(tick: &TickParams, origin: Vec2, direction: Vec2, a: Vec2, b: Vec2) -> Option<f32> {
-    let epsilon = tick.contact_epsilon;
+/// Distance along a cardinal ray (`direction` is ±X or ±Y) to the segment
+/// `a`-`b`, including collinear overlap and zero distance; `None` when the ray
+/// misses it.
+///
+/// Exact: riders, trails and walls are axis-aligned, so every test is a
+/// subtraction of two coordinates and a comparison, and a float subtraction
+/// has an exact sign and is zero only for equal values. A rider any
+/// representable distance off a trail is off it: there is no tolerance band
+/// for a rider to be caught in. A segment that is not axis-aligned (scenes
+/// refuse them) is met by the general intersection, still without slack.
+pub fn ray_hit(origin: DVec2, direction: Vec2, a: DVec2, b: DVec2) -> Option<f64> {
+    // Along: the ray's axis, signed so the ray runs towards +along. Across:
+    // the other axis. A product by ±1 or 0 is exact.
+    let (along, across): (fn(DVec2) -> f64, fn(DVec2) -> f64) = if direction.y == 0.0 {
+        (|p: DVec2| p.x, |p: DVec2| p.y)
+    } else {
+        (|p: DVec2| p.y, |p: DVec2| p.x)
+    };
+    let direction = direction.as_dvec2();
+    let sign = direction.x + direction.y;
+    let ahead = |p: DVec2| sign * (along(p) - along(origin));
+    let side = |p: DVec2| across(p) - across(origin);
+    let (sa, sb) = (side(a), side(b));
+    if along(a) == along(b) {
+        // Across the ray (or a point): met where it crosses the ray's line.
+        let (lo, hi) = (sa.min(sb), sa.max(sb));
+        let distance = ahead(a);
+        return (lo <= 0.0 && 0.0 <= hi && distance >= 0.0).then_some(distance);
+    }
+    if sa == sb {
+        // Along the ray: met only on the ray's own line, from its near end.
+        if sa != 0.0 {
+            return None;
+        }
+        let (ta, tb) = (ahead(a), ahead(b));
+        return (ta.max(tb) >= 0.0).then_some(ta.min(tb).max(0.0));
+    }
+    // Neither: the general intersection.
     let edge = b - a;
     let offset = a - origin;
     let cross = direction.perp_dot(edge);
-    if cross.abs() <= epsilon {
-        if offset.perp_dot(direction).abs() > epsilon {
-            return None;
-        }
-        let t1 = offset.dot(direction);
-        let t2 = (b - origin).dot(direction);
-        let far = t1.max(t2);
-        return (far >= -epsilon).then_some(t1.min(t2).max(0.0));
-    }
     let distance = offset.perp_dot(edge) / cross;
-    let along = offset.perp_dot(direction) / cross;
-    // `along` is a fraction of the edge, so the endpoint slack is scaled back
-    // to world units: a long straight must not reach past its corner.
-    let slack = epsilon / edge.length();
-    if distance >= -epsilon && (-slack..=1.0 + slack).contains(&along) {
-        Some(distance.max(0.0))
-    } else {
-        None
-    }
+    let t = offset.perp_dot(direction) / cross;
+    (distance >= 0.0 && (0.0..=1.0).contains(&t)).then_some(distance)
 }
 
 /// Every obstacle the ray touches (with its distance), honouring the
@@ -95,11 +120,11 @@ fn contacts<'a>(
     tick: &'a TickParams,
     obstacles: &'a [Segment],
     owner: Option<u64>,
-    origin: Vec2,
-    direction: Vec2,
+    origin: DVec2,
+    heading: Vec2,
     side: bool,
-) -> impl Iterator<Item = (f32, &'a Segment)> {
-    let epsilon = tick.contact_epsilon;
+) -> impl Iterator<Item = (f64, &'a Segment)> {
+    let direction = heading.as_dvec2();
     obstacles.iter().filter_map(move |segment| {
         let own = owner.is_some() && segment.owner == owner;
         if own && segment.from_head == 0 && (side || direction.dot(segment.b - segment.a) >= 0.0) {
@@ -110,11 +135,13 @@ fn contacts<'a>(
         if own && side && segment.from_head < tick.own_grind_min_from_head {
             return None;
         }
-        let hit = ray_hit(tick, origin, direction, segment.a, segment.b)?;
+        let hit = ray_hit(origin, heading, segment.a, segment.b)?;
+        // The leg the rider just left, met at its end corner: the junction,
+        // unless the new heading runs back along it.
         if own
             && segment.from_head == 1
-            && hit <= epsilon
-            && (direction.perp_dot(segment.b - segment.a).abs() > epsilon
+            && hit == 0.0
+            && (direction.perp_dot(segment.b - segment.a) != 0.0
                 || direction.dot(segment.b - segment.a) >= 0.0)
         {
             return None;
@@ -123,7 +150,7 @@ fn contacts<'a>(
         // inward/tangential heading escapes; outward headings still drain.
         if segment.owner.is_none()
             && !side
-            && hit <= epsilon
+            && hit == 0.0
             && (segment.b - segment.a).perp_dot(direction) >= 0.0
         {
             return None;
@@ -137,13 +164,13 @@ pub fn nearest(
     tick: &TickParams,
     obstacles: &[Segment],
     owner: Option<u64>,
-    origin: Vec2,
+    origin: DVec2,
     direction: Vec2,
     side: bool,
-) -> f32 {
+) -> f64 {
     contacts(tick, obstacles, owner, origin, direction, side)
         .map(|(hit, _)| hit)
-        .fold(f32::INFINITY, f32::min)
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// Nearest obstacle along a ray: its distance and what it is (`None` when the
@@ -154,10 +181,10 @@ fn nearest_contact(
     tick: &TickParams,
     obstacles: &[Segment],
     owner: Option<u64>,
-    origin: Vec2,
+    origin: DVec2,
     direction: Vec2,
-) -> (f32, Option<Contact>) {
-    let mut best: (f32, Option<Contact>) = (f32::INFINITY, None);
+) -> (f64, Option<Contact>) {
+    let mut best: (f64, Option<Contact>) = (f64::INFINITY, None);
     for (hit, segment) in contacts(tick, obstacles, owner, origin, direction, false) {
         let contact = segment.contact();
         if hit < best.0
@@ -171,15 +198,47 @@ fn nearest_contact(
 
 /// Grind strength of an obstacle `hit` units to the side: 1 nearer than
 /// `grind_range`, 0 from it on. Flat: hovering pays as much as touching.
-pub fn grind_strength(tick: &TickParams, hit: f32) -> f32 {
-    if hit < tick.grind_range { 1.0 } else { 0.0 }
+pub fn grind_strength(tick: &TickParams, hit: f64) -> f32 {
+    if hit < f64::from(tick.grind_range) {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 /// Distance the rubber zone in front of a rider cruising at `cruise` reaches:
-/// as wide as the step it would cancel, at least `SLOW_DOWN_DISTANCE`.
+/// at least where the approach starts braking (`v / k`, see
+/// [`approach_step`]), at least `SLOW_DOWN_DISTANCE`.
 pub fn rubber_zone(tick: &TickParams, cruise: f32) -> f32 {
     tick.slow_down_distance
         .max(normal_step(tick, cruise) / tick.rubber_approach)
+}
+
+/// How far a rider whose normal step is `normal` moves this tick towards an
+/// obstacle `gap` ahead: never more than `normal`, never all of `gap`.
+///
+/// The approach closes the gap at `k² g² / v` (`k` the approach rate per
+/// second, `v` the cruise speed): full speed down to a gap of `v / k`, then
+/// `g(t) = (v / k) / (1 + k t)`, which tends to the obstacle and never
+/// reaches it. One tick is the exact solution, `1/g' = 1/g + c` with
+/// `c = (k dt)² / normal`, so the gap after a given time is the same at
+/// every tick rate (up to where braking begins). Written as
+/// `g * cg / (1 + cg)`: no division by the gap, `+ - * /` only.
+///
+/// In `f64`, like the positions it moves: with `k = 40`, the step stays above
+/// an `f64` position's resolution for hours, where `f32` freezes the rider
+/// within seconds.
+pub fn approach_step(tick: &TickParams, gap: f64, normal: f32) -> f64 {
+    let normal = f64::from(normal);
+    if normal.is_nan() || gap.is_nan() || normal <= 0.0 || gap <= 0.0 {
+        return 0.0;
+    }
+    if gap == f64::INFINITY {
+        return normal;
+    }
+    let k_dt = f64::from(tick.rubber_approach);
+    let cg = k_dt * k_dt / normal * gap;
+    normal.min(gap * cg / (1.0 + cg))
 }
 
 /// Distance a rider cruising at `cruise` covers in one unobstructed tick.
@@ -201,7 +260,7 @@ fn grind_proximity(
     tick: &TickParams,
     obstacles: &[Segment],
     owner: Option<u64>,
-    origin: Vec2,
+    origin: DVec2,
     direction: Vec2,
 ) -> (f32, Option<Contact>) {
     let mut best: (f32, Option<Contact>) = (0.0, None);
@@ -225,7 +284,7 @@ fn grind_proximity(
 /// The mutable kinematic state of one rider entering a tick.
 #[derive(Clone, Copy, Debug)]
 pub struct RiderState {
-    pub position: Vec2,
+    pub position: DVec2,
     pub direction: Vec2,
     pub target_speed: f32,
     pub rubber: f32,
@@ -250,14 +309,14 @@ impl RiderState {
 
 /// The resulting state and collision flags after one tick.
 pub struct StepOutcome {
-    pub position: Vec2,
+    pub position: DVec2,
     pub direction: Vec2,
     pub target_speed: f32,
     pub speed: f32,
     pub rubber: f32,
     /// Ticks before the next turn may execute ([`RiderState::cooldown`]).
     pub cooldown: u16,
-    pub step: f32,
+    pub step: f64,
     /// What each side sensor grinds, `[left, right]`; `None` on a side
     /// that earns nothing.
     pub grind: [Option<Contact>; 2],
@@ -318,17 +377,13 @@ pub(crate) fn step_rider(
     let (front, front_contact) = nearest_contact(tick, obstacles, owner, origin, heading);
     let cruise = target_speed;
     let normal = normal_step(tick, cruise);
-    // In the rubber zone the rider closes a fixed fraction of the gap per tick
-    // (exponential approach) and pays rubber for the distance it loses.
-    let colliding = front < rubber_zone(tick, cruise);
-    let reach = (front - tick.contact_epsilon).max(0.0);
-    // Swept sensing: even arbitrarily high speeds cannot tunnel.
-    let (step, lost) = if colliding {
-        let step = normal.min(front * tick.rubber_approach).min(reach);
-        (step, normal - step)
-    } else {
-        (normal.min(reach), 0.0)
-    };
+    // Near an obstacle the approach slows the rider, which keeps moving
+    // towards it and never arrives (`approach_step`), and pays rubber for
+    // the distance it loses. Swept sensing: even arbitrarily high speeds
+    // cannot tunnel. The zone only flags the contact (HUD, the judge).
+    let colliding = front < f64::from(rubber_zone(tick, cruise));
+    let step = approach_step(tick, front, normal);
+    let lost = (f64::from(normal) - step) as f32;
     let Some(rubber) = settle_rubber(tick, rubber, cruise, lost) else {
         return StepOutcome {
             position,
@@ -360,8 +415,8 @@ pub(crate) fn step_rider(
     };
     target_speed =
         (cruise + tick.grind_accel * grind + (1.0 - cruise) * rate).min(tick.max_speed_mult);
-    let speed = step / tick.base_step;
-    let position = position + heading * step;
+    let speed = (step / f64::from(tick.base_step)) as f32;
+    let position = position + heading.as_dvec2() * step;
     StepOutcome {
         position,
         direction,
@@ -384,7 +439,7 @@ mod tests {
 
     const TICK: TickParams = TickParams::DEFAULT;
 
-    fn segment(a: Vec2, b: Vec2, owner: Option<u64>) -> Segment {
+    fn segment(a: DVec2, b: DVec2, owner: Option<u64>) -> Segment {
         Segment {
             a,
             b,
@@ -397,43 +452,44 @@ mod tests {
     #[test]
     fn nearest_contact_distance_matches_nearest() {
         let obstacles = [
-            segment(Vec2::new(50.0, -100.0), Vec2::new(50.0, 100.0), Some(7)),
-            segment(Vec2::new(30.0, -100.0), Vec2::new(30.0, 100.0), None),
-            segment(Vec2::new(90.0, -100.0), Vec2::new(90.0, 100.0), Some(9)),
+            segment(DVec2::new(50.0, -100.0), DVec2::new(50.0, 100.0), Some(7)),
+            segment(DVec2::new(30.0, -100.0), DVec2::new(30.0, 100.0), None),
+            segment(DVec2::new(90.0, -100.0), DVec2::new(90.0, 100.0), Some(9)),
         ];
-        let (distance, contact) = nearest_contact(&TICK, &obstacles, Some(1), Vec2::ZERO, Vec2::X);
+        let (distance, contact) = nearest_contact(&TICK, &obstacles, Some(1), DVec2::ZERO, Vec2::X);
         assert_eq!(
             distance.to_bits(),
-            nearest(&TICK, &obstacles, Some(1), Vec2::ZERO, Vec2::X, false).to_bits()
+            nearest(&TICK, &obstacles, Some(1), DVec2::ZERO, Vec2::X, false).to_bits()
         );
         assert_eq!(contact, Some(Contact::Wall));
-        let nothing = nearest_contact(&TICK, &obstacles, Some(1), Vec2::ZERO, -Vec2::X);
-        assert_eq!(nothing, (f32::INFINITY, None));
+        let nothing = nearest_contact(&TICK, &obstacles, Some(1), DVec2::ZERO, -Vec2::X);
+        assert_eq!(nothing, (f64::INFINITY, None));
     }
 
     /// At an exact distance tie a foreign trail beats a wall and the rider's
     /// own trail; between foreign trails the lowest owner bits win.
     #[test]
     fn nearest_contact_breaks_ties_toward_foreign_trails() {
-        let wall = segment(Vec2::new(40.0, -100.0), Vec2::new(40.0, 100.0), None);
-        let own = segment(Vec2::new(40.0, -100.0), Vec2::new(40.0, 100.0), Some(1));
-        let foreign_high = segment(Vec2::new(40.0, -100.0), Vec2::new(40.0, 100.0), Some(9));
-        let foreign_low = segment(Vec2::new(40.0, -100.0), Vec2::new(40.0, 100.0), Some(3));
+        let wall = segment(DVec2::new(40.0, -100.0), DVec2::new(40.0, 100.0), None);
+        let own = segment(DVec2::new(40.0, -100.0), DVec2::new(40.0, 100.0), Some(1));
+        let foreign_high = segment(DVec2::new(40.0, -100.0), DVec2::new(40.0, 100.0), Some(9));
+        let foreign_low = segment(DVec2::new(40.0, -100.0), DVec2::new(40.0, 100.0), Some(3));
         let obstacles = [wall, own, foreign_high, foreign_low];
-        let (_, contact) = nearest_contact(&TICK, &obstacles, Some(1), Vec2::ZERO, Vec2::X);
+        let (_, contact) = nearest_contact(&TICK, &obstacles, Some(1), DVec2::ZERO, Vec2::X);
         assert_eq!(contact, Some(Contact::Trail(3)));
     }
 
     /// Strength and contact of the grind on the +Y side of a rider at the
     /// origin heading +X.
     fn grind_left(obstacles: &[Segment]) -> (f32, Option<Contact>) {
-        grind_proximity(&TICK, obstacles, Some(1), Vec2::ZERO, Vec2::Y)
+        grind_proximity(&TICK, obstacles, Some(1), DVec2::ZERO, Vec2::Y)
     }
 
     #[test]
     fn grind_names_what_pays_it() {
-        let at =
-            |y: f32, owner: Option<u64>| segment(Vec2::new(-100.0, y), Vec2::new(100.0, y), owner);
+        let at = |y: f64, owner: Option<u64>| {
+            segment(DVec2::new(-100.0, y), DVec2::new(100.0, y), owner)
+        };
         assert_eq!(grind_left(&[at(20.0, Some(1))]).1, Some(Contact::Trail(1)));
         assert_eq!(grind_left(&[at(20.0, Some(4))]).1, Some(Contact::Trail(4)));
         assert_eq!(grind_left(&[at(20.0, None)]).1, Some(Contact::Wall));
@@ -443,7 +499,7 @@ mod tests {
         assert_eq!(grind_left(&own_nearer), (1.0, Some(Contact::Trail(4))));
         // Out of reach: no strength and no contact.
         assert_eq!(
-            grind_left(&[at(TICK.grind_range + 1.0, Some(4))]),
+            grind_left(&[at(f64::from(TICK.grind_range) + 1.0, Some(4))]),
             (0.0, None)
         );
     }
@@ -453,12 +509,226 @@ mod tests {
     #[test]
     fn grind_ties_do_not_depend_on_obstacle_order() {
         let at =
-            |owner: Option<u64>| segment(Vec2::new(-100.0, 20.0), Vec2::new(100.0, 20.0), owner);
+            |owner: Option<u64>| segment(DVec2::new(-100.0, 20.0), DVec2::new(100.0, 20.0), owner);
         let mut obstacles = [at(Some(1)), at(Some(9)), at(Some(3))];
         let first = grind_left(&obstacles);
         assert_eq!(first.1, Some(Contact::Trail(3)));
         obstacles.reverse();
         assert_eq!(grind_left(&obstacles), first);
+    }
+
+    /// A rider pinned against a trail for as long as its rubber lasts never
+    /// touches it and can always turn away along it, at any rate and wherever
+    /// the trail lies (the float rounding of the head differs with the
+    /// position).
+    #[test]
+    fn a_rider_pinned_for_long_still_turns_away() {
+        let params = crate::params::SimParams {
+            base_rubber: 400.0,
+            ..crate::params::SimParams::DEFAULT
+        };
+        for hz in [60.0f64, 120.0, 410.0, 480.0] {
+            let tick = TickParams::from(&params, (1.0 / hz) as f32);
+            for k in 0..200u16 {
+                let wall_x = 40.0 + f64::from(k) * 3.731;
+                let wall = [segment(
+                    DVec2::new(wall_x, -300.0),
+                    DVec2::new(wall_x, 300.0),
+                    Some(9),
+                )];
+                let mut state = RiderState {
+                    position: DVec2::new(wall_x - 20.0, 13.7),
+                    direction: Vec2::X,
+                    target_speed: 1.0,
+                    rubber: 400.0,
+                    cooldown: 0,
+                    interval: 1,
+                };
+                let mut trail = Trail::new(state.position);
+                // 1.2 s against the trail (400 rubber lasts about 1.7 s),
+                // far past the approach's end.
+                for _ in 0..(1.2 * hz) as u32 {
+                    let o = step_rider(&tick, Some(1), state, PlayerInput::None, &wall, &mut trail);
+                    assert!(!o.died, "{hz} Hz, trail at {wall_x}: died pinned");
+                    state = RiderState {
+                        position: o.position,
+                        rubber: o.rubber,
+                        target_speed: o.target_speed,
+                        ..state
+                    };
+                }
+                let gap = wall_x - state.position.x;
+                assert!(
+                    gap > 0.0 && gap < 0.5,
+                    "{hz} Hz, trail at {wall_x}: gap {gap}"
+                );
+                let o = step_rider(
+                    &tick,
+                    Some(1),
+                    state,
+                    PlayerInput::TurnLeft,
+                    &wall,
+                    &mut trail,
+                );
+                assert_eq!(o.direction, Vec2::Y);
+                assert!(
+                    o.step > f64::from(0.9 * o.cruise * tick.base_step),
+                    "{hz} Hz, trail at {wall_x}: blocked after the turn (gap {gap})"
+                );
+            }
+        }
+    }
+
+    /// One rider alone against the arena's east wall at `wall_x`, its own
+    /// trail sensed as the sim senses it, at `hz` with no rubber cost.
+    struct Pinned {
+        tick: TickParams,
+        wall: Segment,
+        state: RiderState,
+        trail: Trail,
+    }
+
+    impl Pinned {
+        fn new(hz: f64, wall_x: f64) -> Self {
+            let params = crate::params::SimParams {
+                rubber_cost: 0.0,
+                ..crate::params::SimParams::DEFAULT
+            };
+            let state = RiderState {
+                position: DVec2::new(wall_x - 50.0, 13.7),
+                direction: Vec2::X,
+                target_speed: 1.0,
+                rubber: params.base_rubber,
+                cooldown: 0,
+                interval: 1,
+            };
+            Self {
+                tick: TickParams::from(&params, (1.0 / hz) as f32),
+                // Counter-clockwise, as the arena's east wall.
+                wall: segment(DVec2::new(wall_x, -500.0), DVec2::new(wall_x, 500.0), None),
+                state,
+                trail: Trail::new(state.position),
+            }
+        }
+
+        fn ride(&mut self, secs: f64, turn: PlayerInput) -> StepOutcome {
+            let ticks = (secs / f64::from(self.tick.tick_secs)).round().max(1.0) as u32;
+            let mut last = None;
+            for i in 0..ticks {
+                let mut obstacles = vec![self.wall];
+                let points = self
+                    .trail
+                    .points(self.state.position, self.tick.trail_max_length);
+                obstacles.extend(Segment::trail_legs(&points, 1));
+                let input = if i == 0 { turn } else { PlayerInput::None };
+                let o = step_rider(
+                    &self.tick,
+                    Some(1),
+                    self.state,
+                    input,
+                    &obstacles,
+                    &mut self.trail,
+                );
+                assert!(!o.died);
+                self.trail.prune(o.position, self.tick.trail_max_length);
+                self.state = RiderState {
+                    position: o.position,
+                    direction: o.direction,
+                    target_speed: o.target_speed,
+                    rubber: o.rubber,
+                    cooldown: o.cooldown,
+                    ..self.state
+                };
+                last = Some(o);
+            }
+            last.unwrap()
+        }
+    }
+
+    /// Pinned on a wall for 5 s, slide along it, face it again, then turn
+    /// back along the first slide: the rider has kept closing in on the wall,
+    /// so it rides the corridor between the wall and its own slide, and the
+    /// next turn pins it against that slide.
+    #[test]
+    fn a_rider_pinned_twice_rides_the_corridor_inside_its_own_trail() {
+        for hz in [120.0, 400.0] {
+            let mut r = Pinned::new(hz, 600.0);
+            r.ride(5.25, PlayerInput::None);
+            let slide = r.ride(0.25, PlayerInput::TurnRight);
+            assert_eq!(slide.direction, Vec2::NEG_Y);
+            let slide_x = slide.position.x;
+            let pinned = r.ride(0.25, PlayerInput::TurnLeft);
+            assert!(
+                pinned.position.x > slide_x,
+                "{hz} Hz: no closer than the slide"
+            );
+            // 0.1 s: back along half the slide, which it grinds on both sides.
+            let corridor = r.ride(0.1, PlayerInput::TurnLeft);
+            assert_eq!(corridor.direction, Vec2::Y);
+            assert!(
+                corridor.step > f64::from(0.9 * corridor.cruise * r.tick.base_step),
+                "{hz} Hz: the corridor is blocked"
+            );
+            let out = r.ride(0.25, PlayerInput::TurnLeft);
+            assert_eq!(out.direction, Vec2::NEG_X);
+            assert!(out.colliding, "{hz} Hz: through its own slide");
+            assert!(out.position.x > slide_x, "{hz} Hz: crossed its slide");
+        }
+    }
+
+    /// The approach never stops: after a long time against a wall the rider
+    /// still moves towards it.
+    #[test]
+    fn a_pinned_rider_keeps_closing_in() {
+        let mut r = Pinned::new(400.0, 600.0);
+        r.ride(60.0, PlayerInput::None);
+        let before = r.state.position.x;
+        r.ride(1.0, PlayerInput::None);
+        assert!(r.state.position.x > before, "frozen at {before}");
+        assert!(r.state.position.x < 600.0);
+    }
+
+    /// The approach closes the same share of the gap per second at every
+    /// rate: after a quarter second in the zone the rider is at the same spot,
+    /// to the discretization of the zone's edge.
+    #[test]
+    fn the_approach_is_the_same_in_seconds_at_every_rate() {
+        let wall = [segment(
+            DVec2::new(30.0, -300.0),
+            DVec2::new(30.0, 300.0),
+            Some(9),
+        )];
+        let gap_after = |hz: f64, secs: f64| {
+            let tick = TickParams::from(&crate::params::SimParams::DEFAULT, (1.0 / hz) as f32);
+            let mut state = RiderState {
+                position: DVec2::ZERO,
+                direction: Vec2::X,
+                target_speed: 1.0,
+                rubber: tick.base_rubber,
+                cooldown: 0,
+                interval: 1,
+            };
+            let mut trail = Trail::new(state.position);
+            for _ in 0..(secs * hz).round() as u32 {
+                let o = step_rider(&tick, Some(1), state, PlayerInput::None, &wall, &mut trail);
+                state = RiderState {
+                    position: o.position,
+                    target_speed: o.target_speed,
+                    rubber: o.rubber,
+                    ..state
+                };
+            }
+            30.0 - state.position.x
+        };
+        // 0.15 s of free riding (30 units at 200 u/s) then 0.05 s of approach.
+        let reference = gap_after(1200.0, 0.2);
+        for hz in [60.0, 120.0, 410.0] {
+            let gap = gap_after(hz, 0.2);
+            assert!(
+                (gap - reference).abs() < 0.25 * reference,
+                "{hz} Hz: gap {gap} vs {reference}"
+            );
+        }
     }
 }
 
@@ -497,7 +767,7 @@ pub fn step_riders(
 pub struct StepBuffers {
     moves: Vec<Move>,
     meetings: Vec<Meeting>,
-    stops: Vec<Option<f32>>,
+    stops: Vec<Option<f64>>,
 }
 
 /// [`step_riders`] into `outcomes` (cleared first) without allocating once the
@@ -545,23 +815,27 @@ pub fn step_riders_sensing<'a>(
         meetings,
         stops,
     } = buffers;
-    resolve_crossings_into(tick, moves, meetings, stops);
-    for (i, &length) in stops.iter().enumerate() {
-        let Some(length) = length else {
+    resolve_crossings_into(moves, meetings, stops);
+    for (i, &meet) in stops.iter().enumerate() {
+        let Some(meet) = meet else {
             continue;
         };
+        // The later rider meets a trail laid during this tick `meet` along
+        // its move: it approaches it like any obstacle, never reaching it.
         // Being stopped is a collision: it costs rubber like facing a wall,
         // or two riders tied at a crossing would wait there forever. The cost
         // is recomputed from the start-of-tick rubber so it is charged once.
         let (rider, outcome, m) = (&mut riders[i], &mut outcomes[i], moves[i]);
-        let lost = normal_step(tick, outcome.cruise) - length;
+        let normal = normal_step(tick, outcome.cruise);
+        let length = approach_step(tick, meet, normal).min(m.length);
+        let lost = (f64::from(normal) - length) as f32;
         let Some(rubber) = settle_rubber(tick, rider.state.rubber, outcome.cruise, lost) else {
             outcome.died = true;
             continue;
         };
-        outcome.position = m.from + m.direction * length;
+        outcome.position = m.from + m.direction.as_dvec2() * length;
         outcome.step = length;
-        outcome.speed = length / tick.base_step;
+        outcome.speed = (length / f64::from(tick.base_step)) as f32;
         outcome.rubber = rubber;
         outcome.grind = [None; 2];
         outcome.colliding = true;
@@ -602,48 +876,48 @@ pub fn turn_penalty(tick: &TickParams, cruise: f32) -> f32 {
 /// `direction` (unit, cardinal) from `from`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Move {
-    pub from: Vec2,
+    pub from: DVec2,
     pub direction: Vec2,
-    pub length: f32,
+    pub length: f64,
 }
 
 /// Two moves meeting at `time` (fraction of the tick): `arrive[k]` is when
 /// `riders[k]` reaches the meeting point, and `blocks[k]` whether it is the
 /// one stopped there.
 struct Meeting {
-    time: f32,
+    time: f64,
     riders: [usize; 2],
-    arrive: [f32; 2],
+    arrive: [f64; 2],
     blocks: [bool; 2],
 }
 
 /// [`resolve_crossings_into`] with fresh buffers.
 #[cfg(test)]
-pub(crate) fn resolve_crossings(tick: &TickParams, moves: &[Move]) -> Vec<Option<f32>> {
+pub(crate) fn resolve_crossings(moves: &[Move]) -> Vec<Option<f64>> {
     let (mut meetings, mut stops) = (Vec::new(), Vec::new());
-    resolve_crossings_into(tick, moves, &mut meetings, &mut stops);
+    resolve_crossings_into(moves, &mut meetings, &mut stops);
     stops
 }
 
 /// Sweeps this tick's moves against each other: geometry grown during the tick
 /// is invisible to the start-of-tick snapshot `step_rider` senses against.
 ///
-/// Whoever reaches a crossing first keeps going and the later rider stops just
-/// short of the new trail; equal arrivals and head-on meetings stop both. A
-/// rider that was itself stopped before a crossing never lays trail there.
-/// Returns each move's new length when it was shortened. Order-independent,
-/// and `+ - * /` only like the rest of the sim.
+/// Whoever reaches a crossing first keeps going and the later rider is
+/// stopped short of the new trail; equal arrivals and head-on meetings stop
+/// both. A rider that was itself stopped before a crossing never lays trail
+/// there. Returns, for each stopped move, the distance along it to the
+/// meeting point (the caller approaches it like any obstacle).
+/// Order-independent, and `+ - * /` only like the rest of the sim.
 /// Into `stops` (replaced), with `meetings` as working memory.
 fn resolve_crossings_into(
-    tick: &TickParams,
     moves: &[Move],
     meetings: &mut Vec<Meeting>,
-    stops: &mut Vec<Option<f32>>,
+    stops: &mut Vec<Option<f64>>,
 ) {
     meetings.clear();
     for i in 0..moves.len() {
         for j in i + 1..moves.len() {
-            meetings.extend(meeting(tick, moves, i, j));
+            meetings.extend(meeting(moves, i, j));
         }
     }
     // Stops happen in time order, so each meeting sees every earlier stop.
@@ -653,7 +927,7 @@ fn resolve_crossings_into(
     meetings.sort_unstable_by(|a, b| a.time.total_cmp(&b.time));
     stops.clear();
     stops.resize(moves.len(), None);
-    let reaches = |stops: &[Option<f32>], rider: usize, time: f32| {
+    let reaches = |stops: &[Option<f64>], rider: usize, time: f64| {
         stops[rider].is_none_or(|stop| stop > time)
     };
     for m in meetings.iter() {
@@ -665,26 +939,28 @@ fn resolve_crossings_into(
         }
     }
     for (stop, m) in stops.iter_mut().zip(moves) {
-        *stop = stop.map(|t| (m.length * t - tick.stop_margin).max(0.0));
+        *stop = stop.map(|t| m.length * t);
     }
 }
 
 /// Where and when moves `i` and `j` meet, if their new segments touch.
-fn meeting(tick: &TickParams, moves: &[Move], i: usize, j: usize) -> Option<Meeting> {
-    let epsilon = tick.contact_epsilon;
+/// Exact like `ray_hit`: headings are cardinal, so `cross` is 0 or ±1 and the
+/// products by a heading are exact.
+fn meeting(moves: &[Move], i: usize, j: usize) -> Option<Meeting> {
     let (a, b) = (moves[i], moves[j]);
     if a.length <= 0.0 || b.length <= 0.0 {
         // A rider that did not move is a point already in the snapshot.
         return None;
     }
     let offset = b.from - a.from;
-    let cross = a.direction.perp_dot(b.direction);
-    if cross.abs() <= epsilon {
+    let (da, db) = (a.direction.as_dvec2(), b.direction.as_dvec2());
+    let cross = da.perp_dot(db);
+    if cross == 0.0 {
         // Head-on along one line: they close the gap together.
-        let gap = offset.dot(a.direction);
+        let gap = offset.dot(da);
         let closing = a.length + b.length;
-        let collinear = offset.perp_dot(a.direction).abs() <= epsilon;
-        if !collinear || a.direction.dot(b.direction) >= 0.0 || gap <= 0.0 || closing < gap {
+        let collinear = offset.perp_dot(da) == 0.0;
+        if !collinear || da.dot(db) >= 0.0 || gap <= 0.0 || closing < gap {
             return None;
         }
         let time = gap / closing;
@@ -696,8 +972,8 @@ fn meeting(tick: &TickParams, moves: &[Move], i: usize, j: usize) -> Option<Meet
         });
     }
     // Perpendicular: each rider's distance to the crossing point.
-    let along_a = offset.perp_dot(b.direction) / cross;
-    let along_b = offset.perp_dot(a.direction) / cross;
+    let along_a = offset.perp_dot(db) / cross;
+    let along_b = offset.perp_dot(da) / cross;
     if !(0.0..=a.length).contains(&along_a) || !(0.0..=b.length).contains(&along_b) {
         return None;
     }

@@ -471,7 +471,7 @@ mod tests {
         assert_eq!(world.get::<LifeGeneration>(riders[0]).unwrap().0, 8);
         let heads: Vec<Vec2> = riders
             .iter()
-            .map(|&r| world.get::<shared::Position>(r).unwrap().0)
+            .map(|&r| world.get::<shared::Position>(r).unwrap().f32())
             .collect();
         assert!(heads[0].distance(heads[1]) >= shared::spawn::SPAWN_CLEARANCE);
 

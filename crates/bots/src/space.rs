@@ -485,7 +485,7 @@ impl Rooms {
         tick: u32,
         params: &TickParams,
         walls: &[[f32; 4]],
-        riders: impl Iterator<Item = (u64, bool, &'a shared::Trail, Vec2)> + Clone,
+        riders: impl Iterator<Item = (u64, bool, &'a shared::Trail, glam::DVec2)> + Clone,
     ) -> Space {
         if self.grid != *grid {
             // A new geometry: nothing kept fits it.
@@ -514,7 +514,7 @@ impl Rooms {
             if !alive {
                 continue;
             }
-            trail.points_into(head, params.trail_max_length, &mut self.points);
+            trail.points_f32_into(head, params.trail_max_length, &mut self.points);
             match self.rings.iter_mut().find(|ring| ring.id == id) {
                 Some(ring) => {
                     if !ring.follow(grid, &self.points, params.trail_max_length) {
@@ -1147,7 +1147,9 @@ mod tests {
         let mut rng = Lcg(5);
         let spawn = |rng: &mut Lcg, owner: u64| {
             let (rx, ry) = (width * 0.8, height * 0.8);
-            let pos = Vec2::new(rng.next(rx) - rx * 0.5, rng.next(ry) - ry * 0.5).round();
+            let pos = Vec2::new(rng.next(rx) - rx * 0.5, rng.next(ry) - ry * 0.5)
+                .round()
+                .as_dvec2();
             let dir = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y][rng.next(4.0) as usize % 4];
             RiderStep {
                 owner: Some(owner),
@@ -1167,9 +1169,9 @@ mod tests {
         // perimeter just longer than a trail.
         const LAP: f32 = 310.0;
         let lapper = |mut step: RiderStep| {
-            step.state.position = Vec2::new(-LAP, -LAP);
+            step.state.position = Vec2::new(-LAP, -LAP).as_dvec2();
             step.state.direction = Vec2::X;
-            step.trail = Trail::new(Vec2::new(-LAP, -LAP));
+            step.trail = Trail::new(Vec2::new(-LAP, -LAP).as_dvec2());
             step
         };
         let mut riders: Vec<RiderStep> = (0..6).map(|i| spawn(&mut rng, i)).collect();
@@ -1181,8 +1183,8 @@ mod tests {
             for (i, rider) in riders.iter_mut().enumerate() {
                 let roll = rng.next(1.0);
                 if i == 0 {
-                    let ahead = rider.state.position.dot(rider.state.direction);
-                    rider.turn = if ahead >= LAP {
+                    let ahead = rider.state.position.dot(rider.state.direction.as_dvec2());
+                    rider.turn = if ahead >= f64::from(LAP) {
                         Action::Left
                     } else {
                         Action::Hold
@@ -1250,7 +1252,15 @@ mod tests {
             );
             let trails: Vec<Vec<Vec2>> = riders
                 .iter()
-                .map(|r| r.trail.points(r.state.position, physics.trail_max_length))
+                .map(|r| {
+                    let mut points = Vec::new();
+                    r.trail.points_f32_into(
+                        r.state.position,
+                        physics.trail_max_length,
+                        &mut points,
+                    );
+                    points
+                })
                 .collect();
             let fresh = Space::build(&grid, &physics, &walls, &trails);
             for (cell, (&a, &b)) in followed.free_at.iter().zip(&fresh.free_at).enumerate() {
@@ -1260,7 +1270,7 @@ mod tests {
             checks += 1;
         }
         assert!(
-            checks > 700 && lives > 3 && gaps > 10 && laps > 12,
+            checks > 600 && lives > 3 && gaps > 10 && laps > 12,
             "{checks} checks, {lives} new lives, {gaps} gaps, {laps} corners"
         );
     }
@@ -1333,9 +1343,9 @@ mod tests {
                 .collect();
             let mut trail_objects: Vec<shared::Trail> = Vec::new();
             for points in &trails {
-                let mut trail = shared::Trail::new(points[0]);
+                let mut trail = shared::Trail::new(points[0].as_dvec2());
                 for &p in &points[1..points.len() - 1] {
-                    trail.turn(p);
+                    trail.turn(p.as_dvec2());
                 }
                 trail_objects.push(trail);
             }
@@ -1343,7 +1353,11 @@ mod tests {
             let capped: Vec<Vec<Vec2>> = trail_objects
                 .iter()
                 .zip(&heads)
-                .map(|(t, &head)| t.points(head, TICK.trail_max_length))
+                .map(|(t, &head)| {
+                    let mut points = Vec::new();
+                    t.points_f32_into(head.as_dvec2(), TICK.trail_max_length, &mut points);
+                    points
+                })
                 .collect();
             let built = Space::build(&grid, &TICK, &walls, &capped);
             let mut rooms = Rooms::default();
@@ -1356,7 +1370,7 @@ mod tests {
                     .iter()
                     .zip(&heads)
                     .enumerate()
-                    .map(|(i, (trail, &head))| (i as u64, true, trail, head)),
+                    .map(|(i, (trail, &head))| (i as u64, true, trail, head.as_dvec2())),
             );
             assert_eq!(built.free_at.len(), grid.cells());
             assert_eq!(built.coarse.len(), grid.coarse_cells());

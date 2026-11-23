@@ -33,7 +33,7 @@ use shared::physics::Segment;
 use shared::visibility::{Vertex, clip_to_circle, visibility_polygon, visible_parts};
 use shared::{
     Arena, ArenaSize, Contact, Direction, FogRules, Grinding, IsAlive, Player, PlayerColor,
-    SimParams, TICK_SECS, TickParams,
+    SimParams,
 };
 
 use super::arena::ArenaLookParams;
@@ -284,7 +284,7 @@ fn fog_lifecycle(
 /// Each frame: size the mask and the quad to the window, rebuild the visible
 /// area from the local rider's pose and every trail drawn.
 fn update_fog(
-    (time, rate): (Res<Time>, Option<Res<shared::TickRate>>),
+    time: Res<Time>,
     theme: Res<Theme>,
     view: Res<FogViewParams>,
     look: Res<ArenaLookParams>,
@@ -368,7 +368,7 @@ fn update_fog(
             (!mine).then(|| {
                 // shortcut: the oldest leg's start moves while the tail is cut,
                 // so it never keeps a ghost; upgrade if that shows.
-                let key = (entity, s.a.to_array().map(f32::to_bits));
+                let key = (entity, s.a.as_vec2().to_array().map(f32::to_bits));
                 (key, Color::srgb_u32(color.0))
             })
         }));
@@ -379,14 +379,7 @@ fn update_fog(
     }
 
     let polygon = pose.map_or_else(Vec::new, |(eye, heading)| {
-        visibility_polygon(
-            &TickParams::from(&sim, rate.as_deref().map_or(TICK_SECS, |r| r.tick_secs())),
-            eye,
-            heading,
-            rules.cone_angle,
-            rules.cone_range,
-            &segments,
-        )
+        visibility_polygon(eye, heading, rules.cone_angle, rules.cone_range, &segments)
     });
     let mut mask = Mask::new(view.circle_sides);
     if let Some((eye, _)) = pose {
@@ -397,7 +390,9 @@ fn update_fog(
     // The proximity circle sees every leg part inside it, trails do not block.
     if let Some((eye, _)) = pose {
         for (leg, s) in segments[..trail_legs].iter().enumerate() {
-            if let Some((a, b)) = clip_to_circle(s.a, s.b, eye, rules.proximity_radius) {
+            if let Some((a, b)) =
+                clip_to_circle(s.a.as_vec2(), s.b.as_vec2(), eye, rules.proximity_radius)
+            {
                 merge_span(seen.entry(leg).or_insert((a, a)), a, b);
             }
         }

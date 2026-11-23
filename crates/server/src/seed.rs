@@ -216,7 +216,7 @@ mod replay {
                     (
                         bot.brain.slot(),
                         alive.0,
-                        at.map_or(Vec2::NAN, |p| p.0),
+                        at.map_or(Vec2::NAN, |p| p.f32()),
                         heading.map_or(Vec2::ZERO, |d| d.0),
                         input.map_or(PlayerInput::None, |i| i.0),
                     )

@@ -315,7 +315,7 @@ roster = \"builtin\"
         let (config, _) = file(
             "[physics]
 base_speed = 720.0
-rubber_approach = 0.0
+rubber_approach_per_sec = 0.0
 trail_max_length = -1.0
 [arena]
 width = 300.0
@@ -323,7 +323,7 @@ width = 300.0
         )
         .unwrap();
         assert_eq!(config.physics.base_speed, 720.0);
-        assert_eq!(config.physics.rubber_approach, 0.0);
+        assert_eq!(config.physics.rubber_approach_per_sec, 0.0);
         assert_eq!(config.physics.trail_max_length, -1.0);
         assert_eq!(
             config.physics.max_speed_mult,

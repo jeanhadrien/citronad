@@ -468,7 +468,7 @@ mod tests {
         // Nonsense is stored as given; with no round over it stays pending
         // (nothing applies in `Free`) and the server keeps running.
         let mut nonsense = state.applied.clone();
-        nonsense.physics.rubber_approach = 0.0;
+        nonsense.physics.rubber_approach_per_sec = 0.0;
         nonsense.arena = shared::ArenaSize {
             width: 10.0,
             height: 10.0,
