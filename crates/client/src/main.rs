@@ -30,12 +30,22 @@ fn main() {
         app.insert_resource(PendingLogLayer(layer));
     }
 
+    // Benchmark mode (`crates/perf`'s `client-frame`): no vsync, a set size.
+    #[cfg(not(target_family = "wasm"))]
+    let bench = tron_zero_client::bench::Bench::from_env();
+    let window = primary_window();
+    #[cfg(not(target_family = "wasm"))]
+    let window = match &bench {
+        Some(bench) => bench.window(window),
+        None => window,
+    };
+
     // Closing the window goes through the same clean quit as the menu button,
     // so the server gets the leave before the process exits.
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin {
-                primary_window: Some(primary_window()),
+                primary_window: Some(window),
                 close_when_requested: false,
                 ..default()
             })
@@ -175,6 +185,11 @@ fn main() {
         )
             .in_set(render::RenderSet::Draw),
     );
+
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(bench) = bench {
+        tron_zero_client::bench::add(&mut app, bench);
+    }
 
     app.run();
 

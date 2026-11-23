@@ -5,6 +5,9 @@
 //! (`tron-zero-nettest`). `main.rs` only adds windowing, menus and rendering.
 
 pub mod account;
+// Benchmark mode (`TRON_BENCH_BMF`): desktop only, it writes a file.
+#[cfg(not(target_family = "wasm"))]
+pub mod bench;
 pub mod browser;
 pub mod chat;
 pub mod config;

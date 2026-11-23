@@ -32,6 +32,9 @@ bot_threads = 1
 # Real time: a run is the match's length (about two minutes).
 repeat = 3
 
+# The real client is one of the humans (`--only client-frame`): it idles,
+# crashes, then spectates. As the only human its rounds end 2 s after it
+# crashes; `--set humans.count=2` keeps a bot human riding.
 [client-frame]
 headless = false
 secs = 30
