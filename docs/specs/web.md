@@ -58,6 +58,19 @@ the release profile, no logging below `info` on web.
   backed) everywhere the client measures time.
 - **No process exit.** The Quit button is hidden on web; closing the tab
   drops the session and the server's lease/idle timeout cleans up.
+- **Tutorial.** It runs in the browser, with no server: the `game` crate
+  (wasm-safe) plays it in the client's own world (`plans/local-play.md`), at the
+  compiled 120 Hz, with the shipped steps only (no `TRON_TUTORIAL` file). Escape
+  pauses it (the fixed clock stops while the menu is open).
+- **Practice.** A match against the roster's bots, also with no server
+  (`crates/scene/rooms/practice.toml`, `game::practice`). The bots run on the
+  browser's main thread: there is no thread pool (`BotFan` absent), only the
+  `BotValve`, which caps their detail level when a tick runs long. Native
+  release measured about 0.18 ms of bot time per looking tick and 0.4 ms for a
+  whole headless client tick with the full roster (budget 8.3 ms at 120 Hz);
+  the browser figure is **unmeasured**, check it by hand and, if it overruns,
+  shrink the roster in `practice.toml` (a config choice, not code). Entropy
+  for spots and brains is `rand` (`getrandom` with `wasm_js`).
 - **Background tabs.** `requestAnimationFrame` stops in a hidden tab, so the
   client stops ticking. QUIC keep-alives (1 s, 10 s idle timeout set by the
   server) run in the browser's network process, so the transport survives,

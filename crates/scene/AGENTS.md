@@ -24,7 +24,7 @@ and the lab play the same file.
 - Tutorial vocabulary (steps, goals, fails, prompts) stays in `step.rs`; the
   scene core (`lib.rs`) knows none of it.
 - `step::Judge` is the one evaluator of an attempt: pure, fed the player's
-  state and the tick's deaths by each runner (`server::tutorial`,
+  state and the tick's deaths by each runner (`game::tutorial`, run by the client's local game, and
   `lab::tutorial`). Runners never judge on their own.
 - Times: the reader picks the unit (`Time`). Lab scenarios use ticks (goldens
   need exact turns), step files use seconds.
@@ -50,11 +50,12 @@ and the lab play the same file.
   and `load` return the rest of the file; `rules(hz, needs_human)`,
   `arena_size`, `turn_interval`, `roster`, `roster_text`), `ticks_of` /
   `secs_of` (seconds to ticks of a rate, rounded), `NO_HUMAN_DELAY_SECS`.
+- `rooms/practice.toml` — the practice room: only the game tables (`room::TABLES`), copied from the official config's, embedded as `room::PRACTICE`. `GameConfig::parse(PRACTICE, Path::new(""))` needs no filesystem (the builtin roster). The client's local practice match plays it (`game::practice`); the unit test checks it holds no table of a runner.
 - `step.rs` — the step file (`parse`, `BUILTIN`), `Goal`, `Fail`, `Judge`.
 - `tutorials/basics.toml` — the shipped tutorial, embedded in the client
-  through `server::embedded::TUTORIAL`.
+  through `game::tutorial::TUTORIAL`.
 - `fixtures/riders.toml` — test steps with scripted riders and a bot, not
-  shipped; run by both the lab and the server tests (same turn tick, kill,
+  shipped; run by both the lab and the `game` tests (same turn tick, kill,
   guarded death).
 
 ## Known facts

@@ -5,7 +5,8 @@ game modes: a server plays **matches** of one or more **rounds** by the rules of
 its config file. "Free-for-all" is one long round with respawns; "rounds" is
 several last-standing rounds. Code: rules and state machine
 `shared::MatchRules` / `shared::MatchFlow` (`crates/shared/src/match_rules.rs`,
-also played by the lab), server runner `crates/server/src/game.rs`, replicated
+also played by the lab), ECS runner `crates/game/src/round.rs` (the server counts its events in
+`crates/server/src/game.rs`), replicated
 state `shared::MatchStatus` and `shared::Score`, client overlays
 `crates/client/src/render/round.rs` and `scoreboard.rs`.
 

@@ -59,19 +59,33 @@ server** dials it; **Stop server** or quitting the client stops it. It does not
 announce to a lobby. Use `just play` instead for separate logs or the latency
 simulator.
 
-### 1c. Tutorial (desktop)
+### 1c. Tutorial (desktop and browser)
 
-Menu, **Tutorial**: the client runs a tutorial server on its own thread, on
-`127.0.0.1` only (first free UDP port of 5010-5013), and joins it at once. The
-server judges each step and restarts it on a failure. Leave with **Disconnect**
-in the menu; that also stops the server. The next start begins at step 1.
+Menu, **Tutorial**: the client plays the tutorial itself, with no server (the
+`game` crate runs in the client's own world), on desktop and in the browser. It
+judges each step and restarts it on a failure. Escape opens the menu and
+pauses the game; **Resume** (or Escape again) goes on, **Leave tutorial** ends
+it. The next start begins at step 1. It needs the compiled tick rate (120 Hz).
 
 Steps come from `crates/scene/tutorials/basics.toml` (format in
 `crates/scene/src/step.rs`, times in seconds). To try another file without a
-rebuild, set `TRON_TUTORIAL=path` before starting the client; a bad file shows
+rebuild, set `TRON_TUTORIAL=path` before starting the desktop client (the
+browser always plays the shipped steps); a bad file shows
 "Tutorial failed: ..." in the menu. Check that every step's `solution` passes
 and its `must_fail` scripts do not:
 `cargo nextest run -p tron-zero-lab --test tutorial`.
+
+### 1d. Practice (desktop and browser)
+
+Menu, **Practice**: a match against the default roster's bots, with no server
+(the same local game as the tutorial, `game::practice`). The rules are
+`crates/scene/rooms/practice.toml` (game tables only: five last-standing rounds
+of 90 seconds, `[bots] roster = "builtin"`); spots and bot brains are random
+each time. The round bar, scoreboard (Tab), death panel (Space places you again
+when the rules allow it) and the kill feed work as online; Enter (chat) does
+nothing. Escape pauses; **Resume** goes on, **Leave practice** ends it. It runs
+at the client's tick rate. The bots run on the client's main thread under the
+bot valve (it lowers their detail level when a tick runs long).
 
 ### 2. Web client against a local server
 

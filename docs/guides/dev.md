@@ -107,12 +107,12 @@ Environment variables (all opt-in, read by the client; `TRON_BOT_DEBUG=1` is rea
 | Variable | Effect |
 |----------|--------|
 | `TRON_SIM_LATENCY_MS` | Simulated **round-trip** latency. `just play` reads it at startup and defaults it to 20; `0` disables. Unset disables only a bare `cargo run`. |
-| `TRON_TICK_HZ` | Tick rate of the session, read by the server and the client (`just play` passes it to both; they must agree, a mismatch is refused with the server's rate). Default 120. The tutorial and the lab run at 120 only. The workbench Session tab restarts the hosted room at another rate. |
+| `TRON_TICK_HZ` | Tick rate of the session, read by the server and the client (`just play` passes it to both; they must agree, a mismatch is refused with the server's rate). Default 120. The tutorial (a local game of the client) and the lab run at 120 only. The workbench Session tab restarts the hosted room at another rate. |
 | `TRON_SIM_JITTER_MS` | Uniform ± jitter applied to each direction. |
 | `TRON_SIM_LOSS_PCT` | Packet loss percentage applied to each direction. |
 | `TRON_AUTOCONNECT` | `host:port` to join at startup; retries every 1.5 s until the server is up. Any menu action by hand (Cancel, Disconnect, Quit) turns it off, as does reaching play once. |
 | `TRON_CONFIG_FILE` | Use this settings file instead of the platform one. |
-| `TRON_TUTORIAL` | Play this step file instead of the shipped tutorial (`docs/guides/run.md` § 1c). |
+| `TRON_TUTORIAL` | Play this step file instead of the shipped tutorial (desktop client only; `docs/guides/run.md` § 1c). |
 | `MANAGER_URL` | Lobby base URL for the server browser (see Settings file for precedence). |
 
 Any of these can live in a `.env` at the repo root instead of your shell: `just`
