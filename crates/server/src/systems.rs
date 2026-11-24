@@ -5,26 +5,18 @@ use core::net::SocketAddr;
 use lightyear::prelude::server::*;
 use lightyear::prelude::*;
 use shared::protocol::{RespawnChannel, RespawnOutcome, RespawnReply, RespawnRequest};
-use shared::spawn::SpawnField;
 
 use crate::admission::{AwaitingHello, MAX_UNADMITTED_LINKS};
 use crate::budget::{LinkBudget, Meter};
 use crate::look::LinkLook;
-use crate::seed::{AdmissionOrder, Draw, RiderIndex, SessionSeed};
 use crate::session::SessionLease;
+use game::draws::JoinOrder;
 
-#[derive(Component)]
-#[require(shared::LifeGeneration)]
-pub struct Human;
+use game::rider::{Human, InitialSpawn};
 
 /// Address the game's UDP listener binds.
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct UdpBind(pub SocketAddr);
-
-/// A human rider that has not been placed yet (placed on the next fixed tick
-/// when the match allows it, else when the next round starts).
-#[derive(Component)]
-pub(crate) struct InitialSpawn;
 
 #[derive(Resource, Default)]
 pub struct PendingRespawns(Vec<(Entity, RespawnRequest)>);
@@ -75,14 +67,10 @@ pub fn spawn_server_arena_and_start(
     let applied = tuning.map(|t| crate::tuning::lock(&t.0.state()).applied.clone());
     let (size, physics, net) =
         applied.map_or_else(Default::default, |t| (t.arena, t.physics, t.net));
-    commands.spawn((
-        shared::Arena,
-        size,
-        physics,
-        net,
-        shared::WallSegments(shared::arena_walls(size.width, size.height)),
-        Replicate::to_clients(NetworkTarget::All),
-    ));
+    let arena = game::spawn_arena(&mut commands, size, physics, net);
+    commands
+        .entity(arena)
+        .insert(Replicate::to_clients(NetworkTarget::All));
 
     // Server link entity.
     let server = commands
@@ -133,7 +121,7 @@ pub(crate) fn spawn_human(
     peer: PeerId,
     name: String,
     look: LinkLook,
-    order: AdmissionOrder,
+    order: JoinOrder,
 ) -> Entity {
     // (Split insert: the 15-component tuple Bundle limit is already reached.)
     commands
@@ -201,13 +189,17 @@ pub fn publish_round_trips(
 pub fn handle_respawns(world: &mut World) {
     // The match decides whether a human may be placed now; when not, the
     // round start places late joiners and the dead.
-    let riders = crate::game::Riders::of(world);
-    let allowed = crate::game::may_spawn(world, true, &riders);
+    let riders = game::rider::Riders::of(world);
+    let allowed = game::round::may_spawn(world, true, &riders);
+    // A human not yet placed that has no link (never the case on a server)
+    // keeps waiting.
     let initial: Vec<_> = if allowed {
-        world
-            .query_filtered::<(Entity, &ControlledBy, &shared::LifeGeneration), (With<Human>, With<InitialSpawn>)>()
-            .iter(world)
-            .map(|(entity, controlled, generation)| (entity, controlled.owner, generation.0))
+        game::respawn::waiting_for_first_spawn(world)
+            .into_iter()
+            .filter_map(|(entity, generation)| {
+                let owner = world.get::<ControlledBy>(entity)?.owner;
+                Some((entity, owner, generation))
+            })
             .collect()
     } else {
         Vec::new()
@@ -263,50 +255,19 @@ fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> Res
     if world.get::<Connected>(owner).is_none() {
         return RespawnOutcome::NotEligible;
     }
-    let eligible: Vec<_> = world
-        .query_filtered::<(
-            Entity,
-            &ControlledBy,
-            &shared::IsAlive,
-            &shared::LifeGeneration,
-            Option<&AdmissionOrder>,
-        ), (With<Human>, With<shared::Player>)>()
+    let riders: Vec<Entity> = world
+        .query_filtered::<(Entity, &ControlledBy), (With<Human>, With<shared::Player>)>()
         .iter(world)
-        .filter(|(_, controlled, ..)| controlled.owner == owner)
-        .map(|(entity, _, alive, generation, order)| {
-            (entity, alive.0, generation.0, order.copied())
-        })
+        .filter(|(_, controlled)| controlled.owner == owner)
+        .map(|(entity, _)| entity)
         .collect();
     // An ambiguous/missing owner mapping must never create another rider.
-    let [(entity, false, generation, order)] = eligible.as_slice() else {
+    let [entity] = riders.as_slice() else {
         return RespawnOutcome::NotEligible;
     };
-    if *generation != request.generation {
-        return RespawnOutcome::NotEligible;
-    }
-    let entity = *entity;
-    let generation = *generation;
-    let Some(next_life) = shared::LifeGeneration(generation).next() else {
-        return RespawnOutcome::NotEligible;
-    };
-    let Some(mut field) = SpawnField::with_living(world) else {
-        return RespawnOutcome::NoSafeSpace;
-    };
-    // The life counter is the generation's low half (`LifeGeneration`).
-    let life = generation as u64;
-    let spot = match (crate::seed::of(world), order) {
-        (Some(SessionSeed(seed)), Some(AdmissionOrder(order))) => {
-            crate::seed::draw(seed, Draw::HumanSpot, life, RiderIndex::Admitted(*order))
-        }
-        _ => owner.to_bits().wrapping_add(life),
-    };
-    let Some(spawn) = field.place(spot) else {
-        return RespawnOutcome::NoSafeSpace;
-    };
-    world
-        .entity_mut(entity)
-        .insert((field.placed(&spawn), next_life));
-    RespawnOutcome::Accepted
+    // The rules (dead, the current life, a safe spot) are `game`'s; without a
+    // seed the spot follows the link's bits, as it always has.
+    game::respawn::place_human(world, *entity, request.generation, owner.to_bits())
 }
 
 /// When a client disconnects (Connected removed), find their player entity
@@ -383,8 +344,8 @@ mod tests {
     fn setup() -> (World, Entity, Entity) {
         let mut world = World::new();
         world.init_resource::<PendingRespawns>();
-        world.insert_resource(crate::game::Respawns::ByMatch);
-        world.insert_resource(crate::game::MatchState::new(MatchRules::default()));
+        world.insert_resource(game::rider::Respawns::ByMatch);
+        world.insert_resource(game::round::MatchState::new(MatchRules::default()));
         world.spawn((Arena, WallSegments(arena_walls(ARENA_WIDTH, ARENA_HEIGHT))));
         let owner = world.spawn((RemoteId(PeerId::Local(1)), Connected)).id();
         let player = world

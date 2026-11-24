@@ -14,17 +14,20 @@
 //!   tick to tick, so the trail is rebuilt from the two confirmed snapshots
 //!   around the interpolation time and its head slides between them
 //!   (`shared::polyline::interpolate_trail`); the body is drawn from its head.
+//! * Local game: the human is the own rider (no rollback, so no lag); every
+//!   other rider is `Stepped`: the head lerped between its last two ticks with
+//!   the fixed overstep (`TickLerp`, the own rider's lerp), the trail as simulated.
 
+use crate::play::{LocalRider, PlayMode};
 use bevy::math::DVec2;
 use bevy::prelude::*;
 use lightyear::prelude::client::InputTimelineConfig;
-use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{
-    ConfirmedHistory, InterpolationSystems, InterpolationTimeline, NetworkTimeline, Predicted,
+    ConfirmedHistory, InterpolationSystems, InterpolationTimeline, NetworkTimeline,
     RollbackSystems, SyncEvent, Tick, interpolation_fraction,
 };
 use shared::polyline::{arc_to_end, interpolate_trail, truncate_back};
-use shared::{Arena, IsAlive, LifeGeneration, Player, PlayerInput, Position, SimParams, Trail};
+use shared::{Arena, IsAlive, LifeGeneration, Player, Position, SimParams, Trail};
 
 /// Time constant of the rollback-correction catch-up (4x it is about 100 ms).
 const LAG_DECAY_SECS: f32 = 0.025;
@@ -66,15 +69,11 @@ pub enum RenderSet {
     Draw,
 }
 
-type LocalPlayer = (
-    With<Player>,
-    With<InputMarker<PlayerInput>>,
-    With<Predicted>,
-);
-type OtherPlayer = (
-    With<Player>,
-    Or<(Without<Predicted>, Without<InputMarker<PlayerInput>>)>,
-);
+// `LocalRider` alone marks mine: a predicted rider online, the human of a local
+// game (which has no `Predicted`).
+type LocalPlayer = (With<Player>, With<LocalRider>);
+type OtherPlayer = (With<Player>, Without<LocalRider>);
+type SteppedPlayer = OtherPlayer;
 
 /// What gets drawn for a rider this frame.
 #[derive(Component, Default)]
@@ -109,15 +108,64 @@ impl Rendered {
     }
 }
 
-/// Smoothing state of the locally controlled rider.
-#[derive(Component)]
-pub struct OwnRider {
+/// The head of a rider the fixed ticks step in this world: its position at the
+/// start and end of the last tick, drawn at the fixed clock's overstep between
+/// them (one tick of visual delay, no extrapolation). Shared by the own rider
+/// and by riders a local game steps.
+#[derive(Clone, Copy)]
+struct TickLerp {
     tick_start: Vec2,
     prev: Vec2,
     curr: Vec2,
+}
+
+impl TickLerp {
+    fn at(position: Vec2) -> Self {
+        Self {
+            tick_start: position,
+            prev: position,
+            curr: position,
+        }
+    }
+
+    /// Before a tick: where the rider stands.
+    fn begin_tick(&mut self, position: Vec2) {
+        self.tick_start = position;
+    }
+
+    /// After a tick: the tick that just ran is `prev` to `position`.
+    fn end_tick(&mut self, position: Vec2) {
+        self.prev = self.tick_start;
+        self.curr = position;
+    }
+
+    /// The head `fraction` (0 to 1) of the way through the last tick.
+    fn head(&self, fraction: f32) -> Vec2 {
+        self.prev.lerp(self.curr, fraction)
+    }
+}
+
+/// A rider that is not mine but is stepped in this world (a local game): no
+/// replicated history to interpolate, so it is drawn between its last two
+/// ticks like the own rider, without the rollback correction.
+///
+/// The life is the `LifeGeneration` when the rider has one (humans) and its
+/// alive flag: a local game's bots carry no generation (nothing on a wire
+/// names their lives), so for them a death or a respawn is the alive flag
+/// changing.
+#[derive(Component)]
+pub struct Stepped {
+    tick: TickLerp,
+    life: (Option<LifeGeneration>, bool),
+}
+
+/// Smoothing state of the locally controlled rider.
+#[derive(Component)]
+pub struct OwnRider {
+    tick: TickLerp,
     /// Arc length the drawn head trails the sim head by.
     lag: f32,
-    /// Sim head (`curr`) as predicted just before a rollback started.
+    /// Sim head (`tick.curr`) as predicted just before a rollback started.
     predicted_before_rollback: Vec2,
     life: (LifeGeneration, bool),
     teleported: bool,
@@ -126,9 +174,7 @@ pub struct OwnRider {
 impl OwnRider {
     fn new(position: Vec2, life: (LifeGeneration, bool)) -> Self {
         Self {
-            tick_start: position,
-            prev: position,
-            curr: position,
+            tick: TickLerp::at(position),
             lag: 0.0,
             predicted_before_rollback: position,
             life,
@@ -195,26 +241,43 @@ pub fn add_smoothing(app: &mut App) {
         ),
     );
     app.add_observer(drop_lag_on_resync);
+    // Others: interpolated from the replicated history online, stepped
+    // between ticks in a local game.
+    let local = in_state(PlayMode::Local);
     app.add_systems(
         Update,
         (
             update_own_riders,
-            update_other_riders.after(InterpolationSystems::Interpolate),
+            update_other_riders
+                .after(InterpolationSystems::Interpolate)
+                .run_if(not(local.clone())),
+            update_stepped_riders.run_if(local),
         )
             .in_set(RenderSet::State),
     );
 }
 
-fn remember_tick_start(mut riders: Query<(&Position, &mut OwnRider)>) {
-    for (position, mut own) in &mut riders {
-        own.tick_start = position.pos_f32();
+fn remember_tick_start(
+    mut own: Query<(&Position, &mut OwnRider)>,
+    mut stepped: Query<(&Position, &mut Stepped)>,
+) {
+    for (position, mut own) in &mut own {
+        own.tick.begin_tick(position.pos_f32());
+    }
+    for (position, mut stepped) in &mut stepped {
+        stepped.tick.begin_tick(position.pos_f32());
     }
 }
 
-fn record_tick(mut riders: Query<(&Position, &mut OwnRider)>) {
-    for (position, mut own) in &mut riders {
-        own.prev = own.tick_start;
-        own.curr = position.pos_f32();
+fn record_tick(
+    mut own: Query<(&Position, &mut OwnRider)>,
+    mut stepped: Query<(&Position, &mut Stepped)>,
+) {
+    for (position, mut own) in &mut own {
+        own.tick.end_tick(position.pos_f32());
+    }
+    for (position, mut stepped) in &mut stepped {
+        stepped.tick.end_tick(position.pos_f32());
     }
 }
 
@@ -226,7 +289,7 @@ fn decay_lags(time: Res<Time>, params: Res<SmoothParams>, mut riders: Query<&mut
 
 fn capture_predicted_head(mut riders: Query<&mut OwnRider>) {
     for mut own in &mut riders {
-        own.predicted_before_rollback = own.curr;
+        own.predicted_before_rollback = own.tick.curr;
     }
 }
 
@@ -295,9 +358,57 @@ fn update_own_riders(
         }
         own.teleported = false;
 
-        let head = own.prev.lerp(own.curr, fixed.overstep_fraction());
+        let head = own.tick.head(fixed.overstep_fraction());
         trail.points_f32_into(position.0, cap, &mut rendered.trail);
         rendered.head = draw_head(&mut rendered.trail, head, own.lag);
+    }
+}
+
+/// Riders of a local game other than mine: the head between their last two
+/// ticks, the trail as the sim has it. A new life (respawn, death) snaps.
+fn update_stepped_riders(
+    mut commands: Commands,
+    fixed: Res<Time<Fixed>>,
+    arena: Query<&SimParams, With<Arena>>,
+    mut riders: Query<
+        (
+            Entity,
+            &Position,
+            &Trail,
+            Option<&LifeGeneration>,
+            &IsAlive,
+            Option<&mut Stepped>,
+            Option<&mut Rendered>,
+        ),
+        SteppedPlayer,
+    >,
+) {
+    let cap = trail_cap(&arena);
+    for (entity, position, trail, generation, alive, stepped, rendered) in &mut riders {
+        let life = (generation.copied(), alive.0);
+        let (Some(mut stepped), Some(mut rendered)) = (stepped, rendered) else {
+            let mut first = Rendered::default();
+            first.snap(trail, position.0, cap);
+            commands.entity(entity).insert((
+                Stepped {
+                    tick: TickLerp::at(position.pos_f32()),
+                    life,
+                },
+                first,
+            ));
+            continue;
+        };
+        if stepped.life != life || !alive.0 {
+            *stepped = Stepped {
+                tick: TickLerp::at(position.pos_f32()),
+                life,
+            };
+            rendered.snap(trail, position.0, cap);
+            continue;
+        }
+        let head = stepped.tick.head(fixed.overstep_fraction());
+        trail.points_f32_into(position.0, cap, &mut rendered.trail);
+        rendered.head = draw_head(&mut rendered.trail, head, 0.0);
     }
 }
 
@@ -466,6 +577,61 @@ mod tests {
             interpolated_points(&heads, &trails, Tick(9), 0.5, CAP),
             None
         );
+    }
+
+    #[test]
+    fn a_tick_lerp_slides_over_the_last_tick_and_holds_before_the_first() {
+        let mut lerp = TickLerp::at(Vec2::ZERO);
+        assert_eq!(lerp.head(0.5), Vec2::ZERO);
+        lerp.begin_tick(Vec2::ZERO);
+        lerp.end_tick(Vec2::new(4.0, 0.0));
+        assert_eq!(lerp.head(0.0), Vec2::ZERO);
+        assert_eq!(lerp.head(0.25), Vec2::new(1.0, 0.0));
+        assert_eq!(lerp.head(1.0), Vec2::new(4.0, 0.0));
+        // The next tick starts where the last ended.
+        lerp.begin_tick(Vec2::new(4.0, 0.0));
+        lerp.end_tick(Vec2::new(4.0, 4.0));
+        assert_eq!(lerp.head(0.5), Vec2::new(4.0, 2.0));
+    }
+
+    /// A local game's bot has no `LifeGeneration` (only humans require one):
+    /// it is still drawn where the sim has it, and a respawn snaps.
+    #[test]
+    fn a_stepped_rider_without_a_life_generation_is_drawn_where_it_rides() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(Time::<Fixed>::default());
+        let start = DVec2::new(100.0, 50.0);
+        let bot = world
+            .spawn((Player, Position(start), Trail::new(start), IsAlive(true)))
+            .id();
+        assert!(world.get::<LifeGeneration>(bot).is_none());
+        let rendered = |world: &World| {
+            let r = world.get::<Rendered>(bot).unwrap();
+            (r.head, r.trail.clone())
+        };
+
+        world.run_system_once(update_stepped_riders).unwrap();
+        assert_eq!(rendered(&world).0, start.as_vec2());
+        // One tick of travel: the head follows, the trail reaches it.
+        let moved = start + DVec2::new(5.0, 0.0);
+        world.run_system_once(remember_tick_start).unwrap();
+        world.get_mut::<Position>(bot).unwrap().0 = moved;
+        world.run_system_once(record_tick).unwrap();
+        world.run_system_once(update_stepped_riders).unwrap();
+        let (head, trail) = rendered(&world);
+        assert!(head.distance(start.as_vec2()) <= 5.0 + 1e-3);
+        assert!(!trail.is_empty() && head != Vec2::ZERO);
+
+        // Death, then a respawn elsewhere: drawn at the new spot at once.
+        world.get_mut::<IsAlive>(bot).unwrap().0 = false;
+        world.run_system_once(update_stepped_riders).unwrap();
+        let spot = DVec2::new(-300.0, 200.0);
+        world
+            .entity_mut(bot)
+            .insert((IsAlive(true), Position(spot), Trail::new(spot)));
+        world.run_system_once(update_stepped_riders).unwrap();
+        assert_eq!(rendered(&world).0, spot.as_vec2());
     }
 
     #[test]

@@ -17,7 +17,7 @@ use lightyear::prelude::*;
 
 use crate::admission::AwaitingHello;
 use crate::figures::FiguresSubscriber;
-use crate::systems::Human;
+use game::rider::Human;
 
 /// Every metric name the server emits (Lightyear's own `transport/*`,
 /// `channel/*` and `packets/*` aside). All start with `server.`, so a
@@ -385,7 +385,7 @@ pub fn update_stats(
     mut samples: ResMut<Samples>,
     mut stats: ResMut<ServerStats>,
     humans: Query<&ControlledBy, (With<Human>, With<shared::Player>)>,
-    bots: Query<(), (With<crate::bot::BotBrain>, With<shared::Player>)>,
+    bots: Query<(), (With<game::bot::BotBrain>, With<shared::Player>)>,
     mut links: Query<
         (
             Entity,
@@ -468,7 +468,7 @@ pub fn update_stats(
 }
 
 /// Write the period's figures to the `metrics` facade.
-pub fn publish(stats: Res<ServerStats>, valve: Option<Res<crate::bot::BotValve>>) {
+pub fn publish(stats: Res<ServerStats>, valve: Option<Res<game::bot::BotValve>>) {
     use metrics::{counter, gauge, histogram};
     gauge!(metric::UPTIME).set(stats.uptime_secs);
     if let Some(valve) = valve {

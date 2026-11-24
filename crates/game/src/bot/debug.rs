@@ -1,10 +1,12 @@
 //! `TRON_BOT_DEBUG` gate + [`shared::BotDebug`] snapshot builder.
 //!
-//! Read once at startup into [`BotDebugConfig`]. When disabled (the default)
+//! The runner reads the env var once at startup into [`BotDebugConfig`]
+//! ([`BotDebugConfig::from_map`]; this crate reads no env). When disabled (the default)
 //! the writer never inserts the component, so production pays zero bandwidth
 //! and emits no per-decision logs.
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::Vec2;
 use shared::physics::nearest;
 use shared::{BotDebug, FLAG_CONVERGING, FLAG_HEAD_ON, rotate_left, rotate_right};
 
@@ -16,19 +18,14 @@ use bots::world::{RiderSnapshot, WorldSnapshot};
 /// Env var gating the bot debug overlay, server writer included.
 pub const BOT_DEBUG_ENV: &str = "TRON_BOT_DEBUG";
 
-/// Server-side gate, read once at startup.
+/// Writer gate, read once at startup by the runner.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct BotDebugConfig {
     pub enabled: bool,
 }
 
 impl BotDebugConfig {
-    /// Read config from process environment.
-    pub fn from_env() -> Self {
-        Self::from_map(&|key| std::env::var(key).ok())
-    }
-
-    /// Test seam: read config from any key-value lookup.
+    /// Read config from any key-value lookup (the runner passes its env).
     pub fn from_map(get: &dyn Fn(&str) -> Option<String>) -> Self {
         Self {
             enabled: get(BOT_DEBUG_ENV).is_some_and(|v| is_truthy(&v)),
@@ -284,7 +281,7 @@ mod tests {
 
     #[test]
     fn writer_off_inserts_no_component() {
-        use bevy::ecs::system::RunSystemOnce;
+        use bevy_ecs::system::RunSystemOnce;
         let mut world = World::new();
         let entity = world.spawn_empty().id();
         world.insert_resource(Fixture {
@@ -298,7 +295,7 @@ mod tests {
 
     #[test]
     fn writer_on_inserts_snapshot() {
-        use bevy::ecs::system::RunSystemOnce;
+        use bevy_ecs::system::RunSystemOnce;
         let mut world = World::new();
         let entity = world.spawn_empty().id();
         let dbg = BotDebug {

@@ -11,7 +11,7 @@ use shared::{PlayerColor, RiderShape};
 
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
-use crate::systems::Human;
+use game::rider::Human;
 
 /// The look a link asked for, used for its rider at admission and kept in sync
 /// afterwards. Lives on the link entity.

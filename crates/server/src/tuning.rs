@@ -3,7 +3,7 @@
 //! Plan: `plans/workbench.md` (local).
 //!
 //! A source of values ([`TuningSource`]) proposes a [`MatchTuning`]; the server
-//! applies it at a break ([`apply_pending`], called by `game::advance_match`):
+//! applies it at a break ([`apply_pending`], in `GameSet::Break`, after `game::round::advance_match`):
 //! the phases `Starting`, `Intermission` and `MatchOver` with at least
 //! [`TUNING_HOLD_TICKS`] of the break left, when every rider is retired and no
 //! trail exists. Nothing is applied in `Free` or in a round. Match rules wait
@@ -27,8 +27,8 @@ use shared::{
 
 use scene::room::{secs_of, ticks_of};
 
-use crate::game::MatchState;
-use crate::turns::TurnRules;
+use game::rider::TurnRules;
+use game::round::MatchState;
 
 /// Seconds of a break that must be left for a change to apply: the clients
 /// must receive the new values before any rider is alive, which is longer than
@@ -381,17 +381,17 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
         }
     }
 
-    if reset_bots && let Some(mut memory) = world.get_resource_mut::<crate::bot::BotMemory>() {
+    if reset_bots && let Some(mut memory) = world.get_resource_mut::<game::bot::BotMemory>() {
         // Rings, geometry and the trail cap are of the old values; every
         // trail is empty anyway.
-        *memory = crate::bot::BotMemory::default();
+        *memory = game::bot::BotMemory::default();
     }
     changes
 }
 
 /// Apply a pending proposal when the match is in a break that allows it. Runs
-/// at the end of `advance_match`, after the tick's step (the riders of a round
-/// that just ended are retired by then).
+/// in `GameSet::Break`, after the tick's `advance_match` (the riders of a round
+/// that just ended are retired by then) and before the status is published.
 pub(crate) fn apply_pending(world: &mut World) {
     crate::roster::apply_roster(world);
     let Some(mut pending) = world.remove_resource::<Pending>() else {
@@ -468,14 +468,18 @@ pub(crate) fn apply_pending(world: &mut World) {
 }
 
 /// Put `source` in `app`: the `Tuning` and `Pending` resources and the poll.
-/// For a match director (the tutorial has no tuning).
+/// For a match director.
 pub fn install(app: &mut App, source: TuningSource) {
     app.insert_resource(Tuning(source));
     app.init_resource::<Pending>();
+    game::configure_sets(app);
     app.add_systems(
         FixedUpdate,
-        // Reads the source before the match applies it.
-        poll_tuning.before(crate::game::advance_match),
+        // Reads the source, then the break applies it (`Break` is after
+        // `advance_match` of `Direct`, which is after `simulate_players`).
+        (poll_tuning, apply_pending)
+            .chain()
+            .in_set(game::GameSet::Break),
     );
 }
 
@@ -548,8 +552,8 @@ mod tests {
         assert!(again.is_empty());
     }
 
-    use crate::game::{Respawns, advance_match};
-    use crate::systems::Human;
+    use game::rider::{Human, Respawns};
+    use game::round::advance_match;
     use shared::{DisplayName, IsAlive, LifeGeneration, Score};
 
     const BREAK: u32 = 100;
@@ -612,6 +616,7 @@ mod tests {
         world.insert_resource(Respawns::ByMatch);
         world.insert_resource(MatchState::new(rules));
         world.insert_resource(TurnRules::default());
+        world.insert_resource(game::draws::Draws::Entropy(rand::random));
         world.spawn((
             Arena,
             WallSegments(arena_walls(shared::ARENA_WIDTH, shared::ARENA_HEIGHT)),
@@ -642,6 +647,7 @@ mod tests {
             for _ in 0..n {
                 self.world.run_system_cached(poll_tuning).unwrap();
                 advance_match(&mut self.world);
+                apply_pending(&mut self.world);
             }
         }
 
@@ -861,7 +867,7 @@ mod tests {
         assert_eq!(room.phase(), MatchPhase::Playing);
     }
 
-    use crate::bot::{BotBrain, BotRoster};
+    use game::bot::{BotBrain, BotRoster};
 
     /// The text of the builtin roster, seated in the room, in a break.
     fn roster_room() -> Room {

@@ -16,10 +16,12 @@ pub mod connection;
 pub mod draft;
 pub mod host;
 pub mod input;
+pub mod local;
 pub mod local_scan;
 pub mod look;
 pub mod menu;
 pub mod platform;
+pub mod play;
 pub mod render;
 pub mod settings;
 pub mod sim;
@@ -117,12 +119,15 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.init_resource::<input::RespawnUi>();
     // The turn keys also switch the spectated rider while dead.
     app.init_resource::<input::SpectateSteps>();
+    // What feeds the game (a session or a local game), and the ordered sets
+    // the simulation sits in (a local game puts its rules in the others).
+    play::add_play_mode(app);
+    game::configure_sets(app);
+    app.add_message::<input::RespawnIntent>();
     app.init_resource::<chat::ChatState>();
     app.init_resource::<chat::ChatLog>();
     // receive_chat reads it; `add_chat` inits it too.
     app.init_resource::<chat::ChatParams>();
-    // receive_chat reads it; the real app also inits it in `add_tutorial`.
-    app.init_resource::<tutorial::TutorialState>();
     app.add_systems(
         PreUpdate,
         (
@@ -131,6 +136,8 @@ pub fn add_input_and_prediction(app: &mut App) {
             input::receive_respawn_replies,
             input::receive_turn_acks,
             input::buffer_keyboard_input,
+            // Space on a dead rider: online, the server places it again.
+            input::send_respawn_request.run_if(in_state(play::PlayMode::Online)),
         )
             .chain()
             .after(bevy::input::InputSystems)
@@ -154,7 +161,12 @@ pub fn add_input_and_prediction(app: &mut App) {
     // lightyear's WriteClientInputs → BufferClientInputs chains), so ActionState
     // is already populated for this tick.
     app.insert_resource(shared::SimulationRole::Client);
-    app.add_systems(FixedUpdate, shared::simulate_players);
+    // In `GameSet::Simulate`, outside `GameRules`: it predicts online and
+    // steps every rider in a local game (`local::start_*` sets the role).
+    app.add_systems(
+        FixedUpdate,
+        shared::simulate_players.in_set(game::GameSet::Simulate),
+    );
 }
 
 /// Reconcile after replication, regardless of Player/Controlled arrival order.
@@ -175,9 +187,10 @@ pub fn attach_local_input(
     };
     for (entity, owner) in &players {
         if owner.is_none_or(|owner| owner.owner == client) {
-            commands
-                .entity(entity)
-                .insert(InputMarker::<shared::PlayerInput>::default());
+            commands.entity(entity).insert((
+                play::LocalRider,
+                InputMarker::<shared::PlayerInput>::default(),
+            ));
         }
     }
 }
@@ -215,6 +228,7 @@ mod tests {
                     .get::<InputMarker<shared::PlayerInput>>(player)
                     .is_some()
             );
+            assert!(world.get::<play::LocalRider>(player).is_some());
             assert!(world.get::<ControlledBy>(player).is_none());
         }
     }

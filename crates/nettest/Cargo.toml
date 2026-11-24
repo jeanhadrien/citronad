@@ -9,6 +9,8 @@ description = "Headless server + client(s) over real UDP loopback with a link co
 shared = { path = "../shared", package = "tron-zero-shared" }
 # Bot brains at the keys of the simulated humans (`humans`, benchmarks only).
 bots = { path = "../bots", package = "tron-zero-bots" }
+# `Human`, the marker the test server's riders carry.
+game = { path = "../game", package = "tron-zero-game" }
 tron-zero-server = { path = "../server" }
 tron-zero-client = { path = "../client" }
 bevy.workspace = true

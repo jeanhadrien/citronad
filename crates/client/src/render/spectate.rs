@@ -8,7 +8,7 @@ use shared::{IsAlive, Player};
 use super::camera::CameraParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
 use crate::input::SpectateSteps;
-use crate::tutorial::TutorialState;
+use crate::tutorial::TutorialView;
 
 /// Who the dead local rider is watching.
 #[derive(Resource, Default, Debug)]
@@ -56,7 +56,7 @@ impl Spectator {
 pub fn update_spectator(
     time: Res<Time>,
     params: Res<CameraParams>,
-    tutorial: Res<TutorialState>,
+    tutorial: TutorialView,
     mut steps: ResMut<SpectateSteps>,
     mut spectator: ResMut<Spectator>,
     own: Query<&IsAlive, (With<Player>, With<OwnRider>)>,

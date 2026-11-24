@@ -8722,11 +8722,27 @@ dependencies = [
  "soft_ratatui",
  "tachyonfx",
  "toml",
+ "tron-zero-game",
  "tron-zero-server",
  "tron-zero-shared",
  "tron-zero-telemetry",
  "web-sys",
  "webbrowser",
+]
+
+[[package]]
+name = "tron-zero-game"
+version = "0.0.0"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_math",
+ "bevy_platform",
+ "glam 0.32.1",
+ "tracing",
+ "tron-zero-bots",
+ "tron-zero-scene",
+ "tron-zero-shared",
 ]
 
 [[package]]
@@ -8759,6 +8775,7 @@ dependencies = [
  "serde_json",
  "tron-zero-bots",
  "tron-zero-client",
+ "tron-zero-game",
  "tron-zero-server",
  "tron-zero-shared",
 ]
@@ -8808,6 +8825,7 @@ dependencies = [
  "toml",
  "tracing",
  "tron-zero-bots",
+ "tron-zero-game",
  "tron-zero-scene",
  "tron-zero-shared",
  "tron-zero-telemetry",

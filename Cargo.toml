@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/shared", "crates/bots", "crates/scene", "crates/server", "crates/telemetry", "crates/client", "crates/lab", "crates/nettest", "crates/perf"]
+members = ["crates/shared", "crates/bots", "crates/scene", "crates/game", "crates/server", "crates/telemetry", "crates/client", "crates/lab", "crates/nettest", "crates/perf"]
 resolver = "2"
 
 # Code style checked by `cargo clippy --workspace --all-targets -- -D warnings`
@@ -20,7 +20,9 @@ print_stderr = "deny"
 # in 3D, PBR, UI, audio, gamepad... which the game never touches).
 bevy = { version = "0.19", default-features = false }
 bevy_app = "0.19"
+bevy_platform = "0.19"
 bevy_ecs = "0.19"
+bevy_math = "0.19"
 bevy_reflect = "0.19"
 lightyear = "0.28"
 # Only for `TransportSystems`, which the lightyear facade does not re-export.

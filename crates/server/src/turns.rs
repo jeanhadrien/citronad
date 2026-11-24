@@ -60,13 +60,12 @@ use shared::protocol::{
     TurnVerdict,
 };
 use shared::{
-    ActionState, Arena, IsAlive, LifeGeneration, NetParams, Player, PlayerInput, TurnCooldown,
-    TurnInterval,
+    ActionState, Arena, IsAlive, LifeGeneration, NetParams, PlayerInput, TurnCooldown, TurnInterval,
 };
 
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
-use crate::systems::Human;
+use game::rider::Human;
 
 /// An accepted command waiting for its execution tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -382,26 +381,6 @@ fn rider_view(alive: &IsAlive, generation: &LifeGeneration, interval: &TurnInter
         alive: alive.0,
         generation: generation.0,
         interval: interval.0,
-    }
-}
-
-/// The room's minimum turn interval, stamped on every rider when it is
-/// spawned ([`stamp_turn_interval`]). `add_game` sets it from the config;
-/// servers without one (tests, the tutorial) keep the shared default.
-#[derive(Resource, Clone, Copy, Debug, Default)]
-pub struct TurnRules {
-    pub interval: TurnInterval,
-}
-
-/// Give a new rider the room's turn interval. It replicates with the rider,
-/// so the client predicts with the server's value from its first tick.
-pub fn stamp_turn_interval(
-    add: On<Add, Player>,
-    rules: Res<TurnRules>,
-    mut riders: Query<&mut TurnInterval>,
-) {
-    if let Ok(mut interval) = riders.get_mut(add.entity) {
-        interval.set_if_neq(rules.interval);
     }
 }
 

@@ -20,14 +20,13 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::PrimaryWindow;
-use lightyear::prelude::Predicted;
-use lightyear::prelude::input::native::InputMarker;
-use shared::{IsAlive, Player, PlayerInput};
+use shared::{IsAlive, Player};
 use telemetry::KeyValue;
 use telemetry::pull::{ClientExport, PullConfig};
 
 use crate::browser::ManagerConfig;
 use crate::connection::{ConnectionPhase, Session};
+use crate::play::LocalRider;
 use crate::settings::PlayerName;
 use crate::stats::{FrameStats, NetStats};
 
@@ -491,14 +490,7 @@ fn publish_samples(
     frame: Res<FrameStats>,
     net: Res<NetStats>,
     session: Res<Session>,
-    riders: Query<
-        &IsAlive,
-        (
-            With<Player>,
-            With<Predicted>,
-            With<InputMarker<PlayerInput>>,
-        ),
-    >,
+    riders: Query<&IsAlive, (With<Player>, With<LocalRider>)>,
     window: Query<&Window, With<PrimaryWindow>>,
     adapter: Option<Res<RenderAdapterInfo>>,
     mut last: Local<Option<f64>>,

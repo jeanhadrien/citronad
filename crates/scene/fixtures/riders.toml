@@ -1,5 +1,5 @@
 # Test steps with riders besides the player, not shipped. Played by the lab
-# (`crates/lab/tests/tutorial.rs`) and the server (`server::tutorial` tests):
+# (`crates/lab/tests/tutorial.rs`) and the game (`game::tutorial` tests):
 # both must see the same thing. Times in seconds (120 ticks a second).
 
 # 1. A scripted rider turns left 0.5 s (tick 60) after placement.

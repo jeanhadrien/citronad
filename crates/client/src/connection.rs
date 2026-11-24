@@ -19,7 +19,7 @@ use std::net::SocketAddr;
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use lightyear::prelude::client::{Connect, Disconnect, InputDelayConfig, RawClient};
-use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
+use lightyear::prelude::input::native::NativeBuffer;
 use lightyear::prelude::*;
 use shared::protocol::{
     HelloReply, JoinRejection, PROTOCOL_ID, SESSION_HEARTBEAT_SECS, SESSION_TIMEOUT_SECS,
@@ -395,6 +395,9 @@ impl Session {
             since: now,
             ticket,
         };
+        // One game at a time: a local game ends before the session's rider
+        // arrives (the menu disables the rows; this covers the rest).
+        commands.queue(crate::local::stop_if_running);
         info!(?client, %address, "Connecting to server");
         // Connect already triggers LinkStart in Lightyear.
         commands.trigger(Connect { entity: client });
@@ -771,9 +774,10 @@ pub fn monitor_connection(
         Option<&ControlledBy>,
         (
             With<shared::Player>,
-            With<Controlled>,
+            // Mine: `attach_local_input` (controlled, owned by this client, with its
+            // input marker) ran just before this system.
+            With<crate::play::LocalRider>,
             With<Predicted>,
-            With<InputMarker<shared::PlayerInput>>,
             With<NativeBuffer<shared::PlayerInput>>,
             With<shared::LifeGeneration>,
         ),
@@ -1098,6 +1102,7 @@ mod tests {
     use super::*;
     use crate::input::keyboard::PendingPress;
     use bevy::ecs::system::RunSystemOnce;
+    use lightyear::prelude::input::native::InputMarker;
 
     const ADDRESS: SocketAddr =
         SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 9);
@@ -1546,6 +1551,7 @@ mod tests {
             shared::LifeGeneration(1),
             Controlled,
             Predicted,
+            crate::play::LocalRider,
             InputMarker::<shared::PlayerInput>::default(),
             NativeBuffer::<shared::PlayerInput>::default(),
         ));

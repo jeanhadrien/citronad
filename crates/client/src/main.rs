@@ -160,6 +160,8 @@ fn main() {
 
     // Input: buffer key presses every frame, consume per fixed tick.
     add_input_and_prediction(&mut app);
+    // A local game (tutorial, practice): `game` in this world, off until started.
+    tron_zero_client::local::add_local(&mut app);
 
     // Rendering.
     app.insert_resource(render::DebugOverlay::from_env());

@@ -1,15 +1,14 @@
 //! The tutorial director: plays steps one attempt at a time for one human, on
-//! the real sim. It replaces the match ([`crate::game`]): nobody respawns, the
-//! director places riders itself, and the replicated `MatchStatus` is a
-//! constant so the client and the protocol stay as they are.
+//! the real sim. It replaces the match ([`crate::round`]): nobody respawns, the
+//! director places riders itself, and the `MatchStatus` is a constant (a plain
+//! entity; the runner adds replication to it, if it replicates).
 //!
 //! An attempt: retire everyone, set the step's walls and seat its other
 //! riders, hold a countdown, apply the scene (every rider placed where the
 //! scene says, the player in a new life so stale turns die, the bot and script
 //! clock back to 0), then judge every tick after the deaths are resolved: pass
 //! or fail, show the result for a moment, then the next step or the same step
-//! again. The status goes out through a shared [`TutorialStatus`] (the hosted
-//! server's handle), never on the wire.
+//! again. The status is the [`TutorialStatus`] resource, rewritten each tick.
 //!
 //! Scene riders play as in any runner of a step: the same placements
 //! (`scene::Scene::place`, seed `scene::step::SEED`), scripts and bot
@@ -17,24 +16,28 @@
 //! scene names.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
 
-use bevy::math::Rect;
-use bevy::prelude::*;
-use lightyear::prelude::*;
-use scene::Action;
-use scene::step::{Area, Death, Judge, PLAYER, RiderState, Step};
+use bevy_app::{App, FixedUpdate};
+use bevy_ecs::prelude::*;
+use bevy_math::{Rect, Vec2};
+use scene::step::{Area, Death, Judge, PLAYER, RiderState};
 use shared::spawn::{SpawnField, placed_at};
 use shared::{
     ActionState, Arena, ArenaSize, DeathCause, DeathLog, DeathRecord, IsAlive, IsColliding,
     LifeGeneration, MatchPhase, MatchStatus, Player, PlayerInput, Position, Rubber, SpeedMult,
     TICK_HZ, WallSegments,
 };
+use tracing::{info, warn};
 
-pub use scene::step::Fail;
+/// `Action` (a scripted move), `SEED` (the seed a step is placed with) and
+/// `Step` are re-exported for the runners, which name no `scene` type of their own.
+pub use scene::Action;
+pub use scene::step::{BUILTIN as TUTORIAL, Fail, SEED, Step};
 
-use crate::bot::{BotBrain, DriveTick};
-use crate::systems::{Human, InitialSpawn};
+use crate::GameSet;
+use crate::bot::{BotBrain, BotDrive, DriveTick};
+use crate::rider::{Human, InitialSpawn, Respawns, retire};
+use crate::round::drain_deaths;
 
 /// Hold before the player is placed: time to read the prompt.
 pub const COUNTDOWN_TICKS: u32 = 2 * TICK_HZ as u32;
@@ -71,24 +74,66 @@ struct Script(BTreeMap<u32, Action>);
 #[derive(Resource, Default)]
 struct TickDeaths(Vec<DeathRecord>);
 
-/// The tutorial's systems around the shared simulation. Call after
-/// `add_core` and `bot::add_drive`.
-pub(crate) fn add_systems(app: &mut App) {
-    app.init_resource::<TickDeaths>();
+/// Make the app play the tutorial `steps` (not empty; [`load`] checks it): the
+/// director resource, nobody respawns ([`Respawns::Never`]), the bots driven
+/// ([`crate::bot::add_drive`]; a runner that adds its own figures to the drive
+/// does so after this call), scripts, the deaths copied for the judge and the
+/// director itself. The runner has configured the sets
+/// ([`crate::configure_sets`]) and puts `simulate_players` in `Simulate`.
+pub fn add_tutorial(app: &mut App, steps: Vec<Step>) {
+    add_tutorial_systems(app);
+    begin_tutorial(app.world_mut(), steps);
+}
+
+/// The tutorial's systems, each running only while the [`Tutorial`] resource
+/// exists, so a runner that plays the tutorial on demand (the client's local
+/// game) registers them once at build and starts and ends a tutorial with
+/// [`begin_tutorial`] / [`end_tutorial`]. Sets are configured and the bots
+/// driven ([`crate::bot::add_drive`]; a runner that adds its own figures to the
+/// drive does so after this call).
+pub fn add_tutorial_systems(app: &mut App) {
+    crate::configure_sets(app);
+    // The tutorial seats its own bots and scripted riders, per step.
+    crate::bot::add_drive(app, crate::bot::BotDebugConfig::default());
+    let running = resource_exists::<Tutorial>;
     app.add_systems(
         FixedUpdate,
         (
-            // Same tick as the bots, read before `bot_brain_input` moves it on.
+            // Same tick as the bots, read before `bot_brain_input` moves it
+            // on: `Input`, before `BotDrive`, so before `simulate_players`.
             script_input
-                .after(crate::systems::handle_respawns)
-                .before(crate::bot::bot_brain_input)
-                .before(shared::simulate_players),
-            // The sim fills the log; `resolve_deaths` drains it.
-            copy_deaths
-                .after(shared::simulate_players)
-                .before(crate::elimination::resolve_deaths),
+                .in_set(GameSet::Input)
+                .before(BotDrive)
+                .run_if(running),
+            // The sim fills the log (`Simulate` comes before `Observe`); the
+            // log is drained at the end of the tick (`Publish`).
+            copy_deaths.in_set(GameSet::Observe).run_if(running),
+            advance_tutorial.in_set(GameSet::Direct).run_if(running),
+            // No match here to drain the log.
+            drain_deaths.in_set(GameSet::Publish).run_if(running),
         ),
     );
+}
+
+/// Start playing `steps` in `world`: the director resource and nobody
+/// respawns ([`Respawns::Never`]). The world's runner has inserted the
+/// `DeathLog`, the draws and the arena.
+pub fn begin_tutorial(world: &mut World, steps: Vec<Step>) {
+    world.insert_resource(Respawns::Never);
+    world.insert_resource(Tutorial::new(steps));
+    world.init_resource::<TickDeaths>();
+    world.init_resource::<DriveTick>();
+}
+
+/// Stop the tutorial: the director, its status and the bot clock go. The riders
+/// and the status entity are the runner's to despawn.
+pub fn end_tutorial(world: &mut World) {
+    world.remove_resource::<Tutorial>();
+    world.remove_resource::<TutorialStatus>();
+    world.remove_resource::<TickDeaths>();
+    world.remove_resource::<Respawns>();
+    world.insert_resource(DriveTick::default());
+    world.insert_resource(crate::bot::BotMemory::default());
 }
 
 /// Each scripted rider's input for this tick: its move due now, else hold
@@ -120,8 +165,9 @@ pub enum Phase {
     Done,
 }
 
-/// What the client shows of the tutorial.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// What the client shows of the tutorial: a resource, rewritten each tick by
+/// [`advance_tutorial`].
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct TutorialStatus {
     /// Index of the current step, and how many there are.
     pub step: usize,
@@ -137,9 +183,6 @@ pub struct TutorialStatus {
     pub fail: Option<Fail>,
 }
 
-/// The shared status a hosted tutorial writes and its handle reads.
-pub type StatusCell = Arc<Mutex<Option<TutorialStatus>>>;
-
 #[derive(Resource)]
 pub struct Tutorial {
     steps: Vec<Step>,
@@ -151,14 +194,13 @@ pub struct Tutorial {
     fail: Option<Fail>,
     /// Decides the attempt while `Playing`; a new one at each placement.
     judge: Judge,
-    out: StatusCell,
-    /// The replicated status entity, spawned on first use.
+    /// The constant `MatchStatus` entity, spawned on first use.
     status: Option<Entity>,
 }
 
 impl Tutorial {
     /// `steps` must not be empty (`load` checks it).
-    pub fn new(steps: Vec<Step>, out: StatusCell) -> Self {
+    pub fn new(steps: Vec<Step>) -> Self {
         Self {
             judge: Judge::new(&steps[0]),
             steps,
@@ -167,7 +209,6 @@ impl Tutorial {
             phase: Phase::Waiting,
             ticks: 0,
             fail: None,
-            out,
             status: None,
         }
     }
@@ -206,8 +247,8 @@ fn rect(area: Area) -> Rect {
     Rect::from_corners(area.min, area.max)
 }
 
-/// Run the tutorial one tick. Runs where `advance_match` runs on a match
-/// server: after the tick's simulation and death resolution.
+/// Run the tutorial one tick. Runs where `advance_match` runs in a match: in
+/// `Direct`, after the tick's simulation and the readers of its deaths.
 pub fn advance_tutorial(world: &mut World) {
     let human = world
         .query_filtered::<(Entity, &IsAlive), With<Human>>()
@@ -320,7 +361,7 @@ fn retire_all(world: &mut World) {
         .filter(|(_, alive)| alive.0)
         .map(|(entity, _)| entity)
         .collect();
-    crate::game::retire(world, &alive);
+    retire(world, &alive);
 }
 
 /// Place every rider of the step where the scene says: the player (`human`)
@@ -431,16 +472,12 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
     retire_all(world);
 }
 
-/// Write the status for the handle, and keep the replicated `MatchStatus` a
+/// Write the [`TutorialStatus`] resource, and keep the `MatchStatus` a
 /// constant "playing, no respawn".
 fn publish(world: &mut World) {
-    let tutorial = world.resource::<Tutorial>();
-    let view = tutorial.view();
-    *tutorial
-        .out
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(view);
-    if tutorial.status.is_none() {
+    let view = world.resource::<Tutorial>().view();
+    world.insert_resource(view);
+    if world.resource::<Tutorial>().status.is_none() {
         let status = MatchStatus {
             rounds: 1,
             round: 1,
@@ -449,9 +486,7 @@ fn publish(world: &mut World) {
             winner: None,
             respawn_now: false,
         };
-        let entity = world
-            .spawn((status, Replicate::to_clients(NetworkTarget::All)))
-            .id();
+        let entity = world.spawn(status).id();
         world.resource_mut::<Tutorial>().status = Some(entity);
     }
 }
@@ -459,18 +494,19 @@ fn publish(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_ecs::schedule::Schedule;
 
     const RIDERS: &str = include_str!("../../scene/fixtures/riders.toml");
 
     /// A tutorial of the first shipped step only (reach), a human not placed.
-    fn setup() -> (World, Entity, StatusCell) {
+    fn setup() -> (World, Entity) {
         let mut world = World::new();
-        let out = StatusCell::default();
         let mut steps = load(scene::step::BUILTIN).unwrap();
         steps.truncate(1);
-        world.insert_resource(Tutorial::new(steps, out.clone()));
+        world.insert_resource(Tutorial::new(steps));
         world.init_resource::<DriveTick>();
         world.init_resource::<crate::bot::BotMemory>();
+        world.init_resource::<crate::bot::BotTickCost>();
         world.init_resource::<TickDeaths>();
         world.spawn((
             shared::Arena,
@@ -489,11 +525,11 @@ mod tests {
                 IsAlive(false),
             ))
             .id();
-        (world, human, out)
+        (world, human)
     }
 
-    fn status(out: &StatusCell) -> TutorialStatus {
-        out.lock().unwrap().clone().unwrap()
+    fn status(world: &World) -> TutorialStatus {
+        world.resource::<TutorialStatus>().clone()
     }
 
     fn run(world: &mut World, ticks: u32) {
@@ -504,12 +540,12 @@ mod tests {
 
     #[test]
     fn an_attempt_places_the_player_in_a_new_life_after_the_countdown() {
-        let (mut world, human, out) = setup();
+        let (mut world, human) = setup();
         run(&mut world, 1);
-        assert_eq!(status(&out).phase, Phase::Countdown);
-        assert_eq!(status(&out).attempt, 1);
+        assert_eq!(status(&world).phase, Phase::Countdown);
+        assert_eq!(status(&world).attempt, 1);
         run(&mut world, COUNTDOWN_TICKS);
-        assert_eq!(status(&out).phase, Phase::Playing);
+        assert_eq!(status(&world).phase, Phase::Playing);
         assert!(world.get::<IsAlive>(human).unwrap().0);
         assert!(world.get::<InitialSpawn>(human).is_none());
         assert_eq!(world.get::<LifeGeneration>(human).unwrap().0, 8);
@@ -524,14 +560,14 @@ mod tests {
 
     #[test]
     fn a_death_fails_and_restarts_the_same_step_in_another_life() {
-        let (mut world, human, out) = setup();
+        let (mut world, human) = setup();
         run(&mut world, 1 + COUNTDOWN_TICKS);
         world.entity_mut(human).insert(IsAlive(false));
         run(&mut world, 1);
-        assert_eq!(status(&out).phase, Phase::Failed);
-        assert_eq!(status(&out).fail, Some(Fail::Death));
+        assert_eq!(status(&world).phase, Phase::Failed);
+        assert_eq!(status(&world).fail, Some(Fail::Death));
         run(&mut world, RESULT_TICKS + COUNTDOWN_TICKS);
-        let now = status(&out);
+        let now = status(&world);
         assert_eq!((now.phase, now.attempt, now.step), (Phase::Playing, 2, 0));
         assert_eq!(now.fail, None);
         assert_eq!(world.get::<LifeGeneration>(human).unwrap().0, 9);
@@ -539,23 +575,23 @@ mod tests {
 
     #[test]
     fn reaching_the_area_passes_and_idling_times_out() {
-        let (mut world, human, out) = setup();
+        let (mut world, human) = setup();
         run(&mut world, 1 + COUNTDOWN_TICKS);
         world
             .entity_mut(human)
             .insert(Position(Vec2::new(450.0, 300.0).as_dvec2()));
         run(&mut world, 1);
-        assert_eq!(status(&out).phase, Phase::Passed);
+        assert_eq!(status(&world).phase, Phase::Passed);
         assert!(!world.get::<IsAlive>(human).unwrap().0, "retired");
         run(&mut world, RESULT_TICKS);
-        assert_eq!(status(&out).phase, Phase::Done);
+        assert_eq!(status(&world).phase, Phase::Done);
 
-        let (mut world, _, out) = setup();
+        let (mut world, _) = setup();
         run(
             &mut world,
             1 + COUNTDOWN_TICKS + load(scene::step::BUILTIN).unwrap()[0].timeout,
         );
-        assert_eq!(status(&out).fail, Some(Fail::Timeout));
+        assert_eq!(status(&world).fail, Some(Fail::Timeout));
     }
 
     #[test]
@@ -564,8 +600,8 @@ mod tests {
         assert_eq!(load(RIDERS).unwrap().len(), 4);
     }
 
-    /// The server's tick as `add_core` orders it, without the network: scripts
-    /// and bots, the sim, the deaths for the judge, the director.
+    /// The tick as `add_tutorial` and a runner order it, without the network:
+    /// scripts and bots, the sim, the deaths for the judge, the director.
     fn tick_schedule() -> Schedule {
         let mut schedule = Schedule::default();
         schedule.add_systems(
@@ -574,7 +610,7 @@ mod tests {
                 crate::bot::bot_brain_input,
                 shared::simulate_players,
                 copy_deaths,
-                // `resolve_deaths` drains the log on a server.
+                // `drain_deaths` empties the log at the end of the tick.
                 |mut log: ResMut<DeathLog>| log.0.clear(),
                 advance_tutorial,
             )
@@ -585,20 +621,21 @@ mod tests {
 
     /// The world of `setup` playing step `index` of the rider fixtures, run up
     /// to the tick that places the scene. The next tick is placement tick 0.
-    fn placed(index: usize) -> (World, Schedule, Entity, StatusCell) {
-        let (mut world, human, out) = setup();
-        let mut tutorial = Tutorial::new(load(RIDERS).unwrap(), out.clone());
+    fn placed(index: usize) -> (World, Schedule, Entity) {
+        let (mut world, human) = setup();
+        let mut tutorial = Tutorial::new(load(RIDERS).unwrap());
         tutorial.step = index;
         world.insert_resource(tutorial);
         world.insert_resource(shared::SimulationRole::Server);
         world.init_resource::<DeathLog>();
         world.init_resource::<crate::bot::SchedulerConfig>();
         world.init_resource::<crate::bot::BotDebugConfig>();
+        world.init_resource::<crate::bot::BotTickCost>();
         let mut schedule = tick_schedule();
         while world.resource::<Tutorial>().phase != Phase::Playing {
             schedule.run(&mut world);
         }
-        (world, schedule, human, out)
+        (world, schedule, human)
     }
 
     fn rider(world: &mut World, name: &str) -> Entity {
@@ -612,7 +649,7 @@ mod tests {
 
     #[test]
     fn a_scripted_rider_follows_its_script_from_the_placement_tick() {
-        let (mut world, mut schedule, _, _) = placed(0);
+        let (mut world, mut schedule, _) = placed(0);
         let guide = rider(&mut world, "guide");
         assert_eq!(
             world.get::<Position>(guide).unwrap().pos_f32(),
@@ -632,14 +669,19 @@ mod tests {
 
     #[test]
     fn deaths_reach_the_judge_by_scene_name() {
-        let (mut world, mut schedule, _, out) = placed(1);
+        let (mut world, mut schedule, _) = placed(1);
         let mut tutorial = world.resource_mut::<Tutorial>();
         assert_eq!(tutorial.attempt, 1);
         tutorial.steps.truncate(2);
-        while status(&out).phase == Phase::Playing {
+        while status(&world).phase == Phase::Playing {
             schedule.run(&mut world);
         }
-        assert_eq!(status(&out).phase, Phase::Passed, "{:?}", status(&out).fail);
+        assert_eq!(
+            status(&world).phase,
+            Phase::Passed,
+            "{:?}",
+            status(&world).fail
+        );
         let alive = world
             .query::<&IsAlive>()
             .iter(&world)
@@ -647,18 +689,16 @@ mod tests {
             .count();
         assert_eq!(alive, 0, "nobody rides while the result shows");
 
-        let (mut world, mut schedule, _, out) = placed(2);
-        while status(&out).phase == Phase::Playing {
+        let (mut world, mut schedule, _) = placed(2);
+        while status(&world).phase == Phase::Playing {
             schedule.run(&mut world);
         }
-        // Re-seating on the next attempt despawns replicated entities: the
-        // nettest `a_tutorial_scene_rider_reaches_the_client_and_is_reseated`.
-        assert_eq!(status(&out).fail, Some(Fail::RiderDead("victim".into())));
+        assert_eq!(status(&world).fail, Some(Fail::RiderDead("victim".into())));
     }
 
     #[test]
     fn a_scene_bot_is_placed_with_a_brain_and_rides() {
-        let (mut world, mut schedule, _, _) = placed(3);
+        let (mut world, mut schedule, _) = placed(3);
         let bot = rider(&mut world, "rival");
         assert!(world.get::<BotBrain>(bot).is_some());
         assert!(world.get::<Script>(bot).is_none());
@@ -675,8 +715,8 @@ mod tests {
             "[step.scene]\nwalls = [[0, -100, 0, 100]]",
             1,
         );
-        let (mut world, _, _) = setup();
-        world.insert_resource(Tutorial::new(load(&text).unwrap(), StatusCell::default()));
+        let (mut world, _) = setup();
+        world.insert_resource(Tutorial::new(load(&text).unwrap()));
         run(&mut world, 1);
         let walls = world.query::<&WallSegments>().single(&world).unwrap();
         assert_eq!(walls.0.len(), 5);

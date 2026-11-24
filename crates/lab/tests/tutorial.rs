@@ -1,7 +1,7 @@
 //! Every step of the shipped tutorial is solvable and not trivial (idling and
 //! its near misses do not pass); steps with
-//! other riders play the same in every run, as the hosted server plays them
-//! (`crates/scene/fixtures/riders.toml`, also run by `server::tutorial`).
+//! other riders play the same in every run, as the client's local game plays them
+//! (`crates/scene/fixtures/riders.toml`, also run by `game::tutorial`).
 
 use std::collections::BTreeMap;
 

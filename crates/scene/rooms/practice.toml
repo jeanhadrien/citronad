@@ -1,0 +1,20 @@
+# The practice room: what a client plays against the roster's bots with no
+# server (embedded in the client through `game::practice::PRACTICE`). Only the
+# game tables of a room file (`scene::room::TABLES`), so it is tuned apart from
+# `crates/server/config/official.toml`, which it starts as a copy of: five
+# last-standing rounds of at most 90 seconds, the default roster.
+
+[match]
+rounds = 5
+intermission_secs = 3
+end_screen_secs = 8
+
+[round]
+secs = 90
+respawn = "next_round"
+last_standing = true
+end_without_humans_secs = 2
+turn_interval_secs = 0.03
+
+[bots]
+roster = "builtin"

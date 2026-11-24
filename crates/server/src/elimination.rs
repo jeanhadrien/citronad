@@ -9,8 +9,8 @@
 use bevy::prelude::*;
 use shared::{DeathLog, Elimination, IsAlive, Player, resolve_eliminations};
 
-use crate::bot::BotBrain;
 use crate::ranked::AccountId;
+use game::bot::BotBrain;
 
 /// Identity the rating pool knows a rider by (`bot:<personality>:<skill>`, or a
 /// human id).
@@ -43,11 +43,12 @@ fn rated_id_of(account: Option<&AccountId>, bot: Option<&BotBrain>) -> Option<Ra
     }
 }
 
-/// Drain the sim's `DeathLog` into [`Eliminations`]. Runs right after
-/// `simulate_players`, so the alive set is the end-of-tick state and nobody
-/// has been despawned yet.
+/// Resolve the sim's `DeathLog` into [`Eliminations`]. Runs in
+/// `GameSet::Observe`, right after `simulate_players`, so the alive set is the
+/// end-of-tick state and nobody has been despawned yet. Only reads the log:
+/// `game` drains it at the end of the tick.
 pub fn resolve_deaths(
-    mut deaths: ResMut<DeathLog>,
+    deaths: Res<DeathLog>,
     mut out: ResMut<Eliminations>,
     riders: RiderIdentities,
 ) {
@@ -64,9 +65,8 @@ pub fn resolve_deaths(
         .filter_map(|(account, bot, _)| rated_id_of(account, bot))
         .collect();
 
-    let records = std::mem::take(&mut deaths.0);
     out.0
-        .extend(resolve_eliminations(&records, rated_id, &alive));
+        .extend(resolve_eliminations(&deaths.0, rated_id, &alive));
     // No consumer exists yet: keep the newest events only, never grow forever.
     let excess = out.0.len().saturating_sub(MAX_PENDING);
     out.0.drain(..excess);

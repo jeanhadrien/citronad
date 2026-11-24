@@ -1,0 +1,350 @@
+//! The client plays the shipped tutorial by itself: no server, no session.
+//!
+//! A headless app (`MinimalPlugins`, Lightyear's `ClientPlugins` running with
+//! no `Client` entity, as in the real client) with the client's input and
+//! local-game wiring. Each step's `solution` is pressed as real `KeyboardInput`
+//! messages, at the ticks the scene counts from placement, and must pass. Then
+//! the game is stopped and nothing of it may remain.
+
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
+use bevy::prelude::*;
+use bevy::state::app::StatesPlugin;
+use bevy::time::TimeUpdateStrategy;
+use game::bot::DriveTick;
+use game::tutorial::{Action, Phase, TutorialStatus};
+use shared::{Arena, DeathLog, IsAlive, Player, SimulationRole};
+use tron_zero_client as tc;
+use tron_zero_client::connection::Session;
+use tron_zero_client::input::{PendingInput, RespawnUi};
+use tron_zero_client::local::{self, LocalGame};
+use tron_zero_client::menu::MenuState;
+use tron_zero_client::play::{LocalKind, LocalRider, PlayMode};
+use tron_zero_client::settings::{RebindState, TurnBindings};
+
+/// Fixed ticks run so far.
+#[derive(Resource, Default)]
+struct Ticks(u32);
+
+fn count_tick(mut ticks: ResMut<Ticks>) {
+    ticks.0 += 1;
+}
+
+fn client() -> App {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.add_plugins(StatesPlugin);
+    app.add_plugins(bevy::input::InputPlugin);
+    // Lightyear's client plugins run, with no `Client` entity: the spike.
+    tc::add_network(&mut app);
+    app.init_resource::<Session>();
+    app.init_resource::<MenuState>();
+    app.init_resource::<TurnBindings>();
+    app.init_resource::<RebindState>();
+    tc::add_input_and_prediction(&mut app);
+    tc::local::add_local(&mut app);
+    app.init_resource::<Ticks>();
+    app.add_systems(FixedLast, count_tick);
+    // One update is exactly one fixed tick.
+    let tick = app.world().resource::<shared::TickRate>().duration();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(tick));
+    // No menu in the way of the keys.
+    {
+        let mut menu = app.world_mut().resource_mut::<MenuState>();
+        menu.open = false;
+        menu.block_this_frame = false;
+    }
+    app.finish();
+    app.cleanup();
+    // The time starts at the first update.
+    app.update();
+    app
+}
+
+/// Run until one more fixed tick has been simulated.
+fn tick(app: &mut App) {
+    let before = app.world().resource::<Ticks>().0;
+    for _ in 0..4 {
+        app.update();
+        let ran = app.world().resource::<Ticks>().0 - before;
+        if ran > 0 {
+            assert_eq!(ran, 1, "one update is one tick");
+            return;
+        }
+    }
+    panic!("no fixed tick ran");
+}
+
+fn press(app: &mut App, key_code: KeyCode) {
+    app.world_mut().write_message(KeyboardInput {
+        key_code,
+        logical_key: Key::Unidentified(NativeKey::Unidentified),
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+}
+
+fn status(app: &App) -> TutorialStatus {
+    app.world().resource::<TutorialStatus>().clone()
+}
+
+fn mode(app: &App) -> PlayMode {
+    *app.world().resource::<State<PlayMode>>().get()
+}
+
+fn entities_with<C: Component>(app: &mut App) -> usize {
+    app.world_mut()
+        .query_filtered::<Entity, With<C>>()
+        .iter(app.world())
+        .count()
+}
+
+#[test]
+fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
+    let steps = game::tutorial::load(game::tutorial::TUTORIAL).unwrap();
+    let mut app = client();
+    assert_eq!(mode(&app), PlayMode::Idle);
+    assert_eq!(
+        *app.world().resource::<SimulationRole>(),
+        SimulationRole::Client
+    );
+
+    local::start_tutorial(app.world_mut(), steps.clone(), shared::TICK_HZ).unwrap();
+    // A second start is refused and changes nothing.
+    assert!(local::start_tutorial(app.world_mut(), steps.clone(), shared::TICK_HZ).is_err());
+    app.update();
+    assert_eq!(mode(&app), PlayMode::Local);
+    assert_eq!(
+        *app.world().resource::<SimulationRole>(),
+        SimulationRole::Server
+    );
+    assert_eq!(entities_with::<LocalRider>(&mut app), 1);
+    assert_eq!(entities_with::<Arena>(&mut app), 1);
+
+    let mut passed = vec![false; steps.len()];
+    let mut guard = 0u32;
+    while status(&app).phase != Phase::Done {
+        guard += 1;
+        assert!(
+            guard < 100_000,
+            "the tutorial does not finish: {:?}",
+            status(&app)
+        );
+        let now = status(&app);
+        if now.phase == Phase::Playing {
+            // Placement tick `d` is the next one: press what the step's
+            // solution turns at it (the press leaves the queue this tick).
+            let at = app.world().resource::<DriveTick>().0;
+            match steps[now.step].solution.get(&at) {
+                Some(Action::Left) => press(&mut app, KeyCode::ArrowLeft),
+                Some(Action::Right) => press(&mut app, KeyCode::ArrowRight),
+                _ => {}
+            }
+        }
+        tick(&mut app);
+        let after = status(&app);
+        assert_ne!(
+            after.phase,
+            Phase::Failed,
+            "step {} failed: {:?}",
+            after.step,
+            after.fail
+        );
+        if after.phase == Phase::Passed {
+            passed[after.step] = true;
+        }
+    }
+    assert!(passed.iter().all(|p| *p), "every step passed: {passed:?}");
+
+    // Leaving: nothing of the game remains and the client predicts again.
+    local::stop(app.world_mut());
+    app.update();
+    assert_eq!(mode(&app), PlayMode::Idle);
+    assert_eq!(entities_with::<Player>(&mut app), 0);
+    assert_eq!(entities_with::<Arena>(&mut app), 0);
+    assert_eq!(entities_with::<LocalGame>(&mut app), 0);
+    assert_eq!(entities_with::<shared::MatchStatus>(&mut app), 0);
+    let world = app.world();
+    assert_eq!(*world.resource::<SimulationRole>(), SimulationRole::Client);
+    assert!(!world.contains_resource::<DeathLog>());
+    assert!(!world.contains_resource::<game::tutorial::Tutorial>());
+    assert!(!world.contains_resource::<TutorialStatus>());
+    assert!(!world.contains_resource::<game::Draws>());
+    assert!(!world.contains_resource::<LocalKind>());
+    assert!(world.resource::<PendingInput>().0.is_empty());
+    assert_eq!(world.resource::<RespawnUi>().pending_generation, None);
+    assert_eq!(world.resource::<DriveTick>().0, 0);
+
+    // The game runs again from clean: a second start plays the first step.
+    local::start_tutorial(app.world_mut(), steps, shared::TICK_HZ).unwrap();
+    app.update();
+    for _ in 0..(game::tutorial::COUNTDOWN_TICKS + 10) {
+        tick(&mut app);
+    }
+    assert_eq!(status(&app).phase, Phase::Playing);
+    assert!(
+        app.world_mut()
+            .query_filtered::<&IsAlive, With<LocalRider>>()
+            .single(app.world())
+            .unwrap()
+            .0
+    );
+    local::stop(app.world_mut());
+}
+
+#[test]
+fn a_tutorial_does_not_start_at_another_rate() {
+    let mut app = client();
+    let steps = game::tutorial::load(game::tutorial::TUTORIAL).unwrap();
+    let err = local::start_tutorial(app.world_mut(), steps, shared::TICK_HZ / 2.0).unwrap_err();
+    assert!(err.contains("Hz"), "{err}");
+    assert!(!app.world().contains_resource::<LocalKind>());
+    assert_eq!(
+        *app.world().resource::<SimulationRole>(),
+        SimulationRole::Client
+    );
+}
+
+/// A practice room with short rounds: two of two seconds, a break of one.
+const SHORT_ROOM: &str = "[match]
+rounds = 2
+intermission_secs = 1
+end_screen_secs = 1
+[round]
+secs = 2
+respawn = \"next_round\"
+last_standing = true
+end_without_humans_secs = 2
+turn_interval_secs = 0.03
+[bots]
+roster = \"builtin\"
+";
+
+#[allow(clippy::unwrap_used, reason = "a test helper")]
+fn match_status(app: &mut App) -> shared::MatchStatus {
+    app.world_mut()
+        .query::<&shared::MatchStatus>()
+        .single(app.world())
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
+    let mut app = client();
+    // A refused room changes nothing.
+    assert!(local::start_practice_with(app.world_mut(), "[match]", shared::TICK_HZ).is_err());
+    assert!(!app.world().contains_resource::<LocalKind>());
+    assert_eq!(
+        *app.world().resource::<SimulationRole>(),
+        SimulationRole::Client
+    );
+
+    local::start_practice_with(app.world_mut(), SHORT_ROOM, shared::TICK_HZ).unwrap();
+    assert!(local::start_practice(app.world_mut(), shared::TICK_HZ).is_err());
+    app.update();
+    assert_eq!(mode(&app), PlayMode::Local);
+    assert_eq!(*app.world().resource::<LocalKind>(), LocalKind::Practice);
+    assert_eq!(entities_with::<LocalRider>(&mut app), 1);
+    let seats = app.world().resource::<game::bot::BotRoster>().0.len();
+    assert!(seats > 0);
+    assert_eq!(entities_with::<game::bot::BotBrain>(&mut app), seats);
+
+    // Idle input: the countdown, a round, a break, the second round. Bots ride.
+    let mut rounds: Vec<(u32, shared::MatchPhase)> = Vec::new();
+    let mut moved = false;
+    let mut last_heads: Option<Vec<Vec2>> = None;
+    for _ in 0..3000 {
+        tick(&mut app);
+        let now = match_status(&mut app);
+        rounds.push((now.round, now.phase));
+        if now.phase == shared::MatchPhase::MatchOver {
+            break;
+        }
+        if now.phase == shared::MatchPhase::Playing {
+            let mut heads: Vec<Vec2> = app
+                .world_mut()
+                .query_filtered::<(&shared::Position, &IsAlive), With<game::bot::BotBrain>>()
+                .iter(app.world())
+                .filter(|(_, alive)| alive.0)
+                .map(|(pos, _)| pos.pos_f32())
+                .collect();
+            heads.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+            if let Some(before) = &last_heads
+                && before.len() == heads.len()
+                && before != &heads
+            {
+                moved = true;
+            }
+            last_heads = Some(heads);
+        }
+    }
+    assert!(moved, "the bots ride during a round");
+    assert!(
+        rounds
+            .iter()
+            .any(|(_, p)| *p == shared::MatchPhase::Playing),
+        "{rounds:?}"
+    );
+    assert!(
+        rounds.iter().any(|(round, _)| *round == 2),
+        "the second round began: {rounds:?}"
+    );
+    assert_eq!(match_status(&mut app).phase, shared::MatchPhase::MatchOver);
+
+    local::stop(app.world_mut());
+    app.update();
+    assert_eq!(mode(&app), PlayMode::Idle);
+    assert_eq!(entities_with::<Player>(&mut app), 0);
+    assert_eq!(entities_with::<Arena>(&mut app), 0);
+    assert_eq!(entities_with::<LocalGame>(&mut app), 0);
+    assert_eq!(entities_with::<shared::MatchStatus>(&mut app), 0);
+    let world = app.world();
+    assert_eq!(*world.resource::<SimulationRole>(), SimulationRole::Client);
+    assert!(!world.contains_resource::<DeathLog>());
+    assert!(!world.contains_resource::<game::MatchState>());
+    assert!(!world.contains_resource::<game::bot::BotRoster>());
+    assert!(!world.contains_resource::<game::Respawns>());
+    assert!(!world.contains_resource::<game::Draws>());
+    assert!(!world.contains_resource::<game::TurnRules>());
+    assert_eq!(world.resource::<DriveTick>().0, 0);
+}
+
+/// Measurement, not a check: what one local practice tick costs on one thread
+/// with the full roster (`cargo test --release -p tron-zero-client --test
+/// local_tutorial -- --ignored --nocapture`). Prints the mean and worst whole
+/// tick and the bots' share of it, over the first 30 seconds of a match.
+#[test]
+#[ignore = "a measurement; run it in release"]
+#[allow(clippy::print_stderr, reason = "the measurement is the output")]
+fn practice_tick_cost_with_the_full_roster() {
+    let mut app = client();
+    local::start_practice(app.world_mut(), shared::TICK_HZ).unwrap();
+    app.update();
+    let ticks = (30.0 * shared::TICK_HZ) as u32;
+    let (mut total, mut worst) = (0.0f64, 0.0f64);
+    let (mut bots, mut bots_worst, mut looking) = (0.0f64, 0.0f64, 0u32);
+    for _ in 0..ticks {
+        let started = std::time::Instant::now();
+        tick(&mut app);
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        total += ms;
+        worst = worst.max(ms);
+        let cost = *app.world().resource::<game::bot::BotTickCost>();
+        if cost.looked > 0 {
+            looking += 1;
+            bots += f64::from(cost.ms);
+            bots_worst = bots_worst.max(f64::from(cost.ms));
+        }
+    }
+    eprintln!(
+        "practice tick: mean {:.3} ms, worst {worst:.3} ms over {ticks} ticks; bots: mean {:.3} ms \
+         over the {looking} ticks that looked, worst {bots_worst:.3} ms; budget {:.2} ms",
+        total / f64::from(ticks),
+        bots / f64::from(looking.max(1)),
+        1000.0 / shared::TICK_HZ,
+    );
+    local::stop(app.world_mut());
+}

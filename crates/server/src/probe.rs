@@ -12,7 +12,7 @@ use shared::probe::{ProbeReply, decode_request, encode_reply};
 use shared::protocol::PROTOCOL_ID;
 
 use crate::admission::{AwaitingHello, MaxPlayers};
-use crate::systems::Human;
+use game::rider::Human;
 
 /// Replies to probes on freshly created client links (a link's first payload). The reply leaves in
 /// PostUpdate; the link is despawned in `Last`, so it is flushed first.

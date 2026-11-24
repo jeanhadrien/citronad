@@ -18,6 +18,7 @@ pub mod game;
 mod look;
 pub mod probe;
 pub mod ranked;
+pub mod replicate;
 pub mod roster;
 pub mod seed;
 pub mod session;
@@ -25,9 +26,9 @@ pub mod stats;
 pub mod systems;
 pub mod tuning;
 pub mod turns;
-pub mod tutorial;
 pub mod web;
 
+use ::game::GameSet;
 use bevy::prelude::*;
 use core::time::Duration;
 use lightyear::prelude::server::*;
@@ -62,7 +63,7 @@ pub fn add_game(
     config: &config::ServerConfig,
     bind: core::net::SocketAddr,
     roster: Vec<bots::config::BotBuild>,
-    debug: bot::BotDebugConfig,
+    debug: ::game::bot::BotDebugConfig,
 ) -> Result<tuning::TuningCell, String> {
     // A rate set on the app (the embedded host, the binary's env var) wins
     // over the config's `[session]`.
@@ -95,17 +96,19 @@ pub fn add_game(
     // A seeded session replays what the server decides alone (`seed`).
     if let Some(seed) = config.session.seed {
         tracing::info!(seed, "Session seed: bot brains and spawn spots are seeded");
-        app.insert_resource(seed::SessionSeed(seed));
     }
+    seed::install(app, config.session.seed);
     app.insert_resource(admission::MaxPlayers(config.server.max_players));
     tracing::info!(ticks = interval.0, "Minimum turn interval");
-    app.insert_resource(turns::TurnRules { interval });
+    app.insert_resource(::game::rider::TurnRules { interval });
     // Before `add_core`: the arena is spawned at startup from the tuning.
     let source = tuning::TuningSource::cell(start);
     let cell = source.state();
     tuning::install(app, source);
     add_core(app, bind, Director::Match(rules));
-    app.world_mut().resource_mut::<game::MatchState>().fog = fog;
+    app.world_mut()
+        .resource_mut::<::game::round::MatchState>()
+        .fog = fog;
     tracing::info!(roster = %config.game.bots.roster, bots = roster.len(), "Bot roster");
     // The roster's text, for the workbench's Bots tab; none in a room without bots.
     if !roster.is_empty() {
@@ -115,10 +118,10 @@ pub fn add_game(
     Ok(cell)
 }
 
-/// What decides who rides when: a match of rounds, or the tutorial's steps.
+/// What decides who rides when: a match of rounds. (The tutorial is a local
+/// game of the client, `game::tutorial`; no server hosts it.)
 pub enum Director {
     Match(shared::MatchRules),
-    Tutorial(tutorial::Tutorial),
 }
 
 /// Everything a server needs except bots, the manager announcer and logging:
@@ -150,8 +153,10 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     // `add_game` inserts the configured cap first; the default only serves tests.
     app.init_resource::<admission::MaxPlayers>();
     // Likewise the turn interval; every rider is stamped with it at spawn.
-    app.init_resource::<turns::TurnRules>();
-    app.add_observer(turns::stamp_turn_interval);
+    app.init_resource::<::game::rider::TurnRules>();
+    app.add_observer(::game::rider::stamp_turn_interval);
+    // Bots and scene riders get their replication when seated (`replicate`).
+    app.add_observer(replicate::replicate_riders);
     // Discovery probes are answered before the transport parses them as packets.
     app.add_systems(
         PreUpdate,
@@ -197,46 +202,59 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     // rollback, so a client must never hold a DeathLog.
     app.init_resource::<shared::DeathLog>();
     app.init_resource::<elimination::Eliminations>();
+    // The tick is `::game::GameSet`: Spawn, Input, Simulate, Observe, Direct,
+    // Break, Publish, chained. Every FixedUpdate system below states its set,
+    // which is its order against `simulate_players` (Input before it, Observe
+    // and after, behind it).
+    ::game::configure_sets(app);
+    app.add_observer(replicate::replicate_status);
     app.add_systems(
         FixedUpdate,
         (
-            systems::handle_respawns,
-            turns::apply_turn_commands,
-            shared::simulate_players,
-            // Reads the death log before `resolve_deaths` drains it.
-            game::count_scores,
-            // Same: reads the log before it is drained.
-            chat::broadcast_kills,
-            // Reads the end-of-tick state before anything is despawned.
-            elimination::resolve_deaths,
-            // Only ranked servers report results (see `ranked`).
-            ranked::forward_eliminations.run_if(resource_exists::<ranked::RankedMode>),
-        )
-            .chain(),
+            // Humans are placed before the bots (`game::bot::respawn_bots`, in
+            // `Spawn` too), which then see them.
+            systems::handle_respawns
+                .in_set(GameSet::Spawn)
+                .before(::game::bot::respawn_bots),
+            // Overwrites Lightyear's native-input fallback; humans' input
+            // before the bots' (`BotDrive`), both before the sim.
+            turns::apply_turn_commands
+                .in_set(GameSet::Input)
+                .before(::game::bot::BotDrive),
+            shared::simulate_players.in_set(GameSet::Simulate),
+            // Everything that reads the death log, after `count_scores` of
+            // `game` (a match): the log is drained only at the end of
+            // `Publish`. `resolve_deaths` reads the end-of-tick state before
+            // anything is despawned.
+            (
+                chat::broadcast_kills,
+                game::count_deaths,
+                elimination::resolve_deaths,
+            )
+                .chain()
+                .in_set(GameSet::Observe)
+                .after(::game::round::count_scores),
+            // Only ranked servers report results (see `ranked`); after the
+            // director, as it always ran.
+            ranked::forward_eliminations
+                .run_if(resource_exists::<ranked::RankedMode>)
+                .in_set(GameSet::Publish),
+        ),
     );
     // The director judges this tick's deaths, then places riders for the next.
     match director {
         Director::Match(rules) => {
-            app.insert_resource(game::Respawns::ByMatch);
-            app.insert_resource(game::MatchState::new(rules).at_rate(rate.hz()));
-            app.add_systems(
-                FixedUpdate,
-                game::advance_match
-                    .after(elimination::resolve_deaths)
-                    .before(ranked::forward_eliminations),
+            ::game::round::add_match(
+                app,
+                ::game::round::MatchState::new(rules).at_rate(rate.hz()),
             );
-        }
-        Director::Tutorial(tutorial) => {
-            app.insert_resource(game::Respawns::Never);
-            app.insert_resource(tutorial);
-            // The tutorial seats its own bots and scripted riders, per step.
-            bot::add_drive(app, bot::BotDebugConfig::default());
-            tutorial::add_systems(app);
+            app.init_resource::<game::RoundClock>();
             app.add_systems(
                 FixedUpdate,
-                tutorial::advance_tutorial
-                    .after(elimination::resolve_deaths)
-                    .before(ranked::forward_eliminations),
+                // Counts what `advance_match` just reported, this tick.
+                game::count_match_events
+                    .in_set(GameSet::Direct)
+                    .after(::game::round::advance_match),
             );
         }
     }

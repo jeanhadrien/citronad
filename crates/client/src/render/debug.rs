@@ -7,15 +7,13 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
-use lightyear::prelude::input::native::InputMarker;
-use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Predicted};
 use shared::{
-    Arena, ArenaSize, BotDebug, Direction, DisplayName, IsAlive, Player, PlayerInput, SimParams,
-    TICK_SECS, TickParams,
+    Arena, ArenaSize, BotDebug, Direction, DisplayName, IsAlive, Player, SimParams, TICK_SECS,
+    TickParams,
 };
 
-use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
+use crate::play::{GameView, LocalRider};
 use crate::tui::UiCamera;
 
 use super::fog::FogGizmos;
@@ -168,12 +166,7 @@ pub fn ray_directions(dir: Vec2) -> [Vec2; 8] {
     ]
 }
 
-type LocalRider = (
-    With<Player>,
-    With<Controlled>,
-    With<Predicted>,
-    With<InputMarker<PlayerInput>>,
-);
+type LocalPlayer = (With<Player>, With<LocalRider>);
 
 type DebugBot = (With<Player>, With<BotDebug>);
 
@@ -185,8 +178,7 @@ pub fn draw_bot_debug(
     arena: Query<&SimParams, With<Arena>>,
     rate: Option<Res<shared::TickRate>>,
     sizes: Query<&ArenaSize, With<Arena>>,
-    locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
-    clients: Query<Entity, (With<Client>, With<Connected>)>,
+    locals: Query<&Rendered, LocalPlayer>,
     bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
     camera: Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
     mut gizmos: Gizmos<FogGizmos>,
@@ -194,7 +186,7 @@ pub fn draw_bot_debug(
     if !overlay.enabled {
         return;
     }
-    let anchor = debug_anchor(&locals, &clients, &camera);
+    let anchor = debug_anchor(&locals, &camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
         .filter(|(_, _, _, _, alive)| alive.0)
@@ -219,18 +211,11 @@ pub fn draw_bot_debug(
 
 /// Resolve the selection anchor: local rider, else camera centre, else origin.
 fn debug_anchor(
-    locals: &Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
-    clients: &Query<Entity, (With<Client>, With<Connected>)>,
+    locals: &Query<&Rendered, LocalPlayer>,
     camera: &Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
 ) -> Vec2 {
-    let local = clients.single().ok().and_then(|client| {
-        locals
-            .iter()
-            .find(|(_, owner)| owner.is_none_or(|owner| owner.owner == client))
-            .map(|(pos, _)| pos.head)
-    });
-    if let Some(pos) = local {
-        return pos;
+    if let Some(pos) = locals.iter().next() {
+        return pos.head;
     }
     camera
         .iter()
@@ -367,20 +352,19 @@ pub fn draw_ray_cells(
 pub fn debug_panel_ui(
     mut contexts: EguiContexts,
     overlay: Res<DebugOverlay>,
-    session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
-    locals: Query<(&Rendered, Option<&ControlledBy>), LocalRider>,
-    clients: Query<Entity, (With<Client>, With<Connected>)>,
+    locals: Query<&Rendered, LocalPlayer>,
     bots: Query<(Entity, &Rendered, &BotDebug, Option<&DisplayName>, &IsAlive), DebugBot>,
     camera: Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
 ) {
-    if !overlay.enabled || menu.open || session.phase() != ConnectionPhase::Playing {
+    if !overlay.enabled || menu.open || !view.live() {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let anchor = debug_anchor(&locals, &clients, &camera);
+    let anchor = debug_anchor(&locals, &camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
         .filter(|(_, _, _, _, alive)| alive.0)

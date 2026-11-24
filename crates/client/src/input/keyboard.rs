@@ -41,14 +41,15 @@ use std::collections::VecDeque;
 
 use crate::chat::ChatState;
 use crate::menu::MenuState;
+use crate::play::{LocalRider, PlayMode};
 use crate::settings::{RebindState, TurnBindings};
 use bevy::ecs::message::MessageReader;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{
-    Client, Connected, ControlledBy, InputTimeline, IsSynced, LocalTimeline, MessageReceiver,
-    MessageSender, Rollback, Tick,
+    Client, Connected, InputTimeline, IsSynced, LocalTimeline, MessageReceiver, MessageSender,
+    Rollback, Tick,
 };
 use shared::ActionState;
 use shared::PlayerInput;
@@ -205,10 +206,28 @@ pub struct RespawnUi {
 #[derive(Resource, Default)]
 pub struct SpectateSteps(pub i32);
 
-type InputReady = (
-    With<InputMarker<PlayerInput>>,
-    With<NativeBuffer<PlayerInput>>,
-);
+/// Space on a dead local rider: it asks to ride again in `generation`'s next
+/// life. Online `send_respawn_request` sends it to the server; a local game's
+/// `local::respawn` places the rider itself.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RespawnIntent {
+    pub generation: u128,
+}
+
+/// The local rider the key queue is read for: online it must be fully set up
+/// for Lightyear (`InputMarker` and its buffer), locally the marker is enough.
+type RiderQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static IsAlive,
+        Option<&'static LifeGeneration>,
+        Has<InputMarker<PlayerInput>>,
+        Has<NativeBuffer<PlayerInput>>,
+    ),
+    With<LocalRider>,
+>;
 
 pub fn buffer_keyboard_input(
     mut key_events: MessageReader<KeyboardInput>,
@@ -224,38 +243,34 @@ pub fn buffer_keyboard_input(
         (Entity, Has<Rollback>),
         (With<Client>, With<Connected>, With<IsSynced<InputTimeline>>),
     >,
-    players: Query<
-        (
-            Entity,
-            &IsAlive,
-            Option<&LifeGeneration>,
-            Option<&ControlledBy>,
-        ),
-        InputReady,
-    >,
-    mut senders: Query<&mut MessageSender<RespawnRequest>>,
+    players: RiderQuery,
+    mode: Option<Res<State<PlayMode>>>,
+    mut intents: MessageWriter<RespawnIntent>,
 ) {
+    let local = mode.is_some_and(|mode| *mode.get() == PlayMode::Local);
     let client = clients.iter().next();
     // Rollback consumes historical ActionState, never the physical queue.
     let rollback = client.is_some_and(|(_, rollback)| rollback);
-    let player = client.and_then(|(client_entity, _)| {
-        players
-            .iter()
-            .find(|(_, _, _, controlled)| controlled.is_none_or(|c| c.owner == client_entity))
-    });
+    // Online: the predicted rider of a synced session. Local: the rider.
+    let player = if local {
+        players.iter().next()
+    } else {
+        client.and_then(|_| players.iter().find(|rider| rider.3 && rider.4))
+    }
+    .map(|(entity, alive, life, ..)| (entity, alive, life));
     if !rollback {
         lifecycle.observe(
-            player.map(|(entity, _, life, _)| (entity, life.map(|l| l.0))),
+            player.map(|(entity, _, life)| (entity, life.map(|l| l.0))),
             &mut pending,
         );
-        let current_life = player.and_then(|(entity, _, life, _)| life.map(|l| (entity, l.0)));
+        let current_life = player.and_then(|(entity, _, life)| life.map(|l| (entity, l.0)));
         if respawn.life != current_life {
             *respawn = RespawnUi {
                 life: current_life,
                 ..Default::default()
             };
         }
-        if player.is_some_and(|(_, alive, _, _)| alive.0) {
+        if player.is_some_and(|(_, alive, _)| alive.0) {
             respawn.pending_generation = None;
             respawn.outcome = None;
         }
@@ -295,7 +310,7 @@ pub fn buffer_keyboard_input(
         if !event.state.is_pressed() || event.repeat {
             continue;
         }
-        let Some((_, alive, life, _)) = player else {
+        let Some((_, alive, life)) = player else {
             continue;
         };
         let key = event.key_code;
@@ -324,12 +339,26 @@ pub fn buffer_keyboard_input(
             && !rollback
             && !alive.0
             && respawn.pending_generation.is_none()
-            && let (Some((client_entity, _)), Some(life)) = (client, life)
-            && let Ok(mut sender) = senders.get_mut(client_entity)
+            && (local || client.is_some())
+            && let Some(life) = life
         {
-            sender.send::<RespawnChannel>(RespawnRequest { generation: life.0 });
+            intents.write(RespawnIntent { generation: life.0 });
             respawn.pending_generation = Some(life.0);
             respawn.outcome = None;
+        }
+    }
+}
+
+/// Online: ask the server to place the rider again.
+pub fn send_respawn_request(
+    mut intents: MessageReader<RespawnIntent>,
+    mut senders: Query<&mut MessageSender<RespawnRequest>, (With<Client>, With<Connected>)>,
+) {
+    for intent in intents.read() {
+        for mut sender in &mut senders {
+            sender.send::<RespawnChannel>(RespawnRequest {
+                generation: intent.generation,
+            });
         }
     }
 }
@@ -402,6 +431,39 @@ fn apply_turn_ack(acks: &mut TurnAckState, ack: TurnAck) {
     }
 }
 
+/// The press that leaves the key queue on this tick, for the rider `entity`:
+/// the one decision both consumers (`read_keyboard` online, `local::write_turns`
+/// locally) share. Observes the rider's life (a new rider or life drops the
+/// queue), empties the queue while the menu or the chat has the keys, keeps a
+/// press waiting while the rider's `TurnCooldown` runs (the sim would not
+/// execute a turn inside the minimum interval), and never lets a press tagged
+/// for a prior life out. A locally dead rider still pops: the death may be a
+/// misprediction (see the module docs).
+pub fn next_press(
+    pending: &mut PendingInput,
+    lifecycle: &mut InputLifecycle,
+    menu: &MenuState,
+    chat: &ChatState,
+    entity: Entity,
+    life: Option<&LifeGeneration>,
+    cooldown: Option<&TurnCooldown>,
+) -> Option<PendingPress> {
+    lifecycle.observe(Some((entity, life.map(|l| l.0))), pending);
+    if menu.captures_input() || chat.captures_input() {
+        pending.0.clear();
+    }
+    // The cooldown read here is the one this tick's simulation starts from.
+    if cooldown.is_some_and(|c| c.0 > 0) {
+        return None;
+    }
+    pending
+        .0
+        .pop_front()
+        // A press tagged for a prior life must never leak into the new life,
+        // even if the lifecycle clear somehow missed it.
+        .filter(|press| Some(press.generation) == life.map(|l| l.0))
+}
+
 /// Pop at most one queued press into this tick's `ActionState` (prediction)
 /// and queue the matching `TurnCommand`, stamped with this very tick, for
 /// delivery.
@@ -430,10 +492,10 @@ pub fn read_keyboard(
             Entity,
             &mut ActionState<PlayerInput>,
             Option<&LifeGeneration>,
-            Option<&ControlledBy>,
             Option<&TurnCooldown>,
         ),
         (
+            With<LocalRider>,
             With<InputMarker<PlayerInput>>,
             With<NativeBuffer<PlayerInput>>,
         ),
@@ -441,36 +503,22 @@ pub fn read_keyboard(
 ) {
     // Match Lightyear's buffering prerequisites: otherwise a press can be
     // consumed without ever entering the network input history.
-    let (client_entity, input_timeline) = client.into_inner();
-    let Some((entity, mut action, life, _, cooldown)) =
-        players.iter_mut().find(|(_, _, _, controlled_by, _)| {
-            controlled_by.is_none_or(|controlled_by| controlled_by.owner == client_entity)
-        })
-    else {
+    let (_, input_timeline) = client.into_inner();
+    let Some((entity, mut action, life, cooldown)) = players.iter_mut().next() else {
         return;
     };
-    lifecycle.observe(Some((entity, life.map(|l| l.0))), &mut pending);
-    if menu.captures_input() || chat.captures_input() {
-        pending.0.clear();
-    }
-    // Inside the minimum turn interval the sim would not execute a turn:
-    // the press waits in the queue for the first tick that allows one. The
-    // cooldown read here is the one this tick's simulation starts from.
-    if cooldown.is_some_and(|c| c.0 > 0) {
-        action.0 = PlayerInput::None;
-        return;
-    }
     // Always set the value for this tick so lightyear can buffer it and
     // apply_turn reads the correct input. None means "no turn this tick",
-    // matching lightyear's continuous-input contract. A locally dead rider
-    // still pops: the death may be a misprediction (see the module docs).
-    let press = pending
-        .0
-        .pop_front()
-        // A press tagged for a prior life must never leak into the new life,
-        // even if the lifecycle clear somehow missed it.
-        .filter(|press| Some(press.generation) == life.map(|l| l.0));
-    let Some(press) = press else {
+    // matching lightyear's continuous-input contract.
+    let Some(press) = next_press(
+        &mut pending,
+        &mut lifecycle,
+        &menu,
+        &chat,
+        entity,
+        life,
+        cooldown,
+    ) else {
         action.0 = PlayerInput::None;
         return;
     };
@@ -528,6 +576,7 @@ mod tests {
                 ActionState::<PlayerInput>::default(),
                 IsAlive(true),
                 LifeGeneration(1),
+                LocalRider,
                 InputMarker::<PlayerInput>::default(),
                 NativeBuffer::<PlayerInput>::default(),
             ))
@@ -555,6 +604,7 @@ mod tests {
     fn same_frame_presses_preserve_order_without_truncation() {
         let (mut world, _, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         let keys = [
             KeyCode::ArrowLeft,
             KeyCode::KeyQ,
@@ -649,6 +699,7 @@ mod tests {
     fn releases_repeats_and_unbound_keys_do_not_queue_turns() {
         let (mut world, _, _) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         for (key_code, state, repeat) in [
             (KeyCode::KeyQ, ButtonState::Released, false),
             (KeyCode::KeyQ, ButtonState::Pressed, true),
@@ -713,6 +764,7 @@ mod tests {
             .push_back(queued(PlayerInput::TurnLeft));
         world.entity_mut(client).remove::<Connected>();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world.run_system_once(buffer_keyboard_input).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
     }
@@ -721,6 +773,7 @@ mod tests {
     fn presses_while_locally_dead_fire_after_a_misprediction_but_not_in_a_new_life() {
         let (mut world, _, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world.get_mut::<IsAlive>(player).unwrap().0 = false;
         for key_code in [KeyCode::KeyQ, KeyCode::KeyK] {
             world.write_message(KeyboardInput {
@@ -764,6 +817,7 @@ mod tests {
             let key_code = KeyCode::Space;
             let (mut world, client, player) = setup();
             world.init_resource::<Messages<KeyboardInput>>();
+            world.init_resource::<Messages<RespawnIntent>>();
             world
                 .entity_mut(client)
                 .insert(MessageSender::<RespawnRequest>::default());
@@ -788,6 +842,14 @@ mod tests {
             world.write_message(press);
             world.run_system_once(buffer_keyboard_input).unwrap();
             assert_eq!(world.resource::<RespawnUi>().pending_generation, Some(4));
+            // One intent, for the life the rider is dead in; the repeat while
+            // the request is pending adds none.
+            let intents: Vec<_> = world
+                .resource::<Messages<RespawnIntent>>()
+                .iter_current_update_messages()
+                .copied()
+                .collect();
+            assert_eq!(intents, [RespawnIntent { generation: 4 }]);
             world
                 .entity_mut(player)
                 .insert((IsAlive(true), LifeGeneration(5)));
@@ -800,6 +862,7 @@ mod tests {
     fn keyboard_collection_during_rollback_keeps_fresh_turn_order() {
         let (mut world, client, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world
             .resource_mut::<PendingInput>()
             .0
@@ -833,6 +896,7 @@ mod tests {
     fn menu_consumes_physical_keys_and_neutralizes_fresh_ticks() {
         let (mut world, _, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world.resource_mut::<MenuState>().open = true;
         world
             .resource_mut::<PendingInput>()
@@ -860,6 +924,7 @@ mod tests {
     fn enter_is_the_chat_key_and_never_requests_respawn() {
         let (mut world, client, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world
             .entity_mut(client)
             .insert(MessageSender::<RespawnRequest>::default());
@@ -877,6 +942,7 @@ mod tests {
     fn typing_in_chat_swallows_turn_and_respawn_keys() {
         let (mut world, client, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world
             .entity_mut(client)
             .insert(MessageSender::<RespawnRequest>::default());
@@ -896,6 +962,7 @@ mod tests {
         for open in [true, false] {
             let (mut world, client, player) = setup();
             world.init_resource::<Messages<KeyboardInput>>();
+            world.init_resource::<Messages<RespawnIntent>>();
             world.insert_resource(MenuState {
                 open,
                 block_this_frame: true,
@@ -948,6 +1015,7 @@ mod tests {
 
         let (mut world, _, _) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world.resource_mut::<RebindState>().capturing = Some((TurnSide::Left, 0));
         // Duplicate of a right-side key: rejected, capture stays open.
         press(&mut world, KeyCode::KeyK);
@@ -987,6 +1055,7 @@ mod tests {
 
         let (mut world, _, _) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         world.resource_mut::<RebindState>().capturing = Some((TurnSide::Right, 1));
         press(&mut world, KeyCode::Escape);
         world.run_system_once(buffer_keyboard_input).unwrap();
@@ -1005,6 +1074,7 @@ mod tests {
     fn presses_pop_in_order_one_per_tick_and_seq_counts_pops() {
         let (mut world, client, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
         let _ = client;
         world.entity_mut(player).insert(LifeGeneration(9));
         world.resource_mut::<InputLifecycle>().observed = Some((player, Some(9)));

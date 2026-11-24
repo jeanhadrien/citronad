@@ -343,6 +343,32 @@ pub struct KillLine {
     pub cause: KillCause,
 }
 
+impl KillLine {
+    /// The line for one death: `names` gives a rider's display name and packed
+    /// RGB color. `None` when the victim, or the killer of a trail death, has
+    /// no name (it left the world). One rule for the server's broadcast and a
+    /// local game's feed.
+    pub fn of(
+        record: &DeathRecord,
+        names: impl Fn(bevy_ecs::entity::Entity) -> Option<(String, u32)>,
+    ) -> Option<Self> {
+        let (victim, victim_color) = names(record.victim)?;
+        let cause = match record.cause {
+            DeathCause::Wall => KillCause::Wall,
+            DeathCause::OwnTrail => KillCause::OwnTrail,
+            DeathCause::Trail(killer) => {
+                let (killer, color) = names(killer)?;
+                KillCause::Trail { killer, color }
+            }
+        };
+        Some(Self {
+            victim,
+            victim_color,
+            cause,
+        })
+    }
+}
+
 /// Client -> server: the rider look the player chose. Sent on
 /// [`SessionChannel`] (ordered), so the newest value always wins. The server
 /// stores it per link; it applies to whichever rider the link owns.
@@ -724,6 +750,49 @@ fn step<T>(start: T, end: T, t: f32) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kill_line_names_the_victim_and_the_killer_and_skips_the_unnamed() {
+        use bevy_ecs::entity::Entity;
+        let (a, b, gone) = (
+            Entity::from_raw_u32(1).unwrap(),
+            Entity::from_raw_u32(2).unwrap(),
+            Entity::from_raw_u32(3).unwrap(),
+        );
+        let names = |e: Entity| match e {
+            e if e == a => Some(("a".to_owned(), 1)),
+            e if e == b => Some(("b".to_owned(), 2)),
+            _ => None,
+        };
+        let record = |victim, cause| DeathRecord {
+            tick: None,
+            victim,
+            cause,
+        };
+        assert_eq!(
+            KillLine::of(&record(a, DeathCause::Trail(b)), names),
+            Some(KillLine {
+                victim: "a".into(),
+                victim_color: 1,
+                cause: KillCause::Trail {
+                    killer: "b".into(),
+                    color: 2
+                },
+            })
+        );
+        assert_eq!(
+            KillLine::of(&record(b, DeathCause::Wall), names).map(|l| l.cause),
+            Some(KillCause::Wall)
+        );
+        assert_eq!(
+            KillLine::of(&record(gone, DeathCause::OwnTrail), names),
+            None
+        );
+        assert_eq!(
+            KillLine::of(&record(a, DeathCause::Trail(gone)), names),
+            None
+        );
+    }
 
     #[test]
     fn sanitize_strips_invisible_and_bidi_characters() {

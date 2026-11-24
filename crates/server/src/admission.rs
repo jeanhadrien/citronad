@@ -17,7 +17,8 @@ use crate::look::LinkLook;
 use crate::ranked::{AccountId, RankedMode, RankedState, TicketClaims, now_ms, verify_ticket};
 use crate::session::SessionLease;
 use crate::stats::{label, metric};
-use crate::systems::{Human, spawn_human};
+use crate::systems::spawn_human;
+use game::rider::Human;
 
 /// Human capacity, from `server.max_players` in the config file. Bots do not count against it: they
 /// are a fixed roster, so counting them would make capacity flicker as they
@@ -295,7 +296,7 @@ pub(crate) fn handle_hello(
                     remote.0,
                     name.clone(),
                     look.copied().unwrap_or_default(),
-                    crate::seed::AdmissionOrder(*admitted),
+                    game::draws::JoinOrder(*admitted),
                 );
                 *admitted += 1;
                 if let Some(account) = account {

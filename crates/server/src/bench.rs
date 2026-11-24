@@ -23,8 +23,8 @@ use bevy::prelude::*;
 use serde_json::{Map, Value, json};
 use shared::MatchPhase;
 
-use crate::game::MatchState;
 use crate::stats::ServerStats;
+use game::round::MatchState;
 
 /// Env var: matches to play before exiting.
 pub const MATCHES_ENV: &str = "BENCH_MATCHES";

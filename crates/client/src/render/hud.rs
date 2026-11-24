@@ -5,13 +5,12 @@
 //! Playing, menu closed, local rider alive.
 
 use bevy::prelude::*;
-use lightyear::prelude::input::native::InputMarker;
-use lightyear::prelude::{Client, Connected, Controlled, ControlledBy, Link, Predicted};
+use lightyear::prelude::{Client, Link};
 use ratatui::layout::{Alignment, Margin, Rect};
-use shared::{Arena, IsAlive, Player, PlayerInput, Rubber, SimParams, SpeedMult};
+use shared::{Arena, IsAlive, Player, Rubber, SimParams, SpeedMult};
 
-use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
+use crate::play::{GameView, LocalRider};
 use crate::sim::NetSim;
 use crate::theme::{RUBBER_AMBER_MAX, RUBBER_RED_MAX, Theme};
 use crate::tui::fx::{Effects, Slot};
@@ -46,8 +45,8 @@ impl Default for HudParams {
 }
 
 // Same visibility rule as the old retained HUD.
-pub fn hud_visible(phase: ConnectionPhase, menu_open: bool, alive: Option<bool>) -> bool {
-    phase == ConnectionPhase::Playing && !menu_open && alive.is_some_and(|a| a)
+pub fn hud_visible(live: bool, menu_open: bool, alive: Option<bool>) -> bool {
+    live && !menu_open && alive.is_some_and(|a| a)
 }
 
 /// The room's physics as the HUD scales by it: the replicated `SimParams` of
@@ -82,7 +81,7 @@ pub struct PingShown {
 /// Unlike the gauges it stays up while dead.
 pub fn draw_status_badge(
     mut tui: ResMut<Tui>,
-    session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
     theme: Res<Theme>,
     params: Res<HudParams>,
@@ -91,7 +90,7 @@ pub fn draw_status_badge(
     links: Query<&Link, With<Client>>,
     mut shown: Local<PingShown>,
 ) {
-    if session.phase() != ConnectionPhase::Playing || menu.open {
+    if !view.live() || menu.open {
         return;
     }
     let now = time.elapsed_secs_f64();
@@ -116,39 +115,22 @@ pub fn draw_status_badge(
 /// The `RUB` and `SPD` gauges.
 pub fn draw_hud(
     mut tui: ResMut<Tui>,
-    session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
     theme: Res<Theme>,
     params: Res<HudParams>,
     arena: Query<&SimParams, With<Arena>>,
-    clients: Query<Entity, (With<Client>, With<Connected>)>,
-    players: Query<
-        (&Rubber, &SpeedMult, &IsAlive, Option<&ControlledBy>),
-        (
-            With<Player>,
-            With<Controlled>,
-            With<Predicted>,
-            With<InputMarker<PlayerInput>>,
-        ),
-    >,
+    players: Query<(&Rubber, &SpeedMult, &IsAlive), (With<Player>, With<LocalRider>)>,
     mut fx: ResMut<Effects>,
     time: Res<Time<Real>>,
     mut was_red: Local<bool>,
     mut readout: Local<(f64, f32)>,
 ) {
-    let local = clients.single().ok().and_then(|client| {
-        players
-            .iter()
-            .find(|(.., owner)| owner.is_none_or(|owner| owner.owner == client))
-    });
-    if !hud_visible(
-        session.phase(),
-        menu.open,
-        local.map(|(_, _, alive, _)| alive.0),
-    ) {
+    let local = players.iter().next();
+    if !hud_visible(view.live(), menu.open, local.map(|(_, _, alive)| alive.0)) {
         return;
     }
-    let Some((rubber, speed, _, _)) = local else {
+    let Some((rubber, speed, _)) = local else {
         return;
     };
     let physics = room_physics(&arena);
@@ -206,8 +188,9 @@ pub fn add_hud(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connection::{ConnectionPhase, Session};
     use bevy::ecs::system::RunSystemOnce;
-    use lightyear::prelude::{PeerId, RemoteId};
+    use lightyear::prelude::{Connected, Controlled, PeerId, Predicted, RemoteId};
 
     #[test]
     fn ping_text_waits_for_a_sample() {
@@ -229,15 +212,11 @@ mod tests {
 
     #[test]
     fn hud_shows_only_while_playing_with_live_rider() {
-        assert!(hud_visible(ConnectionPhase::Playing, false, Some(true)));
-        assert!(!hud_visible(ConnectionPhase::Playing, true, Some(true)));
-        assert!(!hud_visible(ConnectionPhase::Playing, false, Some(false)));
-        assert!(!hud_visible(ConnectionPhase::Playing, false, None));
-        assert!(!hud_visible(
-            ConnectionPhase::Disconnecting,
-            false,
-            Some(true)
-        ));
+        assert!(hud_visible(true, false, Some(true)));
+        assert!(!hud_visible(true, true, Some(true)));
+        assert!(!hud_visible(true, false, Some(false)));
+        assert!(!hud_visible(true, false, None));
+        assert!(!hud_visible(false, false, Some(true)));
     }
 
     #[test]
@@ -259,7 +238,7 @@ mod tests {
                 Player,
                 Controlled,
                 Predicted,
-                InputMarker::<PlayerInput>::default(),
+                LocalRider,
                 Rubber(SimParams::DEFAULT.base_rubber / 2.0),
                 SpeedMult(1.5),
                 IsAlive(true),
@@ -314,34 +293,17 @@ mod tests {
     struct Probe(bool, Option<u32>);
 
     fn update_probe(
-        session: Res<Session>,
+        view: GameView,
         menu: Res<MenuState>,
-        clients: Query<Entity, (With<Client>, With<Connected>)>,
-        players: Query<
-            (&Rubber, &SpeedMult, &IsAlive, Option<&ControlledBy>),
-            (
-                With<Player>,
-                With<Controlled>,
-                With<Predicted>,
-                With<InputMarker<PlayerInput>>,
-            ),
-        >,
+        players: Query<(&Rubber, &SpeedMult, &IsAlive), (With<Player>, With<LocalRider>)>,
         arena: Query<&SimParams, With<Arena>>,
         probe: Option<ResMut<Probe>>,
     ) {
-        let local = clients.single().ok().and_then(|client| {
-            players
-                .iter()
-                .find(|(.., owner)| owner.is_none_or(|owner| owner.owner == client))
-        });
-        let visible = hud_visible(
-            session.phase(),
-            menu.open,
-            local.map(|(_, _, alive, _)| alive.0),
-        );
+        let local = players.iter().next();
+        let visible = hud_visible(view.live(), menu.open, local.map(|(_, _, alive)| alive.0));
         let Some(mut probe) = probe else { return };
         probe.0 = visible;
-        let Some((rubber, _, _, _)) = local.filter(|_| visible) else {
+        let Some((rubber, _, _)) = local.filter(|_| visible) else {
             return;
         };
         probe.1 = Some(rubber_percent(rubber_fraction(

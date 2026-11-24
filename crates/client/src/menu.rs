@@ -1,6 +1,7 @@
 //! The menu on the terminal grid: its state, the Esc rule, and the screens
-//! (`plans/menu.md` §5 and §7). Opening it captures controls but never pauses
-//! the server.
+//! (`plans/menu.md` §5 and §7). Opening it captures controls and never pauses
+//! an online game; a local game's clock stops while it is open
+//! (`local::pause_with_menu`).
 //!
 //! Each frame `menu_frame` builds the open screen as a list of rows from the
 //! game state ([`build`]), feeds keys, mouse and touch to the shared selection
@@ -27,6 +28,7 @@ use crate::host::{HostAction, HostPanel, HostState};
 use crate::input::PendingInput;
 use crate::local_scan::LocalServers;
 use crate::look::{Look, random_look};
+use crate::play::{GameView, LocalKind};
 use crate::render::{CameraSettings, FxSettings, OverlayLevel, shape};
 use crate::settings::{
     MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
@@ -76,9 +78,10 @@ impl MenuState {
     }
 
     /// Escape with nothing to cancel: one screen back. From the main screen it
-    /// closes the menu during a match and does nothing otherwise; a closed
-    /// menu opens on the main screen.
-    fn back(&mut self, phase: ConnectionPhase) {
+    /// closes the menu while a game is on screen (`playing`: an online match or
+    /// a local game) and does nothing otherwise; a closed menu opens on the
+    /// main screen.
+    fn back(&mut self, playing: bool) {
         if !self.open {
             self.open = true;
             self.screen = MenuScreen::Main;
@@ -89,7 +92,7 @@ impl MenuState {
             MenuScreen::Settings | MenuScreen::Rooms | MenuScreen::Leaderboard => {
                 self.screen = MenuScreen::Main;
             }
-            MenuScreen::Main => self.open = phase != ConnectionPhase::Playing,
+            MenuScreen::Main => self.open = !playing,
         }
     }
 }
@@ -103,7 +106,7 @@ pub fn begin_input_frame(mut menu: ResMut<MenuState>) {
 pub fn menu_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut menu: ResMut<MenuState>,
-    session: Res<Session>,
+    view: GameView,
     mut rebind: ResMut<RebindState>,
     mut pending: ResMut<PendingInput>,
     chat: Res<ChatState>,
@@ -118,7 +121,7 @@ pub fn menu_controls(
         } else if focus.editing {
             focus.editing = false;
         } else {
-            menu.back(session.phase());
+            menu.back(view.live());
         }
         menu.block_this_frame = true;
     }
@@ -154,8 +157,14 @@ enum UiAction {
     Host(HostAction),
     /// Join the server this client hosts, on its port.
     JoinMine(u16),
-    /// Start the tutorial (its own server, joined at once).
+    /// Start the tutorial (a local game, on this client).
     Tutorial,
+    /// Start a practice match against the roster's bots (a local game).
+    Practice,
+    /// Close the menu and go on with the local game.
+    Resume,
+    /// End the local game.
+    LeaveLocal,
     /// A ranked room: sign in and fetch a join ticket first.
     ConnectRanked(Endpoint, String),
     StartCapture(TurnSide, usize),
@@ -277,6 +286,8 @@ struct View<'a> {
     name: &'a str,
     host: &'a HostPanel,
     tutorial_error: Option<&'a str>,
+    /// The local game on screen, if any: the online rows are off meanwhile.
+    local: Option<LocalKind>,
     /// A room may be joined now.
     joinable: bool,
     standing: &'a Standing,
@@ -352,19 +363,22 @@ fn build(screen: MenuScreen, v: &View) -> (Screen, Vec<Cmd>) {
 fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
     let t = v.theme;
     let offline = v.phase == ConnectionPhase::Offline;
+    // Free to start a game of any kind: no session and no local game.
+    let free = offline && v.local.is_none();
     let mut head: Vec<Line<'static>> = logo("TRON ZERO")
         .into_iter()
         .map(|l| centered(l, t.accent))
         .collect();
     head.push(Line::default());
     head.push(centered(v.status, t.body));
-    if crate::platform::CAN_HOST {
-        if let Some(line) = &v.host.line {
-            head.push(centered(line.as_str(), t.body));
-        }
-        if let Some(error) = v.tutorial_error {
-            head.push(centered(format!("Tutorial failed: {error}"), t.danger));
-        }
+    if crate::platform::CAN_HOST
+        && let Some(line) = &v.host.line
+    {
+        head.push(centered(line.as_str(), t.body));
+    }
+    if let Some(error) = v.tutorial_error {
+        // The whole line ("Tutorial failed: ..." or "Practice failed: ...").
+        head.push(centered(error, t.danger));
     }
     head.push(Line::default());
 
@@ -377,34 +391,46 @@ fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
                 hint: DEFAULT_NAME.to_owned(),
             },
         )
-        .enabled(offline),
+        .enabled(free),
         Cmd::Name,
     );
-    // The first action follows the connection: play, cancel the attempt, or
-    // leave the match (Escape returns to the game).
-    let (caption, next) = match v.phase {
-        ConnectionPhase::Offline => ("Play (ranked)", UiAction::PlayRanked),
-        ConnectionPhase::Connecting | ConnectionPhase::Synchronizing => {
-            ("Cancel", UiAction::CancelConnect)
-        }
-        ConnectionPhase::Playing => ("Disconnect", UiAction::Disconnect),
-        ConnectionPhase::Disconnecting => ("Disconnecting...", UiAction::None),
-    };
-    let enabled = v.phase != ConnectionPhase::Disconnecting;
-    b.add(Row::action(caption).enabled(enabled), Cmd::Do(next));
+    if let Some(kind) = v.local {
+        // A local game: back to it, or end it (Escape returns to the game too).
+        b.action("Resume", UiAction::Resume);
+        let leave = match kind {
+            LocalKind::Tutorial => "Leave tutorial",
+            LocalKind::Practice => "Leave practice",
+        };
+        b.action(leave, UiAction::LeaveLocal);
+    } else {
+        // The first action follows the connection: play, cancel the attempt,
+        // or leave the match (Escape returns to the game).
+        let (caption, next) = match v.phase {
+            ConnectionPhase::Offline => ("Play (ranked)", UiAction::PlayRanked),
+            ConnectionPhase::Connecting | ConnectionPhase::Synchronizing => {
+                ("Cancel", UiAction::CancelConnect)
+            }
+            ConnectionPhase::Playing => ("Disconnect", UiAction::Disconnect),
+            ConnectionPhase::Disconnecting => ("Disconnecting...", UiAction::None),
+        };
+        let enabled = v.phase != ConnectionPhase::Disconnecting;
+        b.add(Row::action(caption).enabled(enabled), Cmd::Do(next));
+    }
     b.action("Server browser", UiAction::GotoRooms);
     b.action("Leaderboard", UiAction::GotoLeaderboard);
+    if free {
+        b.action("Tutorial", UiAction::Tutorial);
+        b.action("Practice", UiAction::Practice);
+    }
     if crate::platform::CAN_HOST {
-        if offline {
-            b.action("Tutorial", UiAction::Tutorial);
-        }
-        let host = Row::action(v.host.caption).enabled(v.host.action.is_some());
+        let host =
+            Row::action(v.host.caption).enabled(v.host.action.is_some() && v.local.is_none());
         b.add(
             host,
             Cmd::Do(v.host.action.map_or(UiAction::None, UiAction::Host)),
         );
         if let Some(port) = v.host.join_port
-            && offline
+            && free
         {
             b.action("Join my server", UiAction::JoinMine(port));
         }
@@ -795,7 +821,8 @@ pub struct Ctx<'w> {
     servers: Res<'w, LocalServers>,
     host: ResMut<'w, HostState>,
     rate: Option<Res<'w, shared::TickRate>>,
-    tutorial: ResMut<'w, TutorialState>,
+    tutorial: Res<'w, TutorialState>,
+    local: Option<Res<'w, LocalKind>>,
     ranked: ResMut<'w, RankedJoin>,
     standing: ResMut<'w, Standing>,
     accounts: Res<'w, Accounts>,
@@ -828,7 +855,10 @@ impl Ctx<'_> {
             name: &self.name.0,
             host: &host,
             tutorial_error: self.tutorial.error(),
-            joinable: phase == ConnectionPhase::Offline && !self.ranked.busy(),
+            local: self.local.as_deref().copied(),
+            joinable: phase == ConnectionPhase::Offline
+                && self.local.is_none()
+                && !self.ranked.busy(),
             standing: &self.standing,
             browser: &self.browser,
             rooms: &rooms,
@@ -996,7 +1026,9 @@ fn apply(
     now: f64,
 ) {
     let phase = ctx.session.phase();
-    let joinable = phase == ConnectionPhase::Offline && !ctx.ranked.busy();
+    // Online starts need no session and no local game (the rows are off too).
+    let free = phase == ConnectionPhase::Offline && ctx.local.is_none();
+    let joinable = free && !ctx.ranked.busy();
     let join_name = sanitize_name(&ctx.name.0);
     match action {
         UiAction::None => {}
@@ -1018,7 +1050,7 @@ fn apply(
         UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
         UiAction::Refresh => ctx.browser.request_refresh(&ctx.config),
         UiAction::ConnectRoom(endpoint) => {
-            if phase == ConnectionPhase::Offline {
+            if free {
                 menu.screen = MenuScreen::Main;
                 menu.block_this_frame = true;
                 ctx.session.connect(endpoint, &join_name, now, commands);
@@ -1033,7 +1065,7 @@ fn apply(
         }
         UiAction::Host(HostAction::Stop) => ctx.host.stop(&mut ctx.session),
         UiAction::JoinMine(port) => {
-            if phase == ConnectionPhase::Offline {
+            if free {
                 menu.screen = MenuScreen::Main;
                 menu.block_this_frame = true;
                 ctx.host.joined_own();
@@ -1042,17 +1074,33 @@ fn apply(
             }
         }
         UiAction::Tutorial => {
-            if phase == ConnectionPhase::Offline {
+            if free {
                 menu.block_this_frame = true;
                 let hz = ctx
                     .rate
                     .as_deref()
                     .map_or(shared::TICK_HZ, |rate| rate.hz());
-                ctx.tutorial.start(hz);
-                if ctx.tutorial.error().is_none() {
-                    ctx.session.status = "Starting the tutorial...".into();
-                }
+                // Queued: closes the menu on success, sets the error otherwise.
+                TutorialState::start(commands, hz);
             }
+        }
+        UiAction::Practice => {
+            if free {
+                menu.block_this_frame = true;
+                let hz = ctx
+                    .rate
+                    .as_deref()
+                    .map_or(shared::TICK_HZ, |rate| rate.hz());
+                TutorialState::start_practice(commands, hz);
+            }
+        }
+        UiAction::Resume => {
+            menu.open = false;
+            menu.block_this_frame = true;
+        }
+        UiAction::LeaveLocal => {
+            menu.screen = MenuScreen::Main;
+            commands.queue(crate::local::stop_if_running);
         }
         UiAction::ConnectRanked(endpoint, room_id) => {
             if joinable {
@@ -1396,6 +1444,15 @@ mod tests {
         phase: ConnectionPhase,
         rebind: RebindState,
     ) -> (Screen, Vec<Cmd>) {
+        built_with(screen, phase, rebind, None)
+    }
+
+    fn built_with(
+        screen: MenuScreen,
+        phase: ConnectionPhase,
+        rebind: RebindState,
+        local: Option<LocalKind>,
+    ) -> (Screen, Vec<Cmd>) {
         let theme = Theme::default();
         let host = HostPanel {
             caption: "Host a server",
@@ -1416,7 +1473,8 @@ mod tests {
             name: "jh",
             host: &host,
             tutorial_error: None,
-            joinable: phase == ConnectionPhase::Offline,
+            local,
+            joinable: phase == ConnectionPhase::Offline && local.is_none(),
             standing: &standing,
             browser: &browser,
             rooms: &[],
@@ -1464,6 +1522,7 @@ mod tests {
         assert_eq!(playing.rows[1].label, "Disconnect");
         assert!(matches!(cmds[1], Cmd::Do(UiAction::Disconnect)));
         assert!(!labels(&playing).contains(&"Tutorial"));
+        assert!(!labels(&playing).contains(&"Practice"));
 
         let (closing, _) = built(
             MenuScreen::Main,
@@ -1471,6 +1530,69 @@ mod tests {
             RebindState::default(),
         );
         assert!(!closing.rows[1].enabled);
+    }
+
+    #[test]
+    fn a_local_game_swaps_the_connection_row_and_turns_the_online_rows_off() {
+        for (kind, leave) in [
+            (LocalKind::Tutorial, "Leave tutorial"),
+            (LocalKind::Practice, "Leave practice"),
+        ] {
+            let (main, cmds) = built_with(
+                MenuScreen::Main,
+                ConnectionPhase::Offline,
+                RebindState::default(),
+                Some(kind),
+            );
+            assert_eq!(main.rows[1].label, "Resume");
+            assert!(matches!(cmds[1], Cmd::Do(UiAction::Resume)));
+            assert_eq!(main.rows[2].label, leave);
+            assert!(matches!(cmds[2], Cmd::Do(UiAction::LeaveLocal)));
+            assert_eq!(main.start, 1, "the menu opens on Resume");
+            assert!(!main.rows[0].enabled, "the name waits for the game to end");
+            let all = labels(&main);
+            for gone in ["Play (ranked)", "Disconnect", "Tutorial", "Practice"] {
+                assert!(!all.contains(&gone), "{gone} is not offered");
+            }
+            let host = main
+                .rows
+                .iter()
+                .find(|r| r.label == "Host a server")
+                .expect("a host row");
+            assert!(!host.enabled);
+        }
+    }
+
+    #[test]
+    fn the_tutorial_row_is_offered_offline_on_every_target() {
+        let (offline, cmds) = built(
+            MenuScreen::Main,
+            ConnectionPhase::Offline,
+            RebindState::default(),
+        );
+        let at = labels(&offline)
+            .iter()
+            .position(|l| *l == "Tutorial")
+            .expect("a Tutorial row");
+        assert!(matches!(cmds[at], Cmd::Do(UiAction::Tutorial)));
+        let at = labels(&offline)
+            .iter()
+            .position(|l| *l == "Practice")
+            .expect("a Practice row");
+        assert!(matches!(cmds[at], Cmd::Do(UiAction::Practice)));
+    }
+
+    #[test]
+    fn escape_at_the_main_screen_closes_the_menu_in_local_play() {
+        let mut world = test_world();
+        world.insert_resource(State::new(crate::play::PlayMode::Local));
+        world.resource_mut::<MenuState>().open = true;
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        world.run_system_once(menu_controls).unwrap();
+        assert!(!world.resource::<MenuState>().open);
+        assert!(world.resource::<MenuState>().captures_input());
     }
 
     #[test]

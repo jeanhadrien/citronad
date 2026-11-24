@@ -41,7 +41,7 @@ use super::camera::CameraParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
 use crate::theme::Theme;
 use crate::tui::UiCamera;
-use crate::tutorial::TutorialState;
+use crate::tutorial::TutorialView;
 
 /// Render layer of the mask camera and the shapes it draws.
 const MASK_LAYER: usize = 1;
@@ -172,7 +172,7 @@ fn fog_lifecycle(
     mut commands: Commands,
     rules: Query<(), With<FogRules>>,
     arena: Query<&ArenaSize, With<Arena>>,
-    tutorial: Res<TutorialState>,
+    tutorial: TutorialView,
     off: Res<FogDebugOff>,
     view: Res<FogViewParams>,
     look: Res<ArenaLookParams>,

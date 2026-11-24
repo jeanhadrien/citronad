@@ -48,6 +48,10 @@ use toml::{Table, Value};
 
 /// The tables of a config file that are the game's.
 pub const TABLES: [&str; 5] = ["match", "round", "bots", "physics", "arena"];
+/// The practice room: the game tables a client plays against the roster's
+/// bots with no server. Parse it with [`GameConfig::parse`] (the builtin
+/// roster needs no directory).
+pub const PRACTICE: &str = include_str!("../rooms/practice.toml");
 /// The `roster` value that names the roster embedded in the bots crate.
 pub const BUILTIN: &str = "builtin";
 /// Default of `round.end_without_humans_secs`.
@@ -290,6 +294,20 @@ roster = \"builtin\"
              [round]\n{round}\n[bots]\nroster = \"builtin\"\n"
         );
         GameConfig::parse(&text, Path::new("")).map(|(config, _)| config)
+    }
+
+    #[test]
+    fn the_practice_room_holds_only_game_tables_and_plays_without_a_filesystem() {
+        let (config, rest) = GameConfig::parse(PRACTICE, Path::new("")).unwrap();
+        assert!(
+            rest.is_empty(),
+            "left over: {:?}",
+            rest.keys().collect::<Vec<_>>()
+        );
+        let rules = config.rules(shared::TICK_HZ, true).unwrap();
+        assert!(rules.needs_human && rules.rounds >= 1);
+        assert!(config.turn_interval(shared::TICK_HZ).is_ok());
+        assert!(!config.roster().unwrap().is_empty());
     }
 
     #[test]

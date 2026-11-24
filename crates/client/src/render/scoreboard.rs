@@ -3,7 +3,7 @@
 //! and on its own on the end screen of a match. Drawn into the terminal grid.
 
 use bevy::prelude::*;
-use lightyear::prelude::Predicted;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Margin};
 use ratatui::style::Style;
@@ -13,8 +13,8 @@ use shared::{DisplayName, MatchPhase, MatchStatus, Player, PlayerColor, RoundTri
 
 use super::round::PanelParams;
 use crate::chat::ChatState;
-use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
+use crate::play::{GameView, LocalRider};
 use crate::theme::{Rgb, Theme};
 use crate::tui::widgets::panel;
 use crate::tui::{Tui, TuiSet};
@@ -63,19 +63,19 @@ pub fn sort(rows: &mut [Row]) {
 /// Up while in a game with the menu and the chat box closed, when the key is
 /// held or the match is over.
 pub fn visible(
-    phase: ConnectionPhase,
+    live: bool,
     menu_open: bool,
     typing: bool,
     held: bool,
     status: Option<&MatchStatus>,
 ) -> bool {
     let over = status.is_some_and(|s| s.phase == MatchPhase::MatchOver);
-    phase == ConnectionPhase::Playing && !menu_open && !typing && (held || over)
+    live && !menu_open && !typing && (held || over)
 }
 
 pub fn draw_scoreboard(
     mut tui: ResMut<Tui>,
-    session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -88,7 +88,7 @@ pub fn draw_scoreboard(
             Option<&PlayerColor>,
             Option<&Score>,
             Option<&RoundTrip>,
-            Has<Predicted>,
+            Has<LocalRider>,
         ),
         With<Player>,
     >,
@@ -96,7 +96,7 @@ pub fn draw_scoreboard(
 ) {
     let status = status.as_deref().copied();
     shown.0 = visible(
-        session.phase(),
+        view.live(),
         menu.open,
         chat.typing,
         keys.pressed(KEY),
@@ -260,18 +260,12 @@ mod tests {
             phase: MatchPhase::Playing,
             ..MatchStatus::default()
         };
-        let live = ConnectionPhase::Playing;
+        let live = true;
         assert!(visible(live, false, false, true, Some(&playing)));
         assert!(!visible(live, false, false, false, Some(&playing)));
         assert!(visible(live, false, false, false, Some(&over)));
         assert!(!visible(live, true, false, true, Some(&over)));
         assert!(!visible(live, false, true, true, Some(&playing)));
-        assert!(!visible(
-            ConnectionPhase::Connecting,
-            false,
-            false,
-            true,
-            None
-        ));
+        assert!(!visible(false, false, false, true, None));
     }
 }

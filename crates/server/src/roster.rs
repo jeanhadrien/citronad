@@ -12,8 +12,8 @@ use std::fmt;
 use bevy::prelude::*;
 use toml::{Table, Value};
 
-use crate::bot::swap_roster;
-use crate::game::MatchState;
+use game::bot::swap_roster;
+use game::round::MatchState;
 use scene::room::secs_of;
 
 use crate::tuning::{Tuning, hold_ticks, lock, rate_of};

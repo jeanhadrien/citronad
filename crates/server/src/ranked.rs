@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::elimination::Eliminations;
-use crate::systems::Human;
+use game::rider::Human;
 
 const SIGNATURE_LEN: usize = 64;
 /// Allowed clock difference between manager and this server.

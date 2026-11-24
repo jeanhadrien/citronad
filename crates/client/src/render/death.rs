@@ -3,23 +3,21 @@
 //! respawn prompt included). The round bar and banner stay at the top.
 
 use bevy::prelude::*;
-use lightyear::prelude::input::native::InputMarker;
-use lightyear::prelude::{Client, Connected, ControlledBy, Predicted};
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
-use shared::{DisplayName, IsAlive, MatchPhase, MatchStatus, Player, PlayerColor, PlayerInput};
+use shared::{DisplayName, IsAlive, MatchPhase, MatchStatus, Player, PlayerColor};
 
 use super::scoreboard::{ScoreboardShown, draw_scoreboard};
 use super::spectate::Spectator;
-use crate::connection::{ConnectionPhase, Session};
 use crate::input::RespawnUi;
 use crate::menu::MenuState;
+use crate::play::{GameView, LocalRider};
 use crate::theme::{Rgb, Theme};
 use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, stack, text};
 use crate::tui::{Tui, TuiSet};
-use crate::tutorial::TutorialState;
+use crate::tutorial::TutorialView;
 
 /// Shown for a rider whose name has not replicated yet.
 const FALLBACK_NAME: &str = "Player";
@@ -46,17 +44,17 @@ pub fn prompt(alive: bool, respawn: &RespawnUi) -> &'static str {
 const WAIT_TEXT: &str = "Waiting for the next round...";
 
 // Visibility + text in one pure helper so tests skip the ECS:
-// hidden while the menu is open or outside Playing, else the prompt above.
+// hidden while the menu is open or no game is live, else the prompt above.
 // When the match forbids respawning the dead wait for the next round, and the
 // round banner replaces this panel between rounds.
 pub fn death_message(
-    phase: ConnectionPhase,
+    live: bool,
     menu_open: bool,
     alive: Option<bool>,
     respawn: &RespawnUi,
     round: Option<&MatchStatus>,
 ) -> &'static str {
-    if menu_open || phase != ConnectionPhase::Playing {
+    if menu_open || !live {
         return "";
     }
     match (alive, round) {
@@ -107,24 +105,16 @@ fn spectate_lines(
 
 pub fn draw_death(
     mut tui: ResMut<Tui>,
-    session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
     theme: Res<Theme>,
-    clients: Query<Entity, (With<Client>, With<Connected>)>,
-    players: Query<
-        (&IsAlive, Option<&ControlledBy>),
-        (
-            With<Player>,
-            With<Predicted>,
-            With<InputMarker<PlayerInput>>,
-        ),
-    >,
+    players: Query<&IsAlive, (With<Player>, With<LocalRider>)>,
     watched: Query<(Option<&DisplayName>, &PlayerColor), With<Player>>,
     spectator: Res<Spectator>,
     respawn: Res<RespawnUi>,
     round: Option<Single<&MatchStatus>>,
     scoreboard: Res<ScoreboardShown>,
-    tutorial: Res<TutorialState>,
+    tutorial: TutorialView,
     mut fx: ResMut<Effects>,
     mut was_up: Local<bool>,
 ) {
@@ -134,16 +124,11 @@ pub fn draw_death(
         return;
     }
     let round = round.as_deref().copied();
-    let local = clients.iter().next().and_then(|client| {
-        players
-            .iter()
-            .find(|(_, controlled)| controlled.is_none_or(|c| c.owner == client))
-    });
-    let dead = local.map(|(alive, _)| alive.0);
+    let dead = players.iter().next().map(|alive| alive.0);
     // Between rounds the prompt is empty and the banner above says what is
     // going on; the lines below still say who is watched.
-    let prompt = death_message(session.phase(), menu.open, dead, &respawn, round);
-    let shown = !menu.open && session.phase() == ConnectionPhase::Playing && dead == Some(false);
+    let prompt = death_message(view.live(), menu.open, dead, &respawn, round);
+    let shown = !menu.open && view.live() && dead == Some(false);
     let lines = if shown {
         let watching = spectator
             .target()
@@ -193,8 +178,9 @@ pub fn add_death(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connection::{ConnectionPhase, Session};
     use bevy::ecs::system::RunSystemOnce;
-    use lightyear::prelude::{Controlled, PeerId, RemoteId};
+    use lightyear::prelude::{Client, Connected, Controlled, PeerId, Predicted, RemoteId};
 
     fn flat(lines: &[Line<'static>]) -> Vec<String> {
         lines.iter().map(ToString::to_string).collect()
@@ -232,13 +218,7 @@ mod tests {
         world.init_resource::<Probe>();
         world.spawn((Client::default(), RemoteId(PeerId::Server), Connected));
         let rider = world
-            .spawn((
-                Player,
-                Controlled,
-                Predicted,
-                InputMarker::<PlayerInput>::default(),
-                IsAlive(false),
-            ))
+            .spawn((Player, Controlled, Predicted, LocalRider, IsAlive(false)))
             .id();
         world
             .resource_mut::<Session>()
@@ -294,7 +274,7 @@ mod tests {
         };
         let text = |phase, respawn_now| {
             death_message(
-                ConnectionPhase::Playing,
+                true,
                 false,
                 Some(false),
                 &respawn,
@@ -318,30 +298,17 @@ mod tests {
     struct Probe(String);
 
     fn update_probe(
-        session: Res<Session>,
+        view: GameView,
         menu: Res<MenuState>,
-        clients: Query<Entity, (With<Client>, With<Connected>)>,
-        players: Query<
-            (&IsAlive, Option<&ControlledBy>),
-            (
-                With<Player>,
-                With<Predicted>,
-                With<InputMarker<PlayerInput>>,
-            ),
-        >,
+        players: Query<&IsAlive, (With<Player>, With<LocalRider>)>,
         respawn: Res<RespawnUi>,
         round: Option<Single<&MatchStatus>>,
         probe: Option<ResMut<Probe>>,
     ) {
-        let local = clients.iter().next().and_then(|client| {
-            players
-                .iter()
-                .find(|(_, controlled)| controlled.is_none_or(|c| c.owner == client))
-        });
         let text = death_message(
-            session.phase(),
+            view.live(),
             menu.open,
-            local.map(|(alive, _)| alive.0),
+            players.iter().next().map(|alive| alive.0),
             &respawn,
             round.as_deref().copied(),
         );

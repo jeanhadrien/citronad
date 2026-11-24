@@ -24,11 +24,11 @@ use shared::protocol::{
 use crate::connection::{ConnectionPhase, Session};
 use crate::look::Look;
 use crate::menu::MenuState;
+use crate::play::GameView;
 use crate::theme::{Rgb, Theme};
 use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, stack, text};
 use crate::tui::{Tui, TuiSet};
-use crate::tutorial::TutorialState;
 
 /// Lines kept in memory.
 const LOG_CAP: usize = 50;
@@ -205,16 +205,21 @@ pub fn chat_controls(
     mut chat: ResMut<ChatState>,
     mut log: ResMut<ChatLog>,
     session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
     mut senders: Query<&mut MessageSender<ChatSend>, (With<Client>, With<Connected>)>,
 ) {
     chat.swallow_this_frame = false;
-    if session.phase() != ConnectionPhase::Playing || menu.open {
+    // No chat in a local game: Enter does nothing (nobody to talk to).
+    if !view.live() || view.local() || menu.open {
         chat.close();
-        if matches!(
-            session.phase(),
-            ConnectionPhase::Offline | ConnectionPhase::Connecting
-        ) {
+        // (A local game has no session: its kill feed stays.)
+        if !view.local()
+            && matches!(
+                session.phase(),
+                ConnectionPhase::Offline | ConnectionPhase::Connecting
+            )
+        {
             log.0.clear();
         }
         key_events.clear();
@@ -259,7 +264,6 @@ pub fn chat_controls(
 /// Move arriving chat lines and kill notices into the log.
 pub fn receive_chat(
     time: Res<Time<Real>>,
-    tutorial: Res<TutorialState>,
     mut clients: Query<
         (
             &mut MessageReceiver<ChatLine>,
@@ -285,24 +289,27 @@ pub fn receive_chat(
                 params.log_cap,
             );
         }
-        // The tutorial server sends a kill line on every failed attempt.
         for kill in kills.receive() {
-            if tutorial.active() {
-                continue;
-            }
-            log.push(
-                ChatEntry {
-                    name: String::new(),
-                    text: kill_text(&kill),
-                    color: 0,
-                    at,
-                    system: true,
-                    parts: kill_parts(&kill),
-                },
-                params.log_cap,
-            );
+            push_kill(&mut log, &kill, at, params.log_cap);
         }
     }
+}
+
+/// Put a death in the log as a kill-feed line (`at`: real seconds). Online it
+/// comes from the server's `KillLine`; a local game builds the same line with
+/// `KillLine::of`.
+pub fn push_kill(log: &mut ChatLog, kill: &KillLine, at: f64, cap: usize) {
+    log.push(
+        ChatEntry {
+            name: String::new(),
+            text: kill_text(kill),
+            color: 0,
+            at,
+            system: true,
+            parts: kill_parts(kill),
+        },
+        cap,
+    );
 }
 
 /// Top-left chat: no panel, a translucent backing behind the text keeps it
@@ -313,6 +320,7 @@ pub fn draw_chat(
     mut tui: ResMut<Tui>,
     time: Res<Time<Real>>,
     session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
     theme: Res<Theme>,
     chat: Res<ChatState>,
@@ -322,7 +330,7 @@ pub fn draw_chat(
     mut fx: ResMut<Effects>,
     mut newest: Local<f64>,
 ) {
-    if session.phase() != ConnectionPhase::Playing || menu.open {
+    if !view.live() || menu.open {
         return;
     }
     let lines = visible_lines(&log, time.elapsed_secs_f64(), chat.typing, &params);

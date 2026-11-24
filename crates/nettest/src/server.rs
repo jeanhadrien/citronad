@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use game::rider::Human;
 use glam::Vec2;
 use lightyear::prelude::input::native::NativeBuffer;
 use lightyear::prelude::*;
@@ -12,7 +13,6 @@ use shared::{
     Position, Trail,
 };
 use tron_zero_server as ts;
-use ts::systems::Human;
 use ts::turns::TurnLog;
 
 use crate::{Impairment, install_conditioner};
@@ -271,7 +271,7 @@ impl TestServer {
     }
 
     /// Spawn a brainless rider with an explicit look. It is replicated and
-    /// interpolated like a bot but is only a reduced stand-in for
+    /// interpolated like a bot (`replicate_riders`) but is only a reduced stand-in for
     /// `spawn_bot_entity`'s bundle (no bot components).
     pub fn spawn_bot_rider(&mut self, name: &str, color: u32, shape: shared::RiderShape) {
         self.app.world_mut().spawn((
@@ -283,8 +283,6 @@ impl TestServer {
             Position(glam::DVec2::ZERO),
             Direction(Vec2::X),
             IsAlive(true),
-            Replicate::to_clients(NetworkTarget::All),
-            InterpolationTarget::to_clients(NetworkTarget::All),
         ));
     }
 

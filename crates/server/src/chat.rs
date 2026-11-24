@@ -4,16 +4,17 @@
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
-use shared::protocol::{ChatChannel, ChatLine, ChatSend, KillCause, KillLine, sanitize_chat};
-use shared::{DeathCause, DeathLog, DisplayName, PlayerColor};
+use shared::protocol::{ChatChannel, ChatLine, ChatSend, KillLine, sanitize_chat};
+use shared::{DeathLog, DisplayName, PlayerColor};
 
 use crate::admission::AwaitingHello;
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
-use crate::systems::Human;
+use game::rider::Human;
 
 /// Tell every admitted link about this tick's deaths (the kill feed). Reads
-/// the death log without draining it; names are the riders' display names.
+/// the death log (`game` drains it at the end of the tick); names are the
+/// riders' display names.
 pub fn broadcast_kills(
     deaths: Res<DeathLog>,
     names: Query<(&DisplayName, &PlayerColor)>,
@@ -21,21 +22,8 @@ pub fn broadcast_kills(
 ) {
     let name = |e: Entity| names.get(e).ok().map(|(n, c)| (n.0.clone(), c.0));
     for record in &deaths.0 {
-        let Some((victim, victim_color)) = name(record.victim) else {
+        let Some(line) = KillLine::of(record, name) else {
             continue;
-        };
-        let cause = match record.cause {
-            DeathCause::Wall => KillCause::Wall,
-            DeathCause::OwnTrail => KillCause::OwnTrail,
-            DeathCause::Trail(killer) => match name(killer) {
-                Some((killer, color)) => KillCause::Trail { killer, color },
-                None => continue,
-            },
-        };
-        let line = KillLine {
-            victim,
-            victim_color,
-            cause,
         };
         for mut sender in &mut outgoing {
             sender.send::<ChatChannel>(line.clone());

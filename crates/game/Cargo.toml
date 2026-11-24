@@ -1,0 +1,25 @@
+[package]
+name = "tron-zero-game"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "The game as ECS systems for any runner: seats, riders, draws, bot driving, the match and tutorial directors."
+
+[lib]
+name = "game"
+
+[dependencies]
+shared = { path = "../shared", package = "tron-zero-shared" }
+bots = { path = "../bots", package = "tron-zero-bots" }
+scene = { path = "../scene", package = "tron-zero-scene" }
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+# `Rect` of the tutorial's goal area (the type `bevy` re-exports).
+bevy_math.workspace = true
+# `Instant` that also works in the browser (`std::time::Instant` panics there).
+bevy_platform.workspace = true
+glam.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

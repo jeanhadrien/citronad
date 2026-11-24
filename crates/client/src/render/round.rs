@@ -8,13 +8,13 @@ use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::text::Line;
 use shared::{MatchPhase, MatchStatus};
 
-use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
+use crate::play::GameView;
 use crate::theme::Theme;
 use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, panel, stack, text};
 use crate::tui::{Tui, TuiSet};
-use crate::tutorial::TutorialState;
+use crate::tutorial::TutorialView;
 
 /// Banner row: below the round bar, above the centered scoreboard of the end
 /// screen.
@@ -112,17 +112,17 @@ fn match_result(status: &MatchStatus) -> String {
 
 pub fn draw_round(
     mut tui: ResMut<Tui>,
-    session: Res<Session>,
+    view: GameView,
     menu: Res<MenuState>,
     theme: Res<Theme>,
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
-    tutorial: Res<TutorialState>,
+    tutorial: TutorialView,
     mut fx: ResMut<Effects>,
     mut last: Local<Option<(String, String)>>,
 ) {
     // A tutorial has no rounds: its own panel takes the top of the screen.
-    if session.phase() != ConnectionPhase::Playing || menu.open || tutorial.active() {
+    if !view.live() || menu.open || tutorial.active() {
         return;
     }
     let Some(status) = status else {

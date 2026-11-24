@@ -811,8 +811,8 @@ pub fn spawn_announcer(
 /// Copy live human/bot counts into the atomics the announcer thread reads.
 pub fn publish_player_count(
     probe: Res<PlayerCountProbe>,
-    humans: Query<(), (With<crate::systems::Human>, With<shared::Player>)>,
-    bots: Query<(), (With<crate::bot::BotBrain>, With<shared::Player>)>,
+    humans: Query<(), (With<game::rider::Human>, With<shared::Player>)>,
+    bots: Query<(), (With<game::bot::BotBrain>, With<shared::Player>)>,
 ) {
     probe
         .0

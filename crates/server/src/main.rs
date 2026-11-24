@@ -154,7 +154,7 @@ fn main() {
         std::process::exit(2);
     });
     // The bot debug gate is read once from the environment.
-    let debug = bot::BotDebugConfig::from_env();
+    let debug = bot::debug_from_env();
     // `TRON_TICK_HZ` (dev loops) overrides the config's `[session] tick_hz`.
     match shared::TickRate::from_env() {
         Ok(Some(hz)) => {
@@ -195,10 +195,10 @@ fn main() {
 
     // Bot looks run on a pool here; the embedded host never builds one.
     if let Some(threads) = bot::BotThreads::from_env() {
-        app.insert_resource(threads);
+        app.insert_resource(game::bot::BotFan::new(threads));
     }
     // `BOT_VALVE=off` (benchmarks): the bots keep their own detail level.
-    match bot::BotValve::from_env() {
+    match bot::load::valve_from_env() {
         Ok(Some(valve)) => {
             tracing::info!("Bot valve off: the detail level is never capped");
             app.insert_resource(valve);
