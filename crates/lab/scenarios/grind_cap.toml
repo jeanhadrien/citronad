@@ -1,7 +1,7 @@
-# Five-second grinds under a parallel arena-class wall at several distances
-# (2, 4, 6, 9, 12 u, and a control with no wall). Boundary walls count as
-# pay ARENA_WALL_GRIND of the trail strength over the full GRIND_RANGE.
-# Terminal target speed should rise with closeness and stay under the arena cap.
+# Five-second grinds under a parallel wall at several distances (2, 4, 6, 9,
+# 12 u, and a control with no wall). Grinding is flat: every wall nearer than
+# GRIND_RANGE (10) pays the same, the one at 12 u nothing, and none beyond
+# one wall's terminal speed.
 arena = [8000, 8000]
 until = 900
 walls = [

@@ -312,13 +312,21 @@ impl Net {
             .map(|c| c.player_id().expect("player id"))
             .collect();
         for (lane, id) in ids.iter().enumerate() {
-            let start = Vec2::new(-1000.0, -1000.0 + 700.0 * lane as f32);
-            self.server.place_rider(id, start, Vec2::X);
+            self.server.place_rider(id, lane_start(lane), Vec2::X);
         }
         // Let replication deliver the pose and any rollback finish.
         self.run_server_ticks(180);
         ids
     }
+}
+
+/// The start of rider `lane`, heading +x: near the default arena's lower
+/// left, the lanes 250 units apart.
+pub fn lane_start(lane: usize) -> Vec2 {
+    Vec2::new(
+        -shared::ARENA_WIDTH * 0.5 + 100.0,
+        -shared::ARENA_HEIGHT * 0.5 + 100.0 + 250.0 * lane as f32,
+    )
 }
 
 /// Alternating left/right presses `spacing` ticks apart starting at

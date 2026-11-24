@@ -193,10 +193,10 @@ mod tests {
     fn rubber_warning_thresholds_are_inclusive() {
         let theme = Theme::default();
         let color = |f| theme.rubber_color(f, RUBBER_RED_MAX, RUBBER_AMBER_MAX);
-        assert_eq!(color(0.56), theme.accent);
-        assert_eq!(color(0.55), theme.warn);
-        assert_eq!(color(0.34), theme.warn);
-        assert_eq!(color(0.33), theme.danger);
+        assert_eq!(color(RUBBER_AMBER_MAX + 0.01), theme.accent);
+        assert_eq!(color(RUBBER_AMBER_MAX), theme.warn);
+        assert_eq!(color(RUBBER_RED_MAX + 0.01), theme.warn);
+        assert_eq!(color(RUBBER_RED_MAX), theme.danger);
         assert_eq!(color(0.0), theme.danger);
     }
 

@@ -4,7 +4,7 @@ until = 400
 
 [[rider]]
 name = "a"
-at = [900, 0]
+at = [1050, 0]
 heading = "+x"
 script = ["200 respawn"]
 

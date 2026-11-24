@@ -1,6 +1,6 @@
 # Grind 6 units under a long wall (slide boost), then leave it (decay).
-arena = [2400, 2400]
-until = 600
+arena = [4000, 4000]
+until = 900
 walls = [[-1000, 6, 1100, 6]]
 
 [[rider]]

@@ -267,10 +267,13 @@ mod tests {
     #[test]
     fn net_defaults_follow_the_rate_in_seconds() {
         assert_eq!(NetParams::at(TICK_HZ), NetParams::DEFAULT);
-        let slow = NetParams::at(60.0);
-        assert_eq!((slow.late_window_ticks, slow.resend_ticks), (6, 24));
-        let fast = NetParams::at(240.0);
-        assert_eq!((fast.late_window_ticks, fast.resend_ticks), (24, 96));
+        let d = NetParams::DEFAULT;
+        let slow = NetParams::at(TICK_HZ / 2.0);
+        assert_eq!(slow.late_window_ticks * 2, d.late_window_ticks);
+        assert_eq!(slow.resend_ticks * 2, d.resend_ticks);
+        let fast = NetParams::at(TICK_HZ * 2.0);
+        assert_eq!(fast.late_window_ticks, d.late_window_ticks * 2);
+        assert_eq!(fast.resend_ticks, d.resend_ticks * 2);
         assert_eq!(fast.queue_cap, NetParams::DEFAULT.queue_cap);
         assert_eq!(fast.max_lead_ticks, NetParams::DEFAULT.max_lead_ticks);
         assert!(slow.resend_ticks > slow.late_window_ticks);

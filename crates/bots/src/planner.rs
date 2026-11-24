@@ -1385,9 +1385,13 @@ mod tests {
         let world = world(
             Vec::new(),
             vec![rider(
-                Vec2::new(ARENA_WIDTH * 0.5 - 150.0, 0.0),
+                // 0.42 s from the wall.
+                Vec2::new(ARENA_WIDTH * 0.5 - 0.42 * shared::BASE_SPEED, 0.0),
                 Vec2::X,
-                vec![Vec2::new(ARENA_WIDTH * 0.5 - 200.0, 0.0)],
+                vec![Vec2::new(
+                    ARENA_WIDTH * 0.5 - 0.42 * shared::BASE_SPEED - 50.0,
+                    0.0,
+                )],
             )],
         );
         let outcome = decide(&world, &params(4000, 0.0));
@@ -1428,15 +1432,17 @@ mod tests {
     #[test]
     fn a_trail_to_the_side_gets_a_lane_aimed_beside_it() {
         let me = rider(Vec2::ZERO, Vec2::X, vec![Vec2::new(-30.0, 0.0)]);
-        let world = world(Vec::new(), vec![me, along_y(150.0, -500.0, 500.0)]);
+        // 0.3 s of travel to the left: inside the lane reach and the horizon.
+        let side = 0.3 * shared::BASE_SPEED;
+        let world = world(Vec::new(), vec![me, along_y(side, -500.0, 500.0)]);
         let params = params(4000, 0.0);
-        let lanes = lanes(
-            &context(&atlas(&world), 0, &params),
-            &mut Scratch::default(),
-        );
-        // 150 units to the left, at 2.5 units a tick, less the gap kept.
+        let atlas = atlas(&world);
+        let cx = context(&atlas, 0, &params);
+        let lanes = lanes(&cx, &mut Scratch::default());
+        // At the bot's step, less the gap kept.
+        let at = ((side - params.tuning.lanes.grind_gap) / cx.step).floor() as u32;
         let step = lanes.iter().find(|m| {
-            m.kind == Kind::Dodge && m.turns()[0].action == Action::Left && m.turns()[1].at == 55
+            m.kind == Kind::Dodge && m.turns()[0].action == Action::Left && m.turns()[1].at == at
         });
         assert!(step.is_some(), "{lanes:?}");
     }
@@ -1480,10 +1486,17 @@ mod tests {
             )
         };
         let mut scratch = Scratch::default();
-        // 50 units to the wall: turning after 4 ticks leaves 40 (outside the
-        // 30-unit zone), after 18 ticks 5 (inside it, past the free approach).
+        // 50 units to the wall: turning after 4 ticks leaves most of them
+        // (outside the zone); the late turn leaves half the gap where the
+        // approach starts braking (`v / k`), past the free approach.
+        let step = shared::BASE_SPEED * shared::TICK_SECS;
+        let brakes = shared::BASE_SPEED / shared::RUBBER_APPROACH_PER_SEC;
         let early = only(&world, turn(4), &mut scratch);
-        let late = only(&world, turn(18), &mut scratch);
+        let late = only(
+            &world,
+            turn(((50.0 - 0.5 * brakes) / step) as u32),
+            &mut scratch,
+        );
         assert_eq!(early.terms.rubber, 0.0);
         assert!(late.terms.rubber < 0.0, "{:?}", late.terms);
     }

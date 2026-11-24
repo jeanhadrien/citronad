@@ -541,7 +541,8 @@ mod tests {
         let mut keys = Vec::new();
         changed_keys("physics", &SimParams::DEFAULT, &new, &mut keys);
         assert_eq!(keys.len(), 2, "{keys:?}");
-        assert!(keys[0].starts_with("physics.base_speed 300"));
+        let old = format!("physics.base_speed {}", SimParams::DEFAULT.base_speed);
+        assert!(keys[0].starts_with(&old), "{keys:?}");
         let mut again = Vec::new();
         changed_keys("physics", &new, &new, &mut again);
         assert!(again.is_empty());

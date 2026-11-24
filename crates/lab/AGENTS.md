@@ -47,7 +47,7 @@ from tick 0, read the trace and the PNG. It also measures bots.
 ## Tests
 
 - `cargo nextest run -p tron-zero-lab` (about 40 s): mechanics, golden traces, and the bot gates (`tests/gates.rs`, `tests/roster.rs`) with loose thresholds.
-- `scenarios/goldens.protocol` is stamped at protocol version 21 (replicated `SimParams`, `NetParams`, `ArenaSize`, the `FogRules` radii) with no golden trace changed; `small_arena.toml` is the golden of a non-square 800 x 600 arena. A `Lab` has `params()` (the scenario's `[physics]`, else the defaults), which the stats and the PNG read; `tests/arena.rs` plays bots in 6000 x 3000, 12000 and small or wide arenas and reads a scenario's `[physics]`.
+- `scenarios/goldens.protocol` is stamped at protocol version 23 (exact contacts, the converging rubber approach, f64 geometry; the scenarios re-authored for the retuned physics: 200 u/s, flat grind within 10 u); `small_arena.toml` is the golden of a non-square 800 x 600 arena. A `Lab` has `params()` (the scenario's `[physics]`, else the defaults), which the stats and the PNG read; `tests/arena.rs` plays bots in 6000 x 3000, 12000 and small or wide arenas and reads a scenario's `[physics]`.
 - An intended change of behaviour re-blesses goldens: `LAB_BLESS=1` (add `LAB_BLESS_NO_BUMP=1` when the protocol version did not change). Review the golden diff.
 - A gate threshold is loosened only with a measured before/after in the commit message.
 

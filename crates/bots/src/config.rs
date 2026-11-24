@@ -389,23 +389,26 @@ mod tests {
         assert_ne!(build.rating_id(), retuned.rating_id());
     }
 
-    /// The ids the roster had before `race_max_ticks` and `max_ticks` joined
-    /// `[tuning]` at their old values: the keys must not rename rated bots.
+    /// A key added to `[tuning]` at its old constant value stays out of the
+    /// hash, so adding it renames no rated bot; another value joins it.
     #[test]
     fn keys_added_at_their_legacy_values_keep_the_rating_ids() {
-        let expected = [
-            ("Moth (Medium)", "92fca48a"),
-            ("Viper (Hard)", "139bcd72"),
-            ("Blade (Hard)", "330c8538"),
-            ("Atlas (Hard)", "ed26a317"),
-            ("Ghost (Hard)", "3014e09c"),
-            ("Escher (Artist)", "1fc65280"),
-        ];
-        let builds = crate::roster::builtin().unwrap();
-        assert_eq!(builds.len(), expected.len());
-        for (build, (name, hash)) in builds.iter().zip(expected) {
-            assert_eq!(build.rating_id(), format!("bot:{name}:{hash}"));
+        for (section, key, legacy) in LEGACY_KEYS {
+            let with = |value: Option<i64>| {
+                let mut inner = toml::Table::new();
+                inner.insert("other".into(), toml::Value::Integer(1));
+                if let Some(value) = value {
+                    inner.insert(key.into(), toml::Value::Integer(value));
+                }
+                let mut table = toml::Table::new();
+                table.insert(section.into(), toml::Value::Table(inner));
+                drop_legacy_keys(&mut table);
+                table
+            };
+            assert_eq!(with(Some(legacy)), with(None), "{section}.{key}");
+            assert_ne!(with(Some(legacy + 1)), with(None), "{section}.{key}");
         }
+        let builds = crate::roster::builtin().unwrap();
         // A changed horizon is a different bot.
         let mut wider = builds[0].clone();
         wider.tuning.search.race_max_secs *= 2.0;

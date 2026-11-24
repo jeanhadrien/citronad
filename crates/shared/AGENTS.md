@@ -42,11 +42,11 @@ build on it.
 
 ## Gameplay invariants (summary)
 
-120 ticks/s, base speed 300 u/s, 1500x1100 arena, at most one turn per tick and
+120 ticks/s, base speed 200 u/s, 1500x1100 arena, at most one turn per tick and
 two turns of a rider at least its `TurnInterval` apart (the room's
 `turn_interval_secs`, default `MIN_TURN_INTERVAL_SECS` 0.03 s = 4 ticks, rounded
 up; a turn inside the predicted `TurnCooldown` is not executed; each turn costs
-5% of cruise speed, floored at 0.3x), trail cap `TRAIL_MAX_LENGTH` (2400),
+5% of cruise speed, floored at 0.3x), trail cap `TRAIL_MAX_LENGTH` (2000),
 rubber max 120 (about 28 ticks to die at base speed, 18 at the cap, above the
 12-tick late window), speed capped at `MAX_SPEED_MULT` 3.0 and earned by
 grinding within `GRIND_RANGE` of any trail (own trail from

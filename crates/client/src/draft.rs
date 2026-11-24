@@ -805,7 +805,6 @@ mod tests {
     fn the_default_draft_is_the_local_rooms() {
         let draft = base();
         assert_eq!(draft.physics, SimParams::DEFAULT);
-        assert_eq!(draft.rules.rounds, 5);
         assert!(!draft.fog.on, "local.toml has fog off");
         assert_eq!(export_toml(&draft, &base()), "");
         assert!(hints(&draft).is_empty(), "{:?}", hints(&draft));

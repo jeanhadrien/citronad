@@ -106,7 +106,7 @@ const WALLED_STEP: &str = r#"
 prompt = "Hit the wall."
 timeout = 10
 solution = []
-goal = { kind = "reach", area = [600, 600, 900, 900] }
+goal = { kind = "reach", area = [300, 200, 600, 500] }
 
 [step.scene]
 walls = [[-300, -200, -300, 200]]
@@ -170,17 +170,17 @@ const GUIDED_STEP: &str = r#"
 prompt = "Watch the guide."
 timeout = 1
 solution = []
-goal = { kind = "reach", area = [600, 600, 900, 900] }
+goal = { kind = "reach", area = [300, 200, 600, 500] }
 
 [step.scene]
 [[step.scene.rider]]
 name = "player"
-at = [-600, -600]
+at = [-500, -400]
 heading = "+x"
 
 [[step.scene.rider]]
 name = "guide"
-at = [0, 600]
+at = [0, 400]
 heading = "+x"
 script = ["0.5 left"]
 "#;

@@ -5,7 +5,10 @@
 # first, each named with its label. Generated with
 #   cargo run --release -p tron-zero-lab -- ladder crates/lab/tuning/duel.ladder.toml --threads 4 --out ladder.toml
 # (a round robin of 1v1 rounds, then a head-to-head check of every pair on
-# held-out seeds), renamed by hand. After the ladder, outside it: Escher, an
+# held-out seeds), renamed by hand. Since the retuned physics (200 u/s, flat
+# grind) the generated pick (steps 10, 9, 6, 3, 0 of 11) was not monotonic
+# head to head; the rungs are its degradations 1.0, 0.8, 0.5, 0.2 and 0,
+# picked by hand and checked by `roster.rs`. After the ladder, outside it: Escher, an
 # artist that draws a square wave (motif = 1, legs of `stride` units) and never
 # hunts.
 #
@@ -62,7 +65,7 @@ secs = 3.75
 
 [tuning.lanes]
 grind_cap = 1.5
-grind_gap = 10.0
+grind_gap = 5.0
 lane_reach = 420.0
 late_gaps = [14.0, 36.0]
 
@@ -159,9 +162,9 @@ waypoint = 1.2
 name = "Drifter (Easy)"
 personality = "trapper"
 [build.knobs]
-horizon_secs = 0.116666667
-noise = 0.86
-reaction_secs = 0.275
+horizon_secs = 0.16
+noise = 0.76
+reaction_secs = 0.243333333
 variety = 1
 [build.weights]
 clear = 0.8
@@ -187,9 +190,9 @@ waypoint = 1.2
 name = "Warden (Medium)"
 personality = "trapper"
 [build.knobs]
-horizon_secs = 0.208333333
-noise = 0.67
-reaction_secs = 0.216666667
+horizon_secs = 0.3
+noise = 0.475
+reaction_secs = 0.158333333
 variety = 2
 [build.weights]
 clear = 0.8
@@ -215,10 +218,10 @@ waypoint = 1.2
 name = "Raptor (Hard)"
 personality = "trapper"
 [build.knobs]
-horizon_secs = 0.3
-noise = 0.47
-reaction_secs = 0.158333333
-variety = 2
+horizon_secs = 0.44
+noise = 0.19
+reaction_secs = 0.073333333
+variety = 3
 [build.weights]
 clear = 0.8
 commit = 0.3
@@ -289,6 +292,6 @@ reach = 3.0
 risk = 0.08
 rubber = 0.9
 space = 1.3
-stride = 200.0
+stride = 140.0
 style = 2.0
 turn = 0.0

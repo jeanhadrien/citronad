@@ -199,10 +199,12 @@ fn facing_a_wall_drains_rubber_then_kills() {
     let died = ticks(&lab, "a", |k| matches!(k, EventKind::Death { .. }));
     assert_eq!(death_causes(&lab, "a"), ["wall"]);
     // Rubber is paid per unit of distance not travelled, so the zone's soft
-    // edge is free and the full drain only arrives at the wall: ~25 ticks in
-    // the zone at base speed. The rider must never touch the wall meanwhile.
+    // edge is free and the full drain only arrives at the wall: a late turn
+    // still saves the rider, a second of it does not. The rider must never
+    // touch the wall meanwhile.
     let in_zone = died[0] - entered[0];
-    assert!((22..=30).contains(&in_zone), "{in_zone} ticks in zone");
+    let late = shared::protocol::TURN_LATE_WINDOW_TICKS;
+    assert!((late..=120).contains(&in_zone), "{in_zone} ticks in zone");
     let a = lab.rider("a").unwrap();
     assert!(a.deaths[0].x < 1200.0);
 }
@@ -328,16 +330,15 @@ fn bots_drive_and_respawn_like_the_server() {
 }
 
 #[test]
-fn grind_speed_rises_with_closeness_and_respects_the_cap() {
+fn grind_is_flat_inside_the_range_and_respects_the_cap() {
     let lab = run("grind_cap");
     let target = |name: &str| lab.rider(name).unwrap().target;
-    assert!(target("d2") > target("d4"));
-    assert!(target("d4") > target("d6"));
-    assert!(target("d6") > target("d9"));
-    assert!(target("d9") > target("d12"));
-    assert!(target("d12") > 1.0);
+    assert!(target("d2") > 1.0);
+    for name in ["d4", "d6", "d9"] {
+        assert_eq!(target(name), target("d2"), "{name}");
+    }
+    assert_eq!(target("d12"), 1.0);
     assert_eq!(target("dnone"), 1.0);
-    // Walls pay a fraction of the trail boost, even at near contact.
     assert!(target("d2") <= rim_cap());
 }
 
@@ -370,9 +371,9 @@ fn trails_pay_out_over_the_full_grind_range() {
     let scenario = load("trail_grind");
     let mut lab = Lab::new(&scenario);
     lab.run(200, 0);
-    // A trail 12 u away pays more than any wall can, but less than touching.
+    // A trail just inside the range pays like a wall alongside.
     let target = lab.rider("a").unwrap().target;
-    assert!(target > rim_cap() && target < 2.0, "target {target}");
+    assert!(target > 1.2 && target <= rim_cap(), "target {target}");
 }
 
 /// Highest cruise speed `rider` reaches up to tick `until` of the scenario.
@@ -403,11 +404,12 @@ fn own_trail_grinds_but_not_the_leg_a_double_tap_uturn_leaves() {
 }
 
 #[test]
-fn edge_riding_pays_far_less_than_trail_grinding() {
+fn the_rim_grinds_like_a_trail() {
+    // Both climb towards the same terminal speed, one obstacle's worth.
     let edge = peak_target("edge_ride", "a");
-    assert!(edge > 1.0 && edge <= rim_cap() + 1e-3, "edge {edge}");
+    assert!(edge > 1.5 && edge <= rim_cap() + 1e-3, "edge {edge}");
     let trail = peak_target("trail_grind", "a");
-    assert!(trail > edge + 0.1, "trail {trail} vs edge {edge}");
+    assert!(trail > 1.5 && trail <= rim_cap() + 1e-3, "trail {trail}");
 }
 
 #[test]

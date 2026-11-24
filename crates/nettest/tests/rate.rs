@@ -29,7 +29,7 @@ fn a_60_hz_session_plays_without_corrections() {
     let id = ids[0].clone();
     // Settling took 3 s here (180 ticks): ride from the start again.
     net.server
-        .place_rider(&id, glam::Vec2::new(-1000.0, -1000.0), glam::Vec2::X);
+        .place_rider(&id, tron_zero_nettest::lane_start(0), glam::Vec2::X);
     net.run_server_ticks(30);
     let from_tick = net.clients[0].tick();
     let rollbacks = net.clients[0].rollbacks();

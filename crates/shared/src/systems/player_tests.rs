@@ -27,6 +27,11 @@ fn cycle(world: &mut World, position: DVec2, direction: Vec2) -> Entity {
         .id()
 }
 
+/// One tick of base-speed travel.
+fn step() -> f64 {
+    f64::from(BASE_SPEED * TICK_SECS)
+}
+
 fn near(a: impl Into<f64>, b: impl Into<f64>) {
     let (a, b) = (a.into(), b.into());
     assert!((a - b).abs() < 0.01, "{a} != {b}");
@@ -57,14 +62,14 @@ fn near_points(actual: &[DVec2], expected: &[DVec2]) {
 }
 
 #[test]
-fn cardinal_velocity_preserves_300_units_per_second() {
+fn a_cardinal_tick_rides_the_base_speed() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     schedule.run(&mut world);
-    near(world.get::<Position>(entity).unwrap().0.x, 2.5);
+    near(world.get::<Position>(entity).unwrap().0.x, step());
     near(
-        trail_length(world.get::<Trail>(entity).unwrap(), DVec2::X * 2.5),
-        2.5,
+        trail_length(world.get::<Trail>(entity).unwrap(), DVec2::X * step()),
+        step(),
     );
 }
 
@@ -428,11 +433,12 @@ fn opponent_active_trail_can_be_a_sliding_wall() {
 #[test]
 fn grinding_names_the_owner_of_the_trail_even_its_own() {
     let (mut world, mut schedule) = setup();
-    // A spiral: the oldest leg runs at y = 10, left of the head.
+    // A spiral: the oldest leg runs inside the grind range, left of the head.
+    let y = 0.5 * f64::from(GRIND_RANGE);
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![
-        DVec2::new(-100.0, 10.0),
-        DVec2::new(200.0, 10.0),
+        DVec2::new(-100.0, y),
+        DVec2::new(200.0, y),
         DVec2::new(200.0, -100.0),
         DVec2::new(-100.0, -100.0),
         DVec2::new(-100.0, 0.0),
@@ -659,7 +665,7 @@ fn client_advances_only_predicted_player_and_has_no_trail_child_entities() {
     let remote = cycle(&mut world, DVec2::new(100.0, 100.0), Vec2::Y);
     world.get_mut::<ActionState<PlayerInput>>(remote).unwrap().0 = PlayerInput::TurnLeft;
     schedule.run(&mut world);
-    near(world.get::<Position>(local).unwrap().0.x, 2.5);
+    near(world.get::<Position>(local).unwrap().0.x, step());
     near(world.get::<Position>(local).unwrap().0.y, 0.0);
     assert_eq!(
         world.get::<Position>(remote).unwrap().0,
@@ -862,19 +868,17 @@ fn same_tick_crossing_blocks_the_later_arrival() {
     let [a, b] = riders_with_tails(
         &mut world,
         [
-            (DVec2::new(-1.0, 0.0), Vec2::X),
-            (DVec2::new(0.0, -2.0), Vec2::Y),
+            (DVec2::new(-step() / 3.0, 0.0), Vec2::X),
+            (DVec2::new(0.0, -2.0 * step() / 3.0), Vec2::Y),
         ],
     );
     schedule.run(&mut world);
-    near(
-        world.get::<Position>(a).unwrap().0.x,
-        BASE_SPEED * TICK_SECS - 1.0,
-    );
+    near(world.get::<Position>(a).unwrap().0.x, 2.0 * step() / 3.0);
+    // B approaches A's new trail like any obstacle: closer, never across.
     let pb = world.get::<Position>(b).unwrap().0;
     assert!(
-        pb.y < 0.0 && pb.y > -0.01,
-        "B crossed or stopped early: {pb}"
+        pb.y < 0.0 && pb.y > -2.0 * step() / 3.0,
+        "B crossed or did not move: {pb}"
     );
     assert!(world.get::<IsColliding>(b).unwrap().0);
     assert!(world.get::<Rubber>(b).unwrap().0 < BASE_RUBBER);
@@ -903,8 +907,8 @@ fn a_crossing_stop_keeps_the_full_trail_length() {
     let [_, b] = riders_with_tails(
         &mut world,
         [
-            (DVec2::new(-1.0, 0.0), Vec2::X),
-            (DVec2::new(0.0, -2.0), Vec2::Y),
+            (DVec2::new(-step() / 3.0, 0.0), Vec2::X),
+            (DVec2::new(0.0, -2.0 * step() / 3.0), Vec2::Y),
         ],
     );
     *world.get_mut::<Trail>(b).unwrap() = Trail(vec![DVec2::new(0.0, -3000.0)]);

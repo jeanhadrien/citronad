@@ -574,7 +574,7 @@ mod tests {
         // Along the south wall, inside its grind range, riding fast.
         let b = cycle(
             &mut world,
-            Vec2::new(0.0, -ARENA_HEIGHT * 0.5 + 20.0),
+            Vec2::new(0.0, -ARENA_HEIGHT * 0.5 + 0.5 * shared::GRIND_RANGE),
             Vec2::X,
         );
         for (entity, speed) in [(a, 3.0), (b, 2.0)] {
@@ -670,7 +670,8 @@ mod tests {
         let snapshot = rider_snapshot(&world, &[a]);
         let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200, usize::MAX).unwrap();
         let alive_for = (0..200).take_while(|_| rollout.step(Action::Hold)).count();
-        // 100 units at 2.5 per tick, then the rubber runs out.
-        assert!((40..80).contains(&alive_for), "{alive_for}");
+        // 100 units at the base step, then the rubber runs out.
+        let reach = (100.0 / TickParams::DEFAULT.base_step) as usize;
+        assert!((reach..reach + 60).contains(&alive_for), "{alive_for}");
     }
 }

@@ -96,13 +96,15 @@ mod tests {
         }
     }
 
-    /// The level of a bot at the south west corner, riding east, with another
-    /// rider at `other`.
+    /// The bot's spot: near the south west corner, riding east.
+    const ME: Vec2 = Vec2::new(-ARENA_WIDTH * 0.5 + 100.0, -ARENA_HEIGHT * 0.5 + 100.0);
+
+    /// The level of a bot at `ME` with another rider at `other`.
     fn level_beside(other: Vec2, difficulty: u32) -> Level {
         let walls = Arc::new(arena_walls(ARENA_WIDTH, ARENA_HEIGHT));
         let mut foe = rider(other);
         foe.id = 2;
-        let world = WorldSnapshot::new(walls, vec![rider(Vec2::new(-800.0, -800.0)), foe], 10);
+        let world = WorldSnapshot::new(walls, vec![rider(ME), foe], 10);
         let atlas = Atlas::new(world);
         let tuning = crate::roster::builtin_tuning().unwrap();
         let build =
@@ -115,9 +117,11 @@ mod tests {
 
     #[test]
     fn the_level_follows_distance_and_the_builds_cap() {
-        let far = Vec2::new(900.0, 900.0);
-        let near = Vec2::new(-600.0, -700.0);
-        let mid = Vec2::new(-300.0, 100.0);
+        // The opposite corner; inside the fight range; just beyond it (770
+        // units), sooner met than the Reflex contact time at base speed.
+        let far = -ME;
+        let near = ME + Vec2::new(200.0, 100.0);
+        let mid = ME + Vec2::new(500.0, 585.0);
         assert_eq!(level_beside(far, 2500), Level::Reflex);
         assert_eq!(level_beside(mid, 2500), Level::Tactical);
         assert_eq!(level_beside(near, 2500), Level::Full);

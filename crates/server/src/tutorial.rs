@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(world.get::<LifeGeneration>(human).unwrap().0, 8);
         assert_eq!(
             world.get::<Position>(human).unwrap().f32(),
-            Vec2::new(-600.0, -600.0)
+            Vec2::new(-500.0, -400.0)
         );
         // The match status says: playing, nobody respawns.
         let match_status = world.query::<&MatchStatus>().single(&world).unwrap();
@@ -616,7 +616,7 @@ mod tests {
         let guide = rider(&mut world, "guide");
         assert_eq!(
             world.get::<Position>(guide).unwrap().f32(),
-            Vec2::new(0.0, 600.0)
+            Vec2::new(0.0, 400.0)
         );
         let mut turned = None;
         for tick in 0..120 {

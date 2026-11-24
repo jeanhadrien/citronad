@@ -5,13 +5,13 @@
 [[step]]
 prompt = "Reach the marked square. Turn with your left and right keys."
 timeout = 20
-solution = ["2.9 left"]
-goal = { kind = "reach", area = [300, 200, 600, 500] }
+solution = ["4.1 left"]
+goal = { kind = "reach", area = [200, 100, 450, 350] }
 
 [step.scene]
 [[step.scene.rider]]
 name = "player"
-at = [-600, -600]
+at = [-500, -400]
 heading = "+x"
 
 # Rubber: the edge ahead stops the player; a turn before rubber runs out
@@ -19,35 +19,37 @@ heading = "+x"
 [[step]]
 prompt = "Ride into the edge. It stops you and drains your rubber: turn away before it runs out, then stay alive."
 timeout = 20
-solution = ["1.75 left"]
-must_fail = [["1.40 left"]]
+solution = ["1.60 left"]
+must_fail = [["1.20 left"]]
 goal = { kind = "rubber_spent_then_alive" }
 
 [step.scene]
 [[step.scene.rider]]
 name = "player"
-at = [400, 0]
+at = [450, 0]
 heading = "+x"
 
-# Grind: riding against another rider's trail speeds you up. The guide's
-# laid trail crosses the player's path; the guide rides away along the edge.
+# Grind: riding against trails and walls speeds you up, two at once more than
+# one. The guide's laid trail crosses the player's path, a wall runs just
+# below it; the guide rides away along the edge.
 [[step]]
-prompt = "Ride into the guide's trail, let it stop you, then turn along it. Stay against it to speed up."
+prompt = "Ride into the guide's trail, let it stop you, then turn into the lane along it. Grinding both sides speeds you up most."
 timeout = 10
-solution = ["1.20 right"]
-must_fail = [["0.95 right"]]
-goal = { kind = "speed_at_least", speed = 1.5 }
+solution = ["1.60 right"]
+must_fail = [["1.30 right"]]
+goal = { kind = "speed_at_least", speed = 2.5 }
 fail = { rider_dead = ["guide"] }
 
 [step.scene]
+walls = [[-495, -9, 640, -9]]
 [[step.scene.rider]]
 name = "player"
-at = [0, -400]
+at = [-500, -300]
 heading = "+y"
 
 [[step.scene.rider]]
 name = "guide"
-at = [850, 0]
+at = [650, 0]
 heading = "+x"
-trail = [[-850, 0]]
+trail = [[-650, 0]]
 script = ["0.15 left", "2.65 left", "7.65 left"]

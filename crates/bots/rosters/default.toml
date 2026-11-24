@@ -60,7 +60,7 @@ secs = 3.75
 
 [tuning.lanes]
 grind_cap = 1.5
-grind_gap = 10.0
+grind_gap = 5.0
 lane_reach = 420.0
 late_gaps = [14.0, 36.0]
 
@@ -272,6 +272,6 @@ reach = 3.0
 risk = 0.08
 rubber = 0.9
 space = 1.3
-stride = 200.0
+stride = 140.0
 style = 2.0
 turn = 0.0

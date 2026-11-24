@@ -6,4 +6,4 @@ until = 900
 name = "a"
 at = [700, 0]
 heading = "+x"
-script = ["100 left"]
+script = ["195 left"]

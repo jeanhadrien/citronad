@@ -43,6 +43,7 @@ Code style is enforced by `cargo fmt -- --check` and `cargo clippy --workspace -
 - **Determinism:** the sim and the bots use no `rand`, no wall clock, no unsorted `HashMap` iteration. Randomness stays server-side outside the predicted state, or is seeded.
 - **Constants:** gameplay and tuning numbers are named consts, never inlined at call sites. They are the defaults: the live match values (`SimParams`, `NetParams`, `ArenaSize`) are replicated on the Arena, and every reader of a room value takes it from there. A new gameplay or tuning number is editable from the start: a `SimParams`/`NetParams`/room-config field (physics, room), a `[tuning]` key (bots) or a params resource (client), exposed in the workbench; only structural values stay plain consts (`plans/workbench.md` § Decided 2).
 - **Logging:** `tracing` only (never `println!` in `crates/` library code). `warn!` = denied/degraded, `info!` = lifecycle, `debug!` = per-tick noise.
+- **Tests:** a test checks behaviour, never a constant's value. Expectations derive from the constants (`BASE_SPEED * TICK_SECS`, `GRIND_RANGE * 0.5`, `NetParams::DEFAULT.late_window_ticks * 2`), so a retune breaks only the tests whose behaviour it really changes; no test asserts that a default equals a literal (a contract with another program, such as the JS client's key bindings or env defaults, is behaviour).
 - **Gameplay rules:** `docs/specs/core-gameplay-mechanics.md` is normative. A game-rule change is JH's decision, never a side effect of bot or tooling work.
 
 ## Dev loops (details in `docs/guides/dev.md`)

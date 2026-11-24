@@ -490,12 +490,20 @@ mod tests {
         let at = |y: f64, owner: Option<u64>| {
             segment(DVec2::new(-100.0, y), DVec2::new(100.0, y), owner)
         };
-        assert_eq!(grind_left(&[at(20.0, Some(1))]).1, Some(Contact::Trail(1)));
-        assert_eq!(grind_left(&[at(20.0, Some(4))]).1, Some(Contact::Trail(4)));
-        assert_eq!(grind_left(&[at(20.0, None)]).1, Some(Contact::Wall));
+        // Distances as shares of the range, whatever its value.
+        let range = f64::from(TICK.grind_range);
+        assert_eq!(
+            grind_left(&[at(0.5 * range, Some(1))]).1,
+            Some(Contact::Trail(1))
+        );
+        assert_eq!(
+            grind_left(&[at(0.5 * range, Some(4))]).1,
+            Some(Contact::Trail(4))
+        );
+        assert_eq!(grind_left(&[at(0.5 * range, None)]).1, Some(Contact::Wall));
         // Flat strength: anything in range pays the same, so the contact goes
         // by `Contact::rank` (a foreign trail first), not by distance.
-        let own_nearer = [at(40.0, Some(4)), at(20.0, Some(1))];
+        let own_nearer = [at(0.8 * range, Some(4)), at(0.4 * range, Some(1))];
         assert_eq!(grind_left(&own_nearer), (1.0, Some(Contact::Trail(4))));
         // Out of reach: no strength and no contact.
         assert_eq!(
@@ -508,8 +516,10 @@ mod tests {
     /// depend on it.
     #[test]
     fn grind_ties_do_not_depend_on_obstacle_order() {
-        let at =
-            |owner: Option<u64>| segment(DVec2::new(-100.0, 20.0), DVec2::new(100.0, 20.0), owner);
+        let at = |owner: Option<u64>| {
+            let y = 0.5 * f64::from(TICK.grind_range);
+            segment(DVec2::new(-100.0, y), DVec2::new(100.0, y), owner)
+        };
         let mut obstacles = [at(Some(1)), at(Some(9)), at(Some(3))];
         let first = grind_left(&obstacles);
         assert_eq!(first.1, Some(Contact::Trail(3)));

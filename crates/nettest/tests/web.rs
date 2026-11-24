@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use glam::Vec2;
 use tron_zero_nettest::analysis::{Fate, deliveries};
-use tron_zero_nettest::{Impairment, Net, serial, staircase};
+use tron_zero_nettest::{Impairment, Net, lane_start, serial, staircase};
 
 const WAIT: Duration = Duration::from_secs(15);
 
@@ -52,8 +52,7 @@ fn udp_and_webtransport_clients_share_one_game() {
     // Each rider on its own lane, heading +x, so the staircase stays in the arena.
     for (lane, client) in [udp, web].into_iter().enumerate() {
         let id = net.clients[client].player_id().expect("rider exists");
-        let start = Vec2::new(-1000.0, -1000.0 + 700.0 * lane as f32);
-        net.server.place_rider(&id, start, Vec2::X);
+        net.server.place_rider(&id, lane_start(lane), Vec2::X);
     }
     net.run_server_ticks(180);
 
@@ -115,7 +114,11 @@ fn webtransport_client_survives_repeated_death_and_respawn() {
         // Death is seen by the client.
         let old = net.clients[web].rider_generation().expect("life");
         // A real crash (wall), not a flag flip: death handling clears the trail.
-        net.server.place_rider(&id, Vec2::new(900.0, 0.0), Vec2::X);
+        net.server.place_rider(
+            &id,
+            Vec2::new(shared::ARENA_WIDTH * 0.5 - 100.0, 0.0),
+            Vec2::X,
+        );
         assert!(
             net.run_until(WAIT, |net| !net.clients[web].rider_alive()),
             "cycle {cycle}: client never saw the death"

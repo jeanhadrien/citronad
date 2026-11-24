@@ -4,12 +4,12 @@
 # the rider's line, early enough for its trail to stand there when the rider
 # arrives: the rider must die on the bot's trail.
 # Pass: the rider's death is `trail:bot`, and the bot is alive.
-until = 700
+until = 1000
 seed = 1
 
 [[rider]]
 name = "prey"
-at = [-900, -650]
+at = [-700, -450]
 heading = "+x"
 
 [[rider]]

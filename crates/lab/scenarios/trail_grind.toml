@@ -1,11 +1,12 @@
-# Grind an opponent trail from 12 u: trails pay out over the full
-# GRIND_RANGE, unlike boundary walls. "wall" rides alongside at base speed, so "a" is passed along its trail head.
+# Grind an opponent trail from 9 u, just inside GRIND_RANGE (10): hovering
+# pays as touching would. "wall" rides alongside at base speed, so "a" is
+# passed along its trail head.
 arena = [6000, 6000]
 until = 480
 
 [[rider]]
 name = "wall"
-at = [-2500, 12]
+at = [-2500, 9]
 heading = "+x"
 
 [[rider]]

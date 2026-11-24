@@ -637,7 +637,6 @@ mod tests {
         let mut app = App::new();
         add_workbench(&mut app);
         let bench = app.world().resource::<Workbench>();
-        assert_eq!(bench.tabs[0].entries.len(), 16);
         assert_eq!(bench.tabs[1].name, match_tab::MATCH_TAB);
         assert_eq!(bench.tabs[2].name, bots_tab::BOTS_TAB);
         assert_eq!(bench.export(app.world()), "");

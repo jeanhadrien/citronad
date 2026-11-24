@@ -813,12 +813,11 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_follows_the_arena_and_the_default_is_today_s() {
+    fn the_grid_follows_the_arena_and_the_default_is_the_default_arenas() {
         assert_eq!(
             grid_of(shared::ARENA_WIDTH, shared::ARENA_HEIGHT),
             Grid::DEFAULT
         );
-        assert_eq!((Grid::DEFAULT.nx, Grid::DEFAULT.ny), (76, 56));
         let wide = grid_of(3000.0, 1410.0);
         // 150 and ceil(70.5) = 71 -> 72, both multiples of the coarse side.
         assert_eq!((wide.nx, wide.ny), (150, 72));

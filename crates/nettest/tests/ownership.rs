@@ -116,11 +116,11 @@ fn grinding_names_the_trail_owner_in_each_clients_world() {
     assert!(playing(&mut net, &[a, b]));
     let ann = net.server.player_id_named("Ann").expect("Ann's rider");
     let bob = net.server.player_id_named("Bob").expect("Bob's rider");
-    // Ann's trail runs along y = 0; Bob rides beside it, 10 units above.
+    // Ann's trail runs along y = 0; Bob rides beside it, inside the grind range.
     net.server.place_rider(&ann, Vec2::new(0.0, 0.0), Vec2::X);
-    net.server.set_trail(&ann, vec![Vec2::new(-900.0, 0.0)]);
+    net.server.set_trail(&ann, vec![Vec2::new(-700.0, 0.0)]);
     net.server
-        .place_rider(&bob, Vec2::new(-800.0, 10.0), Vec2::X);
+        .place_rider(&bob, Vec2::new(-600.0, 0.5 * shared::GRIND_RANGE), Vec2::X);
 
     let grinds_ann = |net: &mut Net, i: usize| {
         let ann_here = net.clients[i].rider_entity(&ann).expect("Ann seen");

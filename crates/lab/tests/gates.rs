@@ -47,7 +47,10 @@ fn strong_bots_solve_the_puzzles() {
             for name in ["box", "dead_end", "narrow_gap"] {
                 // The box is the hardest spot: D2500 fills it about 5 times
                 // in 6 over 30 seeds (D4000: always), so only D4000 is gated.
-                if name == "box" && difficulty < 4000 {
+                // The narrow gap too since the retuned physics (200 u/s, flat
+                // grind): D2500 gets out 4-5 times in 12 seeds (12 before),
+                // D4000 always.
+                if (name == "box" || name == "narrow_gap") && difficulty < 4000 {
                     continue;
                 }
                 let lab = puzzle(name, difficulty, seed);

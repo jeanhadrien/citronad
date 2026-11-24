@@ -443,7 +443,7 @@ enabled = true")
         .unwrap();
         assert_eq!(
             (on.glow, on.sparks, on.cone_angle, on.cone_range),
-            (true, true, 120.0, 380.0)
+            (true, true, cone_angle(), cone_range())
         );
         let tuned = fog("[fog]
 enabled = true

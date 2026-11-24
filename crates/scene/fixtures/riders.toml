@@ -12,12 +12,12 @@ goal = { kind = "reach", area = [300, 200, 600, 500] }
 [step.scene]
 [[step.scene.rider]]
 name = "player"
-at = [-600, -600]
+at = [-500, -400]
 heading = "+x"
 
 [[step.scene.rider]]
 name = "guide"
-at = [0, 600]
+at = [0, 400]
 heading = "+x"
 script = ["0.5 left"]
 
@@ -70,7 +70,7 @@ goal = { kind = "reach", area = [300, 200, 600, 500] }
 [step.scene]
 [[step.scene.rider]]
 name = "player"
-at = [-600, -600]
+at = [-500, -400]
 heading = "+x"
 
 [[step.scene.rider]]

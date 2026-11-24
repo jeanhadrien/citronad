@@ -15,7 +15,7 @@
 //! [step.scene]                      # a `Scene`, times in seconds
 //! [[step.scene.rider]]
 //! name = "player"                   # the rider the human plays
-//! at = [-600, -600]
+//! at = [-500, -400]
 //! heading = "+x"
 //! ```
 //!

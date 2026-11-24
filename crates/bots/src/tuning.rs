@@ -593,44 +593,19 @@ mod tests {
         crate::roster::builtin_tuning().unwrap()
     }
 
-    /// The shipped seconds are the old tick counts at the reference rate.
-    #[test]
-    fn the_roster_in_seconds_is_the_old_ticks_at_120() {
-        let t = roster_tuning();
-        assert_eq!(t.search.race_horizon, 400);
-        assert_eq!(t.search.race_max_ticks, 2048);
-        assert_eq!(t.search.race_ticks, 160.0);
-        assert_eq!(t.strategy.cadence, 30);
-        assert_eq!(t.strategy.block_ticks, 150);
-        assert_eq!(t.strategy.max_ticks, 1024);
-        assert_eq!(t.replan.max_stale, 24);
-        assert_eq!(t.replan.calm_ticks, 70.0);
-        assert_eq!(t.replan.turn_watch, 12);
-        assert_eq!(t.budget.max_defer, 2);
-        assert_eq!(t.engage.ramp, 600.0);
-        assert_eq!(t.cut.ticks, 450.0);
-        assert_eq!(t.heat.span, 500.0);
-        assert_eq!(t.room.clear_ticks, 20.0);
-        assert_eq!(t.room.rollout_reach, 9.0);
-        assert_eq!(t.levels.reflex_contact, 250.0);
-        assert_eq!(t.tiers.t2.max_horizon, 36);
-    }
-
     /// Durations scale with the rate; counts and distances do not.
     #[test]
     fn durations_follow_the_session_rate() {
         let base = roster_tuning();
-        let slow = base.at(60.0);
-        assert_eq!(slow.search.race_horizon, 200);
-        assert_eq!(slow.strategy.cadence, 15);
-        assert_eq!(slow.replan.max_stale, 12);
-        assert_eq!(slow.heat.span, 250.0);
-        assert_eq!(slow.room.rollout_reach, 18.0);
-        let fast = base.at(240.0);
-        assert_eq!(fast.search.race_horizon, 800);
-        assert_eq!(fast.strategy.max_ticks, 2048);
-        assert_eq!(fast.room.rollout_reach, 4.5);
-        assert_eq!(fast.tiers.full.max_horizon, 128);
+        let slow = base.at(REFERENCE_HZ / 2.0);
+        assert_eq!(slow.search.race_horizon * 2, base.search.race_horizon);
+        assert_eq!(slow.heat.span * 2.0, base.heat.span);
+        assert_eq!(slow.room.rollout_reach, base.room.rollout_reach * 2.0);
+        let fast = base.at(REFERENCE_HZ * 2.0);
+        assert_eq!(fast.search.race_horizon, base.search.race_horizon * 2);
+        assert_eq!(fast.strategy.max_ticks, base.strategy.max_ticks * 2);
+        assert_eq!(fast.room.rollout_reach * 2.0, base.room.rollout_reach);
+        assert_eq!(fast.tiers.full.max_horizon, base.tiers.full.max_horizon * 2);
         assert_eq!(fast.search.verify_top, base.search.verify_top);
         assert_eq!(fast.room.rollout_margin, base.room.rollout_margin);
         // The same file at the reference rate again.
@@ -655,10 +630,12 @@ mod tests {
         let build = crate::roster::builtin().unwrap().remove(0);
         let brain = crate::Brain::new(build.clone(), 1, 0, 60.0);
         assert_eq!(brain.hz(), 60.0);
-        assert_eq!(brain.build.knobs.reaction_ticks, 11);
-        assert_eq!(brain.build.tuning.search.race_horizon, 200);
+        let reaction = (build.knobs.reaction_secs * 60.0).round() as u32;
+        assert_eq!(brain.build.knobs.reaction_ticks, reaction);
+        let horizon = build.tuning.at(60.0).search.race_horizon;
+        assert_eq!(brain.build.tuning.search.race_horizon, horizon);
         // A new life keeps the rate.
-        assert_eq!(brain.reborn(2).build.knobs.reaction_ticks, 11);
+        assert_eq!(brain.reborn(2).build.knobs.reaction_ticks, reaction);
         // The file's build is untouched, in seconds.
         assert_eq!(build.knobs.reaction_secs, brain.build.knobs.reaction_secs);
     }

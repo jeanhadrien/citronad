@@ -1,7 +1,8 @@
 {"tick":0,"rider":"a","event":"sample","at":[0.0,0.0],"heading":"+x","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":0.0}
-{"tick":20,"rider":"a","event":"turn","at":[60.0,0.0],"heading":"+y"}
-{"tick":40,"rider":"a","event":"turn","at":[60.0,57.937],"heading":"-x"}
-{"tick":60,"rider":"a","event":"sample","at":[2.9,57.937],"heading":"-x","speed":0.969,"target":0.97,"rubber":120.0,"sliding":false,"colliding":false,"trail":175.037}
-{"tick":60,"rider":"a","event":"turn","at":[2.9,57.937],"heading":"-y"}
-{"tick":77,"rider":"a","event":"enter_rubber_zone","at":[2.9,7.09],"rubber":120.0}
-{"tick":103,"rider":"a","event":"death","at":[2.9,0.002],"cause":"own_trail"}
+{"tick":20,"rider":"a","event":"turn","at":[33.333,0.0],"heading":"+y"}
+{"tick":40,"rider":"a","event":"turn","at":[33.333,32.875],"heading":"-x"}
+{"tick":60,"rider":"a","event":"sample","at":[0.65,32.875],"heading":"-x","speed":0.987,"target":0.988,"rubber":120.0,"sliding":false,"colliding":false,"trail":98.891}
+{"tick":60,"rider":"a","event":"turn","at":[0.65,32.875],"heading":"-y"}
+{"tick":62,"rider":"a","event":"enter_rubber_zone","at":[0.65,28.028],"rubber":120.0}
+{"tick":120,"rider":"a","event":"sample","at":[0.65,0.325],"heading":"-y","speed":0.004,"target":0.998,"rubber":8.683,"sliding":false,"colliding":true,"trail":131.441}
+{"tick":122,"rider":"a","event":"death","at":[0.65,0.311],"cause":"own_trail"}

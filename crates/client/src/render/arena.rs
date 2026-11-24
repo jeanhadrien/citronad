@@ -186,9 +186,11 @@ mod tests {
 
     #[test]
     fn the_default_arena_keeps_its_grid() {
-        assert_eq!(spacing(GRID_STEP, 1500.0), GRID_STEP);
-        // 1500 is 8 steps and a partial one; the lines still span the axis.
-        assert_eq!(lines(GRID_STEP, 1500.0), 9);
+        let width = ArenaSize::default().width;
+        assert_eq!(spacing(GRID_STEP, width), GRID_STEP);
+        // The lines span the axis, a partial step included.
+        let n = lines(GRID_STEP, width) as f32;
+        assert!((n - 1.0) * GRID_STEP <= width && width < n * GRID_STEP);
     }
 
     #[test]
@@ -214,9 +216,10 @@ mod tests {
         let arena = world.spawn((Arena, ArenaSize::default())).id();
         world.run_system_cached(spawn_grid).unwrap();
         let first = lines_in(&mut world);
+        let size = ArenaSize::default();
         assert_eq!(
-            first, 16,
-            "9 vertical over 1500 and 7 horizontal over 1100 at step 180"
+            first,
+            lines(GRID_STEP, size.width) + lines(GRID_STEP, size.height)
         );
         world.run_system_cached(respawn_grid).unwrap();
         assert_eq!(lines_in(&mut world), first);
@@ -226,9 +229,10 @@ mod tests {
             height: 500.0,
         };
         world.run_system_cached(respawn_grid).unwrap();
-        // 6 vertical lines over 1000 and 3 horizontal over 500.
-        assert_eq!(lines_in(&mut world), 9);
+        let small = lines(GRID_STEP, 1000.0) + lines(GRID_STEP, 500.0);
+        assert_ne!(small, first);
+        assert_eq!(lines_in(&mut world), small);
         world.run_system_cached(respawn_grid).unwrap();
-        assert_eq!(lines_in(&mut world), 9);
+        assert_eq!(lines_in(&mut world), small);
     }
 }

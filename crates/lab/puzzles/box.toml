@@ -1,5 +1,4 @@
-# A closed 360 x 360 room and one bot. The bot rides at 3 units per tick and
-# its trail (2400 long) is longer than the room's width: it only lives on by
+# A closed 360 x 360 room and one bot. Its trail (TRAIL_MAX_LENGTH) is longer than the room's width: it only lives on by
 # filling the room in lanes, and by the tail freeing space behind it.
 # Pass: still alive at the end.
 until = 1500
