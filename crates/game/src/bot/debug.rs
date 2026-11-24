@@ -6,8 +6,8 @@
 //! and emits no per-decision logs.
 
 use bevy_ecs::prelude::*;
-use glam::Vec2;
-use shared::physics::nearest;
+use glam::{DVec2, Vec2};
+use shared::physics::{Segment, nearest};
 use shared::{BotDebug, FLAG_CONVERGING, FLAG_HEAD_ON, rotate_left, rotate_right};
 
 use bots::config::BotKnobs;
@@ -93,21 +93,16 @@ pub fn build_debug(
 
 /// Distance to the nearest obstacle along eight directions around the rider:
 /// ahead, left, right, behind, then the four diagonals. Infinite = none.
+///
+/// The four cardinal rays are the sim's own sensor (`shared::physics::nearest`,
+/// which takes cardinal rays only). The diagonals are a display: the plain
+/// intersection with every obstacle but the rider's active leg, which starts
+/// at its head.
 fn rays(world: &WorldSnapshot, index: usize) -> [f32; 8] {
     let me = &world.riders[index];
     let (left, right) = (rotate_left(me.dir), rotate_right(me.dir));
-    let directions = [
-        me.dir,
-        left,
-        right,
-        -me.dir,
-        (me.dir + left).normalize_or_zero(),
-        (me.dir + right).normalize_or_zero(),
-        (left - me.dir).normalize_or_zero(),
-        (right - me.dir).normalize_or_zero(),
-    ];
     let mut out = [f32::INFINITY; 8];
-    for (i, direction) in directions.iter().enumerate() {
+    for (i, direction) in [me.dir, left, right, -me.dir].into_iter().enumerate() {
         // As in the sim: only the front sensor uses forward semantics.
         let side = i != 0;
         out[i] = nearest(
@@ -115,11 +110,35 @@ fn rays(world: &WorldSnapshot, index: usize) -> [f32; 8] {
             world.obstacles(),
             Some(index as u64),
             me.pos,
-            *direction,
+            direction,
             side,
         ) as f32;
     }
+    let diagonals = [me.dir + left, me.dir + right, left - me.dir, right - me.dir];
+    for (i, direction) in diagonals.into_iter().enumerate() {
+        out[4 + i] = world
+            .obstacles()
+            .iter()
+            .filter(|segment| !(segment.owner == Some(index as u64) && segment.from_head == 0))
+            .filter_map(|segment| diagonal_hit(me.pos, direction.as_dvec2(), segment))
+            .fold(f64::INFINITY, f64::min) as f32;
+    }
     out
+}
+
+/// Distance along the ray `origin + t * direction.normalize()` to the segment,
+/// `None` when it misses (or runs parallel to it).
+fn diagonal_hit(origin: DVec2, direction: DVec2, segment: &Segment) -> Option<f64> {
+    let direction = direction.try_normalize()?;
+    let edge = segment.b - segment.a;
+    let cross = direction.perp_dot(edge);
+    if cross == 0.0 {
+        return None;
+    }
+    let offset = segment.a - origin;
+    let distance = offset.perp_dot(edge) / cross;
+    let t = offset.perp_dot(direction) / cross;
+    (distance >= 0.0 && (0.0..=1.0).contains(&t)).then_some(distance)
 }
 
 fn nearest_foe(world: &WorldSnapshot, index: usize) -> Option<&RiderSnapshot> {
