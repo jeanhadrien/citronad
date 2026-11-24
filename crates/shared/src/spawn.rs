@@ -284,7 +284,7 @@ impl SpawnField {
             .iter(world)
         {
             if alive.0 {
-                field.heads.push(position.f32());
+                field.heads.push(position.pos_f32());
                 field.occupy_trail(&trail.points(position.0, field.trail_cap));
             }
         }

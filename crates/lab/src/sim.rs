@@ -479,22 +479,17 @@ impl Lab {
             name: rider.name.clone(),
             index,
             alive: w.get::<IsAlive>(e).unwrap().0,
-            position: w.get::<Position>(e).unwrap().f32(),
+            position: w.get::<Position>(e).unwrap().pos_f32(),
             direction: w.get::<Direction>(e).unwrap().0,
             speed: w.get::<SpeedMult>(e).unwrap().0,
             target: w.get::<TargetSpeedMult>(e).unwrap().0,
             rubber: w.get::<Rubber>(e).unwrap().0,
             sliding: w.get::<Grinding>(e).unwrap().any(),
             colliding: w.get::<IsColliding>(e).unwrap().0,
-            trail: {
-                let mut points = Vec::new();
-                w.get::<Trail>(e).unwrap().points_f32_into(
-                    w.get::<Position>(e).unwrap().0,
-                    self.params().trail_max_length,
-                    &mut points,
-                );
-                points
-            },
+            trail: w.get::<Trail>(e).unwrap().points_f32(
+                w.get::<Position>(e).unwrap().0,
+                self.params().trail_max_length,
+            ),
             deaths: rider.deaths.clone(),
             is_bot: rider.bot.is_some(),
         }
@@ -688,7 +683,7 @@ impl Lab {
             .get::<IsAlive>(e)
             .unwrap()
             .0
-            .then(|| self.world.get::<Position>(e).unwrap().f32())
+            .then(|| self.world.get::<Position>(e).unwrap().pos_f32())
     }
 
     /// End the round if the match flow says so, after the tick's deaths.

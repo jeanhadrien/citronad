@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// [`Self::points`] for the drawn and collidable geometry.
 ///
 /// Corners are `f64` like the head (`Position`), so a leg laid a hair from
-/// another stays apart from it; drawing takes [`Self::points_f32_into`].
+/// another stays apart from it; drawing takes [`Self::points_f32`].
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct Trail(pub Vec<DVec2>);
 
@@ -44,24 +44,30 @@ impl Trail {
 
     /// [`Self::points`] into a reused buffer (cleared first).
     pub fn points_into(&self, head: DVec2, cap: f32, out: &mut Vec<DVec2>) {
-        out.clear();
-        let Some((first, tail)) = self.tail(head, cap) else {
-            return;
-        };
-        out.push(tail);
-        out.extend_from_slice(&self.0[first + 1..]);
-        out.push(head);
+        self.points_as(head, cap, out, |p| p);
     }
 
-    /// [`Self::points`] at drawing precision, into a reused buffer.
+    /// [`Self::points`] at drawing precision.
+    pub fn points_f32(&self, head: DVec2, cap: f32) -> Vec<Vec2> {
+        let mut out = Vec::with_capacity(self.0.len() + 1);
+        self.points_f32_into(head, cap, &mut out);
+        out
+    }
+
+    /// [`Self::points_f32`] into a reused buffer (cleared first).
     pub fn points_f32_into(&self, head: DVec2, cap: f32, out: &mut Vec<Vec2>) {
+        self.points_as(head, cap, out, DVec2::as_vec2);
+    }
+
+    /// The body of the `_into` functions: every point through `convert`.
+    fn points_as<P>(&self, head: DVec2, cap: f32, out: &mut Vec<P>, convert: impl Fn(DVec2) -> P) {
         out.clear();
         let Some((first, tail)) = self.tail(head, cap) else {
             return;
         };
-        out.push(tail.as_vec2());
-        out.extend(self.0[first + 1..].iter().map(|c| c.as_vec2()));
-        out.push(head.as_vec2());
+        out.push(convert(tail));
+        out.extend(self.0[first + 1..].iter().map(|&c| convert(c)));
+        out.push(convert(head));
     }
 
     /// Drop the corners that lie wholly behind the tail. Never changes
@@ -100,9 +106,9 @@ mod tests {
     const MAX: f32 = crate::constants::TRAIL_MAX_LENGTH;
     const MAX64: f64 = MAX as f64;
 
-    fn length(trail: &Trail, head: DVec2) -> f64 {
+    fn length(trail: &Trail, head: DVec2, cap: f32) -> f64 {
         trail
-            .points(head, MAX)
+            .points(head, cap)
             .windows(2)
             .map(|w| w[0].distance(w[1]))
             .sum()
@@ -136,7 +142,7 @@ mod tests {
             &trail.points(head, MAX),
             &[DVec2::new(500.0, 0.0), head]
         ));
-        assert!((length(&trail, head) - MAX64).abs() < 1e-2);
+        assert!((length(&trail, head, MAX) - MAX64).abs() < 1e-2);
     }
 
     #[test]
@@ -177,7 +183,7 @@ mod tests {
         trail.prune(head, MAX);
         assert!(trail.0.len() < 200);
         assert_eq!(trail.points(head, MAX), before);
-        assert!((length(&trail, head) - MAX64).abs() < 0.1);
+        assert!((length(&trail, head, MAX) - MAX64).abs() < 0.1);
     }
 
     #[test]
@@ -186,7 +192,7 @@ mod tests {
         let head = DVec2::new(2000.0, 0.0);
         let capped = trail.points(head, 600.0);
         assert!(near(&capped, &[DVec2::new(1400.0, 0.0), head]));
-        assert!((capped.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() - 600.0).abs() < 1e-2);
+        assert!((length(&trail, head, 600.0) - 600.0).abs() < 1e-2);
     }
 
     #[test]

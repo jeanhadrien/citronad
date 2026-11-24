@@ -38,7 +38,7 @@ pub struct RiderSnapshot {
 
 impl RiderSnapshot {
     /// The head at planning precision.
-    pub fn spot(&self) -> Vec2 {
+    pub fn pos_f32(&self) -> Vec2 {
         self.pos.as_vec2()
     }
 

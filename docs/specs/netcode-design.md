@@ -139,10 +139,13 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
 - `SimulationRole::Server` advances all players; the client role advances only
   `Predicted` players. Owning human clients predict their rider; other humans and
   bots use interpolation.
-- `Trail(Vec<Vec2>)` is player-owned state holding only what a client cannot
-  infer: an anchor and the turn corners, oldest first. The head is the rider's
+- `Trail(Vec<DVec2>)` is player-owned state holding only what a client cannot
+  infer: an anchor and the turn corners, oldest first. Corners and `Position`
+  are `f64` (the rubber approach closes in by steps below `f32`'s
+  resolution), so each costs 16 bytes on the wire instead of 8: twice the
+  bytes of those two components. The head is the rider's
   `Position` and the tail is the point `TRAIL_MAX_LENGTH` back from it along
-  the corners (`Trail::points(head)` builds the geometry; walking back from the
+  the corners (`Trail::points(head, cap)` builds the geometry; walking back from the
   head makes it independent of corners behind the tail). Spawn stores one
   anchor, a turn pushes a corner, `step_riders` prunes corners wholly behind
   the tail once every head is final (after crossing stops), and death clears

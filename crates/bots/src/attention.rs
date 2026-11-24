@@ -40,7 +40,7 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
         if i == me || !other.alive {
             continue;
         }
-        let distance = rider.spot().distance(other.spot());
+        let distance = rider.pos_f32().distance(other.pos_f32());
         nearest = nearest.min(distance);
         let theirs = world.physics.base_step
             * other

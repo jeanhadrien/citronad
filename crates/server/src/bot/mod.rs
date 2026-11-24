@@ -430,9 +430,9 @@ mod tests {
         respawn_bots(&mut world);
         assert!(world.get::<IsAlive>(bot).unwrap().0);
         assert!(world.get::<RespawnIn>(bot).is_none());
-        let at = world.get::<shared::Position>(bot).unwrap().f32();
+        let at = world.get::<shared::Position>(bot).unwrap().pos_f32();
         let heading = world.get::<shared::Direction>(bot).unwrap().0;
-        let rival_at = world.get::<shared::Position>(rival).unwrap().f32();
+        let rival_at = world.get::<shared::Position>(rival).unwrap().pos_f32();
         let spawn = shared::spawn::SafeSpawn {
             position: at,
             direction: heading,
@@ -462,11 +462,11 @@ mod tests {
         let (mut world, bot) = arena_with_bot();
         respawn_bots(&mut world);
         // Alive for far longer than the old auto-cycle: same entity, same place.
-        let at = world.get::<shared::Position>(bot).unwrap().f32();
+        let at = world.get::<shared::Position>(bot).unwrap().pos_f32();
         for _ in 0..4000 {
             respawn_bots(&mut world);
         }
-        assert_eq!(world.get::<shared::Position>(bot).unwrap().f32(), at);
+        assert_eq!(world.get::<shared::Position>(bot).unwrap().pos_f32(), at);
         // It dies: it stays dead for the delay, then comes back.
         world.entity_mut(bot).insert(IsAlive(false));
         for _ in 0..RESPAWN_DELAY_TICKS - 1 {

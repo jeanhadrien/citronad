@@ -62,13 +62,13 @@ pub fn build_debug(
 ) -> BotDebug {
     let me = &world.riders[index];
     let foe = nearest_foe(world, index);
-    let (target, foe_dir) = foe.map_or((Vec2::ZERO, Vec2::ZERO), |f| (f.spot(), f.dir));
+    let (target, foe_dir) = foe.map_or((Vec2::ZERO, Vec2::ZERO), |f| (f.pos_f32(), f.dir));
     let mut flags = 0u8;
     if let Some(foe) = foe {
-        if head_on(me.spot(), me.dir, foe.spot(), foe.dir) {
+        if head_on(me.pos_f32(), me.dir, foe.pos_f32(), foe.dir) {
             flags |= FLAG_HEAD_ON;
         }
-        if converging(me.spot(), me.dir, foe.spot(), foe.dir) {
+        if converging(me.pos_f32(), me.dir, foe.pos_f32(), foe.dir) {
             flags |= FLAG_CONVERGING;
         }
     }
@@ -77,7 +77,7 @@ pub fn build_debug(
         action: action.index() as u8,
         scores: report.scores,
         threat: foe.map_or(0.0, |f| {
-            (1.0 - me.spot().distance(f.spot()) / THREAT_RANGE).clamp(0.0, 1.0)
+            (1.0 - me.pos_f32().distance(f.pos_f32()) / THREAT_RANGE).clamp(0.0, 1.0)
         }),
         area: report.area,
         open: report.open.min(u32::from(u8::MAX)) as u8,

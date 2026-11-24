@@ -129,7 +129,7 @@ impl Rollout {
             .iter()
             .enumerate()
             .filter(|&(i, r)| i != me && r.alive)
-            .map(|(i, r)| (r.spot().distance(bot.spot()), i))
+            .map(|(i, r)| (r.pos_f32().distance(bot.pos_f32()), i))
             .filter(|&(d, _)| d <= radius)
             .collect();
         // Nearest first, ties by index; then each part in index order.

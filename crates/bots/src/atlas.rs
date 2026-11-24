@@ -28,8 +28,11 @@ const BUCKET: f32 = 32.0;
 /// Slack in world units around a segment's extent when it is bucketed, against
 /// the rounding of the bucket arithmetic (contact tests themselves are exact).
 const MARGIN: f32 = 1.0;
-/// Segments shorter than this go to the always-scan list: their contact tests
-/// degrade to the collinear branch.
+/// Segments shorter than this go to the always-scan list. A relic of contact
+/// tests with a tolerance, which a leg this short could defeat: tests are
+/// exact now (`ray_hit`) and a short leg would be found in its buckets like
+/// any other, so this only sends a few hair-length legs (and points) through
+/// the scan, with the same results.
 const MIN_LEG: f32 = 1.0;
 /// How far from a unit vector a ray direction may be to use the index.
 const UNIT_SLACK: f32 = 0.01;
@@ -155,7 +158,7 @@ impl Index {
     }
 
     /// The coordinate a ray along `dir` is bucketed by, if it runs along an axis
-    /// at about unit length (the contact slack assumes it).
+    /// at about unit length; any other ray scans every segment.
     fn lane(dir: Vec2) -> Option<usize> {
         let unit = |v: f32| (v.abs() - 1.0).abs() < UNIT_SLACK;
         if dir.y == 0.0 && unit(dir.x) {
@@ -298,7 +301,7 @@ impl Atlas {
             .filter(|r| r.alive)
             .map(|r| crate::strategy::Source {
                 id: r.id,
-                pos: r.spot(),
+                pos: r.pos_f32(),
                 cost: crate::planner::cell_cost(
                     self.world.physics.base_step,
                     self.space.grid().coarse_side(),
@@ -444,7 +447,8 @@ mod tests {
             Vec2::NEG_X,
             Vec2::Y,
             Vec2::NEG_Y,
-            Vec2::new(0.6, 0.8),
+            // Cardinal but far from unit: not a lane, so it scans everything.
+            Vec2::new(0.0, 0.5),
         ];
         for owner in [None, Some(0), Some(2)] {
             for side in [false, true] {

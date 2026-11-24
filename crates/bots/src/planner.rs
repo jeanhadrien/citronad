@@ -9,7 +9,9 @@
 //! what it does.
 
 use glam::{DVec2, Vec2};
-use shared::physics::{Segment, nearest, normal_step, ray_hit, rubber_cost};
+use shared::physics::{
+    Segment, approach_ticks, braking_gap, nearest, normal_step, ray_hit, rubber_cost,
+};
 use shared::{rotate_left, rotate_right};
 
 use crate::atlas::Atlas;
@@ -295,10 +297,9 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         ramp: 1.0 + (params.age as f32 / t.engage.ramp).min(t.engage.max - 1.0),
         weights: params.weights,
         figure: Figure::of(&params.weights, &t.artist).map(|figure| {
-            let mut points = Vec::new();
-            rider
+            let points = rider
                 .trail
-                .points_f32_into(rider.pos, world.physics.trail_max_length, &mut points);
+                .points_f32(rider.pos, world.physics.trail_max_length);
             (figure, figure.progress(&points))
         }),
         map: None,
@@ -461,7 +462,7 @@ pub(crate) fn cell_cost(base_step: f32, coarse_side: f32, speed: f32, min_cruise
 /// nearest first: within `perception_range`, at most `perception_foes` (and
 /// never more than a race holds). Only those get their per-rider work done.
 fn foes(cx: &Context) -> Vec<Foe> {
-    let me = cx.rider.spot();
+    let me = cx.rider.pos_f32();
     let horizon = cx.params.horizon as f32;
     let t = &cx.params.tuning;
     let range2 = t.search.perception_range * t.search.perception_range;
@@ -471,7 +472,7 @@ fn foes(cx: &Context) -> Vec<Foe> {
         .iter()
         .enumerate()
         .filter(|&(i, r)| i != cx.me && r.alive)
-        .map(|(i, r)| (me.distance_squared(r.spot()), i))
+        .map(|(i, r)| (me.distance_squared(r.pos_f32()), i))
         .filter(|&(d2, _)| d2 <= range2)
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -485,9 +486,9 @@ fn foes(cx: &Context) -> Vec<Foe> {
             Foe {
                 index,
                 id: r.id,
-                pos: r.spot(),
-                future: r.spot() + r.dir * hit.min(horizon * pace),
-                line_end: r.spot() + r.dir * hit.min(t.search.race_ticks * pace),
+                pos: r.pos_f32(),
+                future: r.pos_f32() + r.dir * hit.min(horizon * pace),
+                line_end: r.pos_f32() + r.dir * hit.min(t.search.race_ticks * pace),
                 pace,
                 rubber: r.rubber,
                 clear: hit,
@@ -517,7 +518,7 @@ fn strategy(cx: &Context) -> Option<(usize, Option<Vec2>)> {
             cx.foes
                 .iter()
                 .filter_map(|foe| map.waypoint(me, map.index_of(foe.id)?))
-                .filter(|cut| cut.pos.distance(cx.rider.spot()) <= range)
+                .filter(|cut| cut.pos.distance(cx.rider.pos_f32()) <= range)
                 .min_by_key(|cut| (cut.left, cut.arrive))
                 .map(|cut| cut.pos)
         })
@@ -583,7 +584,7 @@ fn race_top(
     scratch: &mut Scratch,
     focus: Option<u64>,
 ) -> Option<u64> {
-    let me = cx.rider.spot();
+    let me = cx.rider.pos_f32();
     let t = &cx.params.tuning;
     // Far from every opponent, territory says nothing but "stay central".
     let contact = contact(cx, cx.foes.first()?.pos.distance(me));
@@ -1162,23 +1163,24 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
     let tick = &cx.world.physics;
     let cruise = speed.mean.max(cx.params.tuning.room.min_cruise);
     let normal = normal_step(tick, cruise);
-    // Rubber is paid only once the approach brakes (`physics::approach_step`):
-    // below a gap of `normal / (k dt)`, inside the zone, which the
-    // `SLOW_DOWN_DISTANCE` floor of the zone can sit far above.
-    let paid = normal / tick.rubber_approach;
-    // Each tick there adds `c` to `1 / gap`.
-    let c = tick.rubber_approach * tick.rubber_approach / normal;
+    // Rubber is paid only once the approach brakes (`physics::braking_gap`),
+    // inside the zone, which the `SLOW_DOWN_DISTANCE` floor of the zone can
+    // sit far above.
+    let paid = braking_gap(tick, normal) as f32;
     let mut burn = 0.0;
     for (from, to) in path.legs() {
-        let dir = (to - from).normalize_or_zero();
+        // A leg of no length faces nothing: the next one starts there.
+        let Some(dir) = (to - from).try_normalize() else {
+            continue;
+        };
         let ahead = cx
             .atlas
             .nearest(Some(cx.me as u64), to.as_dvec2(), dir, false);
         if ahead >= paid {
             continue;
         }
-        // From `paid` down to `ahead`, `1 / gap` grows by `c` a tick.
-        let ticks = (1.0 / ahead.max(0.5) - 1.0 / paid) / c;
+        // Braking from `paid` down to `ahead` takes `ticks` ticks.
+        let ticks = approach_ticks(tick, normal, paid.into(), ahead.max(0.5).into()) as f32;
         let lost = ticks * normal - (paid - ahead);
         burn += rubber_cost(tick, cruise, lost.max(0.0));
     }
@@ -1193,7 +1195,7 @@ fn strategic_terms(cx: &Context, end: Vec2) -> (f32, f32) {
         return (0.0, 0.0);
     };
     let progress = cut.map_or(0.0, |cut| {
-        let (from, to) = (cx.rider.spot().distance(cut), end.distance(cut));
+        let (from, to) = (cx.rider.pos_f32().distance(cut), end.distance(cut));
         // A bot that has arrived has nothing left to approach.
         if from < cx.space.grid().coarse_side() * cx.params.tuning.strategy.arrive_cells {
             0.0

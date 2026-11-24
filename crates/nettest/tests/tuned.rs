@@ -119,8 +119,7 @@ fn a_client_runs_the_rooms_physics_from_its_first_tick_and_agrees_with_the_serve
     let client_trail = net.clients[0].trail_of(&id).unwrap();
     assert_eq!(client_trail, server_trail);
     let head = net.clients[0].rider_position().unwrap();
-    let mut points = Vec::new();
-    server_trail.points_f32_into(head, values.0.trail_max_length, &mut points);
+    let points = server_trail.points_f32(head, values.0.trail_max_length);
     let length = shared::polyline::length(&points);
     assert!(
         length <= values.0.trail_max_length + 1e-2 && length > 400.0,

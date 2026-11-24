@@ -90,13 +90,13 @@ pub struct RoundTrip(pub u16);
 
 /// World position, in `f64`: the rubber approach closes in on an obstacle
 /// for minutes by steps far below `f32`'s resolution (`physics::approach_step`).
-/// Readers that only draw or plan take `Position::f32`.
+/// Readers that only draw or plan take `Position::pos_f32`.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct Position(pub DVec2);
 
 impl Position {
     /// The position at drawing precision.
-    pub fn f32(self) -> Vec2 {
+    pub fn pos_f32(self) -> Vec2 {
         self.0.as_vec2()
     }
 }

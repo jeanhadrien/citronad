@@ -1252,13 +1252,8 @@ mod tests {
             let trails: Vec<Vec<Vec2>> = riders
                 .iter()
                 .map(|r| {
-                    let mut points = Vec::new();
-                    r.trail.points_f32_into(
-                        r.state.position,
-                        physics.trail_max_length,
-                        &mut points,
-                    );
-                    points
+                    r.trail
+                        .points_f32(r.state.position, physics.trail_max_length)
                 })
                 .collect();
             let fresh = Space::build(&grid, &physics, &walls, &trails);
@@ -1352,11 +1347,7 @@ mod tests {
             let capped: Vec<Vec<Vec2>> = trail_objects
                 .iter()
                 .zip(&heads)
-                .map(|(t, &head)| {
-                    let mut points = Vec::new();
-                    t.points_f32_into(head.as_dvec2(), TICK.trail_max_length, &mut points);
-                    points
-                })
+                .map(|(t, &head)| t.points_f32(head.as_dvec2(), TICK.trail_max_length))
                 .collect();
             let built = Space::build(&grid, &TICK, &walls, &capped);
             let mut rooms = Rooms::default();

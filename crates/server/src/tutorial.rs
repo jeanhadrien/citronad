@@ -389,7 +389,7 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
     let player = world.entity(entity);
     let state = RiderState {
         alive,
-        position: player.get::<Position>().map_or(Vec2::ZERO, |p| p.f32()),
+        position: player.get::<Position>().map_or(Vec2::ZERO, |p| p.pos_f32()),
         speed: player.get::<SpeedMult>().map_or(0.0, |s| s.0),
         colliding: player.get::<IsColliding>().is_some_and(|c| c.0),
         rubber: player.get::<Rubber>().map_or(0.0, |r| r.0),
@@ -514,7 +514,7 @@ mod tests {
         assert!(world.get::<InitialSpawn>(human).is_none());
         assert_eq!(world.get::<LifeGeneration>(human).unwrap().0, 8);
         assert_eq!(
-            world.get::<Position>(human).unwrap().f32(),
+            world.get::<Position>(human).unwrap().pos_f32(),
             Vec2::new(-500.0, -400.0)
         );
         // The match status says: playing, nobody respawns.
@@ -615,7 +615,7 @@ mod tests {
         let (mut world, mut schedule, _, _) = placed(0);
         let guide = rider(&mut world, "guide");
         assert_eq!(
-            world.get::<Position>(guide).unwrap().f32(),
+            world.get::<Position>(guide).unwrap().pos_f32(),
             Vec2::new(0.0, 400.0)
         );
         let mut turned = None;

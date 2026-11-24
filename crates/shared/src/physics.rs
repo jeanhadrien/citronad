@@ -78,19 +78,21 @@ impl Segment {
 /// for a rider to be caught in. A segment that is not axis-aligned (scenes
 /// refuse them) is met by the general intersection, still without slack.
 pub fn ray_hit(origin: DVec2, direction: Vec2, a: DVec2, b: DVec2) -> Option<f64> {
-    // Along: the ray's axis, signed so the ray runs towards +along. Across:
-    // the other axis. A product by ±1 or 0 is exact.
-    let (along, across): (fn(DVec2) -> f64, fn(DVec2) -> f64) = if direction.y == 0.0 {
-        (|p: DVec2| p.x, |p: DVec2| p.y)
-    } else {
-        (|p: DVec2| p.y, |p: DVec2| p.x)
-    };
+    // Along an axis; its length need not be exactly 1 (a normalized `f32`
+    // leg may be 0.99999994 long): distances are in multiples of it.
+    debug_assert!(
+        (direction.x == 0.0) != (direction.y == 0.0),
+        "ray direction {direction} is not cardinal"
+    );
+    // Along: the index of the ray's axis, signed so the ray runs towards
+    // +along. Across: the other axis. A product by ±1 is exact.
+    let (along, across) = if direction.y == 0.0 { (0, 1) } else { (1, 0) };
     let direction = direction.as_dvec2();
     let sign = direction.x + direction.y;
-    let ahead = |p: DVec2| sign * (along(p) - along(origin));
-    let side = |p: DVec2| across(p) - across(origin);
+    let ahead = |p: DVec2| sign * (p[along] - origin[along]);
+    let side = |p: DVec2| p[across] - origin[across];
     let (sa, sb) = (side(a), side(b));
-    if along(a) == along(b) {
+    if a[along] == b[along] {
         // Across the ray (or a point): met where it crosses the ray's line.
         let (lo, hi) = (sa.min(sb), sa.max(sb));
         let distance = ahead(a);
@@ -207,28 +209,64 @@ pub fn grind_strength(tick: &TickParams, hit: f64) -> f32 {
 }
 
 /// Distance the rubber zone in front of a rider cruising at `cruise` reaches:
-/// at least where the approach starts braking (`v / k`, see
-/// [`approach_step`]), at least `SLOW_DOWN_DISTANCE`.
+/// at least where the approach starts braking ([`braking_gap`]), at least
+/// `SLOW_DOWN_DISTANCE`.
 pub fn rubber_zone(tick: &TickParams, cruise: f32) -> f32 {
     tick.slow_down_distance
-        .max(normal_step(tick, cruise) / tick.rubber_approach)
+        .max(braking_gap(tick, normal_step(tick, cruise)) as f32)
+}
+
+/// The approach's `c`: how much `1 / gap` grows in one braking tick of a
+/// rider whose normal step is `normal`, `(k dt)² / normal` (see
+/// [`approach_step`]).
+pub fn approach_rate(tick: &TickParams, normal: f32) -> f64 {
+    let k_dt = f64::from(tick.rubber_approach);
+    k_dt * k_dt / f64::from(normal)
+}
+
+/// The gap below which [`approach_step`] brakes a rider whose normal step is
+/// `normal`: it rides at full speed while `c g² / (1 + c g) >= normal`, so
+/// from `g = normal (1 + sqrt(1 + 4 / (k dt)²)) / 2` down. About `v / k`
+/// (`normal / (k dt)`), and more the coarser the tick: the continuous law
+/// brakes from `v / k`, a tick only once the step would overshoot it
+/// (3.5 steps where `v / k` is 3 at the defaults). Infinite with no approach
+/// rate (`k = 0`: every finite gap brakes).
+pub fn braking_gap(tick: &TickParams, normal: f32) -> f64 {
+    let k_dt = f64::from(tick.rubber_approach);
+    if k_dt <= 0.0 {
+        return f64::INFINITY;
+    }
+    f64::from(normal) * (1.0 + (1.0 + 4.0 / (k_dt * k_dt)).sqrt()) / 2.0
+}
+
+/// Ticks [`approach_step`] takes to brake a rider whose normal step is
+/// `normal` from a gap `from` down to `to` (both below [`braking_gap`]):
+/// `1 / gap` grows by [`approach_rate`] a tick, exactly. Fractional.
+pub fn approach_ticks(tick: &TickParams, normal: f32, from: f64, to: f64) -> f64 {
+    (1.0 / to - 1.0 / from) / approach_rate(tick, normal)
 }
 
 /// How far a rider whose normal step is `normal` moves this tick towards an
 /// obstacle `gap` ahead: never more than `normal`, never all of `gap`.
 ///
 /// The approach closes the gap at `k² g² / v` (`k` the approach rate per
-/// second, `v` the cruise speed): full speed down to a gap of `v / k`, then
-/// `g(t) = (v / k) / (1 + k t)`, which tends to the obstacle and never
-/// reaches it. One tick is the exact solution, `1/g' = 1/g + c` with
-/// `c = (k dt)² / normal`, so the gap after a given time is the same at
-/// every tick rate (up to where braking begins). Written as
-/// `g * cg / (1 + cg)`: no division by the gap, `+ - * /` only.
+/// second, `v` the cruise speed): full speed down to a gap of about `v / k`
+/// ([`braking_gap`]), then `g(t) = (v / k) / (1 + k t)`, which tends to the
+/// obstacle and never reaches it. One tick is the exact solution,
+/// `1/g' = 1/g + c` with `c = (k dt)² / normal` ([`approach_rate`]), so the
+/// gap after a given time is the same at every tick rate (up to where
+/// braking begins). Written as `g * cg / (1 + cg)`: no division by the gap,
+/// `+ - * /` only.
 ///
 /// In `f64`, like the positions it moves: with `k = 40`, the step stays above
 /// an `f64` position's resolution for hours, where `f32` freezes the rider
 /// within seconds.
 pub fn approach_step(tick: &TickParams, gap: f64, normal: f32) -> f64 {
+    debug_assert!(
+        !gap.is_nan() && !normal.is_nan(),
+        "approach of {normal} to a gap of {gap}"
+    );
+    let rate = approach_rate(tick, normal);
     let normal = f64::from(normal);
     if normal.is_nan() || gap.is_nan() || normal <= 0.0 || gap <= 0.0 {
         return 0.0;
@@ -236,9 +274,25 @@ pub fn approach_step(tick: &TickParams, gap: f64, normal: f32) -> f64 {
     if gap == f64::INFINITY {
         return normal;
     }
-    let k_dt = f64::from(tick.rubber_approach);
-    let cg = k_dt * k_dt / normal * gap;
+    let cg = rate * gap;
     normal.min(gap * cg / (1.0 + cg))
+}
+
+/// One tick of approach and its rubber: a rider cruising at `cruise` with
+/// `rubber` moves towards an obstacle `gap` ahead (at most `limit`) and pays
+/// for the distance it lost. The move and the rubber left, `None` once it
+/// runs out.
+fn approach(
+    tick: &TickParams,
+    gap: f64,
+    limit: f64,
+    cruise: f32,
+    rubber: f32,
+) -> (f64, Option<f32>) {
+    let normal = normal_step(tick, cruise);
+    let step = approach_step(tick, gap, normal).min(limit);
+    let lost = (f64::from(normal) - step) as f32;
+    (step, settle_rubber(tick, rubber, cruise, lost))
 }
 
 /// Distance a rider cruising at `cruise` covers in one unobstructed tick.
@@ -376,15 +430,13 @@ pub(crate) fn step_rider(
     let heading = direction;
     let (front, front_contact) = nearest_contact(tick, obstacles, owner, origin, heading);
     let cruise = target_speed;
-    let normal = normal_step(tick, cruise);
     // Near an obstacle the approach slows the rider, which keeps moving
     // towards it and never arrives (`approach_step`), and pays rubber for
     // the distance it loses. Swept sensing: even arbitrarily high speeds
     // cannot tunnel. The zone only flags the contact (HUD, the judge).
     let colliding = front < f64::from(rubber_zone(tick, cruise));
-    let step = approach_step(tick, front, normal);
-    let lost = (f64::from(normal) - step) as f32;
-    let Some(rubber) = settle_rubber(tick, rubber, cruise, lost) else {
+    let (step, rubber) = approach(tick, front, f64::INFINITY, cruise, rubber);
+    let Some(rubber) = rubber else {
         return StepOutcome {
             position,
             direction,
@@ -527,70 +579,51 @@ mod tests {
         assert_eq!(grind_left(&obstacles), first);
     }
 
-    /// A rider pinned against a trail for as long as its rubber lasts never
-    /// touches it and can always turn away along it, at any rate and wherever
-    /// the trail lies (the float rounding of the head differs with the
-    /// position).
+    /// A rider pinned against a trail for long never touches it and can
+    /// always turn away along it at full speed, at any rate and wherever the
+    /// trail lies (the float rounding of the head differs with the position).
     #[test]
     fn a_rider_pinned_for_long_still_turns_away() {
-        let params = crate::params::SimParams {
-            base_rubber: 400.0,
-            ..crate::params::SimParams::DEFAULT
-        };
+        // Long past the approach's end; with no rubber cost the rider would
+        // otherwise have died long before.
+        let secs = 1.2;
         for hz in [60.0f64, 120.0, 410.0, 480.0] {
-            let tick = TickParams::from(&params, (1.0 / hz) as f32);
+            // Trails at uneven spots, so the heads round differently.
             for k in 0..200u16 {
                 let wall_x = 40.0 + f64::from(k) * 3.731;
-                let wall = [segment(
-                    DVec2::new(wall_x, -300.0),
-                    DVec2::new(wall_x, 300.0),
-                    Some(9),
-                )];
-                let mut state = RiderState {
-                    position: DVec2::new(wall_x - 20.0, 13.7),
-                    direction: Vec2::X,
-                    target_speed: 1.0,
-                    rubber: 400.0,
-                    cooldown: 0,
-                    interval: 1,
-                };
-                let mut trail = Trail::new(state.position);
-                // 1.2 s against the trail (400 rubber lasts about 1.7 s),
-                // far past the approach's end.
-                for _ in 0..(1.2 * hz) as u32 {
-                    let o = step_rider(&tick, Some(1), state, PlayerInput::None, &wall, &mut trail);
-                    assert!(!o.died, "{hz} Hz, trail at {wall_x}: died pinned");
-                    state = RiderState {
-                        position: o.position,
-                        rubber: o.rubber,
-                        target_speed: o.target_speed,
-                        ..state
-                    };
-                }
-                let gap = wall_x - state.position.x;
+                let mut r = Pinned::new(hz, wall_x, Some(9));
+                r.ride(secs, PlayerInput::None);
+                let gap = wall_x - r.state.position.x;
+                // Braking from at most the braking gap, `1 / gap` grows by
+                // `c` a tick (`approach_rate`): after `n` braking ticks the
+                // gap is below `1 / (n c)`. Braking starts on the first tick
+                // that begins inside the braking gap: one tick of slack.
+                let speed = f64::from(r.tick.base_speed);
+                let braking = secs - (START_GAP - braking_gap(&r.tick, r.tick.base_step)) / speed;
+                let n = (braking / f64::from(r.tick.tick_secs)).floor() - 1.0;
+                let bound = 1.0 / (n * approach_rate(&r.tick, r.tick.base_step));
                 assert!(
-                    gap > 0.0 && gap < 0.5,
-                    "{hz} Hz, trail at {wall_x}: gap {gap}"
+                    gap > 0.0 && gap < bound,
+                    "{hz} Hz, trail at {wall_x}: gap {gap}, bound {bound}"
                 );
-                let o = step_rider(
-                    &tick,
-                    Some(1),
-                    state,
-                    PlayerInput::TurnLeft,
-                    &wall,
-                    &mut trail,
-                );
+                let o = r.ride(0.0, PlayerInput::TurnLeft);
                 assert_eq!(o.direction, Vec2::Y);
-                assert!(
-                    o.step > f64::from(0.9 * o.cruise * tick.base_step),
+                assert_eq!(
+                    o.step,
+                    f64::from(normal_step(&r.tick, o.cruise)),
                     "{hz} Hz, trail at {wall_x}: blocked after the turn (gap {gap})"
                 );
             }
         }
     }
 
-    /// One rider alone against the arena's east wall at `wall_x`, its own
-    /// trail sensed as the sim senses it, at `hz` with no rubber cost.
+    /// How far from the obstacle a [`Pinned`] rider starts.
+    const START_GAP: f64 = 50.0;
+
+    /// One rider alone, heading `+X` at an obstacle across its way at
+    /// `wall_x` (the arena's east wall for `owner` `None`, another rider's
+    /// trail otherwise), its own trail sensed as the sim senses it, at `hz`
+    /// with no rubber cost.
     struct Pinned {
         tick: TickParams,
         wall: Segment,
@@ -599,13 +632,14 @@ mod tests {
     }
 
     impl Pinned {
-        fn new(hz: f64, wall_x: f64) -> Self {
+        fn new(hz: f64, wall_x: f64, owner: Option<u64>) -> Self {
             let params = crate::params::SimParams {
                 rubber_cost: 0.0,
                 ..crate::params::SimParams::DEFAULT
             };
             let state = RiderState {
-                position: DVec2::new(wall_x - 50.0, 13.7),
+                // Off the axis, so the head is not on round coordinates.
+                position: DVec2::new(wall_x - START_GAP, 13.7),
                 direction: Vec2::X,
                 target_speed: 1.0,
                 rubber: params.base_rubber,
@@ -615,7 +649,7 @@ mod tests {
             Self {
                 tick: TickParams::from(&params, (1.0 / hz) as f32),
                 // Counter-clockwise, as the arena's east wall.
-                wall: segment(DVec2::new(wall_x, -500.0), DVec2::new(wall_x, 500.0), None),
+                wall: segment(DVec2::new(wall_x, -500.0), DVec2::new(wall_x, 500.0), owner),
                 state,
                 trail: Trail::new(state.position),
             }
@@ -662,7 +696,7 @@ mod tests {
     #[test]
     fn a_rider_pinned_twice_rides_the_corridor_inside_its_own_trail() {
         for hz in [120.0, 400.0] {
-            let mut r = Pinned::new(hz, 600.0);
+            let mut r = Pinned::new(hz, 600.0, None);
             r.ride(5.25, PlayerInput::None);
             let slide = r.ride(0.25, PlayerInput::TurnRight);
             assert_eq!(slide.direction, Vec2::NEG_Y);
@@ -690,7 +724,7 @@ mod tests {
     /// still moves towards it.
     #[test]
     fn a_pinned_rider_keeps_closing_in() {
-        let mut r = Pinned::new(400.0, 600.0);
+        let mut r = Pinned::new(400.0, 600.0, None);
         r.ride(60.0, PlayerInput::None);
         let before = r.state.position.x;
         r.ride(1.0, PlayerInput::None);
@@ -699,44 +733,23 @@ mod tests {
     }
 
     /// The approach closes the same share of the gap per second at every
-    /// rate: after a quarter second in the zone the rider is at the same spot,
-    /// to the discretization of the zone's edge.
+    /// rate: the gap follows the closed form, full speed down to `v / k`, then
+    /// `(v / k) / (1 + k t)`, to the discretization of where braking begins.
     #[test]
     fn the_approach_is_the_same_in_seconds_at_every_rate() {
-        let wall = [segment(
-            DVec2::new(30.0, -300.0),
-            DVec2::new(30.0, 300.0),
-            Some(9),
-        )];
-        let gap_after = |hz: f64, secs: f64| {
-            let tick = TickParams::from(&crate::params::SimParams::DEFAULT, (1.0 / hz) as f32);
-            let mut state = RiderState {
-                position: DVec2::ZERO,
-                direction: Vec2::X,
-                target_speed: 1.0,
-                rubber: tick.base_rubber,
-                cooldown: 0,
-                interval: 1,
-            };
-            let mut trail = Trail::new(state.position);
-            for _ in 0..(secs * hz).round() as u32 {
-                let o = step_rider(&tick, Some(1), state, PlayerInput::None, &wall, &mut trail);
-                state = RiderState {
-                    position: o.position,
-                    target_speed: o.target_speed,
-                    rubber: o.rubber,
-                    ..state
-                };
-            }
-            30.0 - state.position.x
-        };
-        // 0.15 s of free riding (30 units at 200 u/s) then 0.05 s of approach.
-        let reference = gap_after(1200.0, 0.2);
-        for hz in [60.0, 120.0, 410.0] {
-            let gap = gap_after(hz, 0.2);
+        let secs = 0.5;
+        for hz in [60.0, 120.0, 410.0, 1200.0] {
+            let mut r = Pinned::new(hz, 600.0, Some(9));
+            r.ride(secs, PlayerInput::None);
+            let gap = 600.0 - r.state.position.x;
+            let v = f64::from(r.tick.base_speed);
+            let k = f64::from(crate::params::SimParams::DEFAULT.rubber_approach_per_sec);
+            let braking = secs - (START_GAP - v / k) / v;
+            assert!(braking > 0.0, "the ride must reach the approach");
+            let closed = (v / k) / (1.0 + k * braking);
             assert!(
-                (gap - reference).abs() < 0.25 * reference,
-                "{hz} Hz: gap {gap} vs {reference}"
+                (gap - closed).abs() < 0.01 * closed,
+                "{hz} Hz: gap {gap} vs {closed}"
             );
         }
     }
@@ -836,10 +849,8 @@ pub fn step_riders_sensing<'a>(
         // or two riders tied at a crossing would wait there forever. The cost
         // is recomputed from the start-of-tick rubber so it is charged once.
         let (rider, outcome, m) = (&mut riders[i], &mut outcomes[i], moves[i]);
-        let normal = normal_step(tick, outcome.cruise);
-        let length = approach_step(tick, meet, normal).min(m.length);
-        let lost = (f64::from(normal) - length) as f32;
-        let Some(rubber) = settle_rubber(tick, rider.state.rubber, outcome.cruise, lost) else {
+        let (length, rubber) = approach(tick, meet, m.length, outcome.cruise, rider.state.rubber);
+        let Some(rubber) = rubber else {
             outcome.died = true;
             continue;
         };
