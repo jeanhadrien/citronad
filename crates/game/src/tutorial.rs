@@ -15,17 +15,14 @@
 //! seeds from placement tick 0, and the same `scene::step::Judge` fed with
 //! scene names.
 
-use std::collections::BTreeMap;
-
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 use bevy_math::{Rect, Vec2};
 use scene::step::{Area, Death, Judge, PLAYER, RiderState};
 use shared::spawn::{SpawnField, placed_at};
 use shared::{
-    ActionState, Arena, ArenaSize, DeathCause, DeathLog, DeathRecord, IsAlive, IsColliding,
-    LifeGeneration, MatchPhase, MatchStatus, Player, PlayerInput, Position, Rubber, SpeedMult,
-    TICK_HZ, WallSegments,
+    Arena, ArenaSize, DeathCause, DeathLog, DeathRecord, IsAlive, IsColliding, LifeGeneration,
+    MatchPhase, MatchStatus, Player, Position, Rubber, SpeedMult, TICK_HZ, WallSegments,
 };
 use tracing::{info, warn};
 
@@ -35,9 +32,10 @@ pub use scene::Action;
 pub use scene::step::{BUILTIN as TUTORIAL, Fail, SEED, Step};
 
 use crate::GameSet;
-use crate::bot::{BotBrain, BotDrive, DriveTick};
+use crate::bot::{BotBrain, DriveTick};
 use crate::rider::{Human, InitialSpawn, Respawns, retire};
 use crate::round::drain_deaths;
+use crate::script::Script;
 
 /// Hold before the player is placed: time to read the prompt.
 pub const COUNTDOWN_TICKS: u32 = 2 * TICK_HZ as u32;
@@ -65,10 +63,6 @@ pub fn load(text: &str) -> Result<Vec<Step>, String> {
 #[derive(Component)]
 struct SceneRider(usize);
 
-/// A scripted rider's moves, by tick from placement ([`DriveTick`]).
-#[derive(Component)]
-struct Script(BTreeMap<u32, Action>);
-
 /// This tick's deaths, copied for the judge before `resolve_deaths` drains
 /// the log.
 #[derive(Resource, Default)]
@@ -95,16 +89,12 @@ pub fn add_tutorial_systems(app: &mut App) {
     crate::configure_sets(app);
     // The tutorial seats its own bots and scripted riders, per step.
     crate::bot::add_drive(app, crate::bot::BotDebugConfig::default());
+    // The scene riders' scripts: `Input`, before `BotDrive`, on the bots' clock.
+    crate::script::add_script_systems(app);
     let running = resource_exists::<Tutorial>;
     app.add_systems(
         FixedUpdate,
         (
-            // Same tick as the bots, read before `bot_brain_input` moves it
-            // on: `Input`, before `BotDrive`, so before `simulate_players`.
-            script_input
-                .in_set(GameSet::Input)
-                .before(BotDrive)
-                .run_if(running),
             // The sim fills the log (`Simulate` comes before `Observe`); the
             // log is drained at the end of the tick (`Publish`).
             copy_deaths.in_set(GameSet::Observe).run_if(running),
@@ -134,18 +124,6 @@ pub fn end_tutorial(world: &mut World) {
     world.remove_resource::<Respawns>();
     world.insert_resource(DriveTick::default());
     world.insert_resource(crate::bot::BotMemory::default());
-}
-
-/// Each scripted rider's input for this tick: its move due now, else hold
-/// (inputs are one-shot, as in the lab).
-fn script_input(tick: Res<DriveTick>, mut riders: Query<(&Script, &mut ActionState<PlayerInput>)>) {
-    for (script, mut input) in &mut riders {
-        input.0 = match script.0.get(&tick.0) {
-            Some(Action::Left) => PlayerInput::TurnLeft,
-            Some(Action::Right) => PlayerInput::TurnRight,
-            _ => PlayerInput::None,
-        };
-    }
 }
 
 fn copy_deaths(log: Res<DeathLog>, mut out: ResMut<TickDeaths>) {
@@ -607,7 +585,7 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems(
             (
-                script_input,
+                crate::script::script_input,
                 crate::bot::bot_brain_input,
                 shared::simulate_players,
                 copy_deaths,

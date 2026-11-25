@@ -491,26 +491,38 @@ pub fn respawn_bots(world: &mut World) {
             world.entity_mut(entity).insert(RespawnIn(left));
             continue;
         }
-        let (life, rider) = (lives + 1, RiderIndex::Seat(slot));
-        let spot = draws.pick(Draw::RespawnSpot, life, rider);
-        let spawn = SpawnField::with_living(world).and_then(|mut field| {
-            let spawn = field.place(spot)?;
-            Some(field.placed(&spawn))
-        });
-        let mut bot = world.entity_mut(entity);
-        let Some(spawn) = spawn else {
+        if !place_bot(world, entity, slot, lives, draws) {
             warn!(?entity, "Bot respawn: no safe spawn, trying again later");
-            bot.insert(RespawnIn(default_delay));
-            continue;
-        };
-        bot.insert((spawn, BotLives(life)));
-        bot.remove::<RespawnIn>();
-        if let Some(mut bot) = bot.get_mut::<BotBrain>() {
-            bot.brain = bot
-                .brain
-                .reborn(draws.pick(Draw::RespawnBrain, life, rider));
+            world.entity_mut(entity).insert(RespawnIn(default_delay));
         }
     }
+}
+
+/// Place the dead bot `entity` (seat `slot`, placed again `lives` times so far)
+/// on a safe spawn, the search humans use, with a fresh brain: the spot and the
+/// brain come from `draws` for its next life. The rules' delay and whether the
+/// match allows it are the caller's ([`respawn_bots`]; a runner that brings a
+/// bot back by its own schedule calls this). `false`, with nothing changed,
+/// when there is no safe spot.
+pub fn place_bot(world: &mut World, entity: Entity, slot: usize, lives: u64, draws: Draws) -> bool {
+    let (life, rider) = (lives + 1, RiderIndex::Seat(slot));
+    let spot = draws.pick(Draw::RespawnSpot, life, rider);
+    let spawn = SpawnField::with_living(world).and_then(|mut field| {
+        let spawn = field.place(spot)?;
+        Some(field.placed(&spawn))
+    });
+    let Some(spawn) = spawn else {
+        return false;
+    };
+    let mut bot = world.entity_mut(entity);
+    bot.insert((spawn, BotLives(life)));
+    bot.remove::<RespawnIn>();
+    if let Some(mut bot) = bot.get_mut::<BotBrain>() {
+        bot.brain = bot
+            .brain
+            .reborn(draws.pick(Draw::RespawnBrain, life, rider));
+    }
+    true
 }
 
 #[cfg(test)]

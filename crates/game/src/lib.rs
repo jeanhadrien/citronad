@@ -17,6 +17,7 @@ pub mod practice;
 pub mod respawn;
 pub mod rider;
 pub mod round;
+pub mod script;
 pub mod tutorial;
 
 #[cfg(test)]

@@ -7,10 +7,10 @@
 {"tick":120,"rider":"b","event":"sample","at":[-900.0,-400.0],"heading":"+y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":200.0}
 {"tick":132,"rider":"a","event":"death","at":[1199.688,0.0],"cause":"wall"}
 {"tick":180,"rider":"b","event":"sample","at":[-900.0,-300.0],"heading":"+y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":300.0}
-{"tick":200,"rider":"a","event":"respawn","at":[-286.04,1110.813],"heading":"-y"}
-{"tick":240,"rider":"a","event":"sample","at":[-286.04,1044.146],"heading":"-y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":66.667}
+{"tick":200,"rider":"a","event":"respawn","at":[349.141,578.769],"heading":"-y"}
+{"tick":240,"rider":"a","event":"sample","at":[349.141,512.103],"heading":"-y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":66.667}
 {"tick":240,"rider":"b","event":"sample","at":[-900.0,-200.0],"heading":"+y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":400.0}
-{"tick":300,"rider":"a","event":"sample","at":[-286.04,944.146],"heading":"-y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":166.667}
+{"tick":300,"rider":"a","event":"sample","at":[349.141,412.103],"heading":"-y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":166.667}
 {"tick":300,"rider":"b","event":"sample","at":[-900.0,-100.0],"heading":"+y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":500.0}
-{"tick":360,"rider":"a","event":"sample","at":[-286.04,844.146],"heading":"-y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":266.667}
+{"tick":360,"rider":"a","event":"sample","at":[349.141,312.103],"heading":"-y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":266.667}
 {"tick":360,"rider":"b","event":"sample","at":[-900.0,0.0],"heading":"+y","speed":1.0,"target":1.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":600.0}

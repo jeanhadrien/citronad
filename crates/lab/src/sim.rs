@@ -1,6 +1,6 @@
 //! The lab world: a runner of `game`. The real `simulate_players` and `game`'s
 //! match and bot respawns in `game`'s sets of the fixed tick, plus the lab's
-//! scripted or bot inputs, its own respawns for scripts and an event log.
+//! scripted or bot inputs (both `game`'s), its fixtures' respawns and an event log.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,12 +13,12 @@ use bevy_ecs::schedule::SingleThreadedExecutor;
 use bots::drive::{Fan, Job};
 use bots::schedule::Level;
 use game::bot::{
-    BotBrain, BotDebugConfig, BotDrive, BotFan, BotLooks, BotPin, BotTickCost, BotValve,
+    BotBrain, BotDebugConfig, BotDrive, BotFan, BotLives, BotLooks, BotPin, BotTickCost, BotValve,
     respawn_bots,
 };
+use game::script::Script;
 use game::{Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, Seated, round};
 use glam::Vec2;
-use scene::brain_seed;
 use serde::Serialize;
 use shared::spawn::{SpawnField, placed_at};
 use shared::*;
@@ -195,16 +195,13 @@ pub struct ForcedDeath {
 struct LabRider {
     name: String,
     entity: Entity,
-    commands: BTreeMap<u32, Action>,
-    /// Spawn seed; each lab-owned placement adds `lives` (scripted and timed
-    /// respawns; the match's placements are `game`'s draws).
-    seed: u64,
-    lives: u64,
     deaths: Vec<Vec2>,
     was_colliding: bool,
     was_sliding: bool,
     /// Identity in the rating pool: the bot build id, or the rider's name.
     rated_id: String,
+    /// The fixture's "comes back this many ticks after a death" (outside a
+    /// match; see the lab's AGENTS file), and the tick it is due.
     respawn_after: Option<u32>,
     respawn_at: Option<u32>,
     /// Tick the current life began, `None` while dead.
@@ -317,7 +314,7 @@ impl Lab {
         app.add_systems(
             FixedUpdate,
             (
-                (lab_respawns, lab_drive)
+                (lab_respawns, lab_pre_tick)
                     .chain()
                     .in_set(GameSet::Input)
                     .before(BotDrive),
@@ -326,9 +323,10 @@ impl Lab {
                 lab_flow.in_set(GameSet::Break),
             ),
         );
-        // The bots are driven by `game`'s system, as the server's are; the
-        // lab's scripted inputs come before it.
+        // The bots are driven by `game`'s system, as the server's are, and the
+        // scripted riders by `game`'s script player, before it.
         game::bot::add_drive(&mut app, BotDebugConfig::default());
+        game::script::add_script_systems(&mut app);
         app.add_systems(
             FixedUpdate,
             lab_looks.in_set(GameSet::Input).after(BotDrive),
@@ -362,12 +360,14 @@ impl Lab {
             .scene
             .place(&mut field, seed, shared::TICK_HZ)
             .unwrap_or_else(|e| panic!("{e}"));
-        for ((spec, respawn_after), placement) in
-            specs.iter().zip(&scenario.respawn_after).zip(placements)
+        for (index, ((spec, respawn_after), placement)) in specs
+            .iter()
+            .zip(&scenario.respawn_after)
+            .zip(placements)
+            .enumerate()
         {
             let mut rider = world.spawn((
                 Player,
-                Seated,
                 DisplayName(spec.name.clone()),
                 shared::Score::default(),
                 placed_at(&placement.start),
@@ -376,15 +376,25 @@ impl Lab {
                 .brain
                 .as_ref()
                 .map_or_else(|| spec.name.clone(), |b| b.build.rating_id());
+            // A rider whose script asks to respawn stands in for a human
+            // pressing Space: `game` places it as it places a human.
+            if placement.brain.is_none() && spec.script.values().any(|a| *a == Action::Respawn) {
+                rider.insert((Human, JoinOrder(index as u64)));
+            } else {
+                rider.insert(Seated);
+            }
+            // Scripts are `game`'s (`game::script`): every rider that is not a
+            // bot holds when its script is silent; a bot's script only asks to
+            // respawn.
+            if placement.brain.is_none() || !spec.script.is_empty() {
+                rider.insert(Script(spec.script.clone()));
+            }
             if let Some(brain) = placement.brain {
                 rider.insert(BotBrain { brain });
             }
             riders.push(LabRider {
                 name: spec.name.clone(),
                 entity: rider.id(),
-                commands: spec.script.clone(),
-                seed: placement.seed,
-                lives: placement.lives,
                 deaths: Vec::new(),
                 was_colliding: false,
                 was_sliding: false,
@@ -675,8 +685,8 @@ fn lab_respawns(world: &mut World) {
 }
 
 /// `Input`, before `game`'s `BotDrive`: scripted inputs and the pre-tick state.
-fn lab_drive(world: &mut World) {
-    world.resource_scope(|world, mut state: Mut<LabState>| state.drive(world));
+fn lab_pre_tick(world: &mut World) {
+    world.resource_scope(|world, mut state: Mut<LabState>| state.pre_tick(world));
 }
 
 /// `Input`, after `BotDrive`: what the bots' looks decided and cost, and the
@@ -795,7 +805,9 @@ impl LabState {
         }
         for index in 0..self.riders.len() {
             let rider = &self.riders[index];
-            let scripted = rider.commands.get(&tick) == Some(&Action::Respawn);
+            let scripted = world
+                .get::<Script>(rider.entity)
+                .is_some_and(|script| script.at(tick) == Some(Action::Respawn));
             if scripted || rider.respawn_at == Some(tick) {
                 self.riders[index].respawn_at = None;
                 self.respawn(world, index);
@@ -803,24 +815,26 @@ impl LabState {
         }
     }
 
-    /// Put a dead rider back among the living, as the server's respawn does.
+    /// A fixture's respawn of a dead rider, placed by `game` as it places the
+    /// same rider anywhere else: a bot by `game::bot::place_bot`, a rider that
+    /// stands in for a human by `game::respawn::place_human`. Both draw the
+    /// spot (and the bot's new brain) from the game's seeded `Draws`.
     fn respawn(&mut self, world: &mut World, index: usize) {
         let entity = self.riders[index].entity;
         if world.get::<IsAlive>(entity).unwrap().0 {
             self.push(index, EventKind::RespawnFailed { reason: "alive" });
             return;
         }
-        let mut field = SpawnField::with_living(world).expect("the arena exists");
-        // The server seeds with entity bits + life; the lab uses a stable
-        // name hash (plus the scenario seed) so runs replay identically.
-        let rider = &mut self.riders[index];
-        let seed = rider.seed.wrapping_add(rider.lives);
-        rider.lives += 1;
-        // The server respawns a bot as a fresh entity with a fresh brain.
-        if let Some(mut bot) = world.get_mut::<BotBrain>(entity) {
-            bot.brain = bot.brain.reborn(brain_seed(rider.seed, rider.lives));
-        }
-        let Some(spawn) = field.place(seed) else {
+        let placed = if let Some(slot) = world.get::<BotBrain>(entity).map(|b| b.brain.slot()) {
+            let lives = world.get::<BotLives>(entity).map_or(0, |lives| lives.0);
+            let draws = *world.resource::<Draws>();
+            game::bot::place_bot(world, entity, slot, lives, draws)
+        } else {
+            let generation = world.get::<LifeGeneration>(entity).map_or(0, |g| g.0);
+            game::respawn::place_human(world, entity, generation, 0)
+                == shared::protocol::RespawnOutcome::Accepted
+        };
+        if !placed {
             self.push(
                 index,
                 EventKind::RespawnFailed {
@@ -828,22 +842,22 @@ impl LabState {
                 },
             );
             return;
-        };
+        }
         self.riders[index].life_start = Some(self.tick);
-        world.entity_mut(entity).insert(field.placed(&spawn));
+        let at = world.get::<Position>(entity).unwrap().pos_f32();
+        let heading = world.get::<Direction>(entity).unwrap().0;
         self.push(
             index,
             EventKind::Respawn {
-                at: point(spawn.position),
-                heading: Heading::label(spawn.direction),
+                at: point(at),
+                heading: Heading::label(heading),
             },
         );
     }
 
-    /// The tick's scripted inputs and the state the tick starts from. The
-    /// bots' inputs are written after this, by `game`'s `BotDrive`.
-    fn drive(&mut self, world: &mut World) {
-        let tick = self.tick;
+    /// The state the tick starts from. The scripted inputs (`game::script`)
+    /// and the bots' (`game`'s `BotDrive`) are written by `game`.
+    fn pre_tick(&mut self, world: &mut World) {
         // The views of last tick's start, refreshed in place: the trails keep
         // their buffers.
         let mut pre = std::mem::take(&mut self.pre);
@@ -855,19 +869,6 @@ impl LabState {
             pre = self.views(world);
         }
         self.pre = pre;
-        for rider in &self.riders {
-            // Inputs are one-shot: a tick without a command must hold, or a
-            // lingering turn would spin the rider.
-            let input = match rider.commands.get(&tick) {
-                Some(Action::Left) => PlayerInput::TurnLeft,
-                Some(Action::Right) => PlayerInput::TurnRight,
-                _ => PlayerInput::None,
-            };
-            world
-                .get_mut::<ActionState<PlayerInput>>(rider.entity)
-                .unwrap()
-                .0 = input;
-        }
     }
 
     /// The tick's looks (`BotLooks`): the decision hash, the looks per level
