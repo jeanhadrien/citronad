@@ -284,7 +284,7 @@ mod tests {
         assert!(text(MatchPhase::Playing, false).contains("next round"));
         assert!(text(MatchPhase::Intermission, false).is_empty());
         assert!(text(MatchPhase::MatchOver, false).is_empty());
-        // Waiting for players is free riding: Space respawns as before.
+        // Waiting for players is free riding: Space respawns.
         assert!(text(MatchPhase::Free, true).contains("Press Space"));
         // A match with respawns: Space brings the rider back mid-round.
         assert!(text(MatchPhase::Playing, true).contains("Press Space"));

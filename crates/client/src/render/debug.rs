@@ -499,7 +499,7 @@ mod tests {
             cell_of(&arena, Vec2::new(2999.0, 1499.0)),
             (DEBUG_GRID_N - 1, DEBUG_GRID_N - 1)
         );
-        // A point past the old 2000 frame still lands in its own cell.
+        // A point far from the centre still lands in its own cell.
         let (gx, gy) = cell_of(&arena, Vec2::new(2500.0, -1200.0));
         assert!(gx > DEBUG_GRID_N * 3 / 4 && gy < DEBUG_GRID_N / 4);
         let centre = cell_center(&arena, gx, gy);

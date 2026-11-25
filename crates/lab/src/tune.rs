@@ -114,7 +114,6 @@ struct Dim {
     base: f64,
 }
 
-/// A loaded tune file.
 pub struct Tune {
     seeds: (u64, u64),
     base: BotBuild,

@@ -1,4 +1,4 @@
-//! The Match tab (`plans/workbench.md`, P3): the hosted match's physics, arena,
+//! The Match tab: the hosted match's physics, arena,
 //! turn timing, match rules and fog, as the [`MatchDraft`] resource. The head
 //! shows where the draft stands against the hosted server, what its values
 //! will do, and the "Apply at next break" button; the server applies the

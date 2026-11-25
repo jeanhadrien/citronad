@@ -1,6 +1,6 @@
 # Baseline free-for-all with 16 riders (the roster repeats around the table),
 # today's rules, the default 2000-unit arena. The level of detail follows the
-# rider count, as on the server. A scale suite of `plans/bot-performance.md`:
+# rider count, as on the server. A scale suite:
 # read the per-tick cost table next to the per-look one.
 seeds = 40
 quick_seeds = 3

@@ -199,8 +199,8 @@ mod replay {
         assert_eq!(bits(&one), bits(&two));
         // Another seed places the bots elsewhere.
         assert_ne!(starts(&one), starts(&play(Some(43), false)));
-        // Without a seed the spots follow the entities, as before: the same
-        // world spawned in another order places differently.
+        // Without a seed the spots follow the entities: the same world spawned in
+        // another order places differently.
         assert_ne!(starts(&play(None, false)), starts(&play(None, true)));
     }
 }

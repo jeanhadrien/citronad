@@ -1,6 +1,6 @@
 // Storage seam for accounts, ratings and ranked keys. The in-memory
-// implementation backs local development and tests; Firestore is the planned
-// production implementation of the same interface.
+// implementation backs local development and tests; Firestore is the production
+// implementation of the same interface.
 
 /** What a rating row is for. Humans are `acct:<uuid>`, bots `bot:<name>:<fingerprint>`. */
 export interface RatingDoc {

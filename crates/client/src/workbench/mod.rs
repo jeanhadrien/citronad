@@ -1,4 +1,4 @@
-//! The workbench: live tuning of the game's numbers (`plans/workbench.md`).
+//! The workbench: live tuning of the game's numbers.
 //! Desktop only, behind the cargo feature `workbench`; the web build never
 //! enables it.
 //!
@@ -317,7 +317,7 @@ pub fn add_workbench(app: &mut App) {
     session_tab::add_session_tab(app);
 }
 
-/// The rest of the client inventory (`plans/workbench.md`, Category A).
+/// The rest of the client inventory.
 fn expose_client_params(app: &mut App) {
     Workbench::expose::<ChatParams>(
         app,

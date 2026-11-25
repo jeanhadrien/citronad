@@ -1,4 +1,4 @@
-//! Swapping the bots' roster while the server runs (`plans/workbench.md`, S8):
+//! Swapping the bots' roster while the server runs:
 //! the apply at a break ([`apply_roster`], called by `tuning::apply_pending`)
 //! and the key-by-key difference of two roster texts ([`roster_changes`]),
 //! which the server logs and the client's export prints.

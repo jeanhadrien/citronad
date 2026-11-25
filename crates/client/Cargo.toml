@@ -85,7 +85,7 @@ workspace = true
 [features]
 # Dev only: link Bevy as a DLL so incremental rebuilds re-link only our code.
 dev = ["bevy/dynamic_linking"]
-# The live tuning panel (`workbench/`, `plans/workbench.md`). Desktop only:
+# The live tuning panel (`workbench/`). Desktop only:
 # the web build never enables it.
 workbench = ["dep:toml"]
 # Tracy profiling (`perf profile <bench> --with tracy`): a span per Bevy system

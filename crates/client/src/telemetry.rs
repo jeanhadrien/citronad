@@ -1,6 +1,6 @@
 //! Client telemetry: the figures of `crate::stats` and a few connection
 //! events, sent over OTLP by `telemetry::pull` (native and browser alike).
-//! Field list and what is never sent: `PRIVACY.md`. Plan: `plans/telemetry.md`.
+//! Field list and what is never sent: `PRIVACY.md`.
 //!
 //! Who decides what:
 //! - [`decide`] (once, at launch): whether this build exports at all, and
@@ -32,7 +32,7 @@ use crate::stats::{FrameStats, NetStats};
 
 /// Where release builds send, unless `OTEL_EXPORTER_OTLP_ENDPOINT` says
 /// otherwise. Public and unauthenticated: the collector trusts nothing a
-/// client sends (allowlists, size and rate limits; `plans/telemetry.md`).
+/// client sends (allowlists, size and rate limits).
 pub const PUBLIC_ENDPOINT: &str = "https://telemetry.tronzero.dev";
 /// `TRON_TELEMETRY=off` (or `0`, `false`, `no`) turns telemetry off for this
 /// launch, whatever the build and the toggle say.

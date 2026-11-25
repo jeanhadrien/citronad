@@ -1,17 +1,15 @@
 //! Player-facing settings: turn key bindings and the player name. Persisted
 //! by `crate::config`.
 //!
-//! Defaults mirror the JS client (`ControlSettings.ts`): left on
-//! Q/S/D/ArrowLeft, right on K/L/M/ArrowRight. Validation ports the JS rules:
-//! min 1 key per side, max 5 per side, no duplicates within or across sides,
-//! Escape never binds (it cancels capture instead).
+//! Defaults: left on Q/S/D/ArrowLeft, right on K/L/M/ArrowRight. Rules: min 1
+//! key per side, max 5 per side, no duplicates within or across sides, Escape
+//! never binds (it cancels capture instead).
 
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use shared::protocol::DEFAULT_NAME;
 
-/// Maximum bindings per side (ports JS `MAX_KEYS_PER_DIRECTION`).
 pub const MAX_KEYS_PER_SIDE: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +132,7 @@ impl TurnBindings {
         true
     }
 
-    /// Restore the JS defaults and drop any in-progress capture state held elsewhere.
+    /// Restore the defaults and drop any in-progress capture state held elsewhere.
     pub fn reset(&mut self) {
         *self = Self::default();
     }

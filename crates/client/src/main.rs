@@ -163,7 +163,6 @@ fn main() {
     // A local game (tutorial, practice): `game` in this world, off until started.
     tron_zero_client::local::add_local(&mut app);
 
-    // Rendering.
     app.insert_resource(render::DebugOverlay::from_env());
     render::camera::add_camera(&mut app);
     render::add_spectate(&mut app);

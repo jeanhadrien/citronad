@@ -237,7 +237,7 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
                 .in_set(GameSet::Observe)
                 .after(::game::round::count_scores),
             // Only ranked servers report results (see `ranked`); after the
-            // director, as it always ran.
+            // director.
             ranked::forward_eliminations
                 .run_if(resource_exists::<ranked::RankedMode>)
                 .in_set(GameSet::Publish),
@@ -274,7 +274,6 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     // Those figures, once per period, to the links that subscribed.
     figures::add(app);
 
-    // Spawn the arena once on startup (replicated to all clients).
     app.add_systems(Startup, systems::spawn_server_arena_and_start);
 }
 

@@ -1,4 +1,4 @@
-//! `perf`: benchmarks and profiles of the game's programs (`plans/perf.md`).
+//! `perf`: benchmarks and profiles of the game's programs.
 //!
 //! - `perf run <bench> [--only T,..] [--set k=v].. [--with timing]`: builds
 //!   release binaries, plays the bench file's workload `repeat` times per

@@ -44,7 +44,6 @@ impl Default for HudParams {
     }
 }
 
-// Same visibility rule as the old retained HUD.
 pub fn hud_visible(live: bool, menu_open: bool, alive: Option<bool>) -> bool {
     live && !menu_open && alive.is_some_and(|a| a)
 }

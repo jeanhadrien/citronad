@@ -4,7 +4,7 @@
 //!
 //! `constants.rs` keeps the compiled defaults (and fingerprints them in
 //! `PROTOCOL_ID`); `SimParams::DEFAULT` is built from them, so a default
-//! `TickParams` is bit-identical to the old constants (`tests` below).
+//! `TickParams` is bit-identical to the compiled constants (`tests` below).
 
 use bevy_ecs::prelude::*;
 use bevy_reflect::Reflect;
@@ -137,7 +137,7 @@ impl Default for NetParams {
 /// What the physics reads: the [`SimParams`] inputs the tick needs, the tick
 /// length, and the values derived from them. Each derived value is written
 /// with the expression and operation order of the code it replaced, so the
-/// defaults are bit-identical to the old constants.
+/// defaults are bit-identical to the compiled constants.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TickParams {
     pub tick_secs: f32,
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(derived.to_bits(), old.to_bits(), "{name}");
     }
 
-    /// Every default `TickParams` field is the old constant, bit for bit.
+    /// Every default `TickParams` field is its compiled constant, bit for bit.
     #[test]
     fn default_tick_params_equal_the_old_constants() {
         let t = TickParams::from(&SimParams::DEFAULT, TICK_SECS);
@@ -247,7 +247,6 @@ mod tests {
         same("speed_recover", t.speed_recover, SPEED_RECOVER);
         same("rubber_regen", t.rubber_regen, RUBBER_REGEN);
         same("base_step", t.base_step, BASE_SPEED * TICK_SECS);
-        // The bots' old `MAX_GRIND` literal.
         same("max_grind", t.max_grind, 2.1);
         same("spawn_forward", t.spawn_forward, SPAWN_FORWARD);
     }

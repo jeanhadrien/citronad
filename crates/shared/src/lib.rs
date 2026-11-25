@@ -19,7 +19,6 @@ pub mod systems;
 pub mod tick_rate;
 pub mod visibility;
 
-// Re-export everything at the crate root for ergonomic access.
 pub use components::arena::*;
 pub use components::debug::*;
 pub use components::player::*;

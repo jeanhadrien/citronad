@@ -306,7 +306,7 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
     // Seeded: riders are placed in the order of their index (bots by seat,
     // then humans by join order), each with its own draw, so neither the
     // entities' bits nor their spawn order move a spot. Unseeded: entity
-    // order and seeds, as always.
+    // order and seeds.
     let draws = world.get_resource::<Draws>().copied();
     let seed = draws.and_then(|draws| draws.seed());
     let mut order: Vec<(Entity, Option<RiderIndex>)> = riders

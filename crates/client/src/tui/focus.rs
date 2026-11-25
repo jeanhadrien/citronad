@@ -1,5 +1,5 @@
 //! The shared selection of a menu screen: what a row is, how keys and the
-//! pointer move the selection and what they ask for (`plans/menu.md` §5).
+//! pointer move the selection and what they ask for.
 //!
 //! A screen is a list of [`Row`]s built from state every frame; [`Focus`] only
 //! holds the selection and the hit-boxes the draw step recorded, so a click

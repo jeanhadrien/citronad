@@ -1,4 +1,4 @@
-//! The Session tab (`plans/workbench.md`, P7): the tick rate of the session.
+//! The Session tab: the tick rate of the session.
 //! A rate is a property of a session, not of a match: the server and every
 //! client must run the same one (the hello refuses a mismatch), so it cannot
 //! change at a break. "Restart room" stops the hosted server, switches this

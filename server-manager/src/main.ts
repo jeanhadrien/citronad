@@ -17,7 +17,7 @@ import { RATING_CONFIG } from './rating/config';
 
 const HEARTBEAT_INTERVAL = 30_000; // servers should heartbeat every 30s
 const EVICT_GRACE = 10_000; // extra grace period => 40s idle eviction
-const EVICT_SCAN_MS = 10_000; // scan interval
+const EVICT_SCAN_MS = 10_000;
 
 const MAX_HOST_LEN = 253;
 const MAX_NAME_LEN = 64;
@@ -181,7 +181,6 @@ function parseRoster(raw: unknown): { humans: string[]; tickets: string[] } | un
   return r ? { humans: strings(r.humans), tickets: strings(r.tickets) } : undefined;
 }
 
-// Heartbeat from a game room
 app.post('/api/rooms/:id/heartbeat', (req, res) => {
   const room = authorizedRoom(req, res);
   if (!room) return;
@@ -216,14 +215,11 @@ app.delete('/api/rooms/:id', (req, res) => {
   res.json({ ok: true, existed });
 });
 
-// Client server browser endpoint
 app.get('/api/rooms', (_req, res) => {
   const rooms = getAllRooms();
   logger.debug(`Listed ${rooms.length} room(s)`);
   res.json(rooms);
 });
-
-// --- Accounts, tickets, ratings -------------------------------------------
 
 // Anonymous account on first launch. The credential is shown once.
 app.post('/api/accounts', rateLimit(10, 60_000), async (req, res) => {
@@ -284,7 +280,6 @@ app.get('/api/keys', (_req, res) => {
   res.json(publicKeys());
 });
 
-// The caller's own rating and rank.
 app.get('/api/me', async (req, res) => {
   const account = await authenticate(bearerToken(req.header('authorization')));
   if (!account) {
@@ -334,7 +329,6 @@ app.use((err: { status?: number; statusCode?: number }, _req: express.Request, r
   res.status(status).json({ error: status >= 500 ? 'Internal error' : 'Bad request' });
 });
 
-// Periodic eviction of stale rooms
 const evictionInterval = setInterval(() => {
   const removed = evictStale(HEARTBEAT_INTERVAL + EVICT_GRACE);
   const liveIds = new Set(getAllRooms().map((room) => room.id));

@@ -1,7 +1,7 @@
 //! Benchmark mode of the server binary (`BENCH_MATCHES`, `BENCH_BMF`; read by
 //! `main.rs` only): play the config's match a given number of times, then
 //! write the cost of the main loop as Bencher Metric Format and exit. The
-//! `perf` tool's `server` target (`plans/perf.md`). A bench server never
+//! `perf` tool's `server` target. A bench server never
 //! announces itself.
 //!
 //! What is timed: every whole `Main` schedule run (one main-loop iteration:

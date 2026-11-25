@@ -8,6 +8,11 @@ Free-to-edit list of things to do or keep in mind. Agents may write here.
   - `AGENT:` an agent judged it worth remembering. Not confirmed.
 - Remove a bullet when it is done or dropped. Promote `AGENT:` to `AGREED:` only when JH says so.
 
+## Profiling
+
+- JH: headless mode for profiling client
+- AGENT: micro-benchmark
+
 ## Bots: design rules to keep
 
 - AGENT: Difficulty is limiting the bot (reaction, horizon, inference, noise), never fudging outcomes. The sim is deterministic and a bot sees everything, so every extra capability is a deliberate budget item.

@@ -92,7 +92,6 @@ fn weakest() -> u32 {
     500
 }
 
-/// A loaded ladder file.
 pub struct Ladder {
     seeds: (u64, u64),
     check: (u64, u64),

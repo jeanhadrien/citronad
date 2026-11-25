@@ -1,6 +1,6 @@
 //! `lab match`: x matches of a room's config file, played offline as the
 //! server would play them, timed. The workload of the `perf` tool's `lab`
-//! target (`plans/perf.md`).
+//! target.
 //!
 //! The riders are the config's bots (its `[bots] roster`) and the room's
 //! humans played by stand-ins: a bot build each, or an idle rider that rides

@@ -1,4 +1,4 @@
-//! The hosted match's draft (`plans/workbench.md`, P3): every value a break can
+//! The hosted match's draft: every value a break can
 //! change, as one reflected resource the workbench's Match tab edits, plus what
 //! the tab says about it (hints, status, the TOML export, the replicated view
 //! when no server is hosted). Desktop only (the server is native only).
@@ -580,8 +580,6 @@ fn glow_radius_line(now: &MatchDraft, base: &MatchDraft) -> Option<String> {
     })
 }
 
-// ---- hints, status, memory ------------------------------------------------
-
 /// Ticks of a break the server needs to apply a change (`TUNING_HOLD_TICKS`),
 /// in seconds.
 const HOLD_SECS: f64 = 0.5;
@@ -591,10 +589,10 @@ const BIG_ARENA_SIDE: f32 = 10_000.0;
 /// `lightyear_inputs::server`): its server drops an input message whose end
 /// tick is more than this far ahead. `TURN_MAX_LEAD_TICKS` mirrors it.
 const LIGHTYEAR_INPUT_LOOKAHEAD_TICKS: i32 = 64;
-/// The bots' fine grid cell, world units (`plans/workbench.md` S3).
+/// The bots' fine grid cell, world units.
 const BOT_CELL: f64 = 20.0;
 /// Bytes a room of about 8 bots holds per fine cell in one thread (measured in
-/// the lab, `bots::space::BYTES_PER_CELL`; `plans/workbench.md` S3).
+/// the lab, `bots::space::BYTES_PER_CELL`).
 const BOT_BYTES_PER_CELL: f64 = 45.0;
 
 /// Call `f(path, value)` for every non-struct field under `value`.
@@ -746,8 +744,6 @@ pub fn status(draft: &MatchDraft, state: &TuningState) -> DraftStatus {
         _ => DraftStatus::NotSent,
     }
 }
-
-// ---- the replicated room, when no server is hosted ------------------------
 
 /// What the room replicates, as `(path, value)` lines for a read-only view.
 /// Filled from the Arena and the match status entity.

@@ -1,5 +1,5 @@
 //! Benchmark mode of the desktop client (`TRON_BENCH_BMF`, read by `main.rs`
-//! only): the `perf` tool's `client-frame` target (`plans/perf.md`). The
+//! only): the `perf` tool's `client-frame` target. The
 //! client joins by itself (`TRON_AUTOCONNECT`), never presses a key (it
 //! idles, then spectates), renders without vsync and records the time of
 //! every frame while a round is played, up to `TRON_BENCH_SECS` of them. It

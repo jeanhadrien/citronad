@@ -1,5 +1,5 @@
 //! Terminal-style UI: a character grid over the whole window, drawn with
-//! ratatui and shown as one sprite (`plans/menu.md`).
+//! ratatui and shown as one sprite.
 //!
 //! Each frame, in [`TuiSet`] order: `Begin` follows the window size and clears
 //! the frame, draw systems write their cells into [`Tui::buf`] (pure

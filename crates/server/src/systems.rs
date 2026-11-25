@@ -72,7 +72,6 @@ pub fn spawn_server_arena_and_start(
         .entity(arena)
         .insert(Replicate::to_clients(NetworkTarget::All));
 
-    // Server link entity.
     let server = commands
         .spawn((RawServer, ServerUdpIo::default(), LocalAddr(bind.0)))
         .id();
@@ -135,7 +134,6 @@ pub(crate) fn spawn_human(
             shared::TargetSpeedMult(0.0),
             shared::Rubber(0.0),
             shared::IsAlive(false),
-            // Replicate to all clients.
             Replicate::to_clients(NetworkTarget::All),
             // The owning client predicts this entity.
             PredictionTarget::to_clients(NetworkTarget::Single(peer)),
@@ -260,7 +258,7 @@ fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> Res
         return RespawnOutcome::NotEligible;
     };
     // The rules (dead, the current life, a safe spot) are `game`'s; without a
-    // seed the spot follows the link's bits, as it always has.
+    // seed the spot follows the link's bits.
     game::respawn::place_human(world, *entity, request.generation, owner.to_bits())
 }
 

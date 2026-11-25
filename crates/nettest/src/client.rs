@@ -98,7 +98,7 @@ struct ScriptedPress {
 pub struct TestClient {
     pub app: App,
     script: VecDeque<ScriptedPress>,
-    /// Client tick at each injection (what the old press-time stamp was).
+    /// Client tick at each injection.
     pub injected_at: Vec<u32>,
 }
 

@@ -1,5 +1,5 @@
 //! Simulated humans for benchmarks (`humans` binary, the `perf` tool's
-//! `server` and `client-net` targets, `plans/perf.md`): headless clients that
+//! `server` and `client-net` targets): headless clients that
 //! join a running server over loopback UDP, each with its own link
 //! conditioner RTT, and either idle or let a bot brain press their keys.
 //!

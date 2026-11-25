@@ -34,7 +34,7 @@
 //!
 //! Every key is required unless marked optional. `[physics]` and `[arena]`
 //! are parsed but never range checked: they apply as written, nonsense
-//! included (the workbench rule, `plans/workbench.md`); a wrong type or an
+//! included (the workbench rule); a wrong type or an
 //! unknown key is a parse error. The checks that remain
 //! (`turn_interval_secs`, the rules) guard files only.
 

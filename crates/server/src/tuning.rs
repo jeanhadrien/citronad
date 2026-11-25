@@ -1,6 +1,5 @@
 //! Live tuning of a room: the match physics, the arena, the turn timing, the
 //! turn interval, the match rules and the fog, changed while the server runs.
-//! Plan: `plans/workbench.md` (local).
 //!
 //! A source of values ([`TuningSource`]) proposes a [`MatchTuning`]; the server
 //! applies it at a break ([`apply_pending`], in `GameSet::Break`, after `game::round::advance_match`):
@@ -9,7 +8,7 @@
 //! trail exists. Nothing is applied in `Free` or in a round. Match rules wait
 //! for `Starting` or `MatchOver` (a match is never played by two rule sets).
 //! Nothing here checks a value: it applies what it is given. The file checks of
-//! `config.rs` guard files only (`plans/workbench.md`, Decided 3 and 9).
+//! `config.rs` guard files only.
 //!
 //! Only one source exists now, [`TuningSource::Cell`]: a cell shared with
 //! whoever proposes (the client that hosts the server, later). A watched file

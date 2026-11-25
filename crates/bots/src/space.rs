@@ -23,7 +23,7 @@ pub const GRID_CELLS_CEILING: usize = 1 << 24;
 /// Bytes per fine cell a room of about 8 bots holds in one thread (walls grid
 /// and memo, the room's `free_at`, the strategic map, and each bot's flood and
 /// race tables): the peak working set of a one-thread lab run grew by 44-55 B
-/// per fine cell from 6000 to 24000 units (`plans/workbench.md` S3). The
+/// per fine cell from 6000 to 24000 units. The
 /// estimate the runners tell the developer; nothing enforces it.
 pub const BYTES_PER_CELL: u64 = 45;
 /// Most cells a side of the grid has (keeps the arithmetic far from overflow).

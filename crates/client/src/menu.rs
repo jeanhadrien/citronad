@@ -1,5 +1,5 @@
-//! The menu on the terminal grid: its state, the Esc rule, and the screens
-//! (`plans/menu.md` §5 and §7). Opening it captures controls and never pauses
+//! The menu on the terminal grid: its state, the Esc rule, and the screens.
+//! Opening it captures controls and never pauses
 //! an online game; a local game's clock stops while it is open
 //! (`local::pause_with_menu`).
 //!

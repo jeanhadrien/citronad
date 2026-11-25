@@ -7,7 +7,7 @@
 //! * mask camera (order -2, layer [`MASK_LAYER`]): draws the visible area
 //!   white on black into a half-resolution texture, from one mesh rebuilt each
 //!   frame;
-//! * scene camera (order -1, layer 0): the whole world, as before;
+//! * scene camera (order -1, layer 0): the whole world;
 //! * the main camera (order 0) moves to [`FOG_LAYER`] and stops clearing: it
 //!   draws the fog quad and the walls over the scene. The terminal UI and egui
 //!   cameras (`UiCamera`, orders 1 and 2) come after it.

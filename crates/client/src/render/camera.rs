@@ -439,7 +439,7 @@ mod tests {
         };
         follow.step(still(Vec2::new(5000.0, 0.0)), 1.0 / 60.0, &tight);
         assert!(follow.pos.distance(Vec2::new(5000.0, 0.0)) <= 20.01);
-        // Zero smoothing is the old locked camera.
+        // Zero smoothing locks the camera on the rider.
         let locked = CameraParams {
             follow_smooth_secs: 0.0,
             ..params

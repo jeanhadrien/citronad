@@ -606,7 +606,7 @@ mod tests {
     fn a_bot_waits_after_its_death_and_is_never_replaced_while_alive() {
         let (mut world, bot) = arena_with_bot();
         respawn_bots(&mut world);
-        // Alive for far longer than the old auto-cycle: same entity, same place.
+        // Alive for far longer than a death delay: same entity, same place.
         let at = world.get::<shared::Position>(bot).unwrap().pos_f32();
         for _ in 0..4000 {
             respawn_bots(&mut world);

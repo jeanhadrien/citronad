@@ -107,7 +107,7 @@ impl BotKnobs {
             drop_legacy_keys(&mut table);
             tuning_words(&toml::Value::Table(table), &mut tuning_bytes);
         }
-        // Ticks of the reference rate, as before the knobs were seconds.
+        // At the reference rate, so the id does not depend on the room's rate.
         let reference = self.clone().at(crate::tuning::REFERENCE_HZ);
         let knobs = [
             reference.reaction_ticks,

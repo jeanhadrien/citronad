@@ -45,7 +45,7 @@
 //! server. The game's tables go to `scene::room` (the lab reads the same
 //! ones); the server checks what is left, so a typo anywhere still fails.
 //! `[net]` is parsed but never range checked: it applies as written, nonsense
-//! included (the workbench rule, `plans/workbench.md`); a wrong type or an
+//! included (the workbench rule); a wrong type or an
 //! unknown key is a parse error. The fog cone check guards files only.
 
 use std::path::Path;
@@ -300,7 +300,7 @@ mod tests {
             // The server's rules are the game's, waiting for a human.
             assert!(rules.needs_human);
             assert_eq!(rules, config.game.rules(shared::TICK_HZ, true).unwrap());
-            // No shipped config sets the new tables: the compiled defaults.
+            // No shipped config sets the game's optional tables: the compiled defaults.
             let tuning = config.tuning(shared::TICK_HZ).unwrap();
             assert_eq!(tuning.physics, SimParams::DEFAULT);
             assert_eq!(tuning.arena, ArenaSize::default());

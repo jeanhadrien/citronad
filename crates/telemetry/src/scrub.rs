@@ -1,5 +1,5 @@
 //! The privacy scrub: what must never leave the machine in free text (a log
-//! message, a panic message). See "Privacy rules" in `plans/telemetry.md`.
+//! message, a panic message).
 //!
 //! Replaced: IP addresses (v4 with an optional port, v6), e-mail addresses,
 //! the user-name segment of home-directory paths, and this machine's user

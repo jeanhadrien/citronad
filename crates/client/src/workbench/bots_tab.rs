@@ -1,4 +1,4 @@
-//! The Bots tab (`plans/workbench.md`, P4, S8): the hosted match's bot roster
+//! The Bots tab: the hosted match's bot roster
 //! as text (the builtin `rosters/default.toml` or the config's file), edited as
 //! a `toml::Value` tree or as raw text, and sent to the server with "Apply at
 //! next break". The server parses it at a break, rebuilds every bot's brain and

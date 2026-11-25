@@ -67,7 +67,7 @@ pub fn resolve_deaths(
 
     out.0
         .extend(resolve_eliminations(&deaths.0, rated_id, &alive));
-    // No consumer exists yet: keep the newest events only, never grow forever.
+    // Only a ranked server drains these: keep the newest events only, never grow forever.
     let excess = out.0.len().saturating_sub(MAX_PENDING);
     out.0.drain(..excess);
 }

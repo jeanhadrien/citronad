@@ -4,7 +4,7 @@
 //!
 //! Knows no game crate. The figures themselves are computed by the runners
 //! (`server::stats`) and written to the `metrics` facade; this crate only
-//! ships them. Plan and privacy rules: `plans/telemetry.md`.
+//! ships them.
 
 pub mod scrub;
 
