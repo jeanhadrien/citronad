@@ -14,7 +14,7 @@
 mod feed;
 mod input;
 
-use input::{place_first_spawn, respawn, write_turns};
+use input::{spawn_humans, write_turns};
 
 use bevy::prelude::*;
 use game::GameSet;
@@ -66,8 +66,10 @@ pub fn add_local(app: &mut App) {
         FixedUpdate,
         (
             write_turns.in_set(GameSet::Input),
-            respawn.in_set(GameSet::Spawn),
-            place_first_spawn.in_set(GameSet::Spawn).run_if(practice),
+            // Humans are placed before the bots, as the server does.
+            spawn_humans
+                .in_set(GameSet::Spawn)
+                .before(game::bot::respawn_bots),
             // The tutorial fails often and says so in its panel: no feed.
             feed::kill_feed.in_set(GameSet::Observe).run_if(practice),
         ),

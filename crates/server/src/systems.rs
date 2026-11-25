@@ -189,25 +189,16 @@ pub fn publish_round_trips(
 pub fn handle_respawns(world: &mut World) {
     // The match decides whether a human may be placed now; when not, the
     // round start places late joiners and the dead.
-    let riders = game::rider::Riders::of(world);
-    let allowed = game::round::may_spawn(world, true, &riders);
+    let allowed = game::respawn::allowed(world);
     // A human not yet placed that has no link (never the case on a server)
     // keeps waiting.
-    let initial: Vec<_> = if allowed {
-        game::respawn::waiting_for_first_spawn(world)
-            .into_iter()
-            .filter_map(|(entity, generation)| {
-                let owner = world.get::<ControlledBy>(entity)?.owner;
-                Some((entity, owner, generation))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    for (entity, owner, generation) in initial {
-        world.entity_mut(entity).remove::<InitialSpawn>();
-        let outcome = try_respawn(world, owner, RespawnRequest { generation });
+    let attempts = game::respawn::place_waiting(world, allowed, |world, entity, generation| {
+        let owner = world.get::<ControlledBy>(entity)?.owner;
+        Some(try_respawn(world, owner, RespawnRequest { generation }))
+    });
+    for (entity, outcome) in attempts {
         if outcome != RespawnOutcome::Accepted {
+            let owner = world.get::<ControlledBy>(entity).map(|c| c.owner);
             warn!(
                 ?owner,
                 ?outcome,
@@ -218,6 +209,7 @@ pub fn handle_respawns(world: &mut World) {
 
     let requests = std::mem::take(&mut world.resource_mut::<PendingRespawns>().0);
     for (owner, request) in requests {
+        // The match refuses every human alike, before the link is looked at.
         let outcome = if allowed {
             try_respawn(world, owner, request)
         } else {
@@ -251,6 +243,8 @@ pub fn handle_respawns(world: &mut World) {
     }
 }
 
+/// The link's rider asks to live again; the caller has checked the match
+/// allows it (`game::respawn::allowed`).
 fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> RespawnOutcome {
     if world.get::<Connected>(owner).is_none() {
         return RespawnOutcome::NotEligible;
