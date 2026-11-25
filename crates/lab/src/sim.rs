@@ -10,11 +10,12 @@ use bevy_app::{App, FixedUpdate};
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::SingleThreadedExecutor;
-use bevy_ecs::system::SystemState;
-use bots::drive::{Fan, Job, Run, Seat, drive, drive_with};
-use bots::schedule::{Level, SchedulerConfig, Tier};
-use bots::world::WorldSnapshotBuilder;
-use game::bot::{BotBrain, respawn_bots};
+use bots::drive::{Fan, Job};
+use bots::schedule::Level;
+use game::bot::{
+    BotBrain, BotDebugConfig, BotDrive, BotFan, BotLooks, BotPin, BotTickCost, BotValve,
+    respawn_bots,
+};
 use game::{Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, Seated, round};
 use glam::Vec2;
 use scene::brain_seed;
@@ -27,38 +28,51 @@ use crate::forced;
 use crate::scenario::{Action, Heading, Scenario, TierPin};
 use crate::stats::{IDLE_RANGE, RiderStats, RoundResult};
 
-/// `LAB_SERVER_PATH=<threads>`: the bots decide through `drive_with`, as the
-/// server's system does, and a tick's time is the whole call (snapshot, atlas
-/// and looks). 0 or 1: looks in order; more: looks on a pool of that many
+/// `LAB_SERVER_PATH=<threads>`: a tick's bot time is the whole of `game`'s
+/// drive (snapshot, atlas and looks), as the server's figure, and with more
+/// than one thread the looks run on a `game::bot::BotFan` pool of that many
 /// threads. Use `--threads 1` so games do not compete. Timing only; the
-/// decisions do not depend on it.
-struct ServerPath(Option<rayon::ThreadPool>);
+/// decisions do not depend on it (`tests/server_path.rs`).
+struct ServerPath(rayon::ThreadPool);
 
 impl ServerPath {
-    fn new(threads: usize) -> Self {
-        Self((threads > 1).then(|| {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .expect("a thread pool")
-        }))
+    /// The pool of `threads` looks, `None` for 0 or 1 (looks in order).
+    fn new(threads: usize) -> Option<Self> {
+        (threads > 1).then(|| {
+            Self(
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("a thread pool"),
+            )
+        })
     }
 }
 
 impl Fan for ServerPath {
     fn each(&self, jobs: &mut [Job<'_>], work: &(dyn Fn(&mut Job<'_>) + Sync)) {
         use rayon::prelude::*;
-        if let Some(pool) = &self.0 {
-            pool.install(|| jobs.par_iter_mut().for_each(work));
-        }
+        self.0.install(|| jobs.par_iter_mut().for_each(work));
     }
 }
 
-fn env_server_path() -> Option<Arc<ServerPath>> {
-    static PATH: std::sync::OnceLock<Option<Arc<ServerPath>>> = std::sync::OnceLock::new();
+/// One pool shared by every lab of the process (`LAB_SERVER_PATH`): the fan of
+/// each world.
+struct SharedPath(Arc<ServerPath>);
+
+impl Fan for SharedPath {
+    fn each(&self, jobs: &mut [Job<'_>], work: &(dyn Fn(&mut Job<'_>) + Sync)) {
+        self.0.each(jobs, work);
+    }
+}
+
+/// `LAB_SERVER_PATH`: set when the variable names a thread count, with the
+/// pool when that is more than one.
+fn env_server_path() -> Option<Option<Arc<ServerPath>>> {
+    static PATH: std::sync::OnceLock<Option<Option<Arc<ServerPath>>>> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let threads: usize = std::env::var("LAB_SERVER_PATH").ok()?.parse().ok()?;
-        Some(Arc::new(ServerPath::new(threads)))
+        Some(ServerPath::new(threads).map(Arc::new))
     })
     .clone()
 }
@@ -220,20 +234,11 @@ struct Pose {
     colliding: bool,
 }
 
-/// The parameters of the lab's bot-driving system, read from the world the way
-/// `game::bot::bot_brain_input` reads them.
-type DriveParams = (
-    WorldSnapshotBuilder<'static, 'static>,
-    Query<'static, 'static, (Entity, &'static mut BotBrain, &'static IsAlive)>,
-);
-
 /// What a run keeps, as a resource of the game's world: the lab's systems of
 /// the tick (see [`Lab::with_seed`]) read and write it, and [`Lab`] reads it
 /// back.
 #[derive(Resource)]
 struct LabState {
-    drive: SystemState<DriveParams>,
-    scheduler: SchedulerConfig,
     riders: Vec<LabRider>,
     size: ArenaSize,
     /// The bots' grid over the arena (the forced-kill measure floods it).
@@ -248,7 +253,6 @@ struct LabState {
     /// Whether the scenario has a `[match]`: `game`'s round flow runs it, with
     /// no break between the rounds.
     matched: bool,
-    tier: Option<Tier>,
     round_start: u32,
     done: bool,
     rounds: Vec<RoundResult>,
@@ -257,12 +261,11 @@ struct LabState {
     tick_nanos: Vec<u32>,
     /// Looks per detail level (`Level::index`).
     looks_by_level: [u64; Level::ALL.len()],
-    /// What the bots' atlas keeps from tick to tick.
-    memory: bots::atlas::Memory,
     /// Hash of every decision so far (see `decisions`).
     decisions: DecisionHash,
-    /// Decide as the server does (see [`ServerPath`]).
-    path: Option<Arc<ServerPath>>,
+    /// A tick's bot time is the whole drive, as the server's figure (see
+    /// [`ServerPath`]); else the sum of its looks.
+    server_path: bool,
     /// Wall-clock nanoseconds of each tick's `Simulate` set (`simulate_players`
     /// alone: from the end of the lab's input system to the start of its
     /// observer). Not deterministic: for cost reports only.
@@ -314,11 +317,21 @@ impl Lab {
         app.add_systems(
             FixedUpdate,
             (
-                (lab_respawns, lab_drive).chain().in_set(GameSet::Input),
+                (lab_respawns, lab_drive)
+                    .chain()
+                    .in_set(GameSet::Input)
+                    .before(BotDrive),
                 simulate_players.in_set(GameSet::Simulate),
                 lab_observe.in_set(GameSet::Observe),
                 lab_flow.in_set(GameSet::Break),
             ),
+        );
+        // The bots are driven by `game`'s system, as the server's are; the
+        // lab's scripted inputs come before it.
+        game::bot::add_drive(&mut app, BotDebugConfig::default());
+        app.add_systems(
+            FixedUpdate,
+            lab_looks.in_set(GameSet::Input).after(BotDrive),
         );
         let matched = scenario.rules.is_some();
         if matched {
@@ -329,6 +342,13 @@ impl Lab {
         let world = app.world_mut();
         world.insert_resource(SimulationRole::Server);
         world.insert_resource(DeathLog::default());
+        // The valve's cap reads wall-clock cost: the lab's decisions must not
+        // follow the machine's speed.
+        world.insert_resource(BotValve::off());
+        world.insert_resource(BotPin(scenario.tier.map(TierPin::tier)));
+        // The record of each tick's looks (decision hash, figures); also turns
+        // the per-look clock on.
+        world.init_resource::<BotLooks>();
         // Every draw of `game` (round-start spots, bot respawns and brains) is
         // the one function of the seed the server's seeded matches use.
         world.insert_resource(Draws::Seeded(seed));
@@ -390,10 +410,7 @@ impl Lab {
             round::begin_match(world, MatchState::in_round(rules));
         }
 
-        let drive = SystemState::new(world);
         let mut state = LabState {
-            drive,
-            scheduler: SchedulerConfig::default(),
             alive_at_end: vec![true; riders.len()],
             riders,
             size,
@@ -405,15 +422,13 @@ impl Lab {
             forced: Vec::new(),
             eliminations: Vec::new(),
             matched,
-            tier: scenario.tier.map(TierPin::tier),
             round_start: 0,
             done: false,
             rounds: Vec::new(),
             tick_nanos: Vec::new(),
             looks_by_level: [0; Level::ALL.len()],
-            memory: bots::atlas::Memory::default(),
             decisions: DecisionHash::default(),
-            path: env_server_path(),
+            server_path: false,
             sim_nanos: Vec::new(),
             sim_started: None,
             pre: Vec::new(),
@@ -422,7 +437,24 @@ impl Lab {
             state.push_match(EventKind::RoundStart { round: 1 }, 0);
         }
         world.insert_resource(state);
-        Self { app }
+        let mut lab = Self { app };
+        if let Some(pool) = env_server_path() {
+            lab.set_server_path(pool);
+        }
+        lab
+    }
+
+    /// Decide as the server does: the whole drive is a tick's bot time, and a
+    /// pool, if any, is the looks' `BotFan`.
+    fn set_server_path(&mut self, pool: Option<Arc<ServerPath>>) {
+        self.state_mut().server_path = true;
+        let world = self.app.world_mut();
+        match pool {
+            Some(pool) => world.insert_resource(BotFan::new(SharedPath(pool))),
+            None => {
+                world.remove_resource::<BotFan>();
+            }
+        }
     }
 
     fn state(&self) -> &LabState {
@@ -433,12 +465,12 @@ impl Lab {
         self.app.world_mut().resource_mut::<LabState>()
     }
 
-    /// Decide through `drive_with` as the server does: looks in order for
+    /// Decide as the server does (`game::bot::BotFan`): looks in order for
     /// `threads` < 2, else on a pool of that many threads. The decisions are
-    /// the same; the time of a tick is the whole call, atlas included.
+    /// the same; the time of a tick is the whole drive, atlas included.
     #[must_use]
     pub fn with_server_path(mut self, threads: usize) -> Self {
-        self.state_mut().path = Some(Arc::new(ServerPath::new(threads)));
+        self.set_server_path(ServerPath::new(threads).map(Arc::new));
         self
     }
 
@@ -642,9 +674,15 @@ fn lab_respawns(world: &mut World) {
     world.resource_scope(|world, mut state: Mut<LabState>| state.respawns(world));
 }
 
-/// `Input`: bot decisions and scripted inputs, then the pre-tick state.
+/// `Input`, before `game`'s `BotDrive`: scripted inputs and the pre-tick state.
 fn lab_drive(world: &mut World) {
     world.resource_scope(|world, mut state: Mut<LabState>| state.drive(world));
+}
+
+/// `Input`, after `BotDrive`: what the bots' looks decided and cost, and the
+/// start of the `simulate_players` clock.
+fn lab_looks(world: &mut World) {
+    world.resource_scope(|world, mut state: Mut<LabState>| state.looks(world));
 }
 
 /// `Observe`: the tick's trace (turns, deaths, rubber and slide zones, stats),
@@ -802,11 +840,10 @@ impl LabState {
         );
     }
 
-    /// The tick's inputs: the bots' decisions and the scripts', and the state
-    /// the tick starts from.
+    /// The tick's scripted inputs and the state the tick starts from. The
+    /// bots' inputs are written after this, by `game`'s `BotDrive`.
     fn drive(&mut self, world: &mut World) {
         let tick = self.tick;
-        let decided = self.decide_bots(world);
         // The views of last tick's start, refreshed in place: the trails keep
         // their buffers.
         let mut pre = std::mem::take(&mut self.pre);
@@ -818,13 +855,12 @@ impl LabState {
             pre = self.views(world);
         }
         self.pre = pre;
-        for (rider, decided) in self.riders.iter().zip(decided) {
+        for rider in &self.riders {
             // Inputs are one-shot: a tick without a command must hold, or a
             // lingering turn would spin the rider.
-            let input = match (decided, rider.commands.get(&tick)) {
-                (Some(input), _) => input,
-                (None, Some(Action::Left)) => PlayerInput::TurnLeft,
-                (None, Some(Action::Right)) => PlayerInput::TurnRight,
+            let input = match rider.commands.get(&tick) {
+                Some(Action::Left) => PlayerInput::TurnLeft,
+                Some(Action::Right) => PlayerInput::TurnRight,
                 _ => PlayerInput::None,
             };
             world
@@ -832,6 +868,46 @@ impl LabState {
                 .unwrap()
                 .0 = input;
         }
+    }
+
+    /// The tick's looks (`BotLooks`): the decision hash, the looks per level
+    /// and the per-rider counts and times, then the clock of the simulation.
+    fn looks(&mut self, world: &World) {
+        let record = world.resource::<BotLooks>();
+        debug_assert_eq!(
+            record.tick, self.tick,
+            "the drive and the lab share a clock"
+        );
+        debug_assert!(
+            !world.resource::<BotValve>().enabled(),
+            "a valve would make the decisions follow the machine's speed"
+        );
+        let mut summed = 0u32;
+        for look in &record.looks {
+            let decision = &look.decision;
+            let index = self.riders.iter().position(|r| r.entity == look.entity);
+            let riders = &self.riders;
+            self.decisions
+                .look(self.tick, index.unwrap_or(usize::MAX), decision, |bits| {
+                    riders
+                        .iter()
+                        .position(|r| r.entity.to_bits() == bits)
+                        .map_or(bits, |i| i as u64)
+                });
+            self.looks_by_level[decision.level.index()] += 1;
+            summed = summed.saturating_add(look.nanos);
+            if let Some(rider) = index.map(|i| &mut self.riders[i]) {
+                rider.cadence_looks += u64::from(decision.cadence);
+                rider.quiet_looks += u64::from(decision.quiet);
+                rider.think_nanos.push(look.nanos);
+            }
+        }
+        let cost = world.resource::<BotTickCost>();
+        self.tick_nanos.push(match (self.server_path, cost.looked) {
+            (_, 0) => 0,
+            (true, _) => (f64::from(cost.ms) * 1e6) as u32,
+            (false, _) => summed,
+        });
         self.sim_started = Some(Instant::now());
     }
 
@@ -1007,125 +1083,6 @@ impl LabState {
         self.push_match(EventKind::RoundStart { round }, first);
     }
 
-    /// The bots' decisions for this tick (see `bots::drive`), timed one by
-    /// one. Returns each rider's input, `None` for scripted riders.
-    fn decide_bots(&mut self, world: &mut World) -> Vec<Option<PlayerInput>> {
-        let tick = self.tick;
-        let Self {
-            drive: params,
-            riders,
-            scheduler,
-            tier,
-            tick_nanos,
-            looks_by_level,
-            memory,
-            decisions,
-            path,
-            ..
-        } = self;
-        let (builder, mut brains) = params
-            .get_mut(world)
-            .expect("the drive queries are infallible");
-        // In file order: the looks, and so the decision hash, follow it.
-        let mut bots: Vec<(usize, Entity, bool, Mut<BotBrain>)> = brains
-            .iter_mut()
-            .filter_map(|(entity, brain, alive)| {
-                let index = riders.iter().position(|r| r.entity == entity)?;
-                Some((index, entity, alive.0, brain))
-            })
-            .collect();
-        bots.sort_by_key(|&(index, ..)| index);
-        let at: Vec<usize> = bots.iter().map(|&(index, ..)| index).collect();
-        let seat_of: Vec<(Entity, usize)> = bots
-            .iter()
-            .map(|&(index, entity, ..)| (entity, index))
-            .collect();
-        let mut seats: Vec<Seat> = bots
-            .iter_mut()
-            .map(|(_, entity, alive, brain)| Seat {
-                entity: *entity,
-                alive: *alive,
-                brain: &mut brain.brain,
-            })
-            .collect();
-        let mut nanos: Vec<(Entity, u32)> = Vec::new();
-        let mut cadence: Vec<(Entity, bool, bool)> = Vec::new();
-        let mut inputs: Vec<Option<PlayerInput>> = vec![None; riders.len()];
-        if let Some(path) = path.clone() {
-            let run = Run {
-                pin: *tier,
-                cap: Level::Full,
-                fan: path.0.is_some().then_some(&*path as &dyn Fan),
-            };
-            let started = Instant::now();
-            let outcome = drive_with(
-                &mut seats,
-                memory,
-                &builder,
-                tick,
-                scheduler,
-                &run,
-                |look, decision| {
-                    let rider = seat_of
-                        .iter()
-                        .find(|(entity, _)| *entity == look.entity)
-                        .map_or(usize::MAX, |&(_, i)| i);
-                    decisions.look(tick, rider, decision);
-                    looks_by_level[decision.level.index()] += 1;
-                    cadence.push((look.entity, decision.cadence, decision.quiet));
-                },
-            );
-            let spent = u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX);
-            tick_nanos.push(if outcome.looked > 0 { spent } else { 0 });
-            for (&i, action) in at.iter().zip(outcome.actions) {
-                inputs[i] = Some(action.to_input());
-            }
-        } else {
-            let actions = drive(
-                &mut seats,
-                memory,
-                &builder,
-                tick,
-                scheduler,
-                *tier,
-                |mut look| {
-                    let started = Instant::now();
-                    let decision = look.act();
-                    let spent = u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX);
-                    nanos.push((look.entity, spent));
-                    let rider = seat_of
-                        .iter()
-                        .find(|(entity, _)| *entity == look.entity)
-                        .map_or(usize::MAX, |&(_, i)| i);
-                    decisions.look(tick, rider, &decision);
-                    looks_by_level[decision.level.index()] += 1;
-                    cadence.push((look.entity, decision.cadence, decision.quiet));
-                    decision
-                },
-            );
-            tick_nanos.push(
-                nanos
-                    .iter()
-                    .fold(0u32, |sum, &(_, spent)| sum.saturating_add(spent)),
-            );
-            for (&i, action) in at.iter().zip(actions) {
-                inputs[i] = Some(action.to_input());
-            }
-        }
-        for (entity, on_cadence, quiet) in cadence {
-            if let Some(rider) = riders.iter_mut().find(|r| r.entity == entity) {
-                rider.cadence_looks += u64::from(on_cadence);
-                rider.quiet_looks += u64::from(quiet);
-            }
-        }
-        for (entity, spent) in nanos {
-            if let Some(rider) = riders.iter_mut().find(|r| r.entity == entity) {
-                rider.think_nanos.push(spent);
-            }
-        }
-        inputs
-    }
-
     /// Match-level event at `tick`, not tied to a rider.
     fn push_match(&mut self, kind: EventKind, tick: u32) {
         self.events.push(Event {
@@ -1198,4 +1155,75 @@ fn track(rider: &mut LabRider, index: usize, after: &Pose, heads: &[Option<Vec2>
     stats.rubber_ticks += u64::from(after.colliding);
     stats.idle_ticks += u64::from(!near && !closing);
     stats.speed_sum += f64::from(after.speed);
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use scene::Rider;
+
+    /// Six roster bots free for all, with respawns.
+    fn scenario() -> Scenario {
+        let roster = bots::roster::builtin().unwrap();
+        let riders: Vec<Rider> = (0..6)
+            .map(|i| Rider {
+                name: format!("s{i}"),
+                at: None,
+                speed: 1.0,
+                rubber: BASE_RUBBER,
+                trail: Vec::new(),
+                script: BTreeMap::new(),
+                bot: Some(roster[i % roster.len()].clone()),
+            })
+            .collect();
+        Scenario {
+            until: 900,
+            arena: None,
+            physics: None,
+            seed: 3,
+            rules: Some(MatchRules {
+                respawn: Respawn::After(240),
+                ..MatchRules::default()
+            }),
+            tier: None,
+            respawn_after: vec![None; riders.len()],
+            scene: scene::Scene {
+                walls: Vec::new(),
+                riders,
+            },
+        }
+    }
+
+    #[test]
+    fn the_bots_are_driven_by_games_system_and_its_valve_never_caps() {
+        let scenario = scenario();
+        let mut lab = Lab::new(&scenario);
+        lab.run(scenario.until, 0);
+        assert!(
+            lab.looks_by_level().iter().sum::<u64>() > 0,
+            "the bots looked"
+        );
+        assert!(lab.think_nanos().iter().all(|n| !n.is_empty()));
+        let valve = lab.app.world().resource::<BotValve>();
+        // The cap reads wall-clock cost: a capped lab would decide by the
+        // machine's speed.
+        assert!(!valve.enabled());
+        assert_eq!(valve.capped_ticks(), 0);
+    }
+
+    #[test]
+    fn a_pinned_tier_reaches_the_drive() {
+        let mut pinned = scenario();
+        pinned.tier = Some(TierPin::T2);
+        let mut free = scenario();
+        free.tier = Some(TierPin::Full);
+        let hash = |scenario: &Scenario| {
+            let mut lab = Lab::new(scenario);
+            lab.run(scenario.until, 0);
+            lab.decision_hash()
+        };
+        assert_ne!(hash(&pinned), hash(&free));
+    }
 }

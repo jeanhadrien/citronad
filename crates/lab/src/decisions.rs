@@ -33,8 +33,18 @@ impl DecisionHash {
         }
     }
 
-    /// Fold in one look of the rider `rider` at `tick`.
-    pub fn look(&mut self, tick: u32, rider: usize, decision: &Decision) {
+    /// Fold in one look of the rider `rider` at `tick`. A report names its
+    /// target by entity bits, which depend on how many entities the world held
+    /// before the riders (every resource is one): `rider_of` turns them into
+    /// the run's own numbering, so the hash does not move when the world gains
+    /// a resource.
+    pub fn look(
+        &mut self,
+        tick: u32,
+        rider: usize,
+        decision: &Decision,
+        rider_of: impl Fn(u64) -> u64,
+    ) {
         self.word(tick);
         self.word(rider as u32);
         self.word(match decision.action {
@@ -61,6 +71,7 @@ impl DecisionHash {
         match report.target {
             None => self.word(0),
             Some(target) => {
+                let target = rider_of(target);
                 self.word(1);
                 self.word(target as u32);
                 self.word((target >> 32) as u32);

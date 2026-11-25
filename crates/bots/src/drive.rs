@@ -34,6 +34,9 @@ pub struct Look<'a> {
     pub scheduler: &'a SchedulerConfig,
     /// The highest level this look may plan at (`Run::cap`).
     pub cap: Level,
+    /// Nanoseconds [`Look::act`] took, measured with `Run::clock` (0 without
+    /// one, and until the look has run). Timing only.
+    pub nanos: u32,
 }
 
 impl Look<'_> {
@@ -55,6 +58,10 @@ pub struct Run<'a> {
     /// Runs the looks in parallel when set (see [`Fan`]); the decisions do not
     /// depend on it.
     pub fan: Option<&'a dyn Fan>,
+    /// A monotonic clock in nanoseconds (the runner's, so the planner holds no
+    /// wall clock): when set, each look's time lands in [`Look::nanos`]. The
+    /// decisions never see it.
+    pub clock: Option<fn() -> u64>,
 }
 
 impl Default for Run<'_> {
@@ -63,6 +70,7 @@ impl Default for Run<'_> {
             pin: None,
             cap: Level::Full,
             fan: None,
+            clock: None,
         }
     }
 }
@@ -257,6 +265,7 @@ fn looks_of<'a>(
                     tier,
                     scheduler,
                     cap,
+                    nanos: 0,
                 },
             ))
         })
@@ -331,7 +340,14 @@ pub fn drive_with(
         })
         .unzip();
     outcome.looked = jobs.len();
-    let work = |job: &mut Job<'_>| job.decision = Some(job.look.act());
+    let clock = run.clock;
+    let work = |job: &mut Job<'_>| {
+        let started = clock.map(|now| now());
+        job.decision = Some(job.look.act());
+        if let (Some(now), Some(started)) = (clock, started) {
+            job.look.nanos = u32::try_from(now().saturating_sub(started)).unwrap_or(u32::MAX);
+        }
+    };
     match run.fan {
         Some(fan) if jobs.len() > 1 => fan.each(&mut jobs, &work),
         _ => jobs.iter_mut().for_each(work),

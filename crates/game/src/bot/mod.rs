@@ -10,20 +10,23 @@
 //! attempt (the tutorial).
 //!
 //! What a runner brings: the debug gate ([`BotDebugConfig`]), a [`BotFan`]
-//! (parallel looks), a [`BotValve`] (load cap) and [`Draws`]. The cost of each
-//! tick is left in [`BotTickCost`] for the runner's own figures.
+//! (parallel looks), a [`BotValve`] (load cap), a [`BotPin`] (fixed detail
+//! level) and [`Draws`]. The cost of each tick is left in [`BotTickCost`] for the
+//! runner's own figures; a runner that wants every look (its decision, its
+//! cost) inserts [`BotLooks`].
 
 pub mod debug;
 pub mod valve;
 
 use bevy_app::{App, FixedUpdate, Startup};
 use bevy_ecs::prelude::*;
+use bevy_platform::sync::OnceLock;
 use bevy_platform::time::Instant;
-use bots::Brain;
 use bots::config::BotBuild;
 use bots::drive::{Fan, Run, Seat, drive_with};
-use bots::schedule::Level;
+use bots::schedule::{Level, Tier};
 use bots::world::WorldSnapshotBuilder;
+use bots::{Brain, Decision};
 use shared::TickRate;
 use shared::match_rules::{RESPAWN_DELAY_SECS, RESPAWN_DELAY_TICKS};
 use shared::spawn::SpawnField;
@@ -95,6 +98,38 @@ impl BotFan {
 pub struct BotTickCost {
     pub ms: f32,
     pub looked: usize,
+}
+
+/// Opt-in record of the looks of the last tick of [`bot_brain_input`], for a
+/// runner that measures or hashes the decisions (the lab). Insert it to turn
+/// the record, and the per-look clock, on; without it the drive pays for
+/// neither. Cleared and refilled every tick, in the order of the looks (seat
+/// slot), whatever the threads did.
+#[derive(Resource, Default)]
+pub struct BotLooks {
+    /// The tick the looks are of ([`DriveTick`] before it moved on).
+    pub tick: u32,
+    pub looks: Vec<BotLook>,
+}
+
+/// One look of a tick: who, what it decided and what it cost.
+pub struct BotLook {
+    pub entity: Entity,
+    pub decision: Decision,
+    /// Wall-clock nanoseconds of the look (the planner's `act`). Timing only.
+    pub nanos: u32,
+}
+
+/// Fixes the detail level of every look (the planner's tier) instead of
+/// letting it follow the number of riders alive. Absent: it follows them.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct BotPin(pub Option<Tier>);
+
+/// Nanoseconds on a monotonic clock, for [`BotLook::nanos`]: cost figures
+/// only, the decisions never read it.
+fn clock_nanos() -> u64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    u64::try_from(ORIGIN.get_or_init(Instant::now).elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// Marks an app whose bots are driven, so [`add_drive`] runs once.
@@ -291,6 +326,8 @@ pub fn bot_brain_input(
     mut cost: ResMut<BotTickCost>,
     fan: Option<Res<BotFan>>,
     mut valve: Option<ResMut<BotValve>>,
+    pin: Option<Res<BotPin>>,
+    mut record: Option<ResMut<BotLooks>>,
 ) {
     let tick = ticks.0;
     ticks.0 = tick.wrapping_add(1);
@@ -299,6 +336,10 @@ pub fn bot_brain_input(
         .iter_mut()
         .map(|(entity, brain, alive)| (entity, alive.0, brain))
         .collect();
+    // In seat order, not the query's: a respawn moves a bot to another
+    // archetype and so within the query, and the planner's room-wide choices
+    // (the strategic map, the budget) read the seats in the order given.
+    bots.sort_by_key(|(entity, _, brain)| (brain.brain.slot(), *entity));
     let mut seats: Vec<Seat> = bots
         .iter_mut()
         .map(|(entity, alive, brain)| Seat {
@@ -309,10 +350,15 @@ pub fn bot_brain_input(
         .collect();
     // Runner timing only (`BotTickCost`); the decisions never see it.
     let started = Instant::now();
+    if let Some(record) = record.as_deref_mut() {
+        record.tick = tick;
+        record.looks.clear();
+    }
     let run = Run {
-        pin: None,
+        pin: pin.as_deref().and_then(|pin| pin.0),
         cap: valve.as_deref().map_or(Level::Full, BotValve::cap),
         fan: fan.as_deref().map(BotFan::as_fan),
+        clock: record.is_some().then_some(clock_nanos as fn() -> u64),
     };
     let outcome = drive_with(
         &mut seats,
@@ -322,6 +368,13 @@ pub fn bot_brain_input(
         &scheduler,
         &run,
         |look, decision| {
+            if let Some(record) = record.as_deref_mut() {
+                record.looks.push(BotLook {
+                    entity: look.entity,
+                    decision: decision.clone(),
+                    nanos: look.nanos,
+                });
+            }
             let Some(report) = &decision.report else {
                 return;
             };

@@ -83,6 +83,7 @@ pub struct Brain {
 }
 
 /// What one tick decided.
+#[derive(Clone)]
 pub struct Decision {
     /// The steering input for this tick.
     pub action: Action,
