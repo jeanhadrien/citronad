@@ -67,7 +67,8 @@ pub fn end_practice(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Draws;
+    use crate::{Draws, testing};
+    use bevy_app::FixedUpdate;
 
     #[test]
     fn a_refused_text_changes_nothing() {
@@ -81,30 +82,70 @@ mod tests {
 
     #[test]
     fn the_shipped_room_seats_its_roster_and_leaves_clean() {
-        let mut world = World::new();
-        world.insert_resource(Draws::Entropy(|| 1));
-        world.insert_resource(shared::DeathLog::default());
-        begin_practice(&mut world, PRACTICE, shared::TICK_HZ).unwrap();
-        let seats = world.resource::<bot::BotRoster>().0.len();
+        let mut app = App::new();
+        app.insert_resource(Draws::Entropy(|| 1));
+        app.insert_resource(shared::DeathLog::default());
+        add_practice_systems(&mut app);
+        // Warm-up: what the systems create on their first runs is not the match's.
+        for _ in 0..2 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let resources = testing::resource_names(app.world());
+        let entities = testing::entity_set(app.world_mut());
+
+        begin_practice(app.world_mut(), PRACTICE, shared::TICK_HZ).unwrap();
+        let seats = app.world().resource::<bot::BotRoster>().0.len();
         assert!(seats > 0);
-        assert_eq!(
-            world
-                .query_filtered::<Entity, With<bot::BotBrain>>()
-                .iter(&world)
-                .count(),
-            seats
+        assert_eq!(count::<bot::BotBrain>(app.world_mut()), seats);
+        assert_eq!(count::<shared::Arena>(app.world_mut()), 1);
+        assert!(app.world().contains_resource::<MatchState>());
+        for _ in 0..5 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        end_practice(app.world_mut());
+        // The bots' clock, valve and memory start over (overwritten, not removed).
+        assert_eq!(app.world().resource::<bot::DriveTick>().0, 0);
+        let (valve, fresh) = (
+            app.world().resource::<bot::BotValve>(),
+            bot::BotValve::default(),
         );
+        assert_eq!(valve.cap(), fresh.cap());
+        assert_eq!(valve.capped_ticks(), fresh.capped_ticks());
+        assert_eq!(valve.enabled(), fresh.enabled());
+        assert_eq!(valve.average_ms(), fresh.average_ms());
         assert_eq!(
-            world
-                .query_filtered::<Entity, With<shared::Arena>>()
-                .iter(&world)
-                .count(),
-            1
+            format!("{:?}", app.world().resource::<bot::BotMemory>().0),
+            format!("{:?}", bot::BotMemory::default().0)
         );
-        assert!(world.contains_resource::<MatchState>());
-        end_practice(&mut world);
-        assert!(!world.contains_resource::<MatchState>());
-        assert!(!world.contains_resource::<bot::BotRoster>());
-        assert!(!world.contains_resource::<crate::Respawns>());
+        // A second round of ticks: nothing re-creates what the end removed.
+        for _ in 0..2 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+
+        testing::assert_same_resources(&resources, &testing::resource_names(app.world()));
+        // The seats, the arena and the status entity are the runner's to
+        // despawn: they are all that is left.
+        let left: Vec<Entity> = testing::entity_set(app.world_mut())
+            .difference(&entities)
+            .copied()
+            .collect();
+        for entity in &left {
+            let e = app.world().entity(*entity);
+            assert!(
+                e.contains::<bot::BotBrain>()
+                    || e.contains::<shared::Arena>()
+                    || e.contains::<shared::MatchStatus>(),
+                "an entity the end leaves that is not a seat, the arena or the status"
+            );
+        }
+        let runner_owned = seats + count::<shared::Arena>(app.world_mut());
+        assert!(left.len() >= runner_owned);
+    }
+
+    fn count<C: Component>(world: &mut World) -> usize {
+        world
+            .query_filtered::<Entity, With<C>>()
+            .iter(world)
+            .count()
     }
 }

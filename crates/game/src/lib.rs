@@ -19,6 +19,9 @@ pub mod rider;
 pub mod round;
 pub mod tutorial;
 
+#[cfg(test)]
+mod testing;
+
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 

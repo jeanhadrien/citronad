@@ -93,6 +93,9 @@ pub fn stop_if_running(world: &mut World) {
     }
 }
 
+/// Tags what the game spawns (riders, the arena, the match status) so `stop`
+/// despawns it. An entity it misses is caught by the entity count of the
+/// "left clean" tests in `tests/local_tutorial.rs` (`snapshot`).
 fn tag_local_game(
     add: On<Add, (Player, Arena, MatchStatus)>,
     local: Option<Res<LocalKind>>,
@@ -243,6 +246,13 @@ fn spawn_human(world: &mut World) {
 /// director and the server-side resources with them, the role is `Client`
 /// again and the mode `Idle`. The world is as before the start (the next
 /// frame's `follow_session` moves `Idle` to `Online` if a session exists).
+///
+/// The contract is a test, not this list: `tests/local_tutorial.rs` snapshots
+/// the world's resources and entity count in `Idle`, then starts, plays and
+/// stops, and expects the same snapshot (plus the values `stop` overwrites:
+/// role, `Time<Virtual>`, `DriveTick`, `BotValve`, `BotMemory`, the input
+/// queue). A new resource a start adds must be removed here (or in an
+/// `end_*`) or that test fails.
 pub fn stop(world: &mut World) {
     let entities: Vec<Entity> = world
         .query_filtered::<Entity, With<LocalGame>>()

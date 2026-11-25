@@ -494,6 +494,7 @@ fn publish(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
     use bevy_ecs::schedule::Schedule;
 
     const RIDERS: &str = include_str!("../../scene/fixtures/riders.toml");
@@ -706,6 +707,69 @@ mod tests {
             schedule.run(&mut world);
         }
         assert!(world.get::<IsAlive>(bot).unwrap().0);
+    }
+
+    #[test]
+    fn a_tutorial_leaves_the_world_as_before_it_began() {
+        let mut app = App::new();
+        app.insert_resource(shared::SimulationRole::Server);
+        app.insert_resource(DeathLog::default());
+        app.insert_resource(crate::Draws::Seeded(SEED));
+        add_tutorial_systems(&mut app);
+        for _ in 0..2 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let resources = testing::resource_names(app.world());
+        let entities = testing::entity_set(app.world_mut());
+
+        begin_tutorial(app.world_mut(), load(scene::step::BUILTIN).unwrap());
+        let mut commands = app.world_mut().commands();
+        crate::arena::spawn_arena(
+            &mut commands,
+            shared::ArenaSize::default(),
+            shared::SimParams::DEFAULT,
+            shared::NetParams::DEFAULT,
+        );
+        app.world_mut().flush();
+        app.world_mut().spawn((
+            Player,
+            Human,
+            InitialSpawn,
+            LifeGeneration(7),
+            IsAlive(false),
+        ));
+        // Long enough for the director to publish its status and place the scene.
+        for _ in 0..(COUNTDOWN_TICKS + 5) {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        assert!(app.world().contains_resource::<TutorialStatus>());
+        end_tutorial(app.world_mut());
+        assert_eq!(app.world().resource::<DriveTick>().0, 0);
+        assert_eq!(
+            format!("{:?}", app.world().resource::<crate::bot::BotMemory>().0),
+            format!("{:?}", crate::bot::BotMemory::default().0)
+        );
+        for _ in 0..2 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+
+        testing::assert_same_resources(&resources, &testing::resource_names(app.world()));
+        // The riders (the human, the scene's), the arena and the status entity
+        // are the runner's to despawn: they are all that is left.
+        let left: Vec<Entity> = testing::entity_set(app.world_mut())
+            .difference(&entities)
+            .copied()
+            .collect();
+        assert!(!left.is_empty());
+        for entity in left {
+            let e = app.world().entity(entity);
+            assert!(
+                e.contains::<Player>()
+                    || e.contains::<shared::Arena>()
+                    || e.contains::<MatchStatus>(),
+                "an entity the end leaves that is not a rider, the arena or the status"
+            );
+        }
     }
 
     #[test]

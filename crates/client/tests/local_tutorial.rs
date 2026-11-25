@@ -6,14 +6,17 @@
 //! messages, at the ticks the scene counts from placement, and must pass. Then
 //! the game is stopped and nothing of it may remain.
 
+use std::collections::BTreeSet;
+
+use bevy::ecs::resource::IsResource;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
-use game::bot::DriveTick;
+use game::bot::{BotMemory, BotValve, DriveTick};
 use game::tutorial::{Action, Phase, TutorialStatus};
-use shared::{Arena, DeathLog, IsAlive, Player, SimulationRole};
+use shared::{Arena, IsAlive, Player, SimulationRole};
 use tron_zero_client as tc;
 use tron_zero_client::connection::Session;
 use tron_zero_client::input::{PendingInput, RespawnUi};
@@ -96,6 +99,66 @@ fn mode(app: &App) -> PlayMode {
     *app.world().resource::<State<PlayMode>>().get()
 }
 
+/// What a world holds that a local game must not leave behind: the type names
+/// of its resources (sorted, so a failure shows the difference) and the number
+/// of entities that are not resources. Non-send resources have no iterator in
+/// Bevy 0.19 and are not listed. The allowlist of things that legitimately
+/// appear with the first local game is `LAZY`.
+type Snapshot = (BTreeSet<String>, usize);
+
+/// Resources that appear with the first local game and are not its own. Each
+/// entry needs a reason; never list a real leak here.
+const LAZY: &[&str] = &[
+    // Bevy's state machinery inserts it at the first `PlayMode` transition
+    // (Idle to Local) and keeps it for good; no warm-up in `Idle` can create it.
+    "bevy_state::state::resources::PreviousState<tron_zero_client::play::PlayMode>",
+];
+
+fn snapshot(app: &mut App) -> Snapshot {
+    let world = app.world_mut();
+    let resources = world
+        .iter_resources()
+        .map(|(info, _)| info.name().to_string())
+        .filter(|name| !LAZY.contains(&name.as_str()))
+        .collect();
+    let entities = world
+        .query_filtered::<Entity, Without<IsResource>>()
+        .iter(world)
+        .count();
+    (resources, entities)
+}
+
+#[track_caller]
+fn assert_same_snapshot(before: &Snapshot, after: &Snapshot) {
+    let added: Vec<_> = after.0.difference(&before.0).collect();
+    let removed: Vec<_> = before.0.difference(&after.0).collect();
+    assert!(
+        added.is_empty() && removed.is_empty(),
+        "resources left by the local game: {added:#?}; resources it removed: {removed:#?}"
+    );
+    assert_eq!(before.1, after.1, "entities left by the local game");
+}
+
+/// The resources `stop` overwrites rather than removes are back to what a
+/// fresh one holds.
+fn assert_overwritten_back(app: &App) {
+    let world = app.world();
+    assert_eq!(*world.resource::<SimulationRole>(), SimulationRole::Client);
+    assert!(!world.resource::<Time<Virtual>>().is_paused());
+    assert_eq!(world.resource::<DriveTick>().0, DriveTick::default().0);
+    assert!(world.resource::<PendingInput>().0.is_empty());
+    assert_eq!(world.resource::<RespawnUi>().pending_generation, None);
+    let (valve, fresh) = (world.resource::<BotValve>(), BotValve::default());
+    assert_eq!(valve.cap(), fresh.cap());
+    assert_eq!(valve.capped_ticks(), fresh.capped_ticks());
+    assert_eq!(valve.enabled(), fresh.enabled());
+    assert_eq!(valve.average_ms(), fresh.average_ms());
+    assert_eq!(
+        format!("{:?}", world.resource::<BotMemory>().0),
+        format!("{:?}", BotMemory::default().0)
+    );
+}
+
 fn entities_with<C: Component>(app: &mut App) -> usize {
     app.world_mut()
         .query_filtered::<Entity, With<C>>()
@@ -112,6 +175,11 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
         *app.world().resource::<SimulationRole>(),
         SimulationRole::Client
     );
+    // The warm-up: whatever the plugins create lazily exists before the snapshot.
+    for _ in 0..3 {
+        app.update();
+    }
+    let before = snapshot(&mut app);
 
     local::start_tutorial(app.world_mut(), steps.clone(), shared::TICK_HZ).unwrap();
     // A second start is refused and changes nothing.
@@ -168,16 +236,9 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     assert_eq!(entities_with::<Arena>(&mut app), 0);
     assert_eq!(entities_with::<LocalGame>(&mut app), 0);
     assert_eq!(entities_with::<shared::MatchStatus>(&mut app), 0);
-    let world = app.world();
-    assert_eq!(*world.resource::<SimulationRole>(), SimulationRole::Client);
-    assert!(!world.contains_resource::<DeathLog>());
-    assert!(!world.contains_resource::<game::tutorial::Tutorial>());
-    assert!(!world.contains_resource::<TutorialStatus>());
-    assert!(!world.contains_resource::<game::Draws>());
-    assert!(!world.contains_resource::<LocalKind>());
-    assert!(world.resource::<PendingInput>().0.is_empty());
-    assert_eq!(world.resource::<RespawnUi>().pending_generation, None);
-    assert_eq!(world.resource::<DriveTick>().0, 0);
+    let after = snapshot(&mut app);
+    assert_same_snapshot(&before, &after);
+    assert_overwritten_back(&app);
 
     // The game runs again from clean: a second start plays the first step.
     local::start_tutorial(app.world_mut(), steps, shared::TICK_HZ).unwrap();
@@ -236,6 +297,10 @@ fn match_status(app: &mut App) -> shared::MatchStatus {
 #[test]
 fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
     let mut app = client();
+    for _ in 0..3 {
+        app.update();
+    }
+    let before = snapshot(&mut app);
     // A refused room changes nothing.
     assert!(local::start_practice_with(app.world_mut(), "[match]", shared::TICK_HZ).is_err());
     assert!(!app.world().contains_resource::<LocalKind>());
@@ -303,15 +368,9 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
     assert_eq!(entities_with::<Arena>(&mut app), 0);
     assert_eq!(entities_with::<LocalGame>(&mut app), 0);
     assert_eq!(entities_with::<shared::MatchStatus>(&mut app), 0);
-    let world = app.world();
-    assert_eq!(*world.resource::<SimulationRole>(), SimulationRole::Client);
-    assert!(!world.contains_resource::<DeathLog>());
-    assert!(!world.contains_resource::<game::MatchState>());
-    assert!(!world.contains_resource::<game::bot::BotRoster>());
-    assert!(!world.contains_resource::<game::Respawns>());
-    assert!(!world.contains_resource::<game::Draws>());
-    assert!(!world.contains_resource::<game::TurnRules>());
-    assert_eq!(world.resource::<DriveTick>().0, 0);
+    let after = snapshot(&mut app);
+    assert_same_snapshot(&before, &after);
+    assert_overwritten_back(&app);
 }
 
 /// Measurement, not a check: what one local practice tick costs on one thread
