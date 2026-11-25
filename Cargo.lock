@@ -8749,6 +8749,7 @@ dependencies = [
 name = "tron-zero-lab"
 version = "0.0.0"
 dependencies = [
+ "bevy_app",
  "bevy_ecs",
  "clap",
  "glam 0.32.1",
@@ -8759,6 +8760,7 @@ dependencies = [
  "toml",
  "tracy-client",
  "tron-zero-bots",
+ "tron-zero-game",
  "tron-zero-scene",
  "tron-zero-shared",
 ]

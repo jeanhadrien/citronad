@@ -466,3 +466,34 @@ fn a_pinned_tier_overrides_the_riders_alive_count() {
     use tron_zero_lab::scenario::TierPin;
     assert_ne!(pinned(TierPin::Full), pinned(TierPin::T2));
 }
+
+#[test]
+fn stand_in_humans_count_for_the_match_and_rounds_chain_with_no_break() {
+    let humans_rules = |scenario: &mut Scenario| {
+        let rules = scenario.rules.as_mut().unwrap();
+        rules.end.last_standing = false;
+        rules.end.no_human_left = Some(1);
+    };
+    let mut scenario = load("rounds");
+    humans_rules(&mut scenario);
+    // The last rider is a human: its death ends the round, as on a server.
+    let mut lab = Lab::new(&scenario).with_humans(1);
+    lab.run(scenario.until, 0);
+    let human = lab.riders().last().unwrap().name.clone();
+    let first = lab.rounds()[0];
+    assert_eq!(first.reason, shared::RoundEnd::NoHumanLeft);
+    let died = lab
+        .events()
+        .iter()
+        .find(|e| e.rider == human && matches!(e.kind, EventKind::Death { .. }))
+        .expect("the human died")
+        .tick;
+    assert_eq!(first.end, died, "the round ends with its last human");
+
+    // No break: a round starts on the tick after the one the match used to
+    // place everybody, and the riders it placed are alive.
+    for pair in lab.rounds().windows(2) {
+        assert!(pair[1].start > pair[0].end);
+        assert!(pair[1].start - pair[0].end <= 2);
+    }
+}

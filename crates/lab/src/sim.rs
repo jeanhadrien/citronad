@@ -1,16 +1,21 @@
-//! The lab world: the real `simulate_players` system in a bare ECS world, as
-//! the server runs it, plus scripted or bot inputs, respawns and an event log.
+//! The lab world: a runner of `game`. The real `simulate_players` and `game`'s
+//! match and bot respawns in `game`'s sets of the fixed tick, plus the lab's
+//! scripted or bot inputs, its own respawns for scripts and an event log.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+use bevy_app::{App, FixedUpdate};
+use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::SingleThreadedExecutor;
 use bevy_ecs::system::SystemState;
-use bots::Brain;
 use bots::drive::{Fan, Job, Run, Seat, drive, drive_with};
 use bots::schedule::{Level, SchedulerConfig, Tier};
 use bots::world::WorldSnapshotBuilder;
+use game::bot::{BotBrain, respawn_bots};
+use game::{Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, Seated, round};
 use glam::Vec2;
 use scene::brain_seed;
 use serde::Serialize;
@@ -177,13 +182,13 @@ struct LabRider {
     name: String,
     entity: Entity,
     commands: BTreeMap<u32, Action>,
-    /// Spawn seed; each placement adds `lives`, like the server's generation.
+    /// Spawn seed; each lab-owned placement adds `lives` (scripted and timed
+    /// respawns; the match's placements are `game`'s draws).
     seed: u64,
     lives: u64,
     deaths: Vec<Vec2>,
     was_colliding: bool,
     was_sliding: bool,
-    bot: Option<Brain>,
     /// Identity in the rating pool: the bot build id, or the rider's name.
     rated_id: String,
     respawn_after: Option<u32>,
@@ -203,10 +208,31 @@ struct LabRider {
     quiet_looks: u64,
 }
 
-pub struct Lab {
-    world: World,
-    schedule: Schedule,
-    snapshot: SystemState<WorldSnapshotBuilder<'static, 'static>>,
+/// A rider's state at one moment, without its trail or its history.
+struct Pose {
+    alive: bool,
+    position: Vec2,
+    direction: Vec2,
+    speed: f32,
+    target: f32,
+    rubber: f32,
+    sliding: bool,
+    colliding: bool,
+}
+
+/// The parameters of the lab's bot-driving system, read from the world the way
+/// `game::bot::bot_brain_input` reads them.
+type DriveParams = (
+    WorldSnapshotBuilder<'static, 'static>,
+    Query<'static, 'static, (Entity, &'static mut BotBrain, &'static IsAlive)>,
+);
+
+/// What a run keeps, as a resource of the game's world: the lab's systems of
+/// the tick (see [`Lab::with_seed`]) read and write it, and [`Lab`] reads it
+/// back.
+#[derive(Resource)]
+struct LabState {
+    drive: SystemState<DriveParams>,
     scheduler: SchedulerConfig,
     riders: Vec<LabRider>,
     size: ArenaSize,
@@ -219,9 +245,9 @@ pub struct Lab {
     events: Vec<Event>,
     forced: Vec<ForcedDeath>,
     eliminations: Vec<Elimination<String>>,
-    /// The match, when the scenario has a `[match]` block. The lab chains the
-    /// rounds with no break.
-    flow: Option<MatchFlow>,
+    /// Whether the scenario has a `[match]`: `game`'s round flow runs it, with
+    /// no break between the rounds.
+    matched: bool,
     tier: Option<Tier>,
     round_start: u32,
     done: bool,
@@ -237,11 +263,21 @@ pub struct Lab {
     decisions: DecisionHash,
     /// Decide as the server does (see [`ServerPath`]).
     path: Option<Arc<ServerPath>>,
-    /// Per rider: counts as a human for the match rules (see `with_humans`).
-    humans: Vec<bool>,
-    /// Wall-clock nanoseconds of each tick's `simulate_players`. Not
-    /// deterministic: for cost reports only.
+    /// Wall-clock nanoseconds of each tick's `Simulate` set (`simulate_players`
+    /// alone: from the end of the lab's input system to the start of its
+    /// observer). Not deterministic: for cost reports only.
     sim_nanos: Vec<u32>,
+    sim_started: Option<Instant>,
+    /// The riders' state before the tick's simulation (after respawns).
+    pre: Vec<RiderView>,
+    /// Per rider: alive at the end of the last tick, once the match placed or
+    /// retired everyone. A rider that is alive now and was not is a respawn
+    /// of `game`'s.
+    alive_at_end: Vec<bool>,
+}
+
+pub struct Lab {
+    app: App,
 }
 
 impl Lab {
@@ -250,6 +286,16 @@ impl Lab {
     }
 
     /// Like `new`, with `seed` in place of the scenario's own.
+    ///
+    /// The lab is a runner of `game`: an `App` whose `FixedUpdate` schedule is
+    /// run by hand once per tick (`World::run_schedule`, no `App::update`:
+    /// there is no frame, no time and no plugin to pay for), on the
+    /// single-threaded executor (a tick is a handful of systems; fanning them
+    /// out would cost more than it saves). The sets are `game::GameSet`s:
+    /// `game`'s match and bot respawns where the scenario has a `[match]`,
+    /// `shared::simulate_players` in `Simulate`, and the lab's own systems
+    /// (its respawns, bot driving and scripts in `Input`, the trace in
+    /// `Observe`, the round log in `Break`).
     pub fn with_seed(scenario: &Scenario, seed: u64) -> Self {
         let size = scenario
             .arena
@@ -260,17 +306,38 @@ impl Lab {
         let mut walls = arena_walls(size.width, size.height);
         walls.extend(scenario.scene.walls.iter().copied());
 
-        let mut world = World::new();
+        let mut app = App::new();
+        app.edit_schedule(FixedUpdate, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
+        game::configure_sets(&mut app);
+        app.add_systems(
+            FixedUpdate,
+            (
+                (lab_respawns, lab_drive).chain().in_set(GameSet::Input),
+                simulate_players.in_set(GameSet::Simulate),
+                lab_observe.in_set(GameSet::Observe),
+                lab_flow.in_set(GameSet::Break),
+            ),
+        );
+        let matched = scenario.rules.is_some();
+        if matched {
+            round::add_match_systems(&mut app);
+            app.add_systems(FixedUpdate, respawn_bots.in_set(GameSet::Spawn));
+        }
+
+        let world = app.world_mut();
         world.insert_resource(SimulationRole::Server);
         world.insert_resource(DeathLog::default());
+        // Every draw of `game` (round-start spots, bot respawns and brains) is
+        // the one function of the seed the server's seeded matches use.
+        world.insert_resource(Draws::Seeded(seed));
         let params = scenario.physics.unwrap_or(SimParams::DEFAULT);
         world.spawn((Arena, size, params, WallSegments(walls.clone())));
-        let mut schedule = Schedule::default();
-        schedule.add_systems(simulate_players);
 
         let specs = &scenario.scene.riders;
         let mut riders: Vec<LabRider> = Vec::with_capacity(specs.len());
-        let mut field = SpawnField::walls(&mut world).expect("the arena was just spawned");
+        let mut field = SpawnField::walls(world).expect("the arena was just spawned");
         let placements = scenario
             .scene
             .place(&mut field, seed, shared::TICK_HZ)
@@ -278,24 +345,33 @@ impl Lab {
         for ((spec, respawn_after), placement) in
             specs.iter().zip(&scenario.respawn_after).zip(placements)
         {
-            let entity = world.spawn((Player, placed_at(&placement.start))).id();
-            let bot = placement.brain;
+            let mut rider = world.spawn((
+                Player,
+                Seated,
+                DisplayName(spec.name.clone()),
+                shared::Score::default(),
+                placed_at(&placement.start),
+            ));
+            let rated_id = placement
+                .brain
+                .as_ref()
+                .map_or_else(|| spec.name.clone(), |b| b.build.rating_id());
+            if let Some(brain) = placement.brain {
+                rider.insert(BotBrain { brain });
+            }
             riders.push(LabRider {
                 name: spec.name.clone(),
-                entity,
+                entity: rider.id(),
                 commands: spec.script.clone(),
                 seed: placement.seed,
                 lives: placement.lives,
                 deaths: Vec::new(),
                 was_colliding: false,
                 was_sliding: false,
-                rated_id: bot
-                    .as_ref()
-                    .map_or_else(|| spec.name.clone(), |b| b.build.rating_id()),
-                bot,
-                respawn_after: scenario
-                    .rules
-                    .map_or(*respawn_after, |rules| rules.respawn.delay()),
+                rated_id,
+                // In a match the rules' respawns are `game`'s (bots; a human
+                // asks for its own).
+                respawn_after: if matched { None } else { *respawn_after },
                 respawn_at: None,
                 life_start: Some(0),
                 prev_nearest: None,
@@ -305,13 +381,20 @@ impl Lab {
                 quiet_looks: 0,
             });
         }
+        if let Some(rules) = scenario.rules {
+            // No break between two rounds: the lab chains them.
+            let rules = MatchRules {
+                intermission: 0,
+                ..rules
+            };
+            round::begin_match(world, MatchState::in_round(rules));
+        }
 
-        let snapshot = SystemState::new(&mut world);
-        let mut lab = Self {
-            world,
-            schedule,
-            snapshot,
+        let drive = SystemState::new(world);
+        let mut state = LabState {
+            drive,
             scheduler: SchedulerConfig::default(),
+            alive_at_end: vec![true; riders.len()],
             riders,
             size,
             grid: bots::space::Grid::for_arena(size).0,
@@ -321,12 +404,7 @@ impl Lab {
             events: Vec::new(),
             forced: Vec::new(),
             eliminations: Vec::new(),
-            flow: scenario.rules.map(|rules| {
-                MatchFlow::in_round(MatchRules {
-                    intermission: 0,
-                    ..rules
-                })
-            }),
+            matched,
             tier: scenario.tier.map(TierPin::tier),
             round_start: 0,
             done: false,
@@ -336,13 +414,23 @@ impl Lab {
             memory: bots::atlas::Memory::default(),
             decisions: DecisionHash::default(),
             path: env_server_path(),
-            humans: vec![false; specs.len()],
             sim_nanos: Vec::new(),
+            sim_started: None,
+            pre: Vec::new(),
         };
-        if let Some(round) = lab.flow.as_ref().map(MatchFlow::round) {
-            lab.push_match(EventKind::RoundStart { round });
+        if matched {
+            state.push_match(EventKind::RoundStart { round: 1 }, 0);
         }
-        lab
+        world.insert_resource(state);
+        Self { app }
+    }
+
+    fn state(&self) -> &LabState {
+        self.app.world().resource::<LabState>()
+    }
+
+    fn state_mut(&mut self) -> Mut<'_, LabState> {
+        self.app.world_mut().resource_mut::<LabState>()
     }
 
     /// Decide through `drive_with` as the server does: looks in order for
@@ -350,19 +438,25 @@ impl Lab {
     /// the same; the time of a tick is the whole call, atlas included.
     #[must_use]
     pub fn with_server_path(mut self, threads: usize) -> Self {
-        self.path = Some(Arc::new(ServerPath::new(threads)));
+        self.state_mut().path = Some(Arc::new(ServerPath::new(threads)));
         self
     }
 
     /// The last `count` riders count as humans for the match rules (stand-ins
-    /// a bot or a script plays): a round with `no_human_left` ends when the
-    /// last of them is out, as on the server. Without it the lab has no
-    /// humans.
+    /// a bot or a script plays): they carry `game`'s `Human` and a `JoinOrder`
+    /// instead of the `Seated` marker, so a round with `no_human_left` ends
+    /// when the last of them is out, as on the server. Without it the lab has
+    /// no humans.
     #[must_use]
     pub fn with_humans(mut self, count: usize) -> Self {
-        let first = self.humans.len().saturating_sub(count);
-        for (i, human) in self.humans.iter_mut().enumerate() {
-            *human = i >= first;
+        let entities: Vec<Entity> = self.state().riders.iter().map(|r| r.entity).collect();
+        let first = entities.len().saturating_sub(count);
+        for (order, &entity) in entities[first..].iter().enumerate() {
+            self.app
+                .world_mut()
+                .entity_mut(entity)
+                .remove::<Seated>()
+                .insert((Human, JoinOrder(order as u64)));
         }
         self
     }
@@ -370,23 +464,24 @@ impl Lab {
     /// True once a match has played all its rounds; always false without a
     /// `[match]` block.
     pub fn done(&self) -> bool {
-        self.done
+        self.state().done
     }
 
     /// Finished rounds, in order.
     pub fn rounds(&self) -> &[RoundResult] {
-        &self.rounds
+        &self.state().rounds
     }
 
     /// Measurements per rider, in `riders()` order.
     pub fn stats(&self) -> Vec<&RiderStats> {
-        self.riders.iter().map(|r| &r.stats).collect()
+        self.state().riders.iter().map(|r| &r.stats).collect()
     }
 
     /// Wall-clock nanoseconds of each bot decision per rider (empty for
     /// scripted riders). Not deterministic: for cost reports only.
     pub fn think_nanos(&self) -> Vec<&[u32]> {
-        self.riders
+        self.state()
+            .riders
             .iter()
             .map(|r| r.think_nanos.as_slice())
             .collect()
@@ -395,7 +490,8 @@ impl Lab {
     /// Per rider, in `riders()` order: looks on the reaction cadence, and the
     /// ones among them in a quiet world (no news, see `bots::news`).
     pub fn news_looks(&self) -> Vec<(u64, u64)> {
-        self.riders
+        self.state()
+            .riders
             .iter()
             .map(|r| (r.cadence_looks, r.quiet_looks))
             .collect()
@@ -405,100 +501,73 @@ impl Lab {
     /// summed; 0 for a tick nobody looked in), one entry per tick run. Not
     /// deterministic: for cost reports only.
     pub fn tick_nanos(&self) -> &[u32] {
-        &self.tick_nanos
+        &self.state().tick_nanos
     }
 
     /// Wall-clock nanoseconds of `simulate_players`, one entry per tick run.
     /// Not deterministic: for cost reports only.
     pub fn sim_nanos(&self) -> &[u32] {
-        &self.sim_nanos
+        &self.state().sim_nanos
     }
 
     /// Looks per detail level, indexed by `Level::index`.
     pub fn looks_by_level(&self) -> &[u64; Level::ALL.len()] {
-        &self.looks_by_level
+        &self.state().looks_by_level
     }
 
     /// Hash of every bot decision so far: the oracle of `tests/decisions.rs`.
     pub fn decision_hash(&self) -> DecisionHash {
-        self.decisions
+        self.state().decisions
     }
 
     pub fn tick(&self) -> u32 {
-        self.tick
+        self.state().tick
     }
 
     /// Rated eliminations so far, in tick order (see `shared::Elimination`).
     pub fn eliminations(&self) -> &[Elimination<String>] {
-        &self.eliminations
+        &self.state().eliminations
     }
 
     pub fn events(&self) -> &[Event] {
-        &self.events
+        &self.state().events
     }
 
     pub fn size(&self) -> ArenaSize {
-        self.size
+        self.state().size
     }
 
     /// The physics of the run: the arena's `SimParams` (the defaults unless the
     /// scenario has a `[physics]` table).
     pub fn params(&self) -> SimParams {
-        self.params
-    }
-
-    /// The run's physics at the sim's tick length.
-    fn tick_params(&self) -> TickParams {
-        TickParams::from(&self.params, TICK_SECS)
+        self.state().params
     }
 
     /// Every death on a wall or a rider's own trail, with who forced it.
     pub fn forced(&self) -> &[ForcedDeath] {
-        &self.forced
+        &self.state().forced
     }
 
     /// Arena boundary followed by scenario walls, as `[x1, y1, x2, y2]`.
     pub fn walls(&self) -> &[[f32; 4]] {
-        &self.walls
+        &self.state().walls
     }
 
     pub fn riders(&self) -> Vec<RiderView> {
-        (0..self.riders.len()).map(|i| self.view(i)).collect()
+        self.state().views(self.app.world())
     }
 
     pub fn rider(&self, name: &str) -> Option<RiderView> {
-        let index = self.riders.iter().position(|r| r.name == name)?;
-        Some(self.view(index))
-    }
-
-    fn view(&self, index: usize) -> RiderView {
-        let rider = &self.riders[index];
-        let e = rider.entity;
-        let w = &self.world;
-        RiderView {
-            name: rider.name.clone(),
-            index,
-            alive: w.get::<IsAlive>(e).unwrap().0,
-            position: w.get::<Position>(e).unwrap().pos_f32(),
-            direction: w.get::<Direction>(e).unwrap().0,
-            speed: w.get::<SpeedMult>(e).unwrap().0,
-            target: w.get::<TargetSpeedMult>(e).unwrap().0,
-            rubber: w.get::<Rubber>(e).unwrap().0,
-            sliding: w.get::<Grinding>(e).unwrap().any(),
-            colliding: w.get::<IsColliding>(e).unwrap().0,
-            trail: w.get::<Trail>(e).unwrap().points_f32(
-                w.get::<Position>(e).unwrap().0,
-                self.params().trail_max_length,
-            ),
-            deaths: rider.deaths.clone(),
-            is_bot: rider.bot.is_some(),
-        }
+        let state = self.state();
+        let index = state.riders.iter().position(|r| r.name == name)?;
+        Some(state.view(self.app.world(), index))
     }
 
     /// Each rider's deaths by cause, and kills: other riders' deaths on its
     /// trail. Rider order matches `riders()`.
     pub fn scores(&self) -> Vec<Score> {
-        let mut scores: Vec<Score> = self
+        let state = self.state();
+        let mut scores: Vec<Score> = state
             .riders
             .iter()
             .map(|r| Score {
@@ -506,7 +575,7 @@ impl Lab {
                 ..Score::default()
             })
             .collect();
-        for event in &self.events {
+        for event in &state.events {
             let EventKind::Death { cause, .. } = &event.kind else {
                 continue;
             };
@@ -523,8 +592,8 @@ impl Lab {
 
     /// Run until `until` (exclusive), sampling every `sample` ticks if > 0.
     pub fn run(&mut self, until: u32, sample: u32) {
-        while self.tick < until && !self.done {
-            if sample > 0 && self.tick.is_multiple_of(sample) {
+        while self.tick() < until && !self.done() {
+            if sample > 0 && self.tick().is_multiple_of(sample) {
                 self.sample();
             }
             self.step();
@@ -533,12 +602,14 @@ impl Lab {
 
     /// Append a `sample` event for every living rider.
     pub fn sample(&mut self) {
-        for view in self.riders() {
+        let views = self.riders();
+        let mut state = self.state_mut();
+        for view in views {
             if !view.alive {
                 continue;
             }
             let trail = shared::polyline::length(&view.trail);
-            self.push(
+            state.push(
                 view.index,
                 EventKind::Sample {
                     at: point(view.position),
@@ -554,21 +625,199 @@ impl Lab {
         }
     }
 
-    /// One server tick, in the server's order: respawns, then bot decisions
-    /// and scripted inputs, then `simulate_players`.
+    /// One tick of the game: `FixedUpdate`, in the order of `game::GameSet`
+    /// (respawns, the lab's inputs, `simulate_players`, the trace, the match,
+    /// the round log).
     pub fn step(&mut self) {
+        self.app.world_mut().run_schedule(FixedUpdate);
+        self.state_mut().tick += 1;
+        #[cfg(feature = "tracy")]
+        tracy_client::frame_mark();
+    }
+}
+
+/// `Input`: `game` places the bots' respawns in `Spawn`; the lab's own
+/// respawns (scripted, and timed outside a match) come before the inputs.
+fn lab_respawns(world: &mut World) {
+    world.resource_scope(|world, mut state: Mut<LabState>| state.respawns(world));
+}
+
+/// `Input`: bot decisions and scripted inputs, then the pre-tick state.
+fn lab_drive(world: &mut World) {
+    world.resource_scope(|world, mut state: Mut<LabState>| state.drive(world));
+}
+
+/// `Observe`: the tick's trace (turns, deaths, rubber and slide zones, stats),
+/// from the state before the simulation and the one right after it, before
+/// the match retires or places anybody.
+fn lab_observe(world: &mut World) {
+    world.resource_scope(|world, mut state: Mut<LabState>| state.observe(world));
+}
+
+/// `Break`: what the match did this tick (`game::MatchEvent`), as rounds and
+/// round events, once `Direct` has run.
+fn lab_flow(world: &mut World) {
+    world.resource_scope(|world, mut state: Mut<LabState>| state.flow(world));
+}
+
+impl LabState {
+    /// Read-only view of every rider.
+    fn views(&self, world: &World) -> Vec<RiderView> {
+        (0..self.riders.len())
+            .map(|i| self.view(world, i))
+            .collect()
+    }
+
+    fn view(&self, world: &World, index: usize) -> RiderView {
+        let rider = &self.riders[index];
+        let e = rider.entity;
+        let mut view = RiderView {
+            name: rider.name.clone(),
+            index,
+            alive: false,
+            position: Vec2::ZERO,
+            direction: Vec2::ZERO,
+            speed: 0.0,
+            target: 0.0,
+            rubber: 0.0,
+            sliding: false,
+            colliding: false,
+            trail: Vec::new(),
+            deaths: rider.deaths.clone(),
+            is_bot: world.get::<BotBrain>(e).is_some(),
+        };
+        self.refresh(world, &mut view);
+        view
+    }
+
+    /// Bring `view` up to the rider's present state, its trail into the
+    /// view's own buffer (a tick's two views are the lab's hottest allocs).
+    /// The name, the deaths and the bot flag are left as they are.
+    fn refresh(&self, world: &World, view: &mut RiderView) {
+        let e = self.riders[view.index].entity;
+        let w = world;
+        let pose = self.pose(world, view.index);
+        view.alive = pose.alive;
+        view.position = pose.position;
+        view.direction = pose.direction;
+        view.speed = pose.speed;
+        view.target = pose.target;
+        view.rubber = pose.rubber;
+        view.sliding = pose.sliding;
+        view.colliding = pose.colliding;
+        w.get::<Trail>(e).unwrap().points_f32_into(
+            w.get::<Position>(e).unwrap().0,
+            self.params.trail_max_length,
+            &mut view.trail,
+        );
+    }
+
+    /// The rider's present state, without its trail.
+    fn pose(&self, world: &World, index: usize) -> Pose {
+        let e = self.riders[index].entity;
+        Pose {
+            alive: world.get::<IsAlive>(e).unwrap().0,
+            position: world.get::<Position>(e).unwrap().pos_f32(),
+            direction: world.get::<Direction>(e).unwrap().0,
+            speed: world.get::<SpeedMult>(e).unwrap().0,
+            target: world.get::<TargetSpeedMult>(e).unwrap().0,
+            rubber: world.get::<Rubber>(e).unwrap().0,
+            sliding: world.get::<Grinding>(e).unwrap().any(),
+            colliding: world.get::<IsColliding>(e).unwrap().0,
+        }
+    }
+
+    /// The run's physics at the sim's tick length.
+    fn tick_params(&self) -> TickParams {
+        TickParams::from(&self.params, TICK_SECS)
+    }
+
+    /// Bring back the riders that are due: those `game` placed in `Spawn`
+    /// (they get their event), then the lab's own (a scripted `respawn`, or
+    /// `respawn_after` outside a match).
+    fn respawns(&mut self, world: &mut World) {
         let tick = self.tick;
+        if self.matched {
+            for index in 0..self.riders.len() {
+                let entity = self.riders[index].entity;
+                if self.alive_at_end[index] || !world.get::<IsAlive>(entity).unwrap().0 {
+                    continue;
+                }
+                let at = world.get::<Position>(entity).unwrap().pos_f32();
+                let heading = world.get::<Direction>(entity).unwrap().0;
+                self.riders[index].life_start = Some(tick);
+                self.push(
+                    index,
+                    EventKind::Respawn {
+                        at: point(at),
+                        heading: Heading::label(heading),
+                    },
+                );
+            }
+        }
         for index in 0..self.riders.len() {
             let rider = &self.riders[index];
             let scripted = rider.commands.get(&tick) == Some(&Action::Respawn);
             if scripted || rider.respawn_at == Some(tick) {
                 self.riders[index].respawn_at = None;
-                self.respawn(index);
+                self.respawn(world, index);
             }
         }
+    }
 
-        let decided = self.decide_bots();
-        let pre = self.riders();
+    /// Put a dead rider back among the living, as the server's respawn does.
+    fn respawn(&mut self, world: &mut World, index: usize) {
+        let entity = self.riders[index].entity;
+        if world.get::<IsAlive>(entity).unwrap().0 {
+            self.push(index, EventKind::RespawnFailed { reason: "alive" });
+            return;
+        }
+        let mut field = SpawnField::with_living(world).expect("the arena exists");
+        // The server seeds with entity bits + life; the lab uses a stable
+        // name hash (plus the scenario seed) so runs replay identically.
+        let rider = &mut self.riders[index];
+        let seed = rider.seed.wrapping_add(rider.lives);
+        rider.lives += 1;
+        // The server respawns a bot as a fresh entity with a fresh brain.
+        if let Some(mut bot) = world.get_mut::<BotBrain>(entity) {
+            bot.brain = bot.brain.reborn(brain_seed(rider.seed, rider.lives));
+        }
+        let Some(spawn) = field.place(seed) else {
+            self.push(
+                index,
+                EventKind::RespawnFailed {
+                    reason: "no_safe_space",
+                },
+            );
+            return;
+        };
+        self.riders[index].life_start = Some(self.tick);
+        world.entity_mut(entity).insert(field.placed(&spawn));
+        self.push(
+            index,
+            EventKind::Respawn {
+                at: point(spawn.position),
+                heading: Heading::label(spawn.direction),
+            },
+        );
+    }
+
+    /// The tick's inputs: the bots' decisions and the scripts', and the state
+    /// the tick starts from.
+    fn drive(&mut self, world: &mut World) {
+        let tick = self.tick;
+        let decided = self.decide_bots(world);
+        // The views of last tick's start, refreshed in place: the trails keep
+        // their buffers.
+        let mut pre = std::mem::take(&mut self.pre);
+        if pre.len() == self.riders.len() {
+            for view in &mut pre {
+                self.refresh(world, view);
+            }
+        } else {
+            pre = self.views(world);
+        }
+        self.pre = pre;
         for (rider, decided) in self.riders.iter().zip(decided) {
             // Inputs are one-shot: a tick without a command must hold, or a
             // lingering turn would spin the rider.
@@ -578,23 +827,39 @@ impl Lab {
                 (None, Some(Action::Right)) => PlayerInput::TurnRight,
                 _ => PlayerInput::None,
             };
-            self.world
+            world
                 .get_mut::<ActionState<PlayerInput>>(rider.entity)
                 .unwrap()
                 .0 = input;
         }
+        self.sim_started = Some(Instant::now());
+    }
 
-        let started = Instant::now();
-        self.schedule.run(&mut self.world);
-        self.sim_nanos
-            .push(u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX));
-        // The sim reports what each dying rider was draining against.
-        let deaths = std::mem::take(&mut self.world.resource_mut::<DeathLog>().0);
-        self.resolve_eliminations(&deaths);
+    /// The tick's trace, between `simulate_players` and the match.
+    fn observe(&mut self, world: &mut World) {
+        if let Some(started) = self.sim_started.take() {
+            self.sim_nanos
+                .push(u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX));
+        }
+        let tick = self.tick;
+        // The sim reports what each dying rider was draining against. In a
+        // match `game` reads the log too and drains it at the end of the tick.
+        let deaths = world.resource::<DeathLog>().0.clone();
+        if !self.matched {
+            world.resource_mut::<DeathLog>().0.clear();
+        }
+        self.resolve_eliminations(world, &deaths);
 
-        let heads: Vec<Option<Vec2>> = (0..self.riders.len()).map(|i| self.head(i)).collect();
+        let pre = std::mem::take(&mut self.pre);
+        let after: Vec<Pose> = (0..self.riders.len())
+            .map(|i| self.pose(world, i))
+            .collect();
+        let heads: Vec<Option<Vec2>> = after
+            .iter()
+            .map(|pose| pose.alive.then_some(pose.position))
+            .collect();
         for (index, before) in pre.iter().enumerate() {
-            let after = self.view(index);
+            let after = &after[index];
             if !before.alive {
                 continue;
             }
@@ -649,7 +914,7 @@ impl Lab {
             }
             let at = point(after.position);
             let rider = &mut self.riders[index];
-            track(rider, &after, &heads);
+            track(rider, index, after, &heads);
             let zone = (rider.was_colliding, after.colliding);
             let slide = (rider.was_sliding, after.sliding);
             rider.was_colliding = after.colliding;
@@ -667,61 +932,39 @@ impl Lab {
                 _ => {}
             }
         }
-        let next_round = self.close_round();
-        self.tick += 1;
-        #[cfg(feature = "tracy")]
-        tracy_client::frame_mark();
-        if next_round {
-            self.begin_round();
-        }
+        self.pre = pre;
     }
 
-    /// Living rider's head, `None` when dead.
-    fn head(&self, index: usize) -> Option<Vec2> {
-        let e = self.riders[index].entity;
-        self.world
-            .get::<IsAlive>(e)
-            .unwrap()
-            .0
-            .then(|| self.world.get::<Position>(e).unwrap().pos_f32())
-    }
-
-    /// End the round if the match flow says so, after the tick's deaths.
-    /// Returns whether the next round begins (the flow has no break here).
-    fn close_round(&mut self) -> bool {
-        if self.flow.is_none() {
-            return false;
+    /// The match's steps of this tick, as the lab's rounds and events. A round
+    /// ends on the tick whose deaths decided it; its riders are placed for the
+    /// next one on the following tick (`game` never places and retires in the
+    /// same step), so the next round's first tick is two after the last.
+    fn flow(&mut self, world: &mut World) {
+        let steps: Vec<MatchEvent> = world
+            .get_resource_mut::<Messages<MatchEvent>>()
+            .map(|mut messages| messages.drain().collect())
+            .unwrap_or_default();
+        for step in steps {
+            match step {
+                MatchEvent::Started => {}
+                MatchEvent::RoundOver { reason } => self.round_over(world, reason),
+                MatchEvent::Begun { round, .. } => self.round_begun(world, round),
+            }
         }
-        let alive: Vec<Entity> = self
+        self.alive_at_end = self
             .riders
             .iter()
-            .filter(|r| self.world.get::<IsAlive>(r.entity).unwrap().0)
-            .map(|r| r.entity)
+            .map(|r| world.get::<IsAlive>(r.entity).unwrap().0)
             .collect();
-        let flow = self.flow.as_mut().expect("checked above");
-        let humans = self.humans.iter().filter(|&&human| human).count();
-        let humans_alive = self
-            .riders
-            .iter()
-            .zip(&self.humans)
-            .filter(|&(r, &human)| human && alive.contains(&r.entity))
-            .count();
-        let roster = Roster {
-            riders: self.riders.len(),
-            humans,
-            alive: &alive,
-            humans_alive,
-        };
-        let MatchStep::RoundOver { reason, winner } = flow.advance(&roster) else {
-            return false;
-        };
-        let round = flow.round();
-        let finished = flow.phase() == MatchPhase::MatchOver;
-        if !finished {
-            let next = flow.advance(&roster);
-            assert_eq!(next, MatchStep::Begin { new_match: false });
-        }
-        let winner = winner.and_then(|entity| self.riders.iter().position(|r| r.entity == entity));
+    }
+
+    fn round_over(&mut self, world: &World, reason: RoundEnd) {
+        let state = world.resource::<MatchState>();
+        let round = state.round();
+        let winner = state
+            .winner()
+            .and_then(|name| self.riders.iter().position(|r| r.name == name));
+        let finished = state.phase() == MatchPhase::MatchOver;
         let end = self.tick;
         for rider in &mut self.riders {
             if let Some(start) = rider.life_start.take() {
@@ -735,89 +978,92 @@ impl Lab {
             reason,
             winner,
         });
-        self.push_match(EventKind::RoundEnd {
-            round,
-            winner: winner.map(|i| self.riders[i].name.clone()),
-            reason,
-        });
+        self.push_match(
+            EventKind::RoundEnd {
+                round,
+                winner: winner.map(|i| self.riders[i].name.clone()),
+                reason,
+            },
+            end,
+        );
         self.done = finished;
-        !finished
     }
 
-    /// Reset every rider and place them again for the flow's round, one after
-    /// the other with a new seed: only walls and the heads already placed count
-    /// (every trail is gone).
-    fn begin_round(&mut self) {
-        let round = self.flow.as_ref().expect("a match").round();
-        self.round_start = self.tick;
-        let mut field = SpawnField::walls(&mut self.world).expect("the arena exists");
+    /// Every rider was reset and placed, ready for the next tick.
+    fn round_begun(&mut self, world: &World, round: u32) {
+        let first = self.tick + 1;
+        self.round_start = first;
         for rider in &mut self.riders {
-            let seed = rider.seed.wrapping_add(rider.lives);
-            rider.lives += 1;
-            let spawn = field
-                .place(seed)
-                .unwrap_or_else(|| panic!("{}: no safe spawn", rider.name));
-            if let Some(brain) = &mut rider.bot {
-                *brain = brain.reborn_for_round(brain_seed(rider.seed, rider.lives));
-            }
             rider.respawn_at = None;
             rider.was_colliding = false;
             rider.was_sliding = false;
             rider.prev_nearest = None;
-            rider.life_start = Some(self.tick);
-            self.world
-                .entity_mut(rider.entity)
-                .insert(field.placed(&spawn));
+            rider.life_start = world
+                .get::<IsAlive>(rider.entity)
+                .unwrap()
+                .0
+                .then_some(first);
         }
-        self.push_match(EventKind::RoundStart { round });
+        self.push_match(EventKind::RoundStart { round }, first);
     }
 
     /// The bots' decisions for this tick (see `bots::drive`), timed one by
     /// one. Returns each rider's input, `None` for scripted riders.
-    fn decide_bots(&mut self) -> Vec<Option<PlayerInput>> {
-        let alive: Vec<bool> = self
-            .riders
-            .iter()
-            .map(|r| self.world.get::<IsAlive>(r.entity).unwrap().0)
+    fn decide_bots(&mut self, world: &mut World) -> Vec<Option<PlayerInput>> {
+        let tick = self.tick;
+        let Self {
+            drive: params,
+            riders,
+            scheduler,
+            tier,
+            tick_nanos,
+            looks_by_level,
+            memory,
+            decisions,
+            path,
+            ..
+        } = self;
+        let (builder, mut brains) = params
+            .get_mut(world)
+            .expect("the drive queries are infallible");
+        // In file order: the looks, and so the decision hash, follow it.
+        let mut bots: Vec<(usize, Entity, bool, Mut<BotBrain>)> = brains
+            .iter_mut()
+            .filter_map(|(entity, brain, alive)| {
+                let index = riders.iter().position(|r| r.entity == entity)?;
+                Some((index, entity, alive.0, brain))
+            })
             .collect();
-        let mut at = Vec::new();
-        let mut seats = Vec::new();
-        for (i, (rider, alive)) in self.riders.iter_mut().zip(alive).enumerate() {
-            if let Some(brain) = rider.bot.as_mut() {
-                at.push(i);
-                seats.push(Seat {
-                    entity: rider.entity,
-                    alive,
-                    brain,
-                });
-            }
-        }
-        let builder = self
-            .snapshot
-            .get(&self.world)
-            .expect("snapshot queries are infallible");
+        bots.sort_by_key(|&(index, ..)| index);
+        let at: Vec<usize> = bots.iter().map(|&(index, ..)| index).collect();
+        let seat_of: Vec<(Entity, usize)> = bots
+            .iter()
+            .map(|&(index, entity, ..)| (entity, index))
+            .collect();
+        let mut seats: Vec<Seat> = bots
+            .iter_mut()
+            .map(|(_, entity, alive, brain)| Seat {
+                entity: *entity,
+                alive: *alive,
+                brain: &mut brain.brain,
+            })
+            .collect();
         let mut nanos: Vec<(Entity, u32)> = Vec::new();
         let mut cadence: Vec<(Entity, bool, bool)> = Vec::new();
-        let seat_of: Vec<(Entity, usize)> = at
-            .iter()
-            .zip(&seats)
-            .map(|(&i, seat)| (seat.entity, i))
-            .collect();
-        let tick = self.tick;
-        let (decisions, looks) = (&mut self.decisions, &mut self.looks_by_level);
-        if let Some(path) = self.path.clone() {
+        let mut inputs: Vec<Option<PlayerInput>> = vec![None; riders.len()];
+        if let Some(path) = path.clone() {
             let run = Run {
-                pin: self.tier,
+                pin: *tier,
                 cap: Level::Full,
                 fan: path.0.is_some().then_some(&*path as &dyn Fan),
             };
             let started = Instant::now();
             let outcome = drive_with(
                 &mut seats,
-                &mut self.memory,
+                memory,
                 &builder,
                 tick,
-                &self.scheduler,
+                scheduler,
                 &run,
                 |look, decision| {
                     let rider = seat_of
@@ -825,74 +1071,65 @@ impl Lab {
                         .find(|(entity, _)| *entity == look.entity)
                         .map_or(usize::MAX, |&(_, i)| i);
                     decisions.look(tick, rider, decision);
-                    looks[decision.level.index()] += 1;
+                    looks_by_level[decision.level.index()] += 1;
                     cadence.push((look.entity, decision.cadence, decision.quiet));
                 },
             );
             let spent = u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX);
-            self.tick_nanos
-                .push(if outcome.looked > 0 { spent } else { 0 });
-            let mut inputs: Vec<Option<PlayerInput>> = vec![None; self.riders.len()];
+            tick_nanos.push(if outcome.looked > 0 { spent } else { 0 });
             for (&i, action) in at.iter().zip(outcome.actions) {
                 inputs[i] = Some(action.to_input());
             }
-            for (entity, on_cadence, quiet) in cadence {
-                if let Some(rider) = self.riders.iter_mut().find(|r| r.entity == entity) {
-                    rider.cadence_looks += u64::from(on_cadence);
-                    rider.quiet_looks += u64::from(quiet);
-                }
-            }
-            return inputs;
-        }
-        let actions = drive(
-            &mut seats,
-            &mut self.memory,
-            &builder,
-            tick,
-            &self.scheduler,
-            self.tier,
-            |mut look| {
-                let started = Instant::now();
-                let decision = look.act();
-                let spent = u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX);
-                nanos.push((look.entity, spent));
-                let rider = seat_of
+        } else {
+            let actions = drive(
+                &mut seats,
+                memory,
+                &builder,
+                tick,
+                scheduler,
+                *tier,
+                |mut look| {
+                    let started = Instant::now();
+                    let decision = look.act();
+                    let spent = u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX);
+                    nanos.push((look.entity, spent));
+                    let rider = seat_of
+                        .iter()
+                        .find(|(entity, _)| *entity == look.entity)
+                        .map_or(usize::MAX, |&(_, i)| i);
+                    decisions.look(tick, rider, &decision);
+                    looks_by_level[decision.level.index()] += 1;
+                    cadence.push((look.entity, decision.cadence, decision.quiet));
+                    decision
+                },
+            );
+            tick_nanos.push(
+                nanos
                     .iter()
-                    .find(|(entity, _)| *entity == look.entity)
-                    .map_or(usize::MAX, |&(_, i)| i);
-                decisions.look(tick, rider, &decision);
-                looks[decision.level.index()] += 1;
-                cadence.push((look.entity, decision.cadence, decision.quiet));
-                decision
-            },
-        );
-        self.tick_nanos.push(
-            nanos
-                .iter()
-                .fold(0u32, |sum, &(_, spent)| sum.saturating_add(spent)),
-        );
-        let mut inputs: Vec<Option<PlayerInput>> = vec![None; self.riders.len()];
-        for (&i, action) in at.iter().zip(actions) {
-            inputs[i] = Some(action.to_input());
+                    .fold(0u32, |sum, &(_, spent)| sum.saturating_add(spent)),
+            );
+            for (&i, action) in at.iter().zip(actions) {
+                inputs[i] = Some(action.to_input());
+            }
         }
         for (entity, on_cadence, quiet) in cadence {
-            if let Some(rider) = self.riders.iter_mut().find(|r| r.entity == entity) {
+            if let Some(rider) = riders.iter_mut().find(|r| r.entity == entity) {
                 rider.cadence_looks += u64::from(on_cadence);
                 rider.quiet_looks += u64::from(quiet);
             }
         }
         for (entity, spent) in nanos {
-            if let Some(rider) = self.riders.iter_mut().find(|r| r.entity == entity) {
+            if let Some(rider) = riders.iter_mut().find(|r| r.entity == entity) {
                 rider.think_nanos.push(spent);
             }
         }
         inputs
     }
 
-    /// Match-level event, not tied to a rider.
-    fn push_match(&mut self, kind: EventKind) {
+    /// Match-level event at `tick`, not tied to a rider.
+    fn push_match(&mut self, kind: EventKind, tick: u32) {
         self.events.push(Event {
-            tick: self.tick,
+            tick,
             rider: String::new(),
             kind,
         });
@@ -908,7 +1145,7 @@ impl Lab {
 
     /// Turn this tick's deaths into rated eliminations, with the riders still
     /// alive at the end of the tick as the suicide field.
-    fn resolve_eliminations(&mut self, deaths: &[DeathRecord]) {
+    fn resolve_eliminations(&mut self, world: &World, deaths: &[DeathRecord]) {
         if deaths.is_empty() {
             return;
         }
@@ -921,7 +1158,7 @@ impl Lab {
         let alive: Vec<String> = self
             .riders
             .iter()
-            .filter(|r| self.world.get::<IsAlive>(r.entity).is_some_and(|a| a.0))
+            .filter(|r| world.get::<IsAlive>(r.entity).is_some_and(|a| a.0))
             .map(|r| r.rated_id.clone())
             .collect();
         let resolved = resolve_eliminations(deaths, rated_id, &alive);
@@ -943,51 +1180,14 @@ impl Lab {
             }
         }
     }
-
-    /// Put a dead rider back among the living, as the server's respawn does.
-    fn respawn(&mut self, index: usize) {
-        let entity = self.riders[index].entity;
-        if self.world.get::<IsAlive>(entity).unwrap().0 {
-            self.push(index, EventKind::RespawnFailed { reason: "alive" });
-            return;
-        }
-        let mut field = SpawnField::with_living(&mut self.world).expect("the arena exists");
-        // The server seeds with entity bits + life; the lab uses a stable
-        // name hash (plus the scenario seed) so runs replay identically.
-        let rider = &mut self.riders[index];
-        let seed = rider.seed.wrapping_add(rider.lives);
-        rider.lives += 1;
-        // The server respawns a bot as a fresh entity with a fresh brain.
-        if let Some(brain) = &mut rider.bot {
-            *brain = brain.reborn(brain_seed(rider.seed, rider.lives));
-        }
-        let Some(spawn) = field.place(seed) else {
-            self.push(
-                index,
-                EventKind::RespawnFailed {
-                    reason: "no_safe_space",
-                },
-            );
-            return;
-        };
-        self.riders[index].life_start = Some(self.tick);
-        self.world.entity_mut(entity).insert(field.placed(&spawn));
-        self.push(
-            index,
-            EventKind::Respawn {
-                at: point(spawn.position),
-                heading: Heading::label(spawn.direction),
-            },
-        );
-    }
 }
 
 /// Fold one tick the rider ended alive into its stats.
-fn track(rider: &mut LabRider, after: &RiderView, heads: &[Option<Vec2>]) {
+fn track(rider: &mut LabRider, index: usize, after: &Pose, heads: &[Option<Vec2>]) {
     let nearest = heads
         .iter()
         .enumerate()
-        .filter(|&(i, _)| i != after.index)
+        .filter(|&(i, _)| i != index)
         .filter_map(|(_, head)| head.map(|h| after.position.distance(h)))
         .min_by(f32::total_cmp);
     let near = nearest.is_some_and(|d| d <= IDLE_RANGE);

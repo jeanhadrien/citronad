@@ -5,8 +5,9 @@
 //!
 //! The rider index is the bot's seat or the human's join order, never entity
 //! bits: those follow spawn order, which differs from run to run. This is the
-//! ECS runners' derivation; the lab keeps its own (`scene::{rider_seed,
-//! brain_seed}`), so one seed does not give the same spots in both.
+//! one derivation for every runner that plays a match (the server, the
+//! client's practice, the lab's matches); only a scene's tick-0 placement
+//! (`scene::{rider_seed, brain_seed}`) is another.
 //!
 //! The discriminants of [`Draw`] and the order of the hash inputs are part of
 //! the replay contract: never change them.

@@ -275,7 +275,9 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
         })
         .collect::<Vec<_>>();
     let scenario = Scenario {
-        until: rules.rounds * time_limit,
+        // One more tick per round: the match retires the riders on the tick a
+        // round ends and places them on the next (no break in between).
+        until: rules.rounds * (time_limit + 1),
         arena: setup.arena,
         physics: None,
         seed: game.seed,

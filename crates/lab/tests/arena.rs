@@ -33,7 +33,8 @@ fn scenario(n: usize, arena: [f32; 2], physics: Option<SimParams>) -> Scenario {
         })
         .collect::<Vec<_>>();
     Scenario {
-        until: ROUNDS * TIME_LIMIT,
+        // A tick between two rounds: the match retires, then places.
+        until: ROUNDS * (TIME_LIMIT + 1),
         arena: Some(arena),
         physics,
         seed: 11,

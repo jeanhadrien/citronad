@@ -4,20 +4,27 @@ Root rules: `../../AGENTS.md`. Usage and metric definitions: `docs/guides/dev.md
 
 ## Purpose
 
-Run the real `simulate_players` without a window or a network, deterministically,
-and observe it. This is how an agent "plays" the game: edit a scenario, re-run
+Run the game (the real `simulate_players` and `game`'s systems) without a window
+or a network, deterministically, and observe it. This is how an agent "plays" the game: edit a scenario, re-run
 from tick 0, read the trace and the PNG. It also measures bots.
 
 ## Boundaries
 
-- Depends on `shared/`, `bots/` and `scene/`. Never on `server/` or `client/`.
-- The lab observes; it does not define the game. Never re-implement here
-  something the server also does (round flow, rider reset, spawn inputs, bot
-  driving): call the shared code, or move the logic down to `shared/` / `bots/`.
+- Depends on `shared/`, `bots/`, `scene/` and `game/`. Never on `server/` or `client/`.
+- The lab is a runner of `game`; it observes, it does not define the game. Never
+  re-implement here something the server also does (round flow, rider reset,
+  spawn inputs, bot driving): call `game`, or move the logic down to `game/` /
+  `shared/` / `bots/`. Matches already do: the round flow, the round-start
+  placements and the bots' respawns are `game::round` and
+  `game::bot::respawn_bots`, so a seeded `lab match` and a seeded server match
+  draw their spots alike (`game::draws`, unchanged). Still the lab's own until
+  plan step C2/C3 (`plans/local-play-followups.md` F5): the bots' driving
+  (`decide_bots`: decision hash, per-look timing, `LAB_SERVER_PATH`), scripts and
+  `respawn_after` (scripted and timed respawns outside a match).
 - Lab-only by nature and staying here: traces, metrics, forced-kill
   attribution, pattern score, tournaments, seeds, TOML file formats.
 - Wall clock is allowed only for the decision-cost timing (and the
-  `simulate_players` time of `Lab::sim_nanos`), reported apart from the
+  `simulate_players` time of `Lab::sim_nanos`: from the end of `lab_drive` to the start of `lab_observe`), reported apart from the
   deterministic output. `rayon` results must not depend on the thread count.
 
 ## Commands (prefix with `cargo run --release -p tron-zero-lab --`)
@@ -32,7 +39,7 @@ from tick 0, read the trace and the PNG. It also measures bots.
 ## Map
 
 - The lab runs at the compiled 120 Hz only (goldens, `decisions.expected` and the tutorial judge exist at 120); it has no `tick_hz` scenario key (the plan's optional item was not done). `Brain::new` gets `TICK_HZ`.
-- `sim.rs` (the `Lab`), `scenario.rs` (lab keys around a `scene::Scene`: `until`, `arena = [w, h]` (any size, not square), `[physics]` (a `shared::SimParams` table, unknown keys refused, the defaults when absent: the room's physics for the sim and the bots), `seed`, `[match]`, `tier`, per rider `respawn_after`; `Scenario::from_config(&scene::room::GameConfig, builds, seed, until)` plays a server config's game tables: its arena, physics and rules at 120 Hz with `needs_human: false`, one bot rider per build on a safe spawn; `tests/server_config.rs` loads every shipped server config, read as a file, never through the server crate), `render.rs` (PNG), `builds.rs` (resolving builds and parameters by name, for suites, tune and ladder files; the build format is `bots::spec`).
+- `sim.rs` (the `Lab`: an `App` whose `FixedUpdate` is run by hand, `World::run_schedule` once per `step`, on the single-threaded executor and with no `App::update`: no frame, plugin or time to pay for; `game::configure_sets`' sets, `shared::simulate_players` in `Simulate`; with a `[match]` also `round::add_match_systems` and `respawn_bots`, a seeded `game::Draws`, `MatchState::in_round` (round 1 is the scene's tick-0 placement) with `intermission = 0`. The lab's own state is the `LabState` resource and its four exclusive systems: `lab_respawns` and `lab_drive` (scripts, bots, pre-tick state) in `Input`, `lab_observe` (the trace, from the state right after `simulate_players`, before the match retires anybody) in `Observe`, `lab_flow` (`MatchEvent`s into `RoundStart`/`RoundEnd`, `rounds()`, `done`) in `Break`. A bot respawned by `game` shows as a `Respawn` event; stand-in humans (`with_humans`) are `Human` + `JoinOrder` instead of `Seated`. Riders are `Seated` with a `BotBrain` when bots. The match retires survivors when a round ends and places everybody on the next tick, so rounds are two ticks apart and a scenario's `until` needs one more tick per round than the sum of the limits), `scenario.rs` (lab keys around a `scene::Scene`: `until`, `arena = [w, h]` (any size, not square), `[physics]` (a `shared::SimParams` table, unknown keys refused, the defaults when absent: the room's physics for the sim and the bots), `seed`, `[match]`, `tier`, per rider `respawn_after`; `Scenario::from_config(&scene::room::GameConfig, builds, seed, until)` plays a server config's game tables: its arena, physics and rules at 120 Hz with `needs_human: false`, one bot rider per build on a safe spawn; `tests/server_config.rs` loads every shipped server config, read as a file, never through the server crate), `render.rs` (PNG), `builds.rs` (resolving builds and parameters by name, for suites, tune and ladder files; the build format is `bots::spec`).
 - `tournament.rs`, `bench.rs` (a candidate against a pool), `tune.rs`, `ladder.rs`.
 - `stats.rs`, `forced.rs` (forced kills), `pattern.rs` (pattern score).
 - `decisions.rs` — `DecisionHash`, a hash of every bot decision of a run; a tournament report carries one per setup, and `tests/decisions.rs` checks them against `tests/decisions.expected` (the oracle for refactors that must keep the bots exact; `LAB_BLESS=1`, or `just bless`, re-blesses it, with a `bots::PLANNER_VERSION` bump when behaviour changed).
@@ -46,9 +53,10 @@ from tick 0, read the trace and the PNG. It also measures bots.
 
 ## Tests
 
-- `cargo nextest run -p tron-zero-lab` (about 40 s): mechanics, golden traces, and the bot gates (`tests/gates.rs`, `tests/roster.rs`) with loose thresholds.
+- `cargo nextest run -p tron-zero-lab` (about 20 s): mechanics, golden traces, and the bot gates (`tests/gates.rs`, `tests/roster.rs`) with loose thresholds.
 - `scenarios/goldens.protocol` is stamped at protocol version 23 (exact contacts, the converging rubber approach, f64 geometry; the scenarios re-authored for the retuned physics: 200 u/s, flat grind within 10 u); `small_arena.toml` is the golden of a non-square 800 x 600 arena. A `Lab` has `params()` (the scenario's `[physics]`, else the defaults), which the stats and the PNG read; `tests/arena.rs` plays bots in 6000 x 3000, 12000 and small or wide arenas and reads a scenario's `[physics]`.
 - An intended change of behaviour re-blesses goldens: `LAB_BLESS=1` (add `LAB_BLESS_NO_BUMP=1` when the protocol version did not change). Review the golden diff.
+- The artist gate (`tests/gates.rs`) is a statistical one: its own-death rate went from 0.200 to 0.229 per match over 60 seeds when matches moved onto `game`'s draws (48 and 55 deaths, the same bot), so it sits at 0.3; the numbers are in the test.
 - A gate threshold is loosened only with a measured before/after in the commit message.
 
 ## Pitfalls

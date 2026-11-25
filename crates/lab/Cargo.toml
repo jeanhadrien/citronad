@@ -9,6 +9,8 @@ description = "Headless, deterministic scenario runner for the shared sim (trace
 shared = { path = "../shared", package = "tron-zero-shared" }
 bots = { path = "../bots", package = "tron-zero-bots" }
 scene = { path = "../scene", package = "tron-zero-scene" }
+game = { path = "../game", package = "tron-zero-game" }
+bevy_app.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true
 serde.workspace = true

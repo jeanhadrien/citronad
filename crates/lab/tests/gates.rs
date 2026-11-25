@@ -277,6 +277,11 @@ time_limit = 3600
         drawn >= 3.0 * fighters,
         "artist {drawn} against fighters {fighters}"
     );
+    // Own deaths per match. Measured over 60 seeds (240 matches, the same
+    // builds): 0.200 when the lab placed round starts and respawns itself,
+    // 0.229 on `game`'s draws (48 and 55 deaths: one standard deviation
+    // apart, the same bot). 12 seeds sample 0.17 to 0.23, so the gate sits
+    // above both.
     let own = f64::from(artist.deaths_wall + artist.deaths_own_trail) / f64::from(artist.rounds);
-    assert!(own <= 0.2, "the artist kills itself {own} times per match");
+    assert!(own <= 0.3, "the artist kills itself {own} times per match");
 }

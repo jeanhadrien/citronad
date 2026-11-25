@@ -78,11 +78,14 @@ impl MatchState {
         self
     }
 
-    /// Already playing round 1 (unit tests of the respawn paths).
-    #[cfg(test)]
-    pub(crate) fn in_round(rules: MatchRules) -> Self {
+    /// Already playing round 1, its riders placed by the runner (the lab's
+    /// scene, the unit tests of the respawn paths). Round 1 counts as begun, so
+    /// round `k` of this match draws its spots as round `k` of a match that
+    /// began itself.
+    pub fn in_round(rules: MatchRules) -> Self {
         Self {
             flow: MatchFlow::in_round(rules),
+            begun: 1,
             ..Self::new(rules)
         }
     }
@@ -93,6 +96,16 @@ impl MatchState {
 
     pub fn phase(&self) -> shared::MatchPhase {
         self.flow.phase()
+    }
+
+    /// The current round, from 1 (0 while the match waits).
+    pub fn round(&self) -> u32 {
+        self.flow.round()
+    }
+
+    /// Name of the last round's winner, if it had one.
+    pub fn winner(&self) -> Option<&str> {
+        self.winner.as_deref()
     }
 
     /// Ticks left of the current break (`MatchFlow::break_ticks_left`).

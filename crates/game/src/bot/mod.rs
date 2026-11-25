@@ -388,16 +388,6 @@ pub fn bot_brain_input(
 /// and a fresh brain. Otherwise the round start places them. Exclusive: a
 /// spawn must see the riders placed a moment ago, humans' included.
 pub fn respawn_bots(world: &mut World) {
-    let riders = Riders::of(world);
-    let allowed = may_spawn(world, false, &riders);
-    // The rule's own delay, else two seconds of the session's ticks.
-    let default_delay = world
-        .get_resource::<TickRate>()
-        .map_or(RESPAWN_DELAY_TICKS, |rate| rate.ticks(RESPAWN_DELAY_SECS));
-    let delay = world
-        .get_resource::<MatchState>()
-        .and_then(|state| state.rules().respawn.delay())
-        .unwrap_or(default_delay);
     let draws = *world.resource::<Draws>();
     // In seat order, so seeded respawns of one tick place in the same order
     // whatever the entities' order.
@@ -415,6 +405,24 @@ pub fn respawn_bots(world: &mut World) {
             (bot.brain.slot(), entity, alive.0, timer.map(|t| t.0), lives)
         })
         .collect();
+    // Every bot rides and none waits: nothing to place or to cancel (most
+    // ticks of a round), so the roster and the rules are not read.
+    if bots
+        .iter()
+        .all(|&(_, _, alive, timer, _)| alive && timer.is_none())
+    {
+        return;
+    }
+    let riders = Riders::of(world);
+    let allowed = may_spawn(world, false, &riders);
+    // The rule's own delay, else two seconds of the session's ticks.
+    let default_delay = world
+        .get_resource::<TickRate>()
+        .map_or(RESPAWN_DELAY_TICKS, |rate| rate.ticks(RESPAWN_DELAY_SECS));
+    let delay = world
+        .get_resource::<MatchState>()
+        .and_then(|state| state.rules().respawn.delay())
+        .unwrap_or(default_delay);
     if draws.is_seeded() {
         bots.sort_by_key(|&(slot, entity, ..)| (slot, entity));
     }

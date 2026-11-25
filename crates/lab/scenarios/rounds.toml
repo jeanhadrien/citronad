@@ -1,7 +1,7 @@
 # Last rider standing: four bots (three nearly blind, so rounds end), three
 # rounds, nobody respawns. Each round ends when at most one rider is alive or
 # after 3600 ticks; then everyone is reset and placed again with a new seed.
-until = 10800
+until = 10803
 seed = 3
 
 [match]
