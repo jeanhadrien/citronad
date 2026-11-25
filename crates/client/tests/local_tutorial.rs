@@ -43,6 +43,8 @@ fn client() -> App {
     app.init_resource::<RebindState>();
     tc::add_input_and_prediction(&mut app);
     tc::local::add_local(&mut app);
+    // Every rider of a local game is a human or seated (panics in debug builds).
+    app.add_observer(game::rider::assert_rider_is_classified);
     app.init_resource::<Ticks>();
     app.add_systems(FixedLast, count_tick);
     // One update is exactly one fixed tick.

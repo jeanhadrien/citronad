@@ -157,6 +157,8 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     app.add_observer(::game::rider::stamp_turn_interval);
     // Bots and scene riders get their replication when seated (`replicate`).
     app.add_observer(replicate::replicate_riders);
+    // A rider that is neither a human nor seated would reach no client.
+    app.add_observer(::game::rider::assert_rider_is_classified);
     // Discovery probes are answered before the transport parses them as packets.
     app.add_systems(
         PreUpdate,

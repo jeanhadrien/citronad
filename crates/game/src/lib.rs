@@ -24,7 +24,9 @@ use bevy_ecs::prelude::*;
 
 pub use arena::spawn_arena;
 pub use draws::{Draw, Draws, JoinOrder, RiderIndex, draw};
-pub use rider::{Human, InitialSpawn, Respawns, Riders, TurnRules, retire, stamp_turn_interval};
+pub use rider::{
+    Human, InitialSpawn, Respawns, Riders, Seated, TurnRules, retire, stamp_turn_interval,
+};
 pub use round::{MatchEvent, MatchState};
 
 /// The phases of one fixed tick, in this order (`configure_sets` chains them).

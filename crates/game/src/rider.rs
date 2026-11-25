@@ -13,6 +13,29 @@ use shared::{
 #[require(shared::LifeGeneration)]
 pub struct Human;
 
+/// A rider that is not a human: a bot, or a tutorial's scripted rider. Added
+/// by [`crate::bot::seat`], so every non-human rider carries it; a runner keys
+/// non-human handling on it (the server replicates these to every client)
+/// rather than on the absence of [`Human`].
+#[derive(Component)]
+pub struct Seated;
+
+/// Debug guard: every new rider is a [`Human`] or [`Seated`], in the bundle it
+/// is spawned with (observers on `Add` run once the whole bundle is in). A
+/// rider that is neither would silently miss a runner's non-human handling.
+/// Runners register it where they spawn riders themselves; a client that
+/// receives replicated riders does not (they carry neither marker).
+pub fn assert_rider_is_classified(
+    add: On<Add, Player>,
+    classified: Query<(), Or<(With<Human>, With<Seated>)>>,
+) {
+    debug_assert!(
+        classified.contains(add.entity),
+        "rider {:?} is neither Human nor Seated: spawn bots through `game::bot::seat`",
+        add.entity
+    );
+}
+
 /// A human rider that has not been placed yet (placed on the next fixed tick
 /// when the match allows it, else when the next round starts).
 #[derive(Component)]

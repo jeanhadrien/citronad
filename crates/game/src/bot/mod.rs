@@ -164,6 +164,7 @@ pub fn add_bots_systems(app: &mut App) {
 pub fn seat(id: String, name: String, slot: usize) -> impl Bundle {
     (
         Player,
+        crate::rider::Seated,
         shared::PlayerId(id),
         DisplayName(name),
         PlayerColor(BOT_COLORS[slot % BOT_COLORS.len()]),

@@ -276,6 +276,7 @@ impl TestServer {
     pub fn spawn_bot_rider(&mut self, name: &str, color: u32, shape: shared::RiderShape) {
         self.app.world_mut().spawn((
             shared::Player,
+            game::Seated,
             shared::PlayerId("bot-test".into()),
             shared::DisplayName(name.into()),
             shared::PlayerColor(color),
