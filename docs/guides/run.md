@@ -1,6 +1,6 @@
 # Ways to Run It
 
-Status: updated 2026-11-15. One page per question: "I want to …, what do I
+One page per question: "I want to …, what do I
 start?" Details live in the linked docs; this page only routes. Most entry
 points are `just` tasks (`justfile` at the root; `just` lists them).
 

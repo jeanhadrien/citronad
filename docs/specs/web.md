@@ -1,6 +1,6 @@
 # Web Client (WASM) and Browser Transport
 
-Status: updated 2026-11-02. Design decisions for the browser build. The
+Design decisions for the browser build. The
 desktop client (native UDP) is unchanged and stays the lowest-latency way to
 play.
 
@@ -59,7 +59,7 @@ the release profile, no logging below `info` on web.
 - **No process exit.** The Quit button is hidden on web; closing the tab
   drops the session and the server's lease/idle timeout cleans up.
 - **Tutorial.** It runs in the browser, with no server: the `game` crate
-  (wasm-safe) plays it in the client's own world (`plans/local-play.md`), at the
+  (wasm-safe) plays it in the client's own world, at the
   compiled 120 Hz, with the shipped steps only (no `TRON_TUTORIAL` file). Escape
   pauses it (the fixed clock stops while the menu is open).
 - **Practice.** A match against the roster's bots, also with no server

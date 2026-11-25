@@ -1,7 +1,5 @@
 # Release & Share
 
-Status: updated 2026-11-08.
-
 How a build reaches your friends. Dev loop lives in `docs/guides/dev.md`, manual
 prod builds in `docs/guides/building.md`.
 

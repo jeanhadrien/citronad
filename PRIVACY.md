@@ -104,4 +104,4 @@ host (its own figures stay inside it).
 Like any web request, a send reveals your IP address and HTTP client (the
 browser's user agent, or the game's HTTP library natively) to the collector.
 The collector is to be configured not to store them (its rules are part of
-its deployment, which is not done yet: `plans/telemetry.md`, phase P5).
+its deployment, which is not done yet).

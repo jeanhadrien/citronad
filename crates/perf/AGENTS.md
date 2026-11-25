@@ -1,6 +1,6 @@
 # `perf/` — benchmarks and profiles of the game's programs
 
-Root rules: `../../AGENTS.md`. Plan and decisions: `plans/perf.md` (not committed). Usage: `docs/guides/dev.md` § Benchmarks and § Profiling.
+Root rules: `../../AGENTS.md`. Usage: `docs/guides/dev.md` § Benchmarks and § Profiling.
 
 ## Purpose
 

@@ -1,6 +1,6 @@
 # Netcode and operations backlog
 
-Status: updated 2026-11-04 (each item re-checked against the code). This file
+This file
 lists only what is **open**. What is implemented, how it works and the measured
 numbers are in `docs/specs/netcode-design.md`; the headless harness is
 `crates/nettest` (`cargo nextest run -p tron-zero-nettest`; arrival measurements with
@@ -85,14 +85,13 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
   correction and bandwidth metrics. The client computes RTT, jitter, uplink
   loss, rollback rate/depth, late turns and frame p99/hitches and shows them
   in the F3 overlay (`crates/client/src/stats.rs`, `docs/guides/dev.md`). The
-  server exports over OTLP (`plans/telemetry.md` P2,
-  `crates/server/src/stats.rs`): per-link RTT and jitter histograms, turn
+  server exports over OTLP (`crates/server/src/stats.rs`): per-link RTT and jitter histograms, turn
   fates by outcome, Lightyear's bytes and packet counters (`transport/*`,
   `packets/lost` vs `packets/send`), per-link loss (`server.link.loss`). The
   `full` overlay level also shows the server's tick percentiles, overruns,
   rider counts and the link's loss and bytes/s as the server sees them
   (`ServerFigures`, `crates/server/src/figures.rs`). The client exports its
-  figures too (`plans/telemetry.md` P4, `crates/client/src/telemetry.rs`:
+  figures too (`crates/client/src/telemetry.rs`:
   frame time and hitches, RTT/jitter/loss histograms, rollbacks and depth,
   turn verdicts, connect results, time to admission, session length,
   disconnect reasons; fields in `PRIVACY.md`). Still open: the structured

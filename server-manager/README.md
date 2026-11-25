@@ -1,7 +1,5 @@
 # server-manager
 
-Status: updated 2026-11-08.
-
 Lobby service for Tron Zero: game servers register themselves, the client's
 server browser lists them. Rooms are in memory (they vanish on restart; servers
 re-register when a heartbeat returns 404). Accounts, ratings, ranked keys and

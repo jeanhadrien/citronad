@@ -1,6 +1,6 @@
 # Production Build
 
-Status: updated 2026-11-23. Shipping builds and runtime configuration. Dev
+Shipping builds and runtime configuration. Dev
 builds live in `docs/guides/dev.md`; releases and hosting for friends in `docs/guides/release.md`.
 
 ## Ports and configuration
@@ -23,7 +23,7 @@ parse error (an unknown key, a wrong type) or a failed rule check stops the serv
 | `fog.*` | Optional `[fog]` table, no fog without it: `fog.enabled`, `fog.glow` (true), `fog.sparks` (true), `fog.cone_angle` (degrees, 120), `fog.cone_range` (units, 380), `fog.proximity_radius` (90), `fog.glow_radius` (absent: the room's `grind_range`), `fog.sparks_radius` (150), `fog.sparks_secs` (2); the radii default to the consts of `shared/src/visibility.rs`. See `docs/specs/fog.md`. |
 | `physics.*` | Optional `[physics]` table, every key optional: the match physics (`shared::SimParams` field names: `base_speed`, `max_speed_mult`, `grind_range`, `base_rubber`, `trail_max_length`, `spawn_clearance`, ...); the default of each is its `constants.rs` number. Replicated to clients with the arena. Not range checked: a value applies as written, nonsense included. |
 | `arena.*` | Optional `[arena]` table: `arena.width`, `arena.height` (default 1500 x 1100, any size). Unchecked. The bots' grids follow the arena (`bots::space::Grid`, any size, non-square). |
-| `net.*` | Optional `[net]` table: the turn timing in ticks (`late_window_ticks`, `max_lead_ticks`, `queue_cap`, `batch_max`, `resend_ticks`; defaults the `TURN_*` constants). Replicated to clients; the server queue and client outbox read the constants until the turn-timing phase of `plans/workbench.md`. Unchecked. |
+| `net.*` | Optional `[net]` table: the turn timing in ticks (`late_window_ticks`, `max_lead_ticks`, `queue_cap`, `batch_max`, `resend_ticks`; defaults the `TURN_*` constants). Replicated to clients with the arena; the server's turn queue and the client's outbox read it from there. Unchecked. |
 | `session.tick_hz` | Optional: ticks per second of the session (120); `TRON_TICK_HZ` overrides it. Clients must run the same rate. |
 | `session.seed` | Optional integer: seeds every draw the server makes alone (bot brains, bot and human spawn spots, round-start spots; `crates/server/src/seed.rs`), from the seed, what is drawn, the round or life, and the bot's seat or the human's admission order. The same config and seed replay a match's bot decisions and spawns (when humans act still varies). Absent: random draws, as in production. |
 | `bots.roster` | `builtin` (`crates/bots/rosters/default.toml`) or a roster file path, relative to the config file. One bot per build. |

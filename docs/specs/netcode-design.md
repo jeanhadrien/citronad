@@ -1,6 +1,6 @@
 # Network & Simulation Architecture (Netcode)
 
-Status: updated 2026-11-08. Describes what is implemented; open work is in
+Describes what is implemented; open work is in
 `NETWORK.md`. Sections 1-6 at the end are the design rationale; where they
 differ from the implementation described first, the implementation wins.
 

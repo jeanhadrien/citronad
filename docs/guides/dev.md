@@ -1,7 +1,5 @@
 # Dev Build
 
-Status: updated 2026-11-15.
-
 Day-to-day development on Windows. Builds run natively on Windows for fast iteration and a visible game window. Which commands to start for which setup (web client, prod lobby, GCP): `docs/guides/run.md`.
 
 ## Prerequisites (one-time)
@@ -78,11 +76,15 @@ If a build mysteriously rebuilds from scratch, you probably touched the repo fro
 ## Targets
 
 - `tron-zero-shared` — lib, the simulation core (no transport, no rendering).
-- `tron-zero-bots` — lib, the bot brain (plan maneuvers over a world snapshot, check them with the real physics; no ECS systems, no networking).
-- `tron-zero-server` — lib + bin, headless server: netcode wiring in the lib (`add_core`), bot roster/scheduling and manager HTTP in the bin.
-- `tron-zero-client` — lib + bin, rendering + UI (terminal grid; egui for the debug panel); the lib holds connection, input and prediction so tests can drive them without a window.
+- `tron-zero-bots` — lib, the bot brain.
+- `tron-zero-scene` — lib, scenes, tutorial steps and a room config's game tables.
+- `tron-zero-game` — lib, the game as ECS systems shared by the server, the client's local play and the lab.
+- `tron-zero-server` — lib + bin, headless server.
+- `tron-zero-client` — lib + bin, rendering and UI; the lib holds the logic so tests can drive it without a window.
 - `tron-zero-lab` — lib + bin, headless deterministic scenario runner (see below).
 - `tron-zero-nettest` — lib + tests, real server and clients over loopback UDP (see below).
+- `tron-zero-telemetry` — lib, OTLP export (see § Telemetry).
+- `tron-zero-perf` — bin, benchmarks and profiling (see § Benchmarks).
 - `server-manager/` — Bun/TypeScript lobby service (see its README).
 
 The browser client (`wasm32-unknown-unknown`) is built with `web/build.ps1` / `web/build.sh`; see `web/README.md` and `docs/guides/building.md`.
@@ -159,7 +161,7 @@ name; sliders are only hints, a typed value is never clamped or checked.
 `reset` puts one field back to the default (the compiled consts), `Reset tab`
 the whole tab. `Export changes` writes `file: CONST old -> new` for every field
 that differs to the log (`info!`) and the clipboard, to paste into the code;
-making a value the new default is JH's call. Plan: `plans/workbench.md`.
+making a value the new default is JH's call.
 
 **Match tab** (the hosted match's physics, arena, turn timing, match rules, fog):
 `just client`, menu "Host a server", join it, F10, tab "Match". Editing the
@@ -199,8 +201,7 @@ changed keys under their table paths (`# [tuning.search] race_horizon_secs 3.333
 
 The server exports metrics and its WARN/ERROR logs over OTLP/HTTP when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and does nothing at all (no recorder,
-no thread) when it is not. Plan, signals and privacy rules:
-`plans/telemetry.md`; code: `crates/telemetry` and `crates/server/src/stats.rs`.
+no thread) when it is not. Code: `crates/telemetry` and `crates/server/src/stats.rs`.
 
 `just play` and `just dev-cloud` start the server (and `just play` its
 client too) through `scripts/with-otel.ps1` (`.sh` elsewhere), which picks
