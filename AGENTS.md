@@ -88,6 +88,7 @@ Tasks live in the root `justfile` (`just` lists them; Windows recipes run in `pw
 - `PRIVACY.md` — every field the client's telemetry sends and what it never sends, how to turn it off; linked from Settings and the web page. Keep it in step with `crates/client/src/telemetry.rs`.
 - Terminal-style UI of every client screen (ratatui via soft_ratatui, tachyonfx effects): implemented, phases 0-6 (grid, HUD, in-game panels, menu, name tags, effects, kill feed). Its plan file `plans/menu.md` is no longer in the repo (never found in git history); `crates/client/AGENTS.md` (`tui/`) describes what exists.
 - `plans/local-play.md` — the client plays the tutorial and a practice match with no server (`crates/game`, `client::local`, `client::play`): implemented; left: a hand check in the browser, the browser's bot cost with the full roster, the Later items (workbench tabs on a local game, local telemetry, fog in practice, the lab on `game`). Supersedes `plans/extract.md`.
+- `plans/local-play-followups.md` — keeping the three runners (server, local play, lab) from drifting: one human-placement helper in `game`, a positive bot marker for replication, symmetry tests for begin/end and leaving a local game, and the lab moved onto `game`'s systems (decided; baselines first, then three steps). Draft, nothing implemented.
 - `plans/workbench.md` — live tuning of game constants from the client (feature `workbench`, F10): client params (P1 done: grid and effects), match physics, room values, bots, tick rate. Normative for that work; phases and sub-plans inside.
 
 # Agent (you)
