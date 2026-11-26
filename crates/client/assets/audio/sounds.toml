@@ -1,0 +1,376 @@
+# The sound bank: every level, distance, voice, music state and event file.
+# Spec: docs/specs/audio.md. File paths are relative to this folder.
+# A key the game does not know is an error (the last good bank stays).
+# A missing key is neutral: 0 dB, pitch 1, no file (silence).
+
+# Bus trims (dB), on top of the player's volume sliders.
+[mix]
+music_db = -6.0
+effects_db = 0.0
+engines_db = 0.0
+interface_db = 0.0
+
+# Ducks (dB): who goes down when something louder plays.
+[mix.duck]
+stinger_music_db = -4.0
+stinger_engines_db = -2.0
+kill_music_db = -3.0
+death_others_db = -3.0
+rubber_others_db = -3.0
+menu_db = -6.0
+attack_ms = 50
+release_ms = 400
+
+# Positional sounds, in world units. The arena diagonal is about 1860 u.
+[spatial]
+reference = 150.0
+max = 1600.0
+rolloff = 1.0
+# 0 = no pan, 1 = hard pan (one ear silent).
+pan_threshold = 0.6
+far_cutoff_hz = 2000.0
+doppler_speed = 4000.0
+doppler_amount = 0.5
+doppler_max_semitones = 2.0
+# A heard rider keeps its voice until another is this much closer (fraction).
+hysteresis = 0.15
+pick_hz = 4.0
+voices = 6
+voices_web = 4
+fade_ms = 100
+fog_fade_ms = 150
+
+# The engine hum. [a, b] pairs: at the room's min speed, at its max speed.
+[engine]
+file = "engine/engine.wav"
+# The loop's fundamental: its pitch at playback speed 1.
+loop_hz = 55.0
+pitch_hz = [55.0, 165.0]
+cutoff_hz = [600.0, 4000.0]
+gain_db = -6.0
+others_db = -6.0
+# Largest pitch offset given by a rider's color.
+color_cents = 40.0
+
+[grind]
+file = "engine/grind.wav"
+gain_db = -6.0
+wall_cutoff_hz = 7000.0
+trail_cutoff_hz = 4000.0
+# A rider grinding your trail: louder and higher.
+threat_gain_db = 4.0
+threat_pitch = 1.3
+# How far to the side of the head the grind sits (world units).
+side = 40.0
+
+[squeal]
+file = "engine/squeal.wav"
+gain_db = -9.0
+
+# Low rubber beeps per second: at the HUD's red band, at empty.
+[alarm]
+rate_hz = [2.0, 8.0]
+
+# Speed multipliers that whoosh when crossed upward.
+[tiers]
+marks = [2.0, 2.8]
+hysteresis = 0.1
+
+[music]
+bpm = 120.0
+beats_per_bar = 4
+riser_secs = 3.0
+# Semitones of the kill chime: one step up per kill in a round.
+kill_scale = [0, 2, 4, 7, 9, 12]
+
+# All stems the same length to the sample; they start together and loop.
+[music.stems]
+bed = "music/grid/bed.ogg"
+pulse = "music/grid/pulse.ogg"
+drums = "music/grid/drums.ogg"
+peak = "music/grid/peak.ogg"
+
+# Music states: stem gains (0..1), the music low-pass, a trim (dB) and when
+# the change lands ("now", "beat" or "bar").
+[music.state.menu]
+bed = 1.0
+pulse = 0.0
+drums = 0.0
+peak = 0.0
+cutoff_hz = 1500.0
+gain_db = 0.0
+change = "now"
+
+[music.state.spectator]
+bed = 1.0
+pulse = 1.0
+drums = 0.5
+peak = 0.0
+cutoff_hz = 800.0
+gain_db = -6.0
+change = "now"
+
+[music.state.duel]
+bed = 1.0
+pulse = 1.0
+drums = 1.0
+peak = 1.0
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "beat"
+
+[music.state.heat]
+bed = 1.0
+pulse = 1.0
+drums = 1.0
+peak = 0.5
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "bar"
+
+[music.state.round]
+bed = 1.0
+pulse = 1.0
+drums = 1.0
+peak = 0.0
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "now"
+
+[music.state.countdown]
+bed = 1.0
+pulse = 1.0
+drums = 0.0
+peak = 0.0
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "now"
+
+[music.state.intermission]
+bed = 1.0
+pulse = 0.7
+drums = 0.0
+peak = 0.0
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "bar"
+
+[music.state.over]
+bed = 1.0
+pulse = 0.0
+drums = 0.0
+peak = 0.0
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "bar"
+
+[music.state.waiting]
+bed = 1.0
+pulse = 0.5
+drums = 0.0
+peak = 0.0
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "bar"
+
+[music.state.tutorial]
+bed = 1.0
+pulse = 1.0
+drums = 0.0
+peak = 0.0
+cutoff_hz = 20000.0
+gain_db = 0.0
+change = "bar"
+
+# Events: one table per moment. Keys: files (played in turn), gain_db, pitch,
+# jitter (random pitch spread, a fraction), priority (higher steals a voice),
+# cooldown_ms, queue_ms (how long a play may wait for a voice, else dropped).
+
+# Effects bus.
+[event.own_death]
+files = ["sfx/derez.wav"]
+pitch = 0.8
+jitter = 0.02
+priority = 100
+
+[event.death]
+files = ["sfx/derez.wav"]
+gain_db = -3.0
+jitter = 0.05
+priority = 60
+
+[event.own_rezz]
+files = ["sfx/rezz.wav"]
+priority = 70
+
+[event.rezz]
+files = ["sfx/rezz.wav"]
+gain_db = -6.0
+pitch = 1.3
+jitter = 0.05
+priority = 30
+
+[event.tier]
+files = ["sfx/whoosh.wav"]
+priority = 30
+cooldown_ms = 1000
+
+[event.turn]
+files = ["sfx/click.wav"]
+gain_db = -6.0
+jitter = 0.03
+priority = 20
+queue_ms = 20
+
+[event.alarm]
+files = ["sfx/beep.wav"]
+gain_db = -6.0
+priority = 50
+
+[event.countdown]
+files = ["sfx/tick.wav"]
+priority = 80
+
+[event.last_seconds]
+files = ["sfx/tick.wav"]
+gain_db = -3.0
+pitch = 1.2
+priority = 50
+
+# Interface bus.
+[event.feed]
+files = ["ui/blip.wav"]
+gain_db = -6.0
+pitch = 0.7
+priority = 40
+
+[event.refused]
+files = ["sfx/buzz.wav"]
+gain_db = -6.0
+priority = 20
+
+[event.spectate]
+files = ["sfx/whoosh.wav"]
+gain_db = -9.0
+pitch = 1.2
+
+[event.ui_move]
+files = ["ui/blip.wav"]
+gain_db = -6.0
+jitter = 0.02
+cooldown_ms = 30
+
+[event.ui_confirm]
+files = ["ui/blip.wav"]
+gain_db = -3.0
+pitch = 1.5
+
+[event.ui_back]
+files = ["ui/blip.wav"]
+gain_db = -3.0
+pitch = 0.75
+
+[event.ui_toggle]
+files = ["ui/blip.wav"]
+gain_db = -6.0
+pitch = 1.2
+cooldown_ms = 30
+
+[event.ui_error]
+files = ["sfx/buzz.wav"]
+gain_db = -6.0
+
+[event.menu_open]
+files = ["ui/blip.wav"]
+gain_db = -6.0
+pitch = 1.25
+
+[event.menu_close]
+files = ["ui/blip.wav"]
+gain_db = -6.0
+pitch = 0.8
+
+[event.chat]
+files = ["ui/blip.wav"]
+gain_db = -9.0
+pitch = 1.1
+cooldown_ms = 200
+
+[event.join]
+files = ["ui/blip.wav"]
+gain_db = -6.0
+pitch = 1.5
+cooldown_ms = 1000
+
+[event.leave]
+files = ["ui/blip.wav"]
+gain_db = -6.0
+pitch = 0.67
+cooldown_ms = 1000
+
+[event.connect]
+files = ["ui/blip.wav"]
+pitch = 1.5
+
+[event.lost]
+files = ["ui/blip.wav"]
+pitch = 0.5
+
+[event.tutorial_tick]
+files = ["sfx/tick.wav"]
+gain_db = -3.0
+
+[event.tutorial_pass]
+files = ["sfx/chime.wav"]
+
+[event.tutorial_fail]
+files = ["sfx/buzz.wav"]
+gain_db = -6.0
+
+[event.tutorial_done]
+files = ["sfx/chime.wav"]
+pitch = 1.5
+
+# Music bus (stingers).
+[event.riser]
+files = ["music/grid/riser.ogg"]
+priority = 90
+
+[event.go]
+files = ["music/grid/go.ogg"]
+priority = 90
+
+[event.round_win]
+files = ["music/grid/win.ogg"]
+priority = 90
+
+[event.round_lose]
+files = ["music/grid/lose.ogg"]
+priority = 90
+
+[event.round_draw]
+files = ["music/grid/lose.ogg"]
+pitch = 1.12
+priority = 90
+
+[event.final_round]
+files = ["music/grid/go.ogg"]
+pitch = 1.5
+priority = 85
+
+[event.duel]
+files = ["music/grid/go.ogg"]
+pitch = 0.75
+priority = 85
+
+[event.match_win]
+files = ["music/grid/win.ogg"]
+priority = 90
+
+[event.match_over]
+files = ["music/grid/lose.ogg"]
+priority = 90
+
+[event.kill]
+files = ["sfx/chime.wav"]
+priority = 90

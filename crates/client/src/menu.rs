@@ -829,6 +829,13 @@ pub struct Ctx<'w> {
     params: Res<'w, MenuParams>,
 }
 
+/// A menu moment that makes a sound (`audio` turns it into a cue).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiSound {
+    /// The selection moved (keys or hover).
+    Move,
+}
+
 /// What `menu_frame` remembers between frames.
 #[derive(Default)]
 pub struct Memory {
@@ -899,6 +906,7 @@ pub fn menu_frame(
     time: Res<Time<Real>>,
     mut auto: Option<ResMut<AutoConnect>>,
     mut memory: Local<Memory>,
+    mut sounds: MessageWriter<UiSound>,
 ) {
     // Read even when closed, so old keys do not pile up for the next opening.
     let events: Vec<KeyboardInput> = key_events.read().cloned().collect();
@@ -931,6 +939,7 @@ pub fn menu_frame(
     if ctx.session.phase() != ConnectionPhase::Offline {
         focus.editing = false;
     }
+    let was = (focus.sel, focus.chip);
 
     let mut acts = Vec::new();
     // The key that ends a rebind capture is that capture's, not the menu's.
@@ -1005,6 +1014,9 @@ pub fn menu_frame(
     *capturing = ctx.rebind.capturing.is_some();
     if !menu.open {
         return;
+    }
+    if (focus.sel, focus.chip) != was {
+        sounds.write(UiSound::Move);
     }
     let (screen, _) = ctx.build(menu.screen, hsv, now);
     if *seen != Some(menu.screen) {
@@ -1261,6 +1273,7 @@ fn apply_preview_line(params: Res<MenuParams>, mut store: ResMut<GizmoConfigStor
 pub fn add_menu(app: &mut App) {
     app.init_resource::<Focus>();
     app.init_resource::<MenuParams>();
+    app.add_message::<UiSound>();
     app.init_gizmo_group::<LookGizmos>();
     let mut store = app.world_mut().resource_mut::<GizmoConfigStore>();
     let config = &mut store.config_mut::<LookGizmos>().0;

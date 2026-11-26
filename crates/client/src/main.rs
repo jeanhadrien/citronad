@@ -3,13 +3,14 @@
 //! Connects to a lightyear server via UDP / raw connection, sends keyboard
 //! inputs, predicts the local lightcycle, and renders the arena + players.
 
+use bevy::asset::AssetMetaCheck;
 use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
 use bevy::window::WindowCloseRequested;
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use tron_zero_client::{
-    account, add_input_and_prediction, add_network, browser, chat, config, connection, host, input,
-    local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial,
+    account, add_input_and_prediction, add_network, audio, browser, chat, config, connection, host,
+    input, local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial,
 };
 
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
@@ -51,6 +52,11 @@ fn main() {
             })
             .set(LogPlugin {
                 custom_layer: take_log_layer,
+                ..default()
+            })
+            // No `.meta` files: in the browser each would be a 404 fetch.
+            .set(AssetPlugin {
+                meta_check: AssetMetaCheck::Never,
                 ..default()
             }),
     );
@@ -186,6 +192,7 @@ fn main() {
         )
             .in_set(render::RenderSet::Draw),
     );
+    audio::add_audio(&mut app);
 
     #[cfg(not(target_family = "wasm"))]
     if let Some(bench) = bench {

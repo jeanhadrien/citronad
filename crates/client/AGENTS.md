@@ -38,6 +38,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Match, Session, Bots tabs).
 - `bench` — benchmark mode (`TRON_BENCH_*`; `crates/perf`'s `client-frame`).
 - `theme` — design tokens; new UI uses them.
+- `audio/` — `bevy_seedling` graph (buses = pools), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player. Spec: `docs/specs/audio.md`.
 
 ## Rules
 
@@ -70,6 +71,11 @@ same code. It also plays the tutorial and a practice match as a local game
   built from named consts, inited by the module with or without the workbench.
   A new group adds a struct plus one `expose` line in
   `workbench::expose_client_params`. The workbench range is a hint, never a clamp.
+- **Audio:** only `main.rs` calls `audio::add_audio`; tests and `nettest` stay
+  silent. Audio reads the drawn world and messages in `Update`, never the sim
+  or `FixedUpdate`. A new sound moment is one `Sfx`, one `Events` field, one
+  cue. `sounds.toml` is content (like a roster): its values are the tuning and
+  the Rust defaults are neutral, an exception to the Params rule.
 - **Telemetry:** a new metric gets its name in `telemetry::metric`, a fixed
   label vocabulary (never a player, an address or typed text) and a row in
   `PRIVACY.md`. Only `main.rs` installs the export.
