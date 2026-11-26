@@ -5,10 +5,13 @@ use std::time::Duration;
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy_seedling::firewheel::dsp::distance_attenuation::{
+    DistanceAttenuation, DistanceModel, MUFFLE_CUTOFF_HZ_MAX,
+};
 use bevy_seedling::prelude::*;
 use bevy_seedling::sample::SampleQueueLifetime;
 
-use super::bank::{Bank, Sounds};
+use super::bank::{Bank, Sounds, Spatial};
 use super::cue::{Cue, Sfx};
 use super::{AudioSet, Bus, EffectsPool, EnginePool, InterfacePool};
 
@@ -32,10 +35,8 @@ pub(super) fn play_cues(
 ) {
     let now = time.elapsed_secs_f64();
     for cue in cues.read() {
-        // shortcut: `at` is ignored, every one-shot plays centered; place it
-        // (a `Transform` and the bank's `[spatial]`) with the first positional cue.
-        let (sfx, pitch) = match *cue {
-            Cue::Play { sfx, pitch, .. } => (sfx, pitch),
+        let (sfx, at, pitch) = match *cue {
+            Cue::Play { sfx, at, pitch } => (sfx, at, pitch),
             Cue::Stop(sfx) => {
                 for (entity, p) in &playing {
                     if p.0 == sfx {
@@ -69,11 +70,87 @@ pub(super) fn play_cues(
             SampleQueueLifetime(Duration::from_millis(u64::from(event.queue_ms))),
             Playing(sfx),
         ));
+        // Without a transform the pool's spatial node stays centered at full gain.
+        if let Some(at) = at {
+            one.insert((
+                Transform::from_translation(at.extend(0.0)),
+                sample_effects![spatial_node(&bank.spatial)],
+            ));
+        }
         match sfx.bus() {
             Bus::Music => one.insert(MusicPool),
             Bus::Effects => one.insert(EffectsPool),
             Bus::Engines => one.insert(EnginePool),
             Bus::Interface => one.insert(InterfacePool),
         };
+    }
+}
+
+/// The bank's `[spatial]` as seedling's spatial node: pan from the screen x of
+/// the offset to the listener, gain and muffle from the distance.
+pub(super) fn spatial_node(spatial: &Spatial) -> SpatialBasicNode {
+    SpatialBasicNode {
+        panning_threshold: spatial.pan_threshold,
+        distance_attenuation: DistanceAttenuation {
+            distance_model: DistanceModel::Inverse,
+            distance_gain_factor: spatial.rolloff,
+            reference_distance: spatial.reference,
+            max_distance: spatial.max,
+            max_muffle_distance: spatial.max,
+            // A bank without the key does not muffle, like its other neutral defaults.
+            max_distance_muffle_cutoff_hz: if spatial.far_cutoff_hz > 0.0 {
+                spatial.far_cutoff_hz
+            } else {
+                MUFFLE_CUTOFF_HZ_MAX
+            },
+            ..default()
+        },
+        ..default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy_seedling::prelude::EffectOf;
+
+    #[test]
+    fn a_positional_cue_is_placed_with_the_banks_distances_and_a_centered_one_is_not() {
+        let mut world = World::new();
+        world.init_resource::<Messages<Cue>>();
+        world.init_resource::<Time<Real>>();
+        let mut bank: Bank =
+            toml::from_str(include_str!("../../assets/audio/sounds.toml")).unwrap();
+        bank.event.own_death.files = vec!["derez.wav".into()];
+        bank.event.death.files = vec!["derez.wav".into()];
+        let spatial = bank.spatial.clone();
+        world.insert_resource(bank);
+        let sounds = [("derez.wav".to_owned(), Handle::<AudioSample>::default())];
+        world.insert_resource(Sounds(sounds.into_iter().collect()));
+        let at = Vec2::new(300.0, -40.0);
+        world.write_message(Cue::Play {
+            sfx: Sfx::Death,
+            at: Some(at),
+            pitch: 1.0,
+        });
+        world.write_message(Cue::play(Sfx::OwnDeath));
+        world.run_system_once(play_cues).unwrap();
+
+        let mut played = world.query::<(&Playing, Option<&Transform>)>();
+        for (playing, transform) in played.iter(&world) {
+            match playing.0 {
+                Sfx::Death => assert_eq!(transform.unwrap().translation, at.extend(0.0)),
+                _ => assert!(transform.is_none(), "own sounds are centered"),
+            }
+        }
+        let mut nodes = world.query_filtered::<&SpatialBasicNode, With<EffectOf>>();
+        let node = nodes.single(&world).unwrap();
+        let d = &node.distance_attenuation;
+        assert_eq!(node.panning_threshold, spatial.pan_threshold);
+        assert_eq!(d.reference_distance, spatial.reference);
+        assert_eq!(d.max_distance, spatial.max);
+        assert_eq!(d.distance_gain_factor, spatial.rolloff);
+        assert_eq!(d.max_distance_muffle_cutoff_hz, spatial.far_cutoff_hz);
     }
 }

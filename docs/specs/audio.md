@@ -33,12 +33,14 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
 Rules:
 
 - **Sound follows the picture.** A rider hidden by fog makes no sound at all
-  (`docs/specs/fog.md`). Its death is only heard as the kill-feed tick.
+  (`docs/specs/fog.md`); it is heard as soon as part of its body shows. Its
+  death is only heard as the kill-feed tick.
   Without fog, off-screen riders are heard, fainter with distance.
 - **The listener is the rider the camera follows** (you, or the rider you
   spectate). Left of the screen is the left ear, also with camera rotation.
 - **Sound reads what is drawn.** A predicted death that the server takes back
-  cuts its derez at once.
+  cuts its derez within 50 ms; a death re-predicted a few ticks later keeps
+  its derez (no second one).
 - **One loud thing at a time:** stingers and deaths win over engines, engines
   over clicks. A limiter sits on the master bus.
 - A local game paused by the menu silences the world; music and menu keep going.

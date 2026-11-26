@@ -8,6 +8,7 @@
 pub mod bank;
 pub mod cue;
 pub mod play;
+pub mod voice;
 
 use bank::Bank;
 use bevy::prelude::*;
@@ -185,6 +186,7 @@ pub fn add_audio(app: &mut App) {
     bank::add_bank(app);
     cue::add_cues(app);
     play::add_play(app);
+    voice::add_voices(app);
 }
 
 /// F8, except while a key binding is being captured or the chat box is open.

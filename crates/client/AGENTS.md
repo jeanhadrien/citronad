@@ -38,7 +38,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Match, Session, Bots tabs).
 - `bench` — benchmark mode (`TRON_BENCH_*`; `crates/perf`'s `client-frame`).
 - `theme` — design tokens; new UI uses them.
-- `audio/` — `bevy_seedling` graph (buses = pools), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player. Spec: `docs/specs/audio.md`.
+- `audio/` — `bevy_seedling` graph (buses = pools), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener (`voice`). Spec: `docs/specs/audio.md`.
 
 ## Rules
 

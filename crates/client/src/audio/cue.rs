@@ -1,10 +1,18 @@
 //! Game moments to sound cues. Cue systems read drawn state and messages and
 //! write [`Cue`]s; they never touch seedling, so they run on a plain `World`.
 
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use shared::{Arena, IsAlive, LifeGeneration, Player, Rubber, SimParams, SpeedMult};
 
+use super::bank::{Bank, Tiers};
 use super::{AudioSet, AudioSettings, Bus, Fader};
 use crate::menu::{MenuScreen, MenuState, UiSound};
+use crate::play::{GameView, LocalRider};
+use crate::render::fog::FogScene;
+use crate::render::fx::WorldFxParams;
+use crate::render::hud::{HudParams, room_physics, rubber_fraction};
+use crate::render::smooth::Rendered;
 
 /// The closed list of sound moments. Each has an `[event.<name>]` table in the
 /// bank; its bus is design, so it is fixed here.
@@ -180,8 +188,209 @@ impl Cue {
 }
 
 pub(super) fn add_cues(app: &mut App) {
-    app.add_message::<Cue>()
-        .add_systems(Update, (ui_cues, fader_preview).in_set(AudioSet::Cues));
+    app.add_message::<Cue>().add_systems(
+        Update,
+        (ui_cues, fader_preview, life_cues, tier_cues, alarm_cues).in_set(AudioSet::Cues),
+    );
+}
+
+/// A rider's life as drawn: its generation (humans only; bots have none) and
+/// whether it is alive.
+type Life = (Option<LifeGeneration>, bool);
+
+/// What a rider's life did since the last frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+    Death,
+    Rezz,
+    /// Alive again in the same life: the prediction took a death back.
+    Undo,
+}
+
+/// Each rider's life as last drawn, keyed by entity like `render/fx.rs`.
+/// Edges come from one frame to the next, so the ticks a rollback re-runs
+/// within a frame never reach them.
+#[derive(Default)]
+struct LifeEdges(HashMap<Entity, Life>);
+
+impl LifeEdges {
+    /// `fresh`: a short trail, so a rider first seen alive has just spawned
+    /// (not one already racing when it came into view).
+    fn step(&mut self, rider: Entity, life: Life, fresh: bool) -> Option<Edge> {
+        let Some(was) = self.0.insert(rider, life) else {
+            return (life.1 && fresh).then_some(Edge::Rezz);
+        };
+        match (was.1, life.1) {
+            (true, false) => Some(Edge::Death),
+            (false, true) if life.0.is_some() && life.0 == was.0 => Some(Edge::Undo),
+            (false, true) => Some(Edge::Rezz),
+            (true, true) if life.0 != was.0 => Some(Edge::Rezz),
+            _ => None,
+        }
+    }
+}
+
+/// How long an own death taken back waits before its derez is cut. Dead again
+/// within it, it is the same death re-predicted a few ticks later, and the
+/// derez plays on. Short, so a real undo is still cut within the 50 ms of the
+/// design.
+const UNDO_GRACE_SECS: f64 = 0.03;
+
+/// The own rider's derez: when an undo cuts it, unless the rider dies again first.
+#[derive(Default)]
+struct OwnDerez {
+    cut_at: Option<f64>,
+}
+
+impl OwnDerez {
+    fn step(&mut self, edge: Option<Edge>, now: f64) -> Option<Cue> {
+        match edge {
+            Some(Edge::Death) => self
+                .cut_at
+                .take()
+                .is_none()
+                .then(|| Cue::play(Sfx::OwnDeath)),
+            Some(Edge::Undo) => {
+                self.cut_at = Some(now + UNDO_GRACE_SECS);
+                None
+            }
+            Some(Edge::Rezz) => {
+                self.cut_at = None;
+                Some(Cue::play(Sfx::OwnRezz))
+            }
+            None => self
+                .cut_at
+                .take_if(|at| now >= *at)
+                .map(|_| Cue::Stop(Sfx::OwnDeath)),
+        }
+    }
+}
+
+/// Deaths and respawns from the drawn lives. Own sounds are centered; the
+/// others are placed at their head, and only heard when the fog shows them.
+fn life_cues(
+    time: Res<Time<Real>>,
+    fx: Res<WorldFxParams>,
+    fog: Option<Res<FogScene>>,
+    riders: Query<
+        (
+            Entity,
+            &Rendered,
+            &IsAlive,
+            Option<&LifeGeneration>,
+            Has<LocalRider>,
+        ),
+        With<Player>,
+    >,
+    mut lives: Local<LifeEdges>,
+    mut own: Local<OwnDerez>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let mut own_edge = None;
+    for (rider, rendered, alive, generation, mine) in &riders {
+        let fresh = shared::polyline::length(&rendered.trail) < fx.fresh_spawn_trail;
+        let edge = lives.step(rider, (generation.copied(), alive.0), fresh);
+        if mine {
+            own_edge = edge;
+            continue;
+        }
+        let sfx = match edge {
+            Some(Edge::Death) => Sfx::Death,
+            Some(Edge::Rezz) => Sfx::Rezz,
+            _ => continue,
+        };
+        if rendered.is_finite() && fog.as_ref().is_none_or(|fog| fog.sees(rider)) {
+            cues.write(Cue::Play {
+                sfx,
+                at: Some(rendered.head),
+                pitch: 1.0,
+            });
+        }
+    }
+    if let Some(cue) = own.step(own_edge, time.elapsed_secs_f64()) {
+        cues.write(cue);
+    }
+    lives.0.retain(|rider, _| riders.contains(*rider));
+}
+
+/// How many of the ascending `marks` the speed has passed: one more when it
+/// reaches the next mark, one less only `hysteresis` below the last, so a
+/// rollback's small correction around a mark changes nothing.
+fn tier(level: usize, speed: f32, tiers: &Tiers) -> usize {
+    let mut level = level.min(tiers.marks.len());
+    while tiers.marks.get(level).is_some_and(|&mark| speed >= mark) {
+        level += 1;
+    }
+    while level > 0 && speed < tiers.marks[level - 1] - tiers.hysteresis {
+        level -= 1;
+    }
+    level
+}
+
+/// The own rider whooshes when its speed passes a tier upward.
+fn tier_cues(
+    bank: Res<Bank>,
+    own: Query<(Entity, &SpeedMult, &IsAlive), (With<Player>, With<LocalRider>)>,
+    mut was: Local<Option<(Entity, usize)>>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let Ok((rider, speed, alive)) = own.single() else {
+        *was = None;
+        return;
+    };
+    let before = was.filter(|w| w.0 == rider).map(|w| w.1);
+    let level = tier(before.unwrap_or(0), speed.0, &bank.tiers);
+    if alive.0 && before.is_some_and(|before| level > before) {
+        cues.write(Cue::play(Sfx::Tier));
+    }
+    *was = Some((rider, level));
+}
+
+/// Seconds between low-rubber beeps at `fraction` of full rubber: from the
+/// first rate at the HUD's red band to the second at empty; `None` above it.
+fn alarm_gap(fraction: f32, red_max: f32, rate_hz: [f32; 2]) -> Option<f64> {
+    if fraction > red_max {
+        return None;
+    }
+    let drained = if red_max > 0.0 {
+        1.0 - fraction / red_max
+    } else {
+        1.0
+    };
+    let rate = rate_hz[0] + (rate_hz[1] - rate_hz[0]) * drained;
+    (rate > 0.0).then(|| 1.0 / f64::from(rate))
+}
+
+/// The own rider beeps while riding under the red band. The next beep keeps
+/// its time across a short climb out of the band, so rollback jitter on the
+/// edge never beeps twice.
+fn alarm_cues(
+    time: Res<Time<Real>>,
+    bank: Res<Bank>,
+    hud: Res<HudParams>,
+    view: GameView,
+    arena: Query<&SimParams, With<Arena>>,
+    own: Query<(&Rubber, &IsAlive), (With<Player>, With<LocalRider>)>,
+    mut next: Local<f64>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let riding = view.live() && !view.paused();
+    let Some(gap) = own
+        .single()
+        .ok()
+        .filter(|(_, alive)| alive.0 && riding)
+        .and_then(|(rubber, _)| {
+            let fraction = rubber_fraction(rubber.0, room_physics(&arena).base_rubber);
+            alarm_gap(fraction, hud.rubber_red_max, bank.alarm.rate_hz)
+        })
+    else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    if now >= *next {
+        cues.write(Cue::play(Sfx::Alarm));
+        *next = now + gap;
+    }
 }
 
 /// Seconds between slider previews, so a drag is not a burst of sounds.
@@ -224,5 +433,162 @@ pub(super) fn ui_cues(mut ui: MessageReader<UiSound>, mut cues: MessageWriter<Cu
         cues.write(Cue::play(match sound {
             UiSound::Move => Sfx::UiMove,
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: f64 = 1.0 / 60.0;
+
+    fn life(generation: u128, alive: bool) -> Life {
+        (Some(LifeGeneration(generation)), alive)
+    }
+
+    /// The own cues of drawn lives, one per frame from `start` (seconds).
+    fn own_cues(start: f64, lives: &[Life]) -> Vec<(f64, Cue)> {
+        let rider = Entity::from_raw_u32(1).unwrap();
+        let (mut edges, mut derez) = (LifeEdges::default(), OwnDerez::default());
+        let mut cues = Vec::new();
+        for (i, &life) in lives.iter().enumerate() {
+            let now = start + i as f64 * FRAME;
+            let edge = edges.step(rider, life, false);
+            cues.extend(derez.step(edge, now).map(|cue| (now, cue)));
+        }
+        cues
+    }
+
+    fn cues_of(run: &[(f64, Cue)]) -> Vec<Cue> {
+        run.iter().map(|(_, cue)| cue.clone()).collect()
+    }
+
+    /// Frames for the undo grace to run out, plus one.
+    fn grace_frames() -> usize {
+        (UNDO_GRACE_SECS / FRAME).ceil() as usize + 1
+    }
+
+    #[test]
+    fn an_own_death_derezzes_once_however_many_frames_it_lasts() {
+        let run = own_cues(
+            0.0,
+            &[
+                life(1, true),
+                life(1, false),
+                life(1, false),
+                life(1, false),
+            ],
+        );
+        assert_eq!(cues_of(&run), [Cue::play(Sfx::OwnDeath)]);
+    }
+
+    #[test]
+    fn an_undone_death_is_cut_after_the_grace_and_does_not_rezz() {
+        let mut lives = vec![life(1, true), life(1, false)];
+        lives.extend(vec![life(1, true); grace_frames() + 2]);
+        let run = own_cues(0.0, &lives);
+        assert_eq!(
+            cues_of(&run),
+            [Cue::play(Sfx::OwnDeath), Cue::Stop(Sfx::OwnDeath)]
+        );
+        let undone = 2.0 * FRAME;
+        let cut = run[1].0 - undone;
+        assert!(
+            (UNDO_GRACE_SECS..UNDO_GRACE_SECS + FRAME).contains(&cut),
+            "{cut}"
+        );
+    }
+
+    #[test]
+    fn a_death_re_predicted_after_an_undo_keeps_its_derez() {
+        // Dead, taken back by a rollback, dead again a frame later.
+        let mut lives = vec![life(1, true), life(1, false), life(1, true), life(1, false)];
+        lives.extend(vec![life(1, false); grace_frames() + 2]);
+        assert_eq!(cues_of(&own_cues(0.0, &lives)), [Cue::play(Sfx::OwnDeath)]);
+    }
+
+    #[test]
+    fn a_new_life_rezzes() {
+        let run = own_cues(0.0, &[life(1, true), life(1, false), life(2, true)]);
+        assert_eq!(
+            cues_of(&run),
+            [Cue::play(Sfx::OwnDeath), Cue::play(Sfx::OwnRezz)]
+        );
+    }
+
+    #[test]
+    fn others_rezz_only_when_fresh_on_first_sight_and_die_once() {
+        let (racing, spawned) = (
+            Entity::from_raw_u32(1).unwrap(),
+            Entity::from_raw_u32(2).unwrap(),
+        );
+        let mut edges = LifeEdges::default();
+        assert_eq!(edges.step(racing, (None, true), false), None);
+        assert_eq!(edges.step(spawned, (None, true), true), Some(Edge::Rezz));
+        assert_eq!(edges.step(racing, (None, false), false), Some(Edge::Death));
+        assert_eq!(edges.step(racing, (None, false), false), None);
+        // A bot has no generation: alive again is a respawn.
+        assert_eq!(edges.step(racing, (None, true), true), Some(Edge::Rezz));
+    }
+
+    #[test]
+    fn others_are_placed_at_their_head_and_the_own_rider_is_centered() {
+        let mut app = App::new();
+        app.add_message::<Cue>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<WorldFxParams>()
+            .add_systems(Update, life_cues);
+        let racing = |head: Vec2| Rendered {
+            head,
+            trail: vec![head - Vec2::X * 1000.0, head],
+        };
+        let other_head = Vec2::new(300.0, -40.0);
+        let own = (
+            Player,
+            LocalRider,
+            racing(Vec2::ZERO),
+            IsAlive(true),
+            LifeGeneration(1),
+        );
+        let own = app.world_mut().spawn(own).id();
+        let other = (Player, racing(other_head), IsAlive(true));
+        let other = app.world_mut().spawn(other).id();
+        app.update();
+        for rider in [own, other] {
+            app.world_mut().entity_mut(rider).insert(IsAlive(false));
+        }
+        app.update();
+
+        let cues: Vec<Cue> = app
+            .world_mut()
+            .resource_mut::<Messages<Cue>>()
+            .drain()
+            .collect();
+        assert_eq!(cues.len(), 2, "{cues:?}");
+        assert!(cues.contains(&Cue::play(Sfx::OwnDeath)));
+        assert!(cues.contains(&Cue::Play {
+            sfx: Sfx::Death,
+            at: Some(other_head),
+            pitch: 1.0
+        }));
+    }
+
+    #[test]
+    fn a_tier_whooshes_once_through_rollback_jitter_and_again_once_re_armed() {
+        let tiers = Tiers {
+            marks: vec![2.0, 2.8],
+            hysteresis: 0.1,
+        };
+        let (mark, h) = (tiers.marks[0], tiers.hysteresis);
+        let speeds = [1.0, mark, mark - h / 2.0, mark, mark - h * 2.0, mark];
+        let mut level = 0;
+        let mut whooshes = 0;
+        for speed in speeds {
+            let next = tier(level, speed, &tiers);
+            whooshes += usize::from(next > level);
+            level = next;
+        }
+        assert_eq!(whooshes, 2);
+        assert_eq!(tier(0, tiers.marks[1], &tiers), 2, "both marks at once");
     }
 }

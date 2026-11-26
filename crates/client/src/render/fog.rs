@@ -38,6 +38,7 @@ use shared::{
 
 use super::arena::ArenaLookParams;
 use super::camera::CameraParams;
+use super::player::RiderLookParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
 use crate::theme::Theme;
 use crate::tui::UiCamera;
@@ -102,6 +103,16 @@ pub struct FogScene {
     ghosts: Ghosts,
     /// Eye and heading of the local rider when it last rode in this scene.
     pose: Option<(Vec2, Vec2)>,
+    /// Riders the mask shows this frame.
+    seen: HashSet<Entity>,
+}
+
+impl FogScene {
+    /// Whether some of `rider` is drawn through the fog this frame (audio:
+    /// sound follows the picture).
+    pub fn sees(&self, rider: Entity) -> bool {
+        self.seen.contains(&rider)
+    }
 }
 
 /// The fog quad: opaque where the mask is black, with the dim grid drawn on it
@@ -278,6 +289,7 @@ fn fog_lifecycle(
         sparks: Sparks::default(),
         ghosts: Ghosts::default(),
         pose: None,
+        seen: HashSet::default(),
     });
 }
 
@@ -287,7 +299,8 @@ fn update_fog(
     time: Res<Time>,
     theme: Res<Theme>,
     view: Res<FogViewParams>,
-    look: Res<ArenaLookParams>,
+    // A tuple: the system is at Bevy's 16-parameter limit.
+    (look, rider_look): (Res<ArenaLookParams>, Res<RiderLookParams>),
     camera: Res<CameraParams>,
     window: Query<&Window, With<PrimaryWindow>>,
     rules: Query<&FogRules>,
@@ -447,6 +460,15 @@ fn update_fog(
             mask.circle(at, radius);
         }
     }
+    // A head ends its own trail, which blocks the cone: it sits on the mask's
+    // edge, so the drawn body (a disk) is what must touch the mask.
+    scene.seen.clear();
+    scene.seen.extend(
+        riders
+            .iter()
+            .filter(|(_, r, ..)| r.is_finite() && mask.touches(r.head, rider_look.rider_radius))
+            .map(|(e, ..)| e),
+    );
     if let Some(mut mesh) = meshes.get_mut(&scene.shapes) {
         mask.apply(&mut mesh);
     }
@@ -621,6 +643,18 @@ impl Mask {
             .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
+    /// Whether a disk of `radius` at `p` touches one of the triangles.
+    fn touches(&self, p: Vec2, radius: f32) -> bool {
+        let at = |i: u32| Vec2::from_slice(&self.pos[i as usize]);
+        self.idx.chunks_exact(3).any(|t| {
+            let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+            in_triangle(p, a, b, c)
+                || [(a, b), (b, c), (c, a)]
+                    .into_iter()
+                    .any(|(u, v)| Segment2d::new(u, v).closest_point(p).distance(p) <= radius)
+        })
+    }
+
     fn apply(mut self, mesh: &mut Mesh) {
         // A mesh with no vertices at all is not worth finding out about.
         if self.idx.is_empty() {
@@ -631,8 +665,19 @@ impl Mask {
     }
 }
 
+/// `p` inside the triangle `a b c` or on its edge, either winding. A flat
+/// triangle covers nothing (all its edge tests would pass).
+fn in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
+    let area = (b - a).perp_dot(c - a);
+    area != 0.0
+        && [(a, b), (b, c), (c, a)]
+            .into_iter()
+            .all(|(u, v)| (v - u).perp_dot(p - u) * area >= 0.0)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::player::RIDER_RADIUS;
     use super::*;
 
     fn vertex(x: f32, y: f32, hit: Option<usize>) -> Vertex {
@@ -735,6 +780,44 @@ mod tests {
             right: Some(Contact::Trail(me)),
         };
         assert!(sparks_on(&mixed, Some(me)));
+    }
+
+    #[test]
+    fn a_rider_is_seen_when_its_body_touches_the_mask() {
+        let r = RIDER_RADIUS;
+        let mut mask = Mask::new(CIRCLE_SIDES);
+        // A cone wedge to the east, a circle to the west, a rectangle north.
+        mask.fan(
+            Vec2::ZERO,
+            [Vec2::new(300.0, -100.0), Vec2::new(300.0, 100.0)],
+        );
+        mask.circle(Vec2::new(-500.0, 0.0), 90.0);
+        mask.rect(Vec2::new(-50.0, 400.0), Vec2::new(50.0, 450.0));
+        for inside in [
+            Vec2::new(200.0, 0.0),
+            Vec2::new(-500.0, 80.0),
+            Vec2::new(0.0, 420.0),
+        ] {
+            assert!(mask.touches(inside, r), "{inside}");
+        }
+        // Its head on the cone's far edge, or just beyond it: still drawn.
+        assert!(mask.touches(Vec2::new(300.0, 0.0), r));
+        assert!(mask.touches(Vec2::new(300.0 + r * 0.5, 0.0), r));
+        for hidden in [
+            Vec2::new(300.0 + r * 2.0, 0.0),
+            Vec2::new(0.0, 200.0),
+            Vec2::new(-500.0, 90.0 + r * 2.0),
+            Vec2::new(0.0, 450.0 + r * 2.0),
+        ] {
+            assert!(!mask.touches(hidden, r), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn a_flat_triangle_covers_nothing() {
+        let mut mask = Mask::new(CIRCLE_SIDES);
+        mask.fan(Vec2::ZERO, [Vec2::ZERO, Vec2::ZERO]);
+        assert!(!mask.touches(Vec2::new(500.0, 500.0), RIDER_RADIUS));
     }
 
     #[test]
