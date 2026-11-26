@@ -5,7 +5,8 @@
 //! A params resource (an ordinary `Resource + Reflect + Default`, owned by the
 //! module whose consts it holds) is put on the panel with
 //! [`Workbench::expose`]. The panel (F10) edits it through reflection, resets
-//! a field or a tab to `T::default()`, and exports what differs from the
+//! a field or a tab to `T::default()` (or [`Workbench::set_default`]'s value),
+//! and exports what differs from the
 //! default as `file: CONST old -> new` lines. Nothing is clamped or checked:
 //! a slider range is only a hint.
 //!
@@ -117,7 +118,8 @@ pub struct Entry {
     /// Short type name, the panel heading.
     pub title: &'static str,
     pub fields: Vec<Field>,
-    /// `T::default()`: what reset goes back to and the export compares with.
+    /// `T::default()` unless [`Workbench::set_default`] moved it: what reset
+    /// goes back to and the export compares with.
     pub default: Box<dyn Reflect>,
     get: Getter,
     get_mut: GetterMut,
@@ -199,6 +201,17 @@ impl Workbench {
         export: Exporter,
     ) {
         Self::register::<T>(app, tab, file, fields, Some(export));
+    }
+
+    /// What reset goes back to (and the panel compares with) for `T`, when it
+    /// is not `T::default()` (the Audio tab: the bank file as last loaded).
+    pub fn set_default<T: Exposable>(&mut self, value: T) {
+        for entry in self.tabs.iter_mut().flat_map(|t| &mut t.entries) {
+            if entry.default.is::<T>() {
+                entry.default = Box::new(value);
+                return;
+            }
+        }
     }
 
     /// Give `tab` (created on first use) a header drawn above its entries.

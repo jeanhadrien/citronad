@@ -133,6 +133,16 @@ pub enum Layer {
     Squeal,
 }
 
+impl Layer {
+    fn file(self, bank: &Bank) -> &str {
+        match self {
+            Layer::Engine => &bank.engine.file,
+            Layer::Grind => &bank.grind.file,
+            Layer::Squeal => &bank.squeal.file,
+        }
+    }
+}
+
 /// On a voice loop: its rider and layer, and how present it is (0 to 1). It
 /// fades in when picked or shown, out when dropped or hidden by the fog.
 #[derive(Component, Debug)]
@@ -309,26 +319,42 @@ fn pick(mut candidates: Vec<Candidate>, k: usize, hysteresis: f32) -> Vec<Entity
 }
 
 /// Who has a voice: the own rider always, the others by [`pick`], re-ranked
-/// `pick_hz` times a second. A voice whose rider is gone goes the same frame.
+/// `pick_hz` times a second. A voice whose rider is gone goes the same frame,
+/// and so does one whose loop the bank renamed or the disk replaced (a
+/// playing sample keeps its old buffer): it comes back with the new one.
 fn pick_voices(
     time: Res<Time>,
     bank: Res<Bank>,
     sounds: Res<Sounds>,
+    mut reloaded: MessageReader<AssetEvent<AudioSample>>,
     fog: Option<Res<FogScene>>,
     preview: Res<VoicePreview>,
     listener: Single<&Transform, (With<SpatialListener2D>, Without<Voice>)>,
     riders: Query<(Entity, &Rendered, &IsAlive, &Grinding, Has<LocalRider>), With<Player>>,
-    mut voices: Query<(Entity, &mut Voice)>,
+    mut voices: Query<(Entity, &mut Voice, &SamplePlayer)>,
     mut next: Local<f64>,
     mut commands: Commands,
 ) {
-    for (entity, voice) in &voices {
+    let reloaded: Vec<_> = reloaded
+        .read()
+        .filter_map(|ev| match ev {
+            AssetEvent::Modified { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    for (entity, voice, player) in &voices {
         let gone = if voice.rider == PREVIEW {
             !preview.on
         } else {
             !riders.contains(voice.rider)
         };
-        if gone {
+        let sample = player.sample.id();
+        let stale = reloaded.contains(&sample)
+            || sounds
+                .0
+                .get(voice.layer.file(&bank))
+                .is_none_or(|s| s.id() != sample);
+        if gone || stale {
             commands.entity(entity).despawn();
         }
     }
@@ -357,7 +383,9 @@ fn pick_voices(
                 distance: rendered.head.distance(at),
                 threat: own.is_some_and(|own| grinding.touches(Contact::Trail(own))),
                 seen: fog.as_ref().is_none_or(|fog| fog.sees(rider)),
-                kept: voices.iter().any(|(_, v)| v.rider == rider && !v.dropped),
+                kept: voices
+                    .iter()
+                    .any(|(_, v, _)| v.rider == rider && !v.dropped),
             })
             .collect();
         let k = if IS_WEB {
@@ -366,7 +394,7 @@ fn pick_voices(
             spatial.voices
         };
         let picked = pick(candidates, k.min(OTHER_VOICES), spatial.hysteresis);
-        for (_, mut voice) in &mut voices {
+        for (_, mut voice, _) in &mut voices {
             let dropped = Some(voice.rider) != own
                 && voice.rider != PREVIEW
                 && !picked.contains(&voice.rider);
@@ -385,7 +413,7 @@ fn pick_voices(
         for &layer in layers {
             if !voices
                 .iter()
-                .any(|(_, v)| v.rider == rider && v.layer == layer)
+                .any(|(_, v, _)| v.rider == rider && v.layer == layer)
             {
                 spawn_voice(&mut commands, &bank, &sounds, rider, layer, own);
             }
@@ -402,12 +430,7 @@ fn spawn_voice(
     layer: Layer,
     own: bool,
 ) {
-    let file = match layer {
-        Layer::Engine => &bank.engine.file,
-        Layer::Grind => &bank.grind.file,
-        Layer::Squeal => &bank.squeal.file,
-    };
-    let Some(sample) = sounds.0.get(file) else {
+    let Some(sample) = sounds.0.get(layer.file(bank)) else {
         return;
     };
     // shortcut: a silent layer (no grind, no squeal) keeps playing at gain 0;
@@ -848,6 +871,7 @@ mod tests {
             .init_resource::<Session>()
             .insert_resource(State::new(PlayMode::Local))
             .init_resource::<Spectator>()
+            .add_message::<AssetEvent<AudioSample>>()
             .add_systems(Update, (pick_voices, drive_voices).chain());
         app.world_mut()
             .spawn((SpatialListener2D, Transform::default()));

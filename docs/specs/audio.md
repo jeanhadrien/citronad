@@ -122,15 +122,23 @@ assets/audio/
 
 ## Dev loop
 
-Desktop with the workbench (`just client`): saved files reload live.
+Desktop with the workbench (`just client`): saved files reload live (files
+under `crates/client/assets/`, Bevy's file watcher).
 
 - A one-shot: used by its next play. A loop or a stem: what plays restarts
-  (stems together, from bar 1). `sounds.toml`: applied at once.
+  (stems together, from bar 1). `sounds.toml`: applied at once; a new loop
+  or stem file name, or a new `bpm`, restarts it too. `[spatial]` reaches a
+  playing loop when it restarts.
+- A `sounds.toml` that does not parse: the last good bank keeps playing, the
+  log has a warning with the key and line, and F10 > Audio shows it in red.
 - **F10 > Audio** edits the bank live (mix, spatial, voices, music states,
   every event), plays any event, shows the last cues and the music state, and
   overrides your own voice (speed, grind, squeal) to hear 3x in a tunnel from
-  the menu. **Save** writes `sounds.toml` back, keeping comments and order;
-  **Reload** reads it again.
+  the menu. **Save** writes only the values you changed into `sounds.toml`;
+  comments, order and spacing stay. **Reload** reads the file again (undo).
+  **Reset** goes back to the file. **Export changes** lists what Save would
+  write.
+- The release build (no `workbench` feature) has no file watcher and no Save.
 - Browser: no live reload; rebuild and refresh.
 
 Add a sound: make a file, put it in `assets/audio/sfx/`, point the event at it

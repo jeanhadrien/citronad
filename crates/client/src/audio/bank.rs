@@ -344,9 +344,10 @@ impl Bank {
 #[derive(Resource, Default)]
 pub struct Sounds(pub HashMap<String, Handle<AudioSample>>);
 
-/// Keeps the bank asset loaded (and watched, with the file watcher).
+/// Keeps the bank asset loaded (and watched, with the file watcher). Its
+/// asset is the last good load of the file.
 #[derive(Resource)]
-struct BankHandle(Handle<Bank>);
+pub(crate) struct BankHandle(pub(crate) Handle<Bank>);
 
 #[derive(TypePath, Default)]
 struct BankLoader;
@@ -447,6 +448,49 @@ mod tests {
     fn unknown_key_is_an_error_naming_it() {
         let err = toml::from_str::<Bank>("[event.ui_move]\ngain = -3.0\n").unwrap_err();
         assert!(err.to_string().contains("gain"), "{err}");
+    }
+
+    #[test]
+    fn a_broken_reload_keeps_the_last_good_bank() {
+        use bevy::asset::LoadState;
+        let dir = std::env::temp_dir().join(format!("tron-zero-bank-{}", std::process::id()));
+        let file = dir.join(BANK_PATH);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[mix]\nmusic_db = -3.0\n").unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin {
+                file_path: dir.display().to_string(),
+                watch_for_changes_override: Some(false),
+                ..default()
+            },
+        ));
+        add_bank(&mut app);
+        let settle = |app: &mut App, done: &dyn Fn(&World) -> bool| {
+            for _ in 0..1000 {
+                app.update();
+                if done(app.world()) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            panic!("the bank never settled");
+        };
+        settle(&mut app, &|w| w.resource::<Bank>().mix.music_db == -3.0);
+
+        std::fs::write(&file, "[mix]\nmusic_db = \"loud\"\n").unwrap();
+        app.world().resource::<AssetServer>().reload(BANK_PATH);
+        settle(&mut app, &|w| {
+            let handle = &w.resource::<BankHandle>().0;
+            matches!(
+                w.resource::<AssetServer>().load_state(handle),
+                LoadState::Failed(_)
+            )
+        });
+        app.update();
+        assert_eq!(app.world().resource::<Bank>().mix.music_db, -3.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

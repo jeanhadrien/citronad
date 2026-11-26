@@ -1,14 +1,23 @@
 //! The Audio tab: the live sound bank, a rider voice from sliders, the cue
 //! log, the music state and the audio thread's load. The bank's numbers edit
 //! live (`Res<Bank>` is read every frame); strings and lists show read only.
+//! Save writes the values that differ from `sounds.toml` into it, keeping the
+//! rest of the file as it is; Reload reads it again. Reset goes back to the
+//! file as last loaded.
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use bevy::asset::LoadState;
+use bevy::asset::io::file::FileAssetReader;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
+use toml_edit::{DocumentMut, Item, Value};
 
 use super::{Field, Workbench, WorldAction};
-use crate::audio::bank::Bank;
+use crate::audio::bank::{BANK_PATH, Bank, BankHandle};
 use crate::audio::cue::{Cue, CueLog, Sfx};
 use crate::audio::music::{MusicDirector, MusicState};
 use crate::audio::voice::VoicePreview;
@@ -35,8 +44,6 @@ pub fn add_audio_tab(app: &mut App) {
             Field::new("drain", "drain").range(0.0, 1.0),
         ],
     );
-    // shortcut: Reset goes to the neutral `Bank::default()`, not to the file;
-    // S11's Reload is the undo. Upgrade if resetting by habit hurts.
     Workbench::expose_custom::<Bank>(
         app,
         AUDIO_TAB,
@@ -55,12 +62,178 @@ pub fn add_audio_tab(app: &mut App) {
         bank_export,
     );
     Workbench::head_for(app, AUDIO_TAB, audio_head);
+    app.init_resource::<FileLine>()
+        .add_systems(PreUpdate, follow_file.run_if(resource_exists::<BankHandle>));
 }
 
-/// The panel's export is for constants; the bank's is a file. S11 prints the
-/// keys that differ from `sounds.toml` here, next to Save and Reload.
-fn bank_export(_: &World) -> String {
-    String::new()
+/// The last Save or Reload, for the head.
+#[derive(Resource, Default)]
+struct FileLine(String);
+
+/// Each load of the file becomes what Reset goes back to.
+fn follow_file(
+    mut events: MessageReader<AssetEvent<Bank>>,
+    banks: Res<Assets<Bank>>,
+    handle: Res<BankHandle>,
+    mut bench: ResMut<Workbench>,
+) {
+    let id = handle.0.id();
+    for ev in events.read() {
+        if (ev.is_added(id) || ev.is_modified(id))
+            && let Some(file) = banks.get(id)
+        {
+            bench.set_default(file.clone());
+        }
+    }
+}
+
+/// The values the live bank changed from the file as last loaded: what Save
+/// writes.
+fn bank_export(world: &World) -> String {
+    let file = world
+        .get_resource::<BankHandle>()
+        .zip(world.get_resource::<Assets<Bank>>())
+        .and_then(|(handle, banks)| banks.get(&handle.0));
+    let (Some(file), Some(live)) = (file, world.get_resource::<Bank>()) else {
+        return String::new();
+    };
+    let changes = match diff(file, live) {
+        Ok(changes) => changes,
+        Err(e) => return format!("# {BANK_PATH}: {e}"),
+    };
+    let lines: Vec<String> = changes
+        .iter()
+        .map(|c| format!("{} = {} # was {}", c.path.join("."), c.now, c.was))
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("# {BANK_PATH} (Save writes these):\n{}", lines.join("\n"))
+}
+
+/// One value the live bank changed from the file: its key path, both values.
+struct Change {
+    path: Vec<String>,
+    was: String,
+    now: Value,
+}
+
+/// Both banks as the game reads them, written out the same way, so a value
+/// differs only when the game would hear a difference.
+fn diff(file: &Bank, live: &Bank) -> Result<Vec<Change>, String> {
+    let doc = |bank: &Bank| -> Result<DocumentMut, String> {
+        let text = toml::to_string(bank).map_err(|e| e.to_string())?;
+        text.parse()
+            .map_err(|e: toml_edit::TomlError| e.to_string())
+    };
+    let mut changes = Vec::new();
+    walk(
+        doc(file)?.as_item(),
+        doc(live)?.as_item(),
+        &mut Vec::new(),
+        &mut changes,
+    );
+    Ok(changes)
+}
+
+fn walk(file: &Item, live: &Item, path: &mut Vec<String>, changes: &mut Vec<Change>) {
+    if let Some(table) = live.as_table_like() {
+        for (key, item) in table.iter() {
+            path.push(key.to_owned());
+            walk(file.get(key).unwrap_or(&Item::None), item, path, changes);
+            path.pop();
+        }
+    } else if let Some(now) = live.as_value() {
+        let was = file.as_value().map(|v| v.to_string()).unwrap_or_default();
+        if was != now.to_string() {
+            let mut now = now.clone();
+            now.decor_mut().clear();
+            changes.push(Change {
+                path: path.clone(),
+                was: was.trim().to_owned(),
+                now,
+            });
+        }
+    }
+}
+
+/// `text` with the values `live` changed from it rewritten in place (a key
+/// the file lacks goes at the end of its table); comments, order and spacing
+/// stay as they were.
+fn merge(text: &str, live: &Bank) -> Result<(String, Vec<Change>), String> {
+    let file: Bank = toml::from_str(text).map_err(|e| e.to_string())?;
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let changes = diff(&file, live)?;
+    for change in &changes {
+        let mut item = doc.as_item_mut();
+        for key in &change.path {
+            if item.is_none() {
+                *item = toml_edit::table();
+            }
+            item = &mut item[key.as_str()];
+        }
+        match item.as_value_mut() {
+            Some(old) => {
+                let decor = old.decor().clone();
+                *old = change.now.clone();
+                *old.decor_mut() = decor;
+            }
+            None => *item = Item::Value(change.now.clone()),
+        }
+    }
+    Ok((doc.to_string(), changes))
+}
+
+/// `sounds.toml` where the asset server reads it and its watcher sees it:
+/// `BEVY_ASSET_ROOT`, else `CARGO_MANIFEST_DIR` (`cargo run`), else the exe's
+/// folder, then `AssetPlugin`'s default `assets/` (kept by `main.rs`).
+fn bank_file() -> Result<PathBuf, String> {
+    let root = FileAssetReader::get_base_path().join("assets");
+    let path = root.join(BANK_PATH);
+    let real = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("Cannot find {}: {e}", p.display()))
+    };
+    // A link must not take the write out of the assets folder.
+    if !real(&path)?.starts_with(real(&root)?) {
+        return Err(format!(
+            "Not saved: {} is outside the assets folder {}",
+            path.display(),
+            root.display()
+        ));
+    }
+    Ok(path)
+}
+
+/// The live bank's changes into the file; the file watcher then reloads it.
+fn write_bank(live: &Bank) -> Result<String, String> {
+    let path = bank_file()?;
+    let shown = path.display();
+    let text = fs::read_to_string(&path).map_err(|e| format!("Cannot read {shown}: {e}"))?;
+    let (saved, changes) =
+        merge(&text, live).map_err(|e| format!("Not saved: {shown} does not parse: {e}"))?;
+    if changes.is_empty() {
+        return Ok(format!("Nothing to save: {shown} has these values"));
+    }
+    fs::write(&path, saved).map_err(|e| format!("Cannot write {shown}: {e}"))?;
+    let keys: Vec<String> = changes.iter().map(|c| c.path.join(".")).collect();
+    info!(file = %shown, "Sound bank saved: {}", keys.join(", "));
+    Ok(format!("Saved {} values to {shown}", changes.len()))
+}
+
+fn save(world: &mut World) {
+    let line = write_bank(world.resource::<Bank>()).unwrap_or_else(|e| {
+        warn!("{e}");
+        e
+    });
+    world.resource_mut::<FileLine>().0 = line;
+}
+
+fn reload(world: &mut World) {
+    world.resource::<AssetServer>().reload(BANK_PATH);
+    world.resource_mut::<FileLine>().0 = format!("Reloaded {BANK_PATH}");
 }
 
 fn audio_head(ui: &mut egui::Ui, world: &World, asked: &mut Vec<WorldAction>) -> bool {
@@ -68,7 +241,23 @@ fn audio_head(ui: &mut egui::Ui, world: &World, asked: &mut Vec<WorldAction>) ->
         ui.label("Audio is off: no output device.");
         return false;
     }
-    // S11: Save and Reload buttons go here.
+    ui.horizontal(|ui| {
+        if ui.button("Save").clicked() {
+            asked.push(Box::new(save));
+        }
+        if ui.button("Reload").clicked() {
+            asked.push(Box::new(reload));
+        }
+        ui.label(&world.resource::<FileLine>().0);
+    });
+    if let Some(handle) = world.get_resource::<BankHandle>()
+        && let LoadState::Failed(error) = world.resource::<AssetServer>().load_state(&handle.0)
+    {
+        ui.colored_label(
+            egui::Color32::LIGHT_RED,
+            format!("{BANK_PATH} does not load, the last good bank plays: {error}"),
+        );
+    }
     let load = world
         .get_resource::<DiagnosticsStore>()
         .and_then(|store| store.get(&AudioDiagnosticsPlugin::AUDIO_BLOCK))
@@ -132,5 +321,77 @@ fn cue_line(cue: &Cue) -> String {
             format!("{} x{pitch:.2}{at}", sfx.name())
         }
         Cue::Stop(sfx) => format!("stop {}", sfx.name()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHIPPED: &str = include_str!("../../assets/audio/sounds.toml");
+
+    #[test]
+    fn save_rewrites_only_the_edited_values_and_keeps_the_rest_of_the_file() {
+        // A trailing comment on an edited value stays too.
+        let text = SHIPPED.replace("pan_threshold = 0.6\n", "pan_threshold = 0.6 # JH\n");
+        let mut live: Bank = toml::from_str(&text).unwrap();
+        assert_eq!(merge(&text, &live).unwrap().0, text, "nothing edited");
+
+        live.mix.music_db = -9.5;
+        live.spatial.pan_threshold = 0.45;
+        live.spatial.voices = 5;
+        live.engine.pitch_hz = [50.0, 170.0];
+        live.event.death.files.push("sfx/rezz.wav".into());
+        let (saved, changes) = merge(&text, &live).unwrap();
+        let mut paths: Vec<String> = changes.iter().map(|c| c.path.join(".")).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "engine.pitch_hz",
+                "event.death.files",
+                "mix.music_db",
+                "spatial.pan_threshold",
+                "spatial.voices"
+            ]
+        );
+        let edited: Vec<(&str, &str)> = text
+            .lines()
+            .zip(saved.lines())
+            .filter(|(was, now)| was != now)
+            .collect();
+        assert_eq!(text.lines().count(), saved.lines().count());
+        assert_eq!(
+            edited.iter().map(|(_, now)| *now).collect::<Vec<_>>(),
+            [
+                "music_db = -9.5",
+                "pan_threshold = 0.45 # JH",
+                "voices = 5",
+                "pitch_hz = [50.0, 170.0]",
+                r#"files = ["sfx/derez.wav", "sfx/rezz.wav"]"#,
+            ]
+        );
+        let back: Bank = toml::from_str(&saved).unwrap();
+        assert!(
+            diff(&back, &live).unwrap().is_empty(),
+            "the saved file reads as the live bank"
+        );
+    }
+
+    #[test]
+    fn save_adds_an_edited_key_the_file_lacks_to_its_table() {
+        let text = "# trims\n[mix]\nmusic_db = -6.0\n\n# ducks\n[mix.duck]\nmenu_db = -6.0\n";
+        let mut live: Bank = toml::from_str(text).unwrap();
+        assert_eq!(
+            merge(text, &live).unwrap().0,
+            text,
+            "a missing key at its default stays out"
+        );
+        live.mix.effects_db = -2.0;
+        let (saved, _) = merge(text, &live).unwrap();
+        assert_eq!(
+            saved,
+            "# trims\n[mix]\nmusic_db = -6.0\neffects_db = -2.0\n\n# ducks\n[mix.duck]\nmenu_db = -6.0\n"
+        );
     }
 }

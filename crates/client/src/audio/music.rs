@@ -281,25 +281,45 @@ struct Stem(usize);
 
 /// Once every stem the bank names is loaded, start them all at one instant
 /// (one loaded late would play out of step), silent; the director fades in.
+/// Other stems named, a stem file replaced on disk (a playing sample keeps its
+/// old buffer) or another beat grid: the set stops and starts again.
 fn start_stems(
     time: Res<Time<Audio>>,
     bank: Res<Bank>,
     sounds: Res<Sounds>,
     samples: Res<Assets<AudioSample>>,
-    stems: Query<(), With<Stem>>,
+    mut reloaded: MessageReader<AssetEvent<AudioSample>>,
+    stems: Query<(Entity, &Stem, &SamplePlayer)>,
     mut clock: ResMut<MusicClock>,
     mut director: ResMut<MusicDirector>,
     mut commands: Commands,
 ) {
+    let named = &bank.music.stems;
+    let files = [&named.bed, &named.pulse, &named.drums, &named.peak];
     if !stems.is_empty() {
+        let mut playing = [None; 4];
+        for (_, stem, player) in &stems {
+            playing[stem.0] = Some(player.sample.id());
+        }
+        let wanted = files.map(|f| sounds.0.get(f).map(Handle::id));
+        let replaced = reloaded.read().any(|ev| match ev {
+            AssetEvent::Modified { id } => playing.contains(&Some(*id)),
+            _ => false,
+        });
+        let regrid = clock
+            .start
+            .is_some_and(|start| *clock != MusicClock::new(start, &bank.music));
+        if playing != wanted || replaced || regrid {
+            for (stem, ..) in &stems {
+                commands.entity(stem).despawn();
+            }
+            info!("Music stems or bpm changed: the set restarts");
+        }
         return;
     }
-    let named = &bank.music.stems;
+    reloaded.clear();
     let mut loaded = Vec::new();
-    for (i, file) in [&named.bed, &named.pulse, &named.drums, &named.peak]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, file) in files.into_iter().enumerate() {
         if file.is_empty() {
             continue;
         }
@@ -720,5 +740,64 @@ mod tests {
         let tuned = shipped().mix.duck;
         assert!(ducks.bus_db(Bus::Music, &tuned) < 0.0, "down, not up");
         assert_eq!(ducks.bus_db(Bus::Interface, &tuned), 0.0);
+    }
+
+    #[test]
+    fn the_stems_restart_on_another_file_a_replaced_file_or_another_bpm() {
+        use bevy::ecs::system::RunSystemOnce;
+        use std::num::NonZeroU32;
+
+        let mut world = World::new();
+        world.init_resource::<Time<Audio>>();
+        world.init_resource::<MusicClock>();
+        world.init_resource::<MusicDirector>();
+        world.init_resource::<Messages<AssetEvent<AudioSample>>>();
+        let mut samples = Assets::<AudioSample>::default();
+        let rate = NonZeroU32::new(48_000).unwrap();
+        let mut sounds = Sounds::default();
+        for file in ["bed.ogg", "pulse.ogg", "bed2.ogg"] {
+            let sample = samples.add(AudioSample::new(vec![vec![0.0; 4]], rate));
+            sounds.0.insert(file.into(), sample);
+        }
+        let pulse = sounds.0["pulse.ogg"].id();
+        world.insert_resource(samples);
+        world.insert_resource(sounds);
+        let mut bank = shipped();
+        bank.music.stems = crate::audio::bank::Stems {
+            bed: "bed.ogg".into(),
+            pulse: "pulse.ogg".into(),
+            ..default()
+        };
+        world.insert_resource(bank);
+
+        fn stems(world: &mut World) -> usize {
+            world.run_system_once(start_stems).unwrap();
+            world.query::<&Stem>().iter(world).count()
+        }
+        fn plays_on(world: &mut World) {
+            let mut ids = world.query_filtered::<Entity, With<Stem>>();
+            let before: Vec<Entity> = ids.iter(world).collect();
+            assert_eq!(stems(world), 2);
+            assert_eq!(ids.iter(world).collect::<Vec<_>>(), before, "no restart");
+        }
+        fn restarts(world: &mut World) {
+            assert_eq!(stems(world), 0, "the set stops");
+            assert_eq!(stems(world), 2, "and starts again");
+        }
+        assert_eq!(stems(&mut world), 2, "the named stems start");
+        plays_on(&mut world);
+
+        world.resource_mut::<Bank>().music.stems.bed = "bed2.ogg".into();
+        restarts(&mut world);
+        plays_on(&mut world);
+        world.write_message(AssetEvent::<AudioSample>::Modified { id: pulse });
+        restarts(&mut world);
+        world
+            .resource_mut::<Messages<AssetEvent<AudioSample>>>()
+            .clear();
+        plays_on(&mut world);
+        world.resource_mut::<Bank>().music.bpm *= 2.0;
+        restarts(&mut world);
+        plays_on(&mut world);
     }
 }
