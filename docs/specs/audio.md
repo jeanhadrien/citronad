@@ -20,9 +20,12 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
 - Pitch changes glide (speed, turns, doppler), so nothing steps or zips.
 - **Moments:** your turns click, deaths derez, respawns rezz, speed tiers
   whoosh, the kill feed ticks, your kills chime on the beat (higher with each
-  kill in a round).
-- **Match:** 3-2-1 ticks, a riser into GO, round and match stingers (win, lose,
-  draw), a "final round" and a "duel" stinger, ticks in the last 5 seconds.
+  kill since you were last dead, so each round starts low).
+- **Match:** 3-2-1 ticks, a riser into GO, round stingers (win, lose, draw),
+  a "final round" and a "duel" stinger, ticks in a round's last seconds. The
+  match ends on a match stinger: win if you took the final round, else over
+  (no match winner is replicated; it follows the banner). How many seconds
+  tick is in the bank (`countdown_secs`, `last_secs`).
 - **Music:** four looped stems (`bed`, `pulse`, `drums`, `peak`), started
   together once all are loaded, that fade in and out with the match. The
   state is the first that holds: menu (no game on screen), tutorial,
@@ -39,19 +42,24 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
 Rules:
 
 - **Sound follows the picture.** A rider hidden by fog makes no sound at all
-  (`docs/specs/fog.md`); it is heard as soon as part of its body shows. Its
-  voice fades out and in over a short time (`fog_fade_ms`). Its
-  death is only heard as the kill-feed tick.
+  (`docs/specs/fog.md`); it is heard as soon as part of its body shows.
+  Hidden, its voice is silent at once (a fade out would let you follow it);
+  shown, it fades in over `fog_fade_ms`. Its death is only heard as the
+  kill-feed tick.
   Without fog, off-screen riders are heard, fainter with distance.
 - **The listener is the rider the camera follows** (you, or the rider you
   spectate). Left of the screen is the left ear, also with camera rotation.
 - **Sound reads what is drawn.** A predicted death that the server takes back
   cuts its derez within 50 ms; a death re-predicted a few ticks later keeps
-  its derez (no second one).
+  its derez (no second one). The survivors retired at a round's end (and
+  every rider at a match start) make no derez: outside a round, only a death
+  with a kill line derezzes.
 - **One loud thing at a time:** stingers and deaths win over engines, engines
   over clicks. A limiter sits on the master bus.
 - A local game paused by the menu silences the world; music and menu keep going.
   A dead rider's engine stops at once (also at round end: survivors are retired).
+- No output device at start: the game runs silent. A device lost while
+  playing: silent until the game restarts (no crash).
 
 ## Event catalog (v1)
 
@@ -69,14 +77,16 @@ through fog.
 
 ```
 master (limiter)
- ├─ music      stems and stingers                     slider "Music"
+ ├─ music      stems (through the music filter),      slider "Music"
+ │             stingers (beside it)
  ├─ effects    deaths, rezz, tiers, clicks, countdown  slider "Effects"
  ├─ engines    every rider voice                      slider "Engines"
  └─ interface  menu, kill feed, chat, joins           slider "Interface"
 ```
 
-Music (and a little the engines) ducks under stingers, music under kill
-chimes; music, engines and effects duck while the menu is open online; the
+The stems duck under stingers and kill chimes (the engines a little under
+stingers), which stay clear of the music filter (menu, glass, tension); music, engines
+and effects duck while the menu is open online; the
 other riders duck while you are dead or under the amber rubber band. Round
 results, the duel and your kill chime wait for the next beat. Levels, ducks,
 distances and voice counts are all in the sound bank, not in code.

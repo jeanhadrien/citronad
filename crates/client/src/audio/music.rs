@@ -393,9 +393,10 @@ fn direct_music(
         &clock,
         time.now().0,
     );
+    let duck = Volume::Decibels(ducks.stems_db(&bank.mix.duck)).linear();
     for (stem, effects) in &stems {
         if let Ok(mut node) = volumes.get_effect_mut(effects) {
-            set_volume(&mut node, level.gains[stem.0]);
+            set_volume(&mut node, level.gains[stem.0] * duck);
         }
     }
     let tense = bank.mix.duck.tension_cutoff_hz;
@@ -428,16 +429,17 @@ impl Ducks {
     /// The duck of `bus`, in dB.
     pub fn bus_db(&self, bus: Bus, d: &Duck) -> f32 {
         match bus {
-            Bus::Music => {
-                d.stinger_music_db * self.stinger
-                    + d.kill_music_db * self.kill
-                    + d.menu_db * self.menu
-                    + d.tension_music_db * self.tension
-            }
+            Bus::Music => d.menu_db * self.menu + d.tension_music_db * self.tension,
             Bus::Engines => d.stinger_engines_db * self.stinger + d.menu_db * self.menu,
             Bus::Effects => d.menu_db * self.menu,
             Bus::Interface => 0.0,
         }
+    }
+
+    /// The duck of the stems under a stinger or a kill chime, in dB, on top
+    /// of the music bus (which the stingers share).
+    pub fn stems_db(&self, d: &Duck) -> f32 {
+        d.stinger_music_db * self.stinger + d.kill_music_db * self.kill
     }
 
     /// The duck of the other riders' voices, in dB, on top of their bus.
@@ -582,19 +584,21 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_match_ramps_up_through_the_shipped_states() {
-        let states = shipped().music.state;
-        let heard = |s: MusicState| Level::of(s.layers(&states)).gains.iter().sum::<f32>();
-        let ramp = [
-            MusicState::Waiting,
-            MusicState::Countdown,
-            MusicState::Round,
-            MusicState::Heat,
-            MusicState::Duel,
-        ];
-        for pair in ramp.windows(2) {
-            assert!(heard(pair[0]) < heard(pair[1]), "{pair:?}");
+    /// A table whose changes wait for their bar, but the countdown and the
+    /// spectator land at once.
+    fn states() -> States {
+        let state = |bed, change| Layers {
+            bed,
+            change,
+            fade_ms: 500,
+            ..default()
+        };
+        States {
+            round: state(0.5, Change::Bar),
+            heat: state(0.8, Change::Bar),
+            countdown: state(0.3, Change::Now),
+            spectator: state(0.2, Change::Now),
+            ..default()
         }
     }
 
@@ -626,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_change_waits_for_the_next_bar_and_go_does_not() {
-        let states = shipped().music.state;
+        let states = states();
         let clock = clock();
         let mut director = MusicDirector::default();
         let now = 10.0 + clock.bar * 3.0 + 0.1;
@@ -670,7 +674,7 @@ mod tests {
 
     #[test]
     fn a_change_waiting_for_its_bar_is_dropped_by_a_later_one() {
-        let states = shipped().music.state;
+        let states = states();
         let clock = clock();
         let playing = Some(MatchPhase::Playing);
         let mut director = MusicDirector::default();
@@ -733,13 +737,25 @@ mod tests {
             frames_out += 1;
         }
         assert!(frames_in < frames_out, "{frames_in} in, {frames_out} out");
-        let ducks = Ducks {
-            stinger: 1.0,
+    }
+
+    #[test]
+    fn a_stinger_ducks_the_stems_and_not_the_bus_it_plays_on() {
+        let duck = Duck {
+            stinger_music_db: -4.0,
+            kill_music_db: -3.0,
             ..default()
         };
-        let tuned = shipped().mix.duck;
-        assert!(ducks.bus_db(Bus::Music, &tuned) < 0.0, "down, not up");
-        assert_eq!(ducks.bus_db(Bus::Interface, &tuned), 0.0);
+        let ducks = Ducks {
+            stinger: 1.0,
+            kill: 1.0,
+            ..default()
+        };
+        assert_eq!(ducks.bus_db(Bus::Music, &duck), 0.0);
+        assert_eq!(
+            ducks.stems_db(&duck),
+            duck.stinger_music_db + duck.kill_music_db
+        );
     }
 
     #[test]

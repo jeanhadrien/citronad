@@ -1,18 +1,16 @@
 //! Game moments to sound cues. Cue systems read drawn state and messages and
 //! write [`Cue`]s; they never touch seedling, so they run on a plain `World`.
 
-use std::collections::VecDeque;
-
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use game::tutorial::{Phase, TutorialStatus};
 use shared::protocol::{KillCause, RespawnOutcome};
 use shared::{
-    Arena, DisplayName, IsAlive, LifeGeneration, MatchPhase, MatchStatus, Player, Rubber, Score,
+    Arena, DisplayName, IsAlive, LifeGeneration, MatchPhase, MatchStatus, Player, Rubber,
     SimParams, SpeedMult,
 };
 
-use super::bank::{Bank, Tiers};
+use super::bank::{Bank, Music, Tiers};
 use super::music::MusicDirector;
 use super::{AudioSet, AudioSettings, Bus, Fader};
 use crate::chat::{ChatLog, KillNotice};
@@ -213,12 +211,13 @@ impl Cue {
 
 /// The last cues and when they were asked (`Time<Real>` seconds), for the
 /// workbench's log.
+#[cfg(feature = "workbench")]
 #[derive(Resource, Default)]
-pub struct CueLog(pub VecDeque<(f64, Cue)>);
+pub struct CueLog(pub std::collections::VecDeque<(f64, Cue)>);
 
-const CUE_LOG_LEN: usize = 50;
-
+#[cfg(feature = "workbench")]
 fn log_cues(mut cues: MessageReader<Cue>, time: Res<Time<Real>>, mut log: ResMut<CueLog>) {
+    const CUE_LOG_LEN: usize = 50;
     for cue in cues.read() {
         if log.0.len() == CUE_LOG_LEN {
             log.0.pop_front();
@@ -228,35 +227,31 @@ fn log_cues(mut cues: MessageReader<Cue>, time: Res<Time<Real>>, mut log: ResMut
 }
 
 pub(super) fn add_cues(app: &mut App) {
+    #[cfg(feature = "workbench")]
     app.init_resource::<CueLog>()
-        .add_message::<Cue>()
-        .add_systems(Update, log_cues.in_set(AudioSet::Play))
-        .add_systems(
-            Update,
-            (
-                ui_cues,
-                fader_preview,
-                life_cues,
-                tier_cues,
-                alarm_cues,
-                turn_cues,
-                kill_cues,
-                match_cues,
-                menu_cues,
-                rebind_cues,
-                chat_cues,
-                session_cues,
-                respawn_cues,
-                spectate_cues,
-                tutorial_cues,
-            )
-                .in_set(AudioSet::Cues),
-        );
+        .add_systems(Update, log_cues.in_set(AudioSet::Play));
+    app.add_message::<Cue>().add_systems(
+        Update,
+        (
+            ui_cues,
+            fader_preview,
+            life_cues,
+            tier_cues,
+            alarm_cues,
+            turn_cues,
+            kill_cues,
+            match_cues,
+            menu_cues,
+            rebind_cues,
+            chat_cues,
+            session_cues,
+            respawn_cues,
+            spectate_cues,
+            tutorial_cues,
+        )
+            .in_set(AudioSet::Cues),
+    );
 }
-
-/// The break clock ticks its last seconds ("3-2-1"); a round ticks its last.
-const COUNTDOWN_SECS: u16 = 3;
-const LAST_SECS: u16 = 5;
 
 /// The match as last seen. Stingers come from its changes, so a frame that
 /// repeats it plays nothing, and `MatchStatus` is replicated, never
@@ -272,17 +267,17 @@ struct MatchEdges {
 
 impl MatchEdges {
     /// The stingers of `status` after the last one seen. `me`: the own
-    /// rider's name; `match_won`: it tops the round wins; `alive`: riders
-    /// alive; `riser_at`: the break clock's second that starts the riser.
+    /// rider's name; `alive`: riders alive.
     fn step(
         &mut self,
         status: &MatchStatus,
         me: Option<&str>,
-        match_won: bool,
         alive: usize,
-        riser_at: Option<u16>,
+        music: &Music,
     ) -> Vec<Sfx> {
         use MatchPhase::*;
+        let riser_at = (music.riser_secs > 0.0).then(|| music.riser_secs.ceil() as u16);
+        let won = status.winner.as_deref().is_some_and(|w| Some(w) == me);
         let key = (status.round, status.phase, status.secs_left);
         let Some(was) = self.last.replace(key) else {
             // Joined under way: nothing for what already happened.
@@ -300,16 +295,14 @@ impl MatchEdges {
                         out.push(Sfx::FinalRound);
                     }
                 }
-                Intermission => out.push(match status.winner.as_deref() {
+                Intermission => out.push(match status.winner {
                     None => Sfx::RoundDraw,
-                    Some(winner) if Some(winner) == me => Sfx::RoundWin,
+                    Some(_) if won => Sfx::RoundWin,
                     Some(_) => Sfx::RoundLose,
                 }),
-                MatchOver => out.push(if match_won {
-                    Sfx::MatchWin
-                } else {
-                    Sfx::MatchOver
-                }),
+                // No match winner is replicated: the match ends on the final
+                // round's result, as the banner shows it.
+                MatchOver => out.push(if won { Sfx::MatchWin } else { Sfx::MatchOver }),
                 Free | Starting => {}
             }
         }
@@ -320,10 +313,12 @@ impl MatchEdges {
         let secs = status.secs_left.unwrap_or(0);
         if was != key {
             match status.phase {
-                Starting | Intermission | MatchOver if (1..=COUNTDOWN_SECS).contains(&secs) => {
+                Starting | Intermission | MatchOver
+                    if (1..=music.countdown_secs).contains(&secs) =>
+                {
                     out.push(Sfx::Countdown);
                 }
-                Playing if (1..=LAST_SECS).contains(&secs) => out.push(Sfx::LastSeconds),
+                Playing if (1..=music.last_secs).contains(&secs) => out.push(Sfx::LastSeconds),
                 _ => {}
             }
         }
@@ -346,15 +341,7 @@ fn match_cues(
     bank: Res<Bank>,
     tutorial: TutorialView,
     status: Query<&MatchStatus>,
-    riders: Query<
-        (
-            &IsAlive,
-            Option<&Score>,
-            Option<&DisplayName>,
-            Has<LocalRider>,
-        ),
-        With<Player>,
-    >,
+    riders: Query<(&IsAlive, Option<&DisplayName>, Has<LocalRider>), With<Player>>,
     mut edges: Local<MatchEdges>,
     mut director: ResMut<MusicDirector>,
     mut cues: MessageWriter<Cue>,
@@ -364,25 +351,18 @@ fn match_cues(
         director.duel = false;
         return;
     };
-    let own = riders.iter().find(|(.., own)| *own);
-    let name = own.and_then(|(_, _, name, _)| name).map(|n| n.0.as_str());
-    let wins = |score: Option<&Score>| score.map_or(0, |s| s.wins);
-    let best_other = riders
+    let name = riders
         .iter()
-        .filter(|(.., own)| !own)
-        .map(|(_, score, ..)| wins(score))
-        .max()
-        .unwrap_or(0);
-    // No match winner is replicated: the own rider tops the round wins alone.
-    let match_won = own.is_some_and(|(_, score, ..)| wins(score) > best_other);
+        .find(|(.., own)| *own)
+        .and_then(|(_, name, _)| name)
+        .map(|n| n.0.as_str());
     let alive = riders.iter().filter(|(alive, ..)| alive.0).count();
-    let riser = bank.music.riser_secs;
-    let riser_at = (riser > 0.0).then(|| riser.ceil() as u16);
-    for sfx in edges.step(status, name, match_won, alive, riser_at) {
+    let music = &bank.music;
+    for sfx in edges.step(status, name, alive, music) {
         let mut pitch = 1.0;
         if sfx == Sfx::Countdown {
-            let step = i32::from(COUNTDOWN_SECS - status.secs_left.unwrap_or(0));
-            pitch = semitones(bank.music.countdown_semitones * step);
+            let step = music.countdown_secs - status.secs_left.unwrap_or(0);
+            pitch = semitones(music.countdown_semitones * i32::from(step));
         }
         cues.write(Cue::Play {
             sfx,
@@ -467,30 +447,61 @@ impl OwnDerez {
     }
 }
 
+/// How long after its kill line a drawn death still matches it: longer than
+/// the interpolation delay of the other riders.
+const KILL_LINE_SECS: f64 = 1.0;
+
 /// Deaths and respawns from the drawn lives. Own sounds are centered; the
 /// others are placed at their head, and only heard when the fog shows them.
+/// A round's survivors are retired (dead, trail gone) on the same tick as
+/// the round's last crash and the break: outside a round, only a death with
+/// a kill line derezzes.
 fn life_cues(
     time: Res<Time<Real>>,
     fx: Res<WorldFxParams>,
     fog: Option<Res<FogScene>>,
+    status: Query<&MatchStatus>,
+    mut notices: MessageReader<KillNotice>,
     riders: Query<
         (
             Entity,
             &Rendered,
             &IsAlive,
             Option<&LifeGeneration>,
+            Option<&DisplayName>,
             Has<LocalRider>,
         ),
         With<Player>,
     >,
     mut lives: Local<LifeEdges>,
     mut own: Local<OwnDerez>,
+    mut victims: Local<Vec<(String, f64)>>,
     mut cues: MessageWriter<Cue>,
 ) {
+    let now = time.elapsed_secs_f64();
+    victims.retain(|(_, at)| now - at < KILL_LINE_SECS);
+    victims.extend(
+        notices
+            .read()
+            .map(|KillNotice(line)| (line.victim.clone(), now)),
+    );
+    // Not in free play: an own predicted crash comes before its kill line, and
+    // bots are retired there only as the last human leaves.
+    let round_off = status
+        .single()
+        .is_ok_and(|s| !matches!(s.phase, MatchPhase::Free | MatchPhase::Playing));
     let mut own_edge = None;
-    for (rider, rendered, alive, generation, mine) in &riders {
-        let fresh = shared::polyline::length(&rendered.trail) < fx.fresh_spawn_trail;
-        let edge = lives.step(rider, (generation.copied(), alive.0), fresh);
+    for (rider, rendered, alive, generation, name, mine) in &riders {
+        let fresh = !lives.0.contains_key(&rider)
+            && shared::polyline::length(&rendered.trail) < fx.fresh_spawn_trail;
+        let mut edge = lives.step(rider, (generation.copied(), alive.0), fresh);
+        // shortcut: an own death the prediction missed counts only if its kill
+        // line comes in the same frame or before; hold the edge a few frames
+        // if a final crash is ever heard silent.
+        let killed = || name.is_some_and(|n| victims.iter().any(|(v, _)| *v == n.0));
+        if edge == Some(Edge::Death) && round_off && !killed() {
+            edge = None;
+        }
         if mine {
             own_edge = edge;
             continue;
@@ -508,7 +519,7 @@ fn life_cues(
             });
         }
     }
-    if let Some(cue) = own.step(own_edge, time.elapsed_secs_f64()) {
+    if let Some(cue) = own.step(own_edge, now) {
         cues.write(cue);
     }
     lives.0.retain(|rider, _| riders.contains(*rider));
@@ -643,28 +654,28 @@ fn semitones(n: i32) -> f32 {
 }
 
 /// Every kill line ticks (no position: the feed shows riders the fog hides). A
-/// kill by the own rider also chimes, one scale step higher per kill this round.
+/// kill by the own rider also chimes, one scale step higher per kill since it
+/// was last dead (every round starts with the riders retired).
 fn kill_cues(
     mut notices: MessageReader<KillNotice>,
     bank: Res<Bank>,
-    own: Query<&DisplayName, With<LocalRider>>,
-    status: Query<&MatchStatus>,
-    mut streak: Local<(u32, usize)>,
+    own: Query<(&DisplayName, &IsAlive), With<LocalRider>>,
+    mut streak: Local<usize>,
     mut cues: MessageWriter<Cue>,
 ) {
-    let round = status.single().map_or(0, |s| s.round);
-    if streak.0 != round {
-        *streak = (round, 0);
+    let own = own.single().ok();
+    if own.is_none_or(|(_, alive)| !alive.0) {
+        *streak = 0;
     }
     for KillNotice(line) in notices.read() {
         cues.write(Cue::play(Sfx::Feed));
         let KillCause::Trail { killer, .. } = &line.cause else {
             continue;
         };
-        if own.single().is_ok_and(|me| &me.0 == killer) {
+        if own.is_some_and(|(me, _)| &me.0 == killer) {
             let scale = &bank.music.kill_scale;
-            let step = scale.get(streak.1.min(scale.len().saturating_sub(1)));
-            streak.1 += 1;
+            let step = scale.get((*streak).min(scale.len().saturating_sub(1)));
+            *streak += 1;
             cues.write(Cue::Play {
                 sfx: Sfx::Kill,
                 at: None,
@@ -919,17 +930,69 @@ mod tests {
         assert_eq!(edges.step(racing, (None, true), true), Some(Edge::Rezz));
     }
 
-    #[test]
-    fn others_are_placed_at_their_head_and_the_own_rider_is_centered() {
+    fn life_app() -> App {
         let mut app = App::new();
         app.add_message::<Cue>()
+            .add_message::<KillNotice>()
             .init_resource::<Time<Real>>()
             .init_resource::<WorldFxParams>()
             .add_systems(Update, life_cues);
-        let racing = |head: Vec2| Rendered {
+        app
+    }
+
+    fn racing(head: Vec2) -> Rendered {
+        Rendered {
             head,
             trail: vec![head - Vec2::X * 1000.0, head],
+        }
+    }
+
+    #[test]
+    fn a_round_end_derezzes_its_last_crash_but_not_the_retired_survivors() {
+        let mut app = life_app();
+        let game = app
+            .world_mut()
+            .spawn(status(1, MatchPhase::Playing, 30, None))
+            .id();
+        let rider = |name: &str| {
+            (
+                Player,
+                racing(Vec2::ZERO),
+                IsAlive(true),
+                DisplayName(name.into()),
+            )
         };
+        let own = (rider("me"), LifeGeneration(1), LocalRider);
+        let own = app.world_mut().spawn(own).id();
+        let crasher = app.world_mut().spawn(rider("ann")).id();
+        let survivor = app.world_mut().spawn(rider("bob")).id();
+        assert_eq!(drain(&mut app), []);
+
+        // One server tick: ann crashes, the round ends, you and bob are retired.
+        let world = app.world_mut();
+        let over = status(1, MatchPhase::Intermission, 5, Some("me"));
+        world.entity_mut(game).insert(over);
+        for rider in [own, crasher, survivor] {
+            world.entity_mut(rider).insert(IsAlive(false));
+        }
+        world.write_message(KillNotice(KillLine {
+            victim: "ann".into(),
+            victim_color: 0,
+            cause: KillCause::Wall,
+        }));
+        assert_eq!(
+            drain(&mut app),
+            [Cue::Play {
+                sfx: Sfx::Death,
+                at: Some(Vec2::ZERO),
+                pitch: 1.0
+            }]
+        );
+    }
+
+    #[test]
+    fn others_are_placed_at_their_head_and_the_own_rider_is_centered() {
+        let mut app = life_app();
         let other_head = Vec2::new(300.0, -40.0);
         let own = (
             Player,
@@ -970,7 +1033,7 @@ mod tests {
             .add_message::<Cue>()
             .add_systems(Update, kill_cues);
         app.world_mut()
-            .spawn((LocalRider, DisplayName("me".into())));
+            .spawn((LocalRider, DisplayName("me".into()), IsAlive(true)));
         app
     }
 
@@ -1018,6 +1081,25 @@ mod tests {
     }
 
     #[test]
+    fn the_kill_streak_starts_again_after_the_own_rider_was_dead() {
+        let mut app = kill_app(vec![0, 12]);
+        let chimes = |app: &mut App| {
+            notice(app, "me");
+            drain(app).contains(&Cue::play(Sfx::Kill))
+        };
+        assert!(chimes(&mut app), "the first kill at the root");
+        assert!(!chimes(&mut app), "the second one higher");
+        // Dead or retired at a round end, then riding again.
+        let mut own = app
+            .world_mut()
+            .query_filtered::<&mut IsAlive, With<LocalRider>>();
+        own.single_mut(app.world_mut()).unwrap().0 = false;
+        app.update();
+        own.single_mut(app.world_mut()).unwrap().0 = true;
+        assert!(chimes(&mut app));
+    }
+
+    #[test]
     fn a_wall_death_ticks_but_never_chimes() {
         let mut app = kill_app(vec![0]);
         app.world_mut().write_message(KillNotice(KillLine {
@@ -1039,81 +1121,93 @@ mod tests {
         }
     }
 
+    /// A riser of 3 s, the last 3 s of a break and 5 s of a round tick.
+    fn music() -> Music {
+        Music {
+            riser_secs: 3.0,
+            countdown_secs: 3,
+            last_secs: 5,
+            ..default()
+        }
+    }
+
     #[test]
     fn each_stinger_plays_once_per_change_of_the_match() {
         use MatchPhase::*;
-        let riser = Some(3);
+        let music = music();
         let mut edges = MatchEdges::default();
-        let mut step = |s: &MatchStatus, alive: usize, match_won: bool| {
-            edges.step(s, Some("me"), match_won, alive, riser)
-        };
+        let mut step = |s: &MatchStatus, alive: usize| edges.step(s, Some("me"), alive, &music);
         let none: Vec<Sfx> = Vec::new();
+        assert_eq!(step(&status(1, Starting, 5, None), 0), none, "first sight");
+        assert_eq!(step(&status(1, Starting, 4, None), 0), none);
         assert_eq!(
-            step(&status(1, Starting, 5, None), 0, false),
-            none,
-            "first sight"
-        );
-        assert_eq!(step(&status(1, Starting, 4, None), 0, false), none);
-        assert_eq!(
-            step(&status(1, Starting, 3, None), 0, false),
+            step(&status(1, Starting, 3, None), 0),
             [Sfx::Riser, Sfx::Countdown]
         );
-        assert_eq!(step(&status(1, Starting, 3, None), 0, false), none);
-        assert_eq!(step(&status(1, Playing, 90, None), 4, false), [Sfx::Go]);
-        assert_eq!(step(&status(1, Playing, 90, None), 4, false), none);
-        assert_eq!(step(&status(1, Playing, 80, None), 3, false), none);
-        assert_eq!(step(&status(1, Playing, 70, None), 2, false), [Sfx::Duel]);
+        assert_eq!(step(&status(1, Starting, 3, None), 0), none);
+        assert_eq!(step(&status(1, Playing, 90, None), 4), [Sfx::Go]);
+        assert_eq!(step(&status(1, Playing, 90, None), 4), none);
+        assert_eq!(step(&status(1, Playing, 80, None), 3), none);
+        assert_eq!(step(&status(1, Playing, 70, None), 2), [Sfx::Duel]);
         // A death taken back and predicted again: still one duel.
-        assert_eq!(step(&status(1, Playing, 70, None), 3, false), none);
-        assert_eq!(step(&status(1, Playing, 69, None), 2, false), none);
+        assert_eq!(step(&status(1, Playing, 70, None), 3), none);
+        assert_eq!(step(&status(1, Playing, 69, None), 2), none);
         let won = status(1, Intermission, 5, Some("me"));
-        assert_eq!(step(&won, 0, false), [Sfx::RoundWin]);
-        assert_eq!(step(&won, 0, false), none);
+        assert_eq!(step(&won, 0), [Sfx::RoundWin]);
+        assert_eq!(step(&won, 0), none);
         let lost = status(2, Intermission, 5, Some("ann"));
-        assert_eq!(step(&status(2, Playing, 90, None), 2, false), [Sfx::Go]);
+        assert_eq!(step(&status(2, Playing, 90, None), 2), [Sfx::Go]);
         assert_eq!(
-            step(&status(2, Playing, 90, None), 2, false),
+            step(&status(2, Playing, 90, None), 2),
             none,
             "never more than two"
         );
-        assert_eq!(step(&lost, 0, false), [Sfx::RoundLose]);
+        assert_eq!(step(&lost, 0), [Sfx::RoundLose]);
         assert_eq!(
-            step(&status(3, Playing, 90, None), 3, false),
+            step(&status(3, Playing, 90, None), 3),
             [Sfx::Go, Sfx::FinalRound]
         );
+        assert_eq!(step(&status(3, Intermission, 5, None), 0), [Sfx::RoundDraw]);
         assert_eq!(
-            step(&status(3, Intermission, 5, None), 0, false),
-            [Sfx::RoundDraw]
+            step(&status(3, MatchOver, 5, Some("me")), 0),
+            [Sfx::MatchWin],
+            "the final round taken"
         );
         assert_eq!(
-            step(&status(3, MatchOver, 5, None), 0, true),
-            [Sfx::MatchWin]
-        );
-        assert_eq!(
-            step(&status(3, MatchOver, 3, None), 0, true),
+            step(&status(3, MatchOver, 3, Some("me")), 0),
             [Sfx::Riser, Sfx::Countdown]
+        );
+        assert_eq!(step(&status(1, Playing, 90, None), 3), [Sfx::Go]);
+        assert_eq!(
+            step(&status(1, MatchOver, 5, Some("ann")), 0),
+            [Sfx::MatchOver]
         );
     }
 
     #[test]
     fn the_break_ticks_its_last_seconds_and_a_round_its_own_once_each() {
         use MatchPhase::*;
+        let music = music();
         let mut edges = MatchEdges::default();
         let mut run = |phase, secs: &[u16]| {
             secs.iter()
                 .flat_map(|&s| {
                     // Each second shows for two frames.
                     let status = status(1, phase, s, None);
-                    [(); 2].map(|_| edges.step(&status, None, false, 0, None))
+                    [(); 2].map(|_| edges.step(&status, None, 0, &music))
                 })
                 .flatten()
+                .filter(|&sfx| sfx != Sfx::Riser)
                 .collect::<Vec<_>>()
         };
         let ticks = |n| vec![Sfx::Countdown; n];
-        assert_eq!(run(Starting, &[5, 4, 3, 2, 1]), ticks(3));
+        assert_eq!(
+            run(Starting, &[5, 4, 3, 2, 1]),
+            ticks(usize::from(music.countdown_secs))
+        );
         assert_eq!(run(Playing, &[90, 6, 5, 4, 3, 2, 1]), {
             let mut want = vec![Sfx::Go];
-            want.extend([Sfx::LastSeconds; 5]);
+            want.extend(vec![Sfx::LastSeconds; usize::from(music.last_secs)]);
             want
         });
         assert_eq!(run(Intermission, &[5, 3]), [Sfx::RoundDraw, Sfx::Countdown]);
@@ -1239,8 +1333,8 @@ mod tests {
     fn joining_a_match_under_way_plays_no_stinger() {
         let mut edges = MatchEdges::default();
         let duel = status(1, MatchPhase::Playing, 70, None);
-        assert!(edges.step(&duel, Some("me"), false, 2, Some(3)).is_empty());
-        assert!(edges.step(&duel, Some("me"), false, 2, Some(3)).is_empty());
+        assert!(edges.step(&duel, Some("me"), 2, &music()).is_empty());
+        assert!(edges.step(&duel, Some("me"), 2, &music()).is_empty());
         assert!(!edges.duel, "it never had more than two in sight");
     }
 

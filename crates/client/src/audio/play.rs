@@ -15,7 +15,7 @@ use bevy_seedling::sample::SampleQueueLifetime;
 use super::bank::{Bank, Change, Sounds, Spatial};
 use super::cue::{Cue, Sfx};
 use super::music::MusicClock;
-use super::{AudioSet, Bus, EffectsPool, EnginePool, InterfacePool};
+use super::{AudioSet, Bus, EffectsPool, EnginePool, InterfacePool, StingerPool};
 
 /// On a one-shot entity: which moment it plays, so `Cue::Stop` can cut it.
 #[derive(Component, Debug)]
@@ -89,7 +89,7 @@ pub(super) fn play_cues(
             ));
         }
         match sfx.bus() {
-            Bus::Music => one.insert(MusicPool),
+            Bus::Music => one.insert(StingerPool),
             Bus::Effects => one.insert(EffectsPool),
             Bus::Engines => one.insert(EnginePool),
             Bus::Interface => one.insert(InterfacePool),

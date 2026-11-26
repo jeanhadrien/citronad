@@ -662,6 +662,11 @@ impl Mask {
         let at = |i: u32| Vec2::from_slice(&self.pos[i as usize]);
         self.idx.chunks_exact(3).any(|t| {
             let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+            // Most triangles are far: their box rules them out cheaply.
+            let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+            if (lo - p).max(p - hi).max(Vec2::ZERO).length() > radius {
+                return false;
+            }
             in_triangle(p, a, b, c)
                 || [(a, b), (b, c), (c, a)]
                     .into_iter()

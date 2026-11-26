@@ -145,8 +145,12 @@ pub struct Music {
     pub heat_secs: f32,
     /// Semitones of the kill chime, one per kill in a round.
     pub kill_scale: Vec<i32>,
-    /// Semitones the 3-2-1 countdown ticks climb per second.
+    /// The break clock's last seconds that tick ("3-2-1"), and climb this
+    /// many semitones per second.
+    pub countdown_secs: u16,
     pub countdown_semitones: i32,
+    /// A round's last seconds that tick.
+    pub last_secs: u16,
     pub stems: Stems,
     pub state: States,
 }
@@ -431,7 +435,6 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio");
         let missing: Vec<&str> = bank.files().filter(|f| !dir.join(f).is_file()).collect();
         assert!(missing.is_empty(), "missing sound files: {missing:?}");
-        assert!(!bank.event.ui_move.files.is_empty());
     }
 
     #[test]

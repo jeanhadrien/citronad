@@ -144,7 +144,8 @@ impl Layer {
 }
 
 /// On a voice loop: its rider and layer, and how present it is (0 to 1). It
-/// fades in when picked or shown, out when dropped or hidden by the fog.
+/// fades in when picked or shown, out when dropped; hidden by the fog, it is
+/// silent at once.
 #[derive(Component, Debug)]
 pub struct Voice {
     pub rider: Entity,
@@ -554,12 +555,13 @@ fn drive_voices(
         let seen = r
             .as_ref()
             .is_none_or(|r| r.own || fog.as_ref().is_none_or(|fog| fog.sees(r.entity)));
-        let (goal, fade_ms) = if voice.dropped {
-            (0.0, spatial.fade_ms)
-        } else {
-            (if seen { 1.0 } else { 0.0 }, spatial.fog_fade_ms)
+        // Hidden is silent at once: a fade out would let the ear follow the
+        // rider the picture lost. The volume node's own smoothing declicks it.
+        voice.level = match (seen, voice.dropped) {
+            (false, _) => 0.0,
+            (true, true) => ramp(voice.level, 0.0, dt, spatial.fade_ms),
+            (true, false) => ramp(voice.level, 1.0, dt, spatial.fog_fade_ms),
         };
-        voice.level = ramp(voice.level, goal, dt, fade_ms);
         if voice.dropped && voice.level <= 0.0 {
             commands.entity(entity).despawn();
             continue;
@@ -602,9 +604,9 @@ fn drive_voices(
             target.speed *= f64::from(doppler(head, velocity(r), ear, ear_v, spatial));
         }
 
-        let heard = r
-            .as_ref()
-            .is_none_or(|r| playing && r.alive.0 && r.rendered.is_finite());
+        let heard = seen
+            && r.as_ref()
+                .is_none_or(|r| playing && r.alive.0 && r.rendered.is_finite());
         if !input.own {
             target.gain *= others;
         }
@@ -946,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rider_the_fog_hides_fades_to_silence_and_back() {
+    fn a_rider_the_fog_hides_is_silent_at_once_and_fades_back_in() {
         let mut app = voice_app();
         let own = rider(&mut app, Vec2::ZERO, true);
         app.world_mut().entity_mut(own).insert(LocalRider);
@@ -961,7 +963,7 @@ mod tests {
         assert!(engine_gain(&mut app, other) > 0.0);
 
         app.insert_resource(FogScene::seeing([]));
-        frames(&mut app, fade_frames);
+        frames(&mut app, 1);
         assert_eq!(engine_gain(&mut app, other), 0.0);
         assert!(
             engine_gain(&mut app, own) > 0.0,

@@ -38,7 +38,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank`, previews a voice through `VoicePreview`, and saves the changed values into `sounds.toml` with `toml_edit`, the one write path into the assets). The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
 - `bench` — benchmark mode (`TRON_BENCH_*`; `crates/perf`'s `client-frame`).
 - `theme` — design tokens; new UI uses them.
-- `audio/` — `bevy_seedling` graph (buses = pools), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table). Spec: `docs/specs/audio.md`.
+- `audio/` — `bevy_seedling` graph (buses = pools; the music bus is two, stems through the music filter and stingers beside it), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table). Spec: `docs/specs/audio.md`.
 
 ## Rules
 
@@ -83,6 +83,8 @@ same code. It also plays the tutorial and a practice match as a local game
   writes only on an edit, keep it so. A playing loop keeps its sample and
   spatial node from spawn: a reload reaches it only by despawning it (voices
   and stems compare their sample with the bank's and watch `Modified`).
+  A drawn death outside a round is a retirement unless a kill line names
+  it.
 - **Telemetry:** a new metric gets its name in `telemetry::metric`, a fixed
   label vocabulary (never a player, an address or typed text) and a row in
   `PRIVACY.md`. Only `main.rs` installs the export.

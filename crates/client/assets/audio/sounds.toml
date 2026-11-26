@@ -11,7 +11,7 @@ engines_db = 0.0
 interface_db = 0.0
 
 # Ducks (dB): who goes down when something louder plays. Stingers duck the
-# music and the engines, a kill chime the music; the menu open online ducks
+# stems and the engines, a kill chime the stems; the menu open online ducks
 # music, engines and effects; your death ducks the other riders.
 [mix.duck]
 stinger_music_db = -4.0
@@ -50,7 +50,7 @@ voices = 6
 voices_web = 4
 # Fade of a voice that is dropped or picked.
 fade_ms = 100
-# Fade of a rider the fog hides or shows.
+# Fade in of a rider the fog shows (one it hides is silent at once).
 fog_fade_ms = 150
 
 # The engine hum. [a, b] pairs: at the room's min speed, at its max speed.
@@ -110,10 +110,13 @@ beats_per_bar = 4
 riser_secs = 3.0
 # Seconds left in a round from which it is the heat state.
 heat_secs = 15.0
-# Semitones of the kill chime: one step up per kill in a round.
+# Semitones of the kill chime: one step up per kill since your last death.
 kill_scale = [0, 2, 4, 7, 9, 12]
-# Semitones the 3-2-1 countdown ticks climb per second.
+# The break clock's last seconds tick (3-2-1), climbing these semitones per second.
+countdown_secs = 3
 countdown_semitones = 2
+# A round's last seconds tick.
+last_secs = 5
 
 # All stems the same length to the sample; they start together and loop.
 [music.stems]

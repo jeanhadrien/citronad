@@ -22,7 +22,8 @@
   <a id="privacy" href="https://github.com/jeanhadrien/tron-zero-rust/blob/main/PRIVACY.md"
      target="_blank" rel="noopener">Privacy</a>
   <!-- Browsers keep a page's AudioContext suspended until a gesture: remember
-       every context the game creates and resume them on the first one. -->
+       every context the game creates and resume it on every gesture (the
+       first ones may come while the game loads, before it has a context). -->
   <script>
     (() => {
       const contexts = [];
@@ -37,10 +38,8 @@
       window.AudioContext = Wrapped;
       if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
       const unlock = () => {
-        contexts.forEach((ctx) => ctx.resume());
-        if (contexts.some((ctx) => ctx.state !== "running")) return;
-        for (const type of ["pointerdown", "keydown", "touchstart"]) {
-          window.removeEventListener(type, unlock, true);
+        for (const ctx of contexts) {
+          if (ctx.state !== "running" && ctx.state !== "closed") ctx.resume();
         }
       };
       for (const type of ["pointerdown", "keydown", "touchstart"]) {

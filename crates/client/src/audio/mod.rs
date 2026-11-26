@@ -39,7 +39,8 @@ pub enum AudioSet {
     Play,
 }
 
-/// The mixer buses; each is the `VolumeNode` of its sampler pool.
+/// The mixer buses; each is the `VolumeNode` of its sampler pool (music: of
+/// the stems' and of the stingers').
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bus {
     Music,
@@ -48,7 +49,11 @@ pub enum Bus {
     Interface,
 }
 
-// The music pool is seedling's own `MusicPool` (unused by the empty template).
+// The stems' pool is seedling's own `MusicPool` (unused by the empty template).
+/// The stingers' pool: beside the stems, not through the music filter or the
+/// stems' ducks, so a stinger stands out of the music it ducks.
+#[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StingerPool;
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EffectsPool;
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
@@ -62,16 +67,20 @@ pub struct MusicFilter;
 
 /// Other riders that can have a voice at once; the bank's `voices` is held to it.
 pub(super) const OTHER_VOICES: usize = 6;
-/// Voice budget per pool: 4 stems + 4 stingers (riser, GO and final round
+/// Voice budget per pool: 4 stems; 4 stingers (riser, GO and final round
 /// meet at a round start); world one-shots; own engine, grind and squeal + 2
 /// loops per other rider, twice (as many fading out as heard) + the engines
-/// slider's preview; menu and feed.
-const MUSIC_VOICES: usize = 8;
+/// slider's preview + the workbench's voice preview; menu and feed.
+const MUSIC_VOICES: usize = 4;
+const STINGER_VOICES: usize = 4;
 const EFFECTS_VOICES: usize = 16;
-const ENGINE_VOICES: usize = 3 + 2 * 2 * OTHER_VOICES + 1;
+const ENGINE_VOICES: usize = 3 + 2 * 2 * OTHER_VOICES + 1 + 3;
 const INTERFACE_VOICES: usize = 4;
 /// A low-pass cutoff that lets everything through.
 pub(super) const OPEN_HZ: f32 = 20_000.0;
+/// The master limiter.
+const LIMITER_ATTACK_SECS: f32 = 0.003;
+const LIMITER_RELEASE_SECS: f32 = 0.15;
 
 /// The player's volumes and mute, saved with the preferences.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,8 +181,11 @@ pub fn add_audio(app: &mut App) {
     // without sound.
     app.init_resource::<AudioSettings>()
         .add_systems(Update, toggle_mute);
-    // seedling's stream start fails with no device, and Bevy's default error
-    // handler panics on it. The browser always reports one.
+    // seedling's stream start fails with no device: leave seedling out rather
+    // than run it with no stream. The browser always reports one.
+    // shortcut: losing the last device mid-game fails seedling's stream restart
+    // and Bevy's default error handler panics; handle seedling's restart error
+    // (not a global `warn` handler, which would hide our own bugs) if players hit it.
     if cpal::default_host().default_output_device().is_none() {
         warn!("No audio output device: the game runs silent");
         return;
@@ -246,7 +258,7 @@ pub(super) fn set_volume(node: &mut VolumeNode, linear: f32) {
 fn spawn_graph(mut commands: Commands) {
     commands
         .spawn((MainBus, VolumeNode::default()))
-        .chain_node(LimiterNode::new(0.003, 0.15))
+        .chain_node(LimiterNode::new(LIMITER_ATTACK_SECS, LIMITER_RELEASE_SECS))
         .connect(AudioGraphOutput);
     // Unrouted nodes go to `MainBus`.
     commands.spawn((
@@ -266,6 +278,11 @@ fn spawn_graph(mut commands: Commands) {
             sample_effects![VolumeNode::default()],
         ))
         .connect(MusicFilter);
+    commands.spawn((
+        SamplerPool(StingerPool),
+        Bus::Music,
+        PoolSize(1..=STINGER_VOICES),
+    ));
     commands.spawn((
         SamplerPool(EffectsPool),
         Bus::Effects,
