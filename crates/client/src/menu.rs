@@ -21,6 +21,7 @@ use bevy::window::PrimaryWindow;
 use ratatui::text::Line;
 
 use crate::account::{Accounts, RankedJoin, Standing};
+use crate::audio::{AudioSettings, Fader};
 use crate::browser::{self, BrowserRow, BrowserState, FetchStatus, ManagerConfig};
 use crate::chat::ChatState;
 use crate::connection::{AutoConnect, ConnectionPhase, Endpoint, IDLE_STATUS, Session};
@@ -50,6 +51,8 @@ pub enum MenuScreen {
     Settings,
     /// Color and shape of the player's rider, reached from Settings.
     Look,
+    /// Volumes and mute, reached from Settings.
+    Audio,
     Rooms,
     /// Ranked standings.
     Leaderboard,
@@ -88,7 +91,7 @@ impl MenuState {
             return;
         }
         match self.screen {
-            MenuScreen::Look => self.screen = MenuScreen::Settings,
+            MenuScreen::Look | MenuScreen::Audio => self.screen = MenuScreen::Settings,
             MenuScreen::Settings | MenuScreen::Rooms | MenuScreen::Leaderboard => {
                 self.screen = MenuScreen::Main;
             }
@@ -140,6 +143,7 @@ enum UiAction {
     GotoSettings,
     GotoRooms,
     GotoLook,
+    GotoAudio,
     GotoLeaderboard,
     BackToSettings,
     SetLookColor(u32),
@@ -175,6 +179,8 @@ enum UiAction {
     SetCameraRotation(bool),
     SetOverlay(OverlayLevel),
     SetTelemetry(bool),
+    SetFader(Fader, f32),
+    SetMute(bool),
     /// Open PRIVACY.md (what the telemetry sends) in the browser.
     OpenPrivacy,
 }
@@ -196,6 +202,8 @@ enum Cmd {
     CameraRotation,
     Overlay,
     Telemetry,
+    Fader(Fader),
+    Mute,
     Keys(TurnSide),
     /// Hue, saturation or value (0 to 2).
     Hsv(usize),
@@ -299,6 +307,7 @@ struct View<'a> {
     camera_rotation: bool,
     overlay: OverlayLevel,
     telemetry: bool,
+    audio: AudioSettings,
     /// Set when this launch exports nothing whatever the toggle says.
     telemetry_off: Option<&'static str>,
     bindings: &'a TurnBindings,
@@ -355,6 +364,7 @@ fn build(screen: MenuScreen, v: &View) -> (Screen, Vec<Cmd>) {
         MenuScreen::Main => main_screen(v),
         MenuScreen::Settings => settings_screen(v),
         MenuScreen::Look => look_screen(v),
+        MenuScreen::Audio => audio_screen(v),
         MenuScreen::Rooms => rooms_screen(v),
         MenuScreen::Leaderboard => leaderboard_screen(v),
     }
@@ -528,6 +538,7 @@ fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
         Cmd::Keys(TurnSide::Right),
     );
     b.action("Rider look", UiAction::GotoLook);
+    b.action("Audio", UiAction::GotoAudio);
     b.action("Reset defaults", UiAction::ResetBindings);
     b.action("Back", UiAction::Back);
     let head = vec![centered("SETTINGS", t.accent), Line::default()];
@@ -544,6 +555,36 @@ fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
         )
         .collect();
     b.done(v.params.wide, head, 0, foot, 0)
+}
+
+fn audio_screen(v: &View) -> (Screen, Vec<Cmd>) {
+    let mut b = Rows::default();
+    for fader in Fader::ALL {
+        let level = v.audio.level(fader);
+        b.add(
+            Row::new(
+                fader.label(),
+                Kind::Slider {
+                    frac: level.clamp(0.0, 1.0),
+                    text: format!("{:.0}%", level * 100.0),
+                },
+            ),
+            Cmd::Fader(fader),
+        );
+    }
+    b.add(
+        Row::new(
+            "Mute (F8)",
+            Kind::Choice {
+                opts: vec![Opt::new("Off"), Opt::new("On")],
+                cur: usize::from(v.audio.muted),
+            },
+        ),
+        Cmd::Mute,
+    );
+    b.action("Back", UiAction::BackToSettings);
+    let head = vec![centered("AUDIO", v.theme.accent), Line::default()];
+    b.done(v.params.wide, head, 0, vec![], 0)
 }
 
 fn look_screen(v: &View) -> (Screen, Vec<Cmd>) {
@@ -738,6 +779,8 @@ fn resolve(cmd: &Cmd, act: Act, hsv: Hsva) -> UiAction {
         (Cmd::CameraRotation, Act::Pick(_, k)) => UiAction::SetCameraRotation(k == 1),
         (Cmd::Overlay, Act::Pick(_, k)) => UiAction::SetOverlay(OverlayLevel::ALL[k]),
         (Cmd::Telemetry, Act::Pick(_, k)) => UiAction::SetTelemetry(k == 1),
+        (Cmd::Fader(fader), Act::Slide(_, f)) => UiAction::SetFader(*fader, f),
+        (Cmd::Mute, Act::Pick(_, k)) => UiAction::SetMute(k == 1),
         (Cmd::Preset, Act::Pick(_, k)) => UiAction::SetLookColor(PRESETS[k]),
         (Cmd::Shape, Act::Pick(_, k)) => UiAction::SetLookShape(RiderShape::ALL[k]),
         (Cmd::Hsv(part), Act::Slide(_, f)) => {
@@ -814,6 +857,7 @@ pub struct Ctx<'w> {
     camera: ResMut<'w, CameraSettings>,
     overlay: ResMut<'w, OverlayLevel>,
     telemetry: ResMut<'w, TelemetryChoice>,
+    audio: ResMut<'w, AudioSettings>,
     export: Option<Res<'w, TelemetryExport>>,
     look: ResMut<'w, Look>,
     browser: ResMut<'w, BrowserState>,
@@ -874,6 +918,7 @@ impl Ctx<'_> {
             camera_rotation: self.camera.rotate,
             overlay: *self.overlay,
             telemetry: self.telemetry.0,
+            audio: *self.audio,
             telemetry_off: self
                 .export
                 .as_deref()
@@ -1145,6 +1190,7 @@ fn apply(
         }
         UiAction::Back => menu.screen = MenuScreen::Main,
         UiAction::GotoLook => menu.screen = MenuScreen::Look,
+        UiAction::GotoAudio => menu.screen = MenuScreen::Audio,
         UiAction::BackToSettings => menu.screen = MenuScreen::Settings,
         // Equality guards: a write marks `Look` changed, which sends and saves.
         UiAction::SetLookColor(color) => {
@@ -1195,6 +1241,16 @@ fn apply(
         }
         UiAction::SetTelemetry(on) => {
             ctx.telemetry.set_if_neq(TelemetryChoice(on));
+        }
+        UiAction::SetFader(fader, level) => {
+            if ctx.audio.level(fader) != level {
+                ctx.audio.set_level(fader, level);
+            }
+        }
+        UiAction::SetMute(muted) => {
+            if ctx.audio.muted != muted {
+                ctx.audio.muted = muted;
+            }
         }
         UiAction::OpenPrivacy => {
             if let Err(e) = webbrowser::open(PRIVACY_URL) {
@@ -1367,9 +1423,11 @@ mod tests {
                 assert!(menu.open, "{screen:?} stays open");
                 assert_eq!(menu.screen, MenuScreen::Main);
             }
-            let menu = escape(true, MenuScreen::Look, phase);
-            assert!(menu.open, "stays open");
-            assert_eq!(menu.screen, MenuScreen::Settings);
+            for screen in [MenuScreen::Look, MenuScreen::Audio] {
+                let menu = escape(true, screen, phase);
+                assert!(menu.open, "stays open");
+                assert_eq!(menu.screen, MenuScreen::Settings);
+            }
         }
     }
 
@@ -1496,6 +1554,7 @@ mod tests {
             camera_rotation: false,
             overlay: OverlayLevel::Off,
             telemetry: true,
+            audio: AudioSettings::default(),
             telemetry_off: None,
             bindings: &bindings,
             rebind: &rebind,
@@ -1640,6 +1699,14 @@ mod tests {
         assert!(matches!(
             resolve(&Cmd::Effects, Act::Pick(1, 0), hsv),
             UiAction::SetEffects(false)
+        ));
+        assert!(matches!(
+            resolve(&Cmd::Fader(Fader::Music), Act::Slide(1, 0.5), hsv),
+            UiAction::SetFader(Fader::Music, 0.5)
+        ));
+        assert!(matches!(
+            resolve(&Cmd::Mute, Act::Pick(5, 1), hsv),
+            UiAction::SetMute(true)
         ));
         assert!(matches!(
             resolve(&Cmd::Keys(TurnSide::Left), Act::Remove(2, 1), hsv),

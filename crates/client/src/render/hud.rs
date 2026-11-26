@@ -9,6 +9,7 @@ use lightyear::prelude::{Client, Link};
 use ratatui::layout::{Alignment, Margin, Rect};
 use shared::{Arena, IsAlive, Player, Rubber, SimParams, SpeedMult};
 
+use crate::audio::AudioSettings;
 use crate::menu::MenuState;
 use crate::play::{GameView, LocalRider};
 use crate::sim::NetSim;
@@ -76,7 +77,8 @@ pub struct PingShown {
 }
 
 /// Top-right badge while playing: measured ping and (loudly) whether the
-/// network is being simulated, so it is never mistaken for real conditions.
+/// network is being simulated, so it is never mistaken for real conditions,
+/// and whether the sound is muted.
 /// Unlike the gauges it stays up while dead.
 pub fn draw_status_badge(
     mut tui: ResMut<Tui>,
@@ -86,6 +88,7 @@ pub fn draw_status_badge(
     params: Res<HudParams>,
     time: Res<Time<Real>>,
     sim: Option<Res<NetSim>>,
+    audio: Option<Res<AudioSettings>>,
     links: Query<&Link, With<Client>>,
     mut shown: Local<PingShown>,
 ) {
@@ -106,6 +109,9 @@ pub fn draw_status_badge(
     }
     if let Some(sim) = sim {
         lines.push(backed(vec![text(sim.label(), theme.warn)]));
+    }
+    if audio.is_some_and(|audio| audio.muted) {
+        lines.push(backed(vec![text("MUTED", theme.warn)]));
     }
     let area = tui.area().inner(Margin::new(1, 1));
     stack(&mut tui.buf, area, Alignment::Right, false, lines);

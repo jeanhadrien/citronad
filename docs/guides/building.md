@@ -130,7 +130,7 @@ The server crate depends on Bevy with default features off (`bevy_log`,
 cargo build --release -p tron-zero-client
 ```
 
-Output: `target/release/tron-zero-client.exe`. Distribute the `.exe` alongside any required runtime DLLs (none expected for a static release build; verify with a clean-machine test).
+Output: `target/release/tron-zero-client.exe`. Distribute the `.exe` with the `crates/client/assets` folder next to it as `assets/` (the sounds; the release zip does this). Bevy reads `assets/` from the exe's folder, or from `crates/client/assets` under `cargo run`; to run `target/release/*.exe` in place, set `BEVY_ASSET_ROOT=crates/client`. No runtime DLLs are expected for a static release build; verify with a clean-machine test.
 
 ## Client - WASM (web)
 

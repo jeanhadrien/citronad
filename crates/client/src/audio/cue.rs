@@ -3,8 +3,8 @@
 
 use bevy::prelude::*;
 
-use super::{AudioSet, Bus};
-use crate::menu::UiSound;
+use super::{AudioSet, AudioSettings, Bus, Fader};
+use crate::menu::{MenuScreen, MenuState, UiSound};
 
 /// The closed list of sound moments. Each has an `[event.<name>]` table in the
 /// bank; its bus is design, so it is fixed here.
@@ -48,10 +48,12 @@ pub enum Sfx {
     MatchWin,
     MatchOver,
     Kill,
+    /// The engines slider's sample: the engine loop, once.
+    EnginePreview,
 }
 
 impl Sfx {
-    pub const ALL: [Sfx; 38] = [
+    pub const ALL: [Sfx; 39] = [
         Sfx::OwnDeath,
         Sfx::Death,
         Sfx::OwnRezz,
@@ -90,6 +92,7 @@ impl Sfx {
         Sfx::MatchWin,
         Sfx::MatchOver,
         Sfx::Kill,
+        Sfx::EnginePreview,
     ];
 
     /// The `[event.<name>]` key.
@@ -133,6 +136,7 @@ impl Sfx {
             Sfx::MatchWin => "match_win",
             Sfx::MatchOver => "match_over",
             Sfx::Kill => "kill",
+            Sfx::EnginePreview => "engine_preview",
         }
     }
 
@@ -147,6 +151,7 @@ impl Sfx {
             | TutorialPass | TutorialFail | TutorialDone => Bus::Interface,
             Riser | Go | RoundWin | RoundLose | RoundDraw | FinalRound | Duel | MatchWin
             | MatchOver | Kill => Bus::Music,
+            EnginePreview => Bus::Engines,
         }
     }
 }
@@ -176,7 +181,42 @@ impl Cue {
 
 pub(super) fn add_cues(app: &mut App) {
     app.add_message::<Cue>()
-        .add_systems(Update, ui_cues.in_set(AudioSet::Cues));
+        .add_systems(Update, (ui_cues, fader_preview).in_set(AudioSet::Cues));
+}
+
+/// Seconds between slider previews, so a drag is not a burst of sounds.
+const PREVIEW_GAP_SECS: f64 = 0.25;
+
+/// A volume moved on the open Audio screen plays a sample of its bus.
+fn fader_preview(
+    audio: Res<AudioSettings>,
+    menu: Res<MenuState>,
+    time: Res<Time<Real>>,
+    mut seen: Local<Option<AudioSettings>>,
+    mut last: Local<f64>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let before = seen.replace(*audio);
+    let now = time.elapsed_secs_f64();
+    let (true, Some(before)) = (menu.open && menu.screen == MenuScreen::Audio, before) else {
+        return;
+    };
+    if now - *last < PREVIEW_GAP_SECS {
+        return;
+    }
+    let Some(fader) = Fader::ALL
+        .into_iter()
+        .find(|&f| audio.level(f) != before.level(f))
+    else {
+        return;
+    };
+    *last = now;
+    cues.write(Cue::play(match fader {
+        Fader::Master | Fader::Interface => Sfx::UiMove,
+        Fader::Music => Sfx::Go,
+        Fader::Effects => Sfx::Death,
+        Fader::Engines => Sfx::EnginePreview,
+    }));
 }
 
 pub(super) fn ui_cues(mut ui: MessageReader<UiSound>, mut cues: MessageWriter<Cue>) {

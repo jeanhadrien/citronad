@@ -16,6 +16,7 @@ use shared::protocol::sanitize_name;
 use shared::{PlayerColor, RiderShape};
 
 use crate::account::{Accounts, SavedAccount};
+use crate::audio::AudioSettings;
 use crate::look::{Look, random_look};
 use crate::render::{CameraSettings, FxSettings, OverlayLevel};
 use crate::settings::{Binding, PlayerName, TurnBindings};
@@ -56,6 +57,9 @@ pub struct SavedConfig {
     /// Rider shape; `None` (or an unknown name) means "roll one".
     #[serde(deserialize_with = "lenient")]
     pub rider_shape: Option<RiderShape>,
+    /// Volumes and mute; `None` (or an unreadable block) means the defaults.
+    #[serde(deserialize_with = "lenient")]
+    pub audio: Option<AudioSettings>,
     /// Anonymous ranked accounts, by manager base URL.
     pub accounts: BTreeMap<String, SavedAccount>,
 }
@@ -95,6 +99,11 @@ impl SavedConfig {
     /// The telemetry toggle to start with.
     pub fn telemetry(&self) -> TelemetryChoice {
         TelemetryChoice(self.telemetry.unwrap_or(true))
+    }
+
+    /// The volumes to start with (the file is a trust boundary).
+    pub fn audio(&self) -> AudioSettings {
+        self.audio.unwrap_or_default().clamped()
     }
 
     /// The theme to start with.
@@ -267,6 +276,7 @@ pub fn persist_preferences(
     camera: Res<CameraSettings>,
     overlay: Res<OverlayLevel>,
     telemetry: Res<TelemetryChoice>,
+    audio: Res<AudioSettings>,
     look: Res<Look>,
     accounts: Res<Accounts>,
     time: Res<Time<Real>>,
@@ -284,6 +294,7 @@ pub fn persist_preferences(
         || camera.is_changed()
         || overlay.is_changed()
         || telemetry.is_changed()
+        || audio.is_changed()
         || look.is_changed()
         || accounts.is_changed()
     {
@@ -309,6 +320,7 @@ pub fn persist_preferences(
         camera_rotation: Some(camera.rotate),
         overlay: Some(*overlay),
         telemetry: Some(telemetry.0),
+        audio: Some(*audio),
         rider_color: Some(look.color),
         rider_shape: Some(look.shape),
         accounts: accounts.0.clone(),
@@ -344,6 +356,11 @@ mod tests {
             camera_rotation: Some(true),
             overlay: Some(OverlayLevel::Net),
             telemetry: Some(false),
+            audio: Some(AudioSettings {
+                music: 0.25,
+                muted: true,
+                ..default()
+            }),
             rider_color: Some(0x12_34AB),
             rider_shape: Some(RiderShape::Hexagon),
             accounts: BTreeMap::from([(
@@ -361,6 +378,7 @@ mod tests {
         assert_eq!(loaded.bindings(), bindings);
         assert_eq!(loaded.overlay(), OverlayLevel::Net);
         assert_eq!(loaded.telemetry(), TelemetryChoice(false));
+        assert_eq!(loaded.audio(), config.audio.unwrap());
         assert_eq!(SavedConfig::default().telemetry(), TelemetryChoice(true));
         let (look, rolled) = loaded.look();
         assert!(!rolled, "a complete saved look is never re-rolled");
@@ -474,6 +492,35 @@ mod tests {
     }
 
     #[test]
+    fn audio_settings_survive_old_files_garbage_and_partial_blocks() {
+        let old: SavedConfig = serde_json::from_str(r#"{ "player_name": "Neo" }"#).unwrap();
+        assert_eq!(old.audio(), AudioSettings::default());
+        let garbage: SavedConfig =
+            serde_json::from_str(r#"{ "player_name": "Neo", "audio": "loud" }"#).unwrap();
+        assert_eq!(garbage.audio, None);
+        assert_eq!(garbage.name().0, "Neo");
+        let partial: SavedConfig =
+            serde_json::from_str(r#"{ "audio": { "music": 7.0, "muted": true } }"#).unwrap();
+        let audio = partial.audio();
+        assert_eq!((audio.music, audio.muted), (1.0, true));
+        assert_eq!(audio.master, AudioSettings::default().master);
+    }
+
+    #[test]
+    fn changing_the_volume_saves_it() {
+        let path = temp_file("audio-change");
+        let mut world = persist_world(path.clone());
+        let mut schedule = Schedule::default();
+        schedule.add_systems(persist_preferences);
+        frame(&mut world, &mut schedule, 1);
+        world.resource_mut::<AudioSettings>().muted = true;
+        frame(&mut world, &mut schedule, 100);
+        frame(&mut world, &mut schedule, 600);
+        assert!(load_from(&path).audio().muted);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
     fn saving_replaces_the_file_atomically_and_leaves_no_temp_file() {
         let path = temp_file("atomic");
         let first = SavedConfig {
@@ -506,6 +553,7 @@ mod tests {
         world.init_resource::<CameraSettings>();
         world.init_resource::<OverlayLevel>();
         world.init_resource::<TelemetryChoice>();
+        world.init_resource::<AudioSettings>();
         world.init_resource::<Look>();
         world.init_resource::<Accounts>();
         world.insert_resource(Preferences {
@@ -572,6 +620,7 @@ mod tests {
             camera_rotation: None,
             overlay: None,
             telemetry: None,
+            audio: None,
             rider_color: None,
             rider_shape: None,
             accounts: BTreeMap::new(),

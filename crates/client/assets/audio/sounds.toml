@@ -374,3 +374,8 @@ priority = 90
 [event.kill]
 files = ["sfx/chime.wav"]
 priority = 90
+
+# The engines slider's preview: the engine loop, once.
+[event.engine_preview]
+files = ["engine/engine.wav"]
+gain_db = -6.0

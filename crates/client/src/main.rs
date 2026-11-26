@@ -71,6 +71,7 @@ fn main() {
     app.insert_resource(saved.fx());
     app.insert_resource(saved.camera());
     app.insert_resource(saved.overlay());
+    app.insert_resource(saved.audio());
     let (look, rolled) = saved.look();
     if rolled {
         // First launch (or an unreadable part): keep the roll across launches.

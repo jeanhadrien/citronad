@@ -20,7 +20,8 @@ Then (the scripts do the same thing; both refuse a mismatched CLI version):
 ```
 
 Output is `web/dist` (`index.html`, `tron-zero-client.js`,
-`tron-zero-client_bg.wasm`). Set `TRONZERO_MANAGER_URL` to bake the lobby URL
+`tron-zero-client_bg.wasm`, `assets/audio/`). The page resumes the browser's
+audio context on the first click or key press (the script in `index.html`). Set `TRONZERO_MANAGER_URL` to bake the lobby URL
 into the build; without it the page falls back to `http://localhost:3001`
 (override with `?MANAGER_URL=...` on a local dev host only).
 

@@ -14,8 +14,8 @@ GitHub Pages and rolls the game server image out to the GCE VM).
 2. Merge the `release-please` PR it opens (one PR bumps shared/server/client
    together — linked versions).
 3. Wait for the `deploy` workflow on that merge (~10–20 min, Bevy release
-   build). It attaches `tron-zero-client-vX.Y.Z-windows-x86_64.zip` to the
-   `client-vX.Y.Z` Release.
+   build). It attaches `tron-zero-client-vX.Y.Z-windows-x86_64.zip` (the exe and
+   its `assets/` folder, which must stay next to it) to the `client-vX.Y.Z` Release.
 4. Share this link (always points at the newest Release):
    `https://github.com/jeanhadrien/tron-zero-rust/releases/latest`
 

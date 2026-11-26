@@ -7,7 +7,7 @@
   1. cargo build --profile $CargoProfile --target wasm32-unknown-unknown
   2. wasm-bindgen --target web   (CLI version must equal the wasm-bindgen crate in Cargo.lock)
   3. wasm-opt -O3                (only with -WasmOpt; see web/README.md)
-  4. copy web/index.html
+  4. copy web/index.html and the sounds (crates/client/assets/audio)
 
   One-time setup:
     rustup target add wasm32-unknown-unknown
@@ -53,6 +53,9 @@ if ($WasmOpt) {
 }
 
 Copy-Item (Join-Path $PSScriptRoot 'index.html') $dist
+# Bevy fetches `assets/audio/...` relative to the page.
+New-Item -ItemType Directory (Join-Path $dist 'assets') | Out-Null
+Copy-Item (Join-Path $root 'crates/client/assets/audio') (Join-Path $dist 'assets') -Recurse
 $cname = Join-Path $PSScriptRoot 'CNAME'
 if (Test-Path $cname) { Copy-Item $cname $dist }
 $size = (Get-Item $wasm).Length

@@ -250,6 +250,7 @@ pub struct Events {
     pub match_win: Event,
     pub match_over: Event,
     pub kill: Event,
+    pub engine_preview: Event,
 }
 
 impl Events {
@@ -293,6 +294,7 @@ impl Events {
             Sfx::MatchWin => &self.match_win,
             Sfx::MatchOver => &self.match_over,
             Sfx::Kill => &self.kill,
+            Sfx::EnginePreview => &self.engine_preview,
         }
     }
 }

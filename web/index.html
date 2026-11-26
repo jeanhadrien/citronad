@@ -21,6 +21,33 @@
   <!-- What the game's anonymous telemetry sends (Settings has the toggle). -->
   <a id="privacy" href="https://github.com/jeanhadrien/tron-zero-rust/blob/main/PRIVACY.md"
      target="_blank" rel="noopener">Privacy</a>
+  <!-- Browsers keep a page's AudioContext suspended until a gesture: remember
+       every context the game creates and resume them on the first one. -->
+  <script>
+    (() => {
+      const contexts = [];
+      const Native = window.AudioContext || window.webkitAudioContext;
+      if (!Native) return;
+      const Wrapped = function (...args) {
+        const ctx = new Native(...args);
+        contexts.push(ctx);
+        return ctx;
+      };
+      Wrapped.prototype = Native.prototype;
+      window.AudioContext = Wrapped;
+      if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
+      const unlock = () => {
+        contexts.forEach((ctx) => ctx.resume());
+        if (contexts.some((ctx) => ctx.state !== "running")) return;
+        for (const type of ["pointerdown", "keydown", "touchstart"]) {
+          window.removeEventListener(type, unlock, true);
+        }
+      };
+      for (const type of ["pointerdown", "keydown", "touchstart"]) {
+        window.addEventListener(type, unlock, true);
+      }
+    })();
+  </script>
   <script type="module">
     import init from "./tron-zero-client.js";
 

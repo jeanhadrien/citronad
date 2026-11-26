@@ -50,7 +50,8 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           $zip = "tron-zero-$env:TAG-windows-x86_64.zip"
-          Compress-Archive -Path target/release/tron-zero-client.exe -DestinationPath $zip
+          # `assets/` next to the exe is where Bevy looks for the sounds.
+          Compress-Archive -Path target/release/tron-zero-client.exe, crates/client/assets -DestinationPath $zip
           "zip=$zip" >> $env:GITHUB_OUTPUT
 
       # `gh release upload` answers "release not found" on this release even
