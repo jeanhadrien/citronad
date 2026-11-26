@@ -49,6 +49,10 @@ pub struct Duck {
     pub death_others_db: f32,
     pub rubber_others_db: f32,
     pub menu_db: f32,
+    /// The music under the HUD's amber rubber band, at empty rubber: a trim
+    /// and a low-pass (0 = none).
+    pub tension_music_db: f32,
+    pub tension_cutoff_hz: f32,
     pub attack_ms: u32,
     pub release_ms: u32,
 }
@@ -131,9 +135,14 @@ pub struct Tiers {
 #[derive(Reflect, Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Music {
+    /// 0: no beat grid, every change lands at once.
     pub bpm: f32,
     pub beats_per_bar: u32,
+    /// The riser's length: it starts when the break clock shows this (rounded
+    /// up), and the music is in its countdown state from then.
     pub riser_secs: f32,
+    /// Seconds left in a round from which it plays the heat state (0 = never).
+    pub heat_secs: f32,
     /// Semitones of the kill chime, one per kill in a round.
     pub kill_scale: Vec<i32>,
     pub stems: Stems,
@@ -164,7 +173,8 @@ pub struct States {
     pub tutorial: Layers,
 }
 
-/// Stem gains (0..1), the music filter and trim of one music state.
+/// Stem gains (0..1), the music filter (0 = open) and trim of one music
+/// state, when a change to it lands and how long it fades.
 #[derive(Reflect, Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Layers {
@@ -175,6 +185,7 @@ pub struct Layers {
     pub cutoff_hz: f32,
     pub gain_db: f32,
     pub change: Change,
+    pub fade_ms: u32,
 }
 
 /// When a music change lands.

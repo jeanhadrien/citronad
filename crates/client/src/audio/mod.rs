@@ -7,6 +7,7 @@
 
 pub mod bank;
 pub mod cue;
+pub mod music;
 pub mod play;
 pub mod voice;
 
@@ -14,6 +15,7 @@ use bank::Bank;
 use bevy::prelude::*;
 use bevy_seedling::firewheel::cpal::cpal::{self, traits::HostTrait};
 use bevy_seedling::prelude::*;
+use music::Ducks;
 use serde::{Deserialize, Serialize};
 
 use crate::chat::ChatState;
@@ -60,10 +62,11 @@ pub struct MusicFilter;
 
 /// Other riders that can have a voice at once; the bank's `voices` is held to it.
 pub(super) const OTHER_VOICES: usize = 6;
-/// Voice budget per pool: 4 stems + 2 stingers; world one-shots; own engine,
-/// grind and squeal + 2 loops per other rider, twice (as many fading out as
-/// heard) + the engines slider's preview; menu and feed.
-const MUSIC_VOICES: usize = 6;
+/// Voice budget per pool: 4 stems + 4 stingers (riser, GO and final round
+/// meet at a round start); world one-shots; own engine, grind and squeal + 2
+/// loops per other rider, twice (as many fading out as heard) + the engines
+/// slider's preview; menu and feed.
+const MUSIC_VOICES: usize = 8;
 const EFFECTS_VOICES: usize = 16;
 const ENGINE_VOICES: usize = 3 + 2 * 2 * OTHER_VOICES + 1;
 const INTERFACE_VOICES: usize = 4;
@@ -190,6 +193,7 @@ pub fn add_audio(app: &mut App) {
     cue::add_cues(app);
     play::add_play(app);
     voice::add_voices(app);
+    music::add_music(app);
 }
 
 /// F8, except while a key binding is being captured or the chat box is open.
@@ -204,11 +208,13 @@ fn toggle_mute(
     }
 }
 
-/// The sliders and the bank's trims onto the buses; mute silences the master.
-/// Compared before writing: a pool's node appears a frame after it is spawned.
+/// The sliders, the bank's trims and the ducks onto the buses; mute silences
+/// the master. Compared before writing: a pool's node appears a frame after
+/// it is spawned.
 fn bus_volumes(
     audio: Res<AudioSettings>,
     bank: Res<Bank>,
+    ducks: Res<Ducks>,
     mut buses: Query<(&Bus, &mut VolumeNode)>,
     mut main: Single<&mut VolumeNode, (With<MainBus>, Without<Bus>)>,
 ) {
@@ -222,8 +228,9 @@ fn bus_volumes(
             Bus::Engines => (audio.engines, bank.mix.engines_db),
             Bus::Interface => (audio.interface, bank.mix.interface_db),
         };
-        let gain =
-            perceptual.perceptual_to_volume(level).linear() * Volume::Decibels(trim_db).linear();
+        let duck_db = ducks.bus_db(*bus, &bank.mix.duck);
+        let gain = perceptual.perceptual_to_volume(level).linear()
+            * Volume::Decibels(trim_db + duck_db).linear();
         set_volume(&mut node, gain);
     }
 }
@@ -249,11 +256,13 @@ fn spawn_graph(mut commands: Commands) {
             ..default()
         },
     ));
+    // Full from the start: the four stems must all get a voice in the frame
+    // they are queued, to start on the same instant.
     commands
         .spawn((
             SamplerPool(MusicPool),
             Bus::Music,
-            PoolSize(1..=MUSIC_VOICES),
+            PoolSize(MUSIC_VOICES..=MUSIC_VOICES),
             sample_effects![VolumeNode::default()],
         ))
         .connect(MusicFilter);
@@ -294,6 +303,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<AudioSettings>()
             .init_resource::<Bank>()
+            .init_resource::<Ducks>()
             .add_systems(Update, bus_volumes);
         let main = app.world_mut().spawn((MainBus, VolumeNode::default())).id();
         let music = app
@@ -333,6 +343,8 @@ mod tests {
         app.add_message::<UiSound>()
             .add_message::<Cue>()
             .init_resource::<Time<Real>>()
+            .init_resource::<Time<Audio>>()
+            .init_resource::<music::MusicClock>()
             .add_systems(Update, (cue::ui_cues, play::play_cues).chain());
         let mut bank = Bank::default();
         bank.event.ui_move.files = vec!["ui/blip.wav".into()];

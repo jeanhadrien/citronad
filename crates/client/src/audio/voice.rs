@@ -18,6 +18,7 @@ use shared::{
 };
 
 use super::bank::{Bank, Sounds, Spatial};
+use super::music::Ducks;
 use super::play::spatial_node;
 use super::{AudioSet, EnginePool, OPEN_HZ, OTHER_VOICES, set_volume};
 use crate::platform::IS_WEB;
@@ -401,10 +402,13 @@ struct Drain {
 }
 
 /// Every voice follows its rider as drawn this frame. Silent while the rider
-/// is dead, the game is not on screen or a local game is paused.
+/// is dead, the game is not on screen or a local game is paused. The other
+/// riders duck under the own death and rubber tension (not the engines bus,
+/// which would duck the own engine too).
 fn drive_voices(
     time: Res<Time>,
     bank: Res<Bank>,
+    ducks: Res<Ducks>,
     view: GameView,
     spectator: Res<Spectator>,
     fog: Option<Res<FogScene>>,
@@ -459,6 +463,7 @@ fn drive_voices(
         .and_then(|rider| riders.get(rider).ok())
         .map_or(Vec2::ZERO, |r| velocity(&r));
     let own = own.map(|r| r.entity);
+    let others = db(ducks.others_db(&bank.mix.duck));
 
     for (entity, mut voice, mut playback, effects, transform) in &mut voices {
         let Ok(r) = riders.get(voice.rider) else {
@@ -505,6 +510,9 @@ fn drive_voices(
         }
 
         let heard = playing && r.alive.0 && r.rendered.is_finite();
+        if !r.own {
+            target.gain *= others;
+        }
         let speed = glide(playback.speed, target.speed, dt, bank.engine.glide_ms);
         if playback.speed != speed {
             playback.speed = speed;
@@ -534,7 +542,7 @@ fn drive_voices(
 }
 
 /// `level` moved toward `goal`, all the way in `ms`.
-fn ramp(level: f32, goal: f32, dt: f32, ms: u32) -> f32 {
+pub(super) fn ramp(level: f32, goal: f32, dt: f32, ms: u32) -> f32 {
     let step = if ms == 0 {
         1.0
     } else {
@@ -763,6 +771,7 @@ mod tests {
         app.insert_resource(Sounds(sounds.into_iter().collect()))
             .insert_resource(bank)
             .init_resource::<Time>()
+            .init_resource::<Ducks>()
             .init_resource::<Session>()
             .insert_resource(State::new(PlayMode::Local))
             .init_resource::<Spectator>()

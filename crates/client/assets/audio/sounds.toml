@@ -10,14 +10,20 @@ effects_db = 0.0
 engines_db = 0.0
 interface_db = 0.0
 
-# Ducks (dB): who goes down when something louder plays.
+# Ducks (dB): who goes down when something louder plays. Stingers duck the
+# music and the engines, a kill chime the music; the menu open online ducks
+# music, engines and effects; your death ducks the other riders.
 [mix.duck]
 stinger_music_db = -4.0
 stinger_engines_db = -2.0
 kill_music_db = -3.0
 death_others_db = -3.0
-rubber_others_db = -3.0
 menu_db = -6.0
+# Rubber tension: under the HUD's amber band the music closes toward this
+# low-pass and trim (reached at empty rubber), and the other riders duck.
+rubber_others_db = -3.0
+tension_music_db = -3.0
+tension_cutoff_hz = 1200.0
 attack_ms = 50
 release_ms = 400
 
@@ -96,10 +102,14 @@ rate_hz = [2.0, 8.0]
 marks = [2.0, 2.8]
 hysteresis = 0.1
 
+# Changes land on this beat grid ("beat", "bar"); the stems must be whole bars.
 [music]
 bpm = 120.0
 beats_per_bar = 4
+# The riser starts when the break clock shows this; the countdown state too.
 riser_secs = 3.0
+# Seconds left in a round from which it is the heat state.
+heat_secs = 15.0
 # Semitones of the kill chime: one step up per kill in a round.
 kill_scale = [0, 2, 4, 7, 9, 12]
 
@@ -110,8 +120,22 @@ pulse = "music/grid/pulse.ogg"
 drums = "music/grid/drums.ogg"
 peak = "music/grid/peak.ogg"
 
-# Music states: stem gains (0..1), the music low-pass, a trim (dB) and when
-# the change lands ("now", "beat" or "bar").
+# Music states: stem gains (0..1), the music low-pass (0 = open), a trim (dB),
+# when a change to the state lands ("now", "beat" or "bar" on the grid above)
+# and how long its fade lasts. GO always lands at once, whatever the state.
+# The state is the first that holds, in this order:
+#   menu         no game on screen
+#   tutorial     the tutorial
+#   spectator    your rider is out and the camera watches another (riding phases)
+#   duel         a round down to two riders alive (it had more)
+#   heat         the last heat_secs of a round, or the whole final round
+#   round        a round is being played
+#   countdown    the match countdown, or the last riser_secs of a break
+#   intermission a break between rounds
+#   over         the end screen
+#   waiting      waiting for players
+# The ramp of a match is the layers these add: waiting, countdown, round,
+# heat, duel.
 [music.state.menu]
 bed = 1.0
 pulse = 0.0
@@ -120,6 +144,7 @@ peak = 0.0
 cutoff_hz = 1500.0
 gain_db = 0.0
 change = "now"
+fade_ms = 2000
 
 [music.state.spectator]
 bed = 1.0
@@ -129,6 +154,7 @@ peak = 0.0
 cutoff_hz = 800.0
 gain_db = -6.0
 change = "now"
+fade_ms = 500
 
 [music.state.duel]
 bed = 1.0
@@ -138,6 +164,7 @@ peak = 1.0
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "beat"
+fade_ms = 500
 
 [music.state.heat]
 bed = 1.0
@@ -147,6 +174,7 @@ peak = 0.5
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "bar"
+fade_ms = 500
 
 [music.state.round]
 bed = 1.0
@@ -156,6 +184,7 @@ peak = 0.0
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "now"
+fade_ms = 0
 
 [music.state.countdown]
 bed = 1.0
@@ -165,6 +194,7 @@ peak = 0.0
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "now"
+fade_ms = 500
 
 [music.state.intermission]
 bed = 1.0
@@ -174,6 +204,7 @@ peak = 0.0
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "bar"
+fade_ms = 1000
 
 [music.state.over]
 bed = 1.0
@@ -183,6 +214,7 @@ peak = 0.0
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "bar"
+fade_ms = 1000
 
 [music.state.waiting]
 bed = 1.0
@@ -192,6 +224,7 @@ peak = 0.0
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "bar"
+fade_ms = 1000
 
 [music.state.tutorial]
 bed = 1.0
@@ -201,6 +234,7 @@ peak = 0.0
 cutoff_hz = 20000.0
 gain_db = 0.0
 change = "bar"
+fade_ms = 1000
 
 # Events: one table per moment. Keys: files (played in turn), gain_db, pitch,
 # jitter (random pitch spread, a fraction), priority (higher steals a voice),

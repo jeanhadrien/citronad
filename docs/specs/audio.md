@@ -27,11 +27,17 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
   kill in a round).
 - **Match:** 3-2-1 ticks, a riser into GO, round and match stingers (win, lose,
   draw), a "final round" and a "duel" stinger, ticks in the last 5 seconds.
-- **Music:** looped stems (`bed`, `pulse`, `drums`, `peak`) that fade in and out
-  with the match: menu, waiting, countdown, round, heat (last 15 s or final
-  round), duel (last two alive), break, match over, tutorial. Changes land on
-  the next bar (duel: next beat). Dead and spectating: the music sits behind
-  glass (quieter, low-passed).
+- **Music:** four looped stems (`bed`, `pulse`, `drums`, `peak`), started
+  together once all are loaded, that fade in and out with the match. The
+  state is the first that holds: menu (no game on screen), tutorial,
+  spectator (you are out during a round or while waiting), duel (a round down
+  to two riders, from more), heat (the last 15 s of a round, or the whole
+  final round), round, countdown (match countdown, or the riser's last
+  seconds of a break), break, match over, waiting. Each state is its layers,
+  filter, trim, landing (`now`, next `beat` or `bar`) and fade in
+  `sounds.toml`; the ramp of a match is the layers they add. GO lands at
+  once, whatever the state. Dead and spectating: the music sits behind glass
+  (quieter, low-passed). Low rubber closes the music down a little more.
 - **Menu:** short blips for move, confirm, back, toggle and errors.
 
 Rules:
@@ -73,9 +79,11 @@ master (limiter)
  └─ interface  menu, kill feed, chat, joins           slider "Interface"
 ```
 
-Music ducks under stingers and kill chimes; everything ducks a little while the
-menu is open online. Levels, ducks, distances and voice counts are all in the
-sound bank, not in code.
+Music (and a little the engines) ducks under stingers, music under kill
+chimes; music, engines and effects duck while the menu is open online; the
+other riders duck while you are dead or under the amber rubber band. Round
+results, the duel and your kill chime wait for the next beat. Levels, ducks,
+distances and voice counts are all in the sound bank, not in code.
 
 ## Settings
 

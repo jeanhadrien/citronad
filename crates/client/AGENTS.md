@@ -38,7 +38,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Match, Session, Bots tabs).
 - `bench` — benchmark mode (`TRON_BENCH_*`; `crates/perf`'s `client-frame`).
 - `theme` — design tokens; new UI uses them.
-- `audio/` — `bevy_seedling` graph (buses = pools), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping). Spec: `docs/specs/audio.md`.
+- `audio/` — `bevy_seedling` graph (buses = pools), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table). Spec: `docs/specs/audio.md`.
 
 ## Rules
 
@@ -75,7 +75,10 @@ same code. It also plays the tutorial and a practice match as a local game
   silent. Audio reads the drawn world and messages in `Update`, never the sim
   or `FixedUpdate`. A new sound moment is one `Sfx`, one `Events` field, one
   cue. `sounds.toml` is content (like a roster): its values are the tuning and
-  the Rust defaults are neutral, an exception to the Params rule.
+  the Rust defaults are neutral, an exception to the Params rule. Schedule on
+  seedling's clock (`play_at`, `fade_at`) only what is never taken back: a
+  scheduled event cannot be cancelled (pool nodes copy the timeline), so
+  music fades are evaluated per frame on the audio clock.
 - **Telemetry:** a new metric gets its name in `telemetry::metric`, a fixed
   label vocabulary (never a player, an address or typed text) and a row in
   `PRIVACY.md`. Only `main.rs` installs the export.

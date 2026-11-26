@@ -5,10 +5,12 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use shared::protocol::KillCause;
 use shared::{
-    Arena, DisplayName, IsAlive, LifeGeneration, MatchStatus, Player, Rubber, SimParams, SpeedMult,
+    Arena, DisplayName, IsAlive, LifeGeneration, MatchPhase, MatchStatus, Player, Rubber, Score,
+    SimParams, SpeedMult,
 };
 
 use super::bank::{Bank, Tiers};
+use super::music::MusicDirector;
 use super::{AudioSet, AudioSettings, Bus, Fader};
 use crate::chat::KillNotice;
 use crate::input::TurnPlayed;
@@ -18,6 +20,7 @@ use crate::render::fog::FogScene;
 use crate::render::fx::WorldFxParams;
 use crate::render::hud::{HudParams, room_physics, rubber_fraction};
 use crate::render::smooth::Rendered;
+use crate::tutorial::TutorialView;
 
 /// The closed list of sound moments. Each has an `[event.<name>]` table in the
 /// bank; its bus is design, so it is fixed here.
@@ -167,6 +170,16 @@ impl Sfx {
             EnginePreview => Bus::Engines,
         }
     }
+
+    /// Stingers that wait for the next beat of the music. GO and the final
+    /// round land on the round start; the riser is timed to end on it.
+    pub fn on_beat(self) -> bool {
+        use Sfx::*;
+        matches!(
+            self,
+            RoundWin | RoundLose | RoundDraw | Duel | MatchWin | MatchOver | Kill
+        )
+    }
 }
 
 /// A request to the one-shot player. `at` is a world position (positional), else centered.
@@ -203,9 +216,128 @@ pub(super) fn add_cues(app: &mut App) {
             alarm_cues,
             turn_cues,
             kill_cues,
+            match_cues,
         )
             .in_set(AudioSet::Cues),
     );
+}
+
+/// The match as last seen. Stingers come from its changes, so a frame that
+/// repeats it plays nothing, and `MatchStatus` is replicated, never
+/// predicted: a rollback cannot replay one.
+#[derive(Default)]
+struct MatchEdges {
+    last: Option<(u32, MatchPhase, Option<u16>)>,
+    /// Most riders alive at once this round.
+    peak: usize,
+    /// This round came down to two riders.
+    duel: bool,
+}
+
+impl MatchEdges {
+    /// The stingers of `status` after the last one seen. `me`: the own
+    /// rider's name; `match_won`: it tops the round wins; `alive`: riders
+    /// alive; `riser_at`: the break clock's second that starts the riser.
+    fn step(
+        &mut self,
+        status: &MatchStatus,
+        me: Option<&str>,
+        match_won: bool,
+        alive: usize,
+        riser_at: Option<u16>,
+    ) -> Vec<Sfx> {
+        use MatchPhase::*;
+        let key = (status.round, status.phase, status.secs_left);
+        let Some(was) = self.last.replace(key) else {
+            // Joined under way: nothing for what already happened.
+            self.peak = alive;
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if (was.0, was.1) != (key.0, key.1) {
+            self.peak = 0;
+            self.duel = false;
+            match status.phase {
+                Playing => {
+                    out.push(Sfx::Go);
+                    if status.rounds > 1 && status.round == status.rounds {
+                        out.push(Sfx::FinalRound);
+                    }
+                }
+                Intermission => out.push(match status.winner.as_deref() {
+                    None => Sfx::RoundDraw,
+                    Some(winner) if Some(winner) == me => Sfx::RoundWin,
+                    Some(_) => Sfx::RoundLose,
+                }),
+                MatchOver => out.push(if match_won {
+                    Sfx::MatchWin
+                } else {
+                    Sfx::MatchOver
+                }),
+                Free | Starting => {}
+            }
+        }
+        let counting = matches!(status.phase, Starting | Intermission | MatchOver);
+        if counting && was != key && riser_at.is_some() && status.secs_left == riser_at {
+            out.push(Sfx::Riser);
+        }
+        if status.phase == Playing {
+            self.peak = self.peak.max(alive);
+            // shortcut: an own death the server takes back can latch it early;
+            // count the own rider only once spectating if that is ever heard.
+            if !self.duel && self.peak > 2 && alive == 2 {
+                self.duel = true;
+                out.push(Sfx::Duel);
+            }
+        }
+        out
+    }
+}
+
+/// Round and match stingers, and the duel the music director reads. None in
+/// the tutorial (its match status is a constant).
+fn match_cues(
+    bank: Res<Bank>,
+    tutorial: TutorialView,
+    status: Query<&MatchStatus>,
+    riders: Query<
+        (
+            &IsAlive,
+            Option<&Score>,
+            Option<&DisplayName>,
+            Has<LocalRider>,
+        ),
+        With<Player>,
+    >,
+    mut edges: Local<MatchEdges>,
+    mut director: ResMut<MusicDirector>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let (Ok(status), false) = (status.single(), tutorial.active()) else {
+        *edges = MatchEdges::default();
+        director.duel = false;
+        return;
+    };
+    let own = riders.iter().find(|(.., own)| *own);
+    let name = own.and_then(|(_, _, name, _)| name).map(|n| n.0.as_str());
+    let wins = |score: Option<&Score>| score.map_or(0, |s| s.wins);
+    let best_other = riders
+        .iter()
+        .filter(|(.., own)| !own)
+        .map(|(_, score, ..)| wins(score))
+        .max()
+        .unwrap_or(0);
+    // No match winner is replicated: the own rider tops the round wins alone.
+    let match_won = own.is_some_and(|(_, score, ..)| wins(score) > best_other);
+    let alive = riders.iter().filter(|(alive, ..)| alive.0).count();
+    let riser = bank.music.riser_secs;
+    let riser_at = (riser > 0.0).then(|| riser.ceil() as u16);
+    for sfx in edges.step(status, name, match_won, alive, riser_at) {
+        cues.write(Cue::play(sfx));
+    }
+    if director.duel != edges.duel {
+        director.duel = edges.duel;
+    }
 }
 
 /// A rider's life as drawn: its generation (humans only; bots have none) and
@@ -698,6 +830,76 @@ mod tests {
             cause: KillCause::Wall,
         }));
         assert_eq!(drain(&mut app), [Cue::play(Sfx::Feed)]);
+    }
+
+    fn status(round: u32, phase: MatchPhase, secs_left: u16, winner: Option<&str>) -> MatchStatus {
+        MatchStatus {
+            rounds: 3,
+            round,
+            phase,
+            secs_left: Some(secs_left),
+            winner: winner.map(str::to_owned),
+            respawn_now: false,
+        }
+    }
+
+    #[test]
+    fn each_stinger_plays_once_per_change_of_the_match() {
+        use MatchPhase::*;
+        let riser = Some(3);
+        let mut edges = MatchEdges::default();
+        let mut step = |s: &MatchStatus, alive: usize, match_won: bool| {
+            edges.step(s, Some("me"), match_won, alive, riser)
+        };
+        let none: Vec<Sfx> = Vec::new();
+        assert_eq!(
+            step(&status(1, Starting, 5, None), 0, false),
+            none,
+            "first sight"
+        );
+        assert_eq!(step(&status(1, Starting, 4, None), 0, false), none);
+        assert_eq!(step(&status(1, Starting, 3, None), 0, false), [Sfx::Riser]);
+        assert_eq!(step(&status(1, Starting, 3, None), 0, false), none);
+        assert_eq!(step(&status(1, Playing, 90, None), 4, false), [Sfx::Go]);
+        assert_eq!(step(&status(1, Playing, 90, None), 4, false), none);
+        assert_eq!(step(&status(1, Playing, 80, None), 3, false), none);
+        assert_eq!(step(&status(1, Playing, 70, None), 2, false), [Sfx::Duel]);
+        // A death taken back and predicted again: still one duel.
+        assert_eq!(step(&status(1, Playing, 70, None), 3, false), none);
+        assert_eq!(step(&status(1, Playing, 69, None), 2, false), none);
+        let won = status(1, Intermission, 5, Some("me"));
+        assert_eq!(step(&won, 0, false), [Sfx::RoundWin]);
+        assert_eq!(step(&won, 0, false), none);
+        let lost = status(2, Intermission, 5, Some("ann"));
+        assert_eq!(step(&status(2, Playing, 90, None), 2, false), [Sfx::Go]);
+        assert_eq!(
+            step(&status(2, Playing, 90, None), 2, false),
+            none,
+            "never more than two"
+        );
+        assert_eq!(step(&lost, 0, false), [Sfx::RoundLose]);
+        assert_eq!(
+            step(&status(3, Playing, 90, None), 3, false),
+            [Sfx::Go, Sfx::FinalRound]
+        );
+        assert_eq!(
+            step(&status(3, Intermission, 5, None), 0, false),
+            [Sfx::RoundDraw]
+        );
+        assert_eq!(
+            step(&status(3, MatchOver, 5, None), 0, true),
+            [Sfx::MatchWin]
+        );
+        assert_eq!(step(&status(3, MatchOver, 3, None), 0, true), [Sfx::Riser]);
+    }
+
+    #[test]
+    fn joining_a_match_under_way_plays_no_stinger() {
+        let mut edges = MatchEdges::default();
+        let duel = status(1, MatchPhase::Playing, 70, None);
+        assert!(edges.step(&duel, Some("me"), false, 2, Some(3)).is_empty());
+        assert!(edges.step(&duel, Some("me"), false, 2, Some(3)).is_empty());
+        assert!(!edges.duel, "it never had more than two in sight");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Cues to seedling one-shots: the bus's pool, priority, queue lifetime,
-//! cooldown, variants in turn and pitch jitter.
+//! cooldown, variants in turn, pitch jitter, and the next beat for the
+//! stingers that wait for it.
 
 use std::time::Duration;
 
@@ -11,8 +12,9 @@ use bevy_seedling::firewheel::dsp::distance_attenuation::{
 use bevy_seedling::prelude::*;
 use bevy_seedling::sample::SampleQueueLifetime;
 
-use super::bank::{Bank, Sounds, Spatial};
+use super::bank::{Bank, Change, Sounds, Spatial};
 use super::cue::{Cue, Sfx};
+use super::music::MusicClock;
 use super::{AudioSet, Bus, EffectsPool, EnginePool, InterfacePool};
 
 /// On a one-shot entity: which moment it plays, so `Cue::Stop` can cut it.
@@ -29,6 +31,8 @@ pub(super) fn play_cues(
     bank: Res<Bank>,
     sounds: Res<Sounds>,
     time: Res<Time<Real>>,
+    audio: Res<Time<Audio>>,
+    clock: Res<MusicClock>,
     playing: Query<(Entity, &Playing)>,
     mut turns: Local<HashMap<Sfx, (f64, usize)>>,
     mut commands: Commands,
@@ -70,6 +74,13 @@ pub(super) fn play_cues(
             SampleQueueLifetime(Duration::from_millis(u64::from(event.queue_ms))),
             Playing(sfx),
         ));
+        let beat = clock.next(audio.now().0, Change::Beat);
+        if sfx.on_beat() && beat > audio.now().0 {
+            let settings = PlaybackSettings::default().with_playback(false);
+            let mut events = AudioEvents::new(&audio);
+            settings.play_at(None, InstantSeconds(beat), &mut events);
+            one.insert((settings, events));
+        }
         // Without a transform the pool's spatial node stays centered at full gain.
         if let Some(at) = at {
             one.insert((
@@ -116,10 +127,44 @@ mod tests {
     use bevy_seedling::prelude::EffectOf;
 
     #[test]
+    fn a_round_result_waits_for_the_beat_and_go_does_not() {
+        let mut world = World::new();
+        world.init_resource::<Messages<Cue>>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Time<Audio>>();
+        let music = crate::audio::bank::Music {
+            bpm: 120.0,
+            beats_per_bar: 4,
+            ..default()
+        };
+        // The audio clock is at 0, between two beats.
+        world.insert_resource(MusicClock::new(0.1, &music));
+        let mut bank = Bank::default();
+        bank.event.go.files = vec!["hit.ogg".into()];
+        bank.event.round_win.files = vec!["hit.ogg".into()];
+        world.insert_resource(bank);
+        let sounds = [("hit.ogg".to_owned(), Handle::<AudioSample>::default())];
+        world.insert_resource(Sounds(sounds.into_iter().collect()));
+        world.write_message(Cue::play(Sfx::Go));
+        world.write_message(Cue::play(Sfx::RoundWin));
+        world.run_system_once(play_cues).unwrap();
+
+        let mut played = world.query::<(&Playing, &PlaybackSettings, Has<AudioEvents>)>();
+        assert_eq!(played.iter(&world).count(), 2);
+        for (playing, settings, scheduled) in played.iter(&world) {
+            let held = playing.0 == Sfx::RoundWin;
+            assert_eq!(!*settings.play, held, "{:?}", playing.0);
+            assert_eq!(scheduled, held, "{:?}", playing.0);
+        }
+    }
+
+    #[test]
     fn a_positional_cue_is_placed_with_the_banks_distances_and_a_centered_one_is_not() {
         let mut world = World::new();
         world.init_resource::<Messages<Cue>>();
         world.init_resource::<Time<Real>>();
+        world.init_resource::<Time<Audio>>();
+        world.init_resource::<MusicClock>();
         let mut bank: Bank =
             toml::from_str(include_str!("../../assets/audio/sounds.toml")).unwrap();
         bank.event.own_death.files = vec!["derez.wav".into()];
