@@ -229,10 +229,16 @@ pub struct Session {
     /// Set by Quit: exit once the session is torn down (or the grace expires).
     /// Survives `connect`, and once set no new connection may start.
     quit_requested_at: Option<f64>,
+    /// An admitted session ended for a reason other than the player's (audio's "lost" cue).
+    lost: bool,
     state: State,
 }
 
 impl Session {
+    pub fn lost(&self) -> bool {
+        self.lost
+    }
+
     /// Advertise the session id of a client running at `hz` in the hello.
     pub fn set_rate(&mut self, hz: f64) {
         self.protocol = shared::protocol::session_protocol_id(hz);
@@ -246,6 +252,7 @@ impl Default for Session {
             protocol: PROTOCOL_ID,
             name: shared::protocol::DEFAULT_NAME.into(),
             quit_requested_at: None,
+            lost: false,
             state: State::default(),
         }
     }
@@ -384,6 +391,7 @@ impl Session {
             .id();
         self.status = format!("Connecting to {address}...");
         self.name = name.to_owned();
+        self.lost = false;
         self.state = State::Dialing {
             link: Link {
                 client,
@@ -451,7 +459,10 @@ impl Session {
             && !matches!(self.state, State::Leaving { .. })
         {
             match link.admitted_at {
-                Some(at) => telemetry::session_ended(ending.disconnect_reason(), at.elapsed()),
+                Some(at) => {
+                    self.lost = ending != Ending::Left;
+                    telemetry::session_ended(ending.disconnect_reason(), at.elapsed());
+                }
                 None => telemetry::connect_ended(ending.connect_result()),
             }
         }

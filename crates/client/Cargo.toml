@@ -60,7 +60,7 @@ serde_json = "1"
 # The sound bank (`audio/bank.rs`) and the Bots tab's roster editor (`workbench/bots_tab.rs`).
 toml = "0.9"
 # Audio (`audio/`), desktop and browser alike: Firewheel on cpal. `effects` for
-# the low-pass filters; `reflect` and `diagnostics` stay off.
+# the low-pass filters; `reflect` stays off, `diagnostics` is the workbench's.
 bevy_seedling = { version = "0.8", default-features = false, features = [
     "cpal",
     "wav",
@@ -96,7 +96,7 @@ workspace = true
 dev = ["bevy/dynamic_linking"]
 # The live tuning panel (`workbench/`). Desktop only:
 # the web build never enables it.
-workbench = []
+workbench = ["bevy_seedling/diagnostics"]
 # Tracy profiling (`perf profile <bench> --with tracy`): a span per Bevy system
 # and schedule. Desktop only; the Tracy GUI must match `tracy-client`
 # (`docs/guides/dev.md` § Profiling).

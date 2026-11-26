@@ -60,6 +60,19 @@ pub enum MusicState {
 }
 
 impl MusicState {
+    pub const ALL: [Self; 10] = [
+        Self::Menu,
+        Self::Tutorial,
+        Self::Spectator,
+        Self::Duel,
+        Self::Heat,
+        Self::Round,
+        Self::Countdown,
+        Self::Intermission,
+        Self::Over,
+        Self::Waiting,
+    ];
+
     pub fn layers(self, states: &States) -> &Layers {
         match self {
             Self::Menu => &states.menu,

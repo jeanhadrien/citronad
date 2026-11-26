@@ -1,9 +1,12 @@
 //! Game moments to sound cues. Cue systems read drawn state and messages and
 //! write [`Cue`]s; they never touch seedling, so they run on a plain `World`.
 
+use std::collections::VecDeque;
+
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use shared::protocol::KillCause;
+use game::tutorial::{Phase, TutorialStatus};
+use shared::protocol::{KillCause, RespawnOutcome};
 use shared::{
     Arena, DisplayName, IsAlive, LifeGeneration, MatchPhase, MatchStatus, Player, Rubber, Score,
     SimParams, SpeedMult,
@@ -12,14 +15,17 @@ use shared::{
 use super::bank::{Bank, Tiers};
 use super::music::MusicDirector;
 use super::{AudioSet, AudioSettings, Bus, Fader};
-use crate::chat::KillNotice;
-use crate::input::TurnPlayed;
+use crate::chat::{ChatLog, KillNotice};
+use crate::connection::{ConnectionPhase, Session};
+use crate::input::{RespawnUi, TurnPlayed};
 use crate::menu::{MenuScreen, MenuState, UiSound};
 use crate::play::{GameView, LocalRider};
 use crate::render::fog::FogScene;
 use crate::render::fx::WorldFxParams;
 use crate::render::hud::{HudParams, room_physics, rubber_fraction};
 use crate::render::smooth::Rendered;
+use crate::render::spectate::Spectator;
+use crate::settings::RebindState;
 use crate::tutorial::TutorialView;
 
 /// The closed list of sound moments. Each has an `[event.<name>]` table in the
@@ -205,22 +211,52 @@ impl Cue {
     }
 }
 
-pub(super) fn add_cues(app: &mut App) {
-    app.add_message::<Cue>().add_systems(
-        Update,
-        (
-            ui_cues,
-            fader_preview,
-            life_cues,
-            tier_cues,
-            alarm_cues,
-            turn_cues,
-            kill_cues,
-            match_cues,
-        )
-            .in_set(AudioSet::Cues),
-    );
+/// The last cues and when they were asked (`Time<Real>` seconds), for the
+/// workbench's log.
+#[derive(Resource, Default)]
+pub struct CueLog(pub VecDeque<(f64, Cue)>);
+
+const CUE_LOG_LEN: usize = 50;
+
+fn log_cues(mut cues: MessageReader<Cue>, time: Res<Time<Real>>, mut log: ResMut<CueLog>) {
+    for cue in cues.read() {
+        if log.0.len() == CUE_LOG_LEN {
+            log.0.pop_front();
+        }
+        log.0.push_back((time.elapsed_secs_f64(), cue.clone()));
+    }
 }
+
+pub(super) fn add_cues(app: &mut App) {
+    app.init_resource::<CueLog>()
+        .add_message::<Cue>()
+        .add_systems(Update, log_cues.in_set(AudioSet::Play))
+        .add_systems(
+            Update,
+            (
+                ui_cues,
+                fader_preview,
+                life_cues,
+                tier_cues,
+                alarm_cues,
+                turn_cues,
+                kill_cues,
+                match_cues,
+                menu_cues,
+                rebind_cues,
+                chat_cues,
+                session_cues,
+                respawn_cues,
+                spectate_cues,
+                tutorial_cues,
+            )
+                .in_set(AudioSet::Cues),
+        );
+}
+
+/// The break clock ticks its last seconds ("3-2-1"); a round ticks its last.
+const COUNTDOWN_SECS: u16 = 3;
+const LAST_SECS: u16 = 5;
 
 /// The match as last seen. Stingers come from its changes, so a frame that
 /// repeats it plays nothing, and `MatchStatus` is replicated, never
@@ -281,6 +317,16 @@ impl MatchEdges {
         if counting && was != key && riser_at.is_some() && status.secs_left == riser_at {
             out.push(Sfx::Riser);
         }
+        let secs = status.secs_left.unwrap_or(0);
+        if was != key {
+            match status.phase {
+                Starting | Intermission | MatchOver if (1..=COUNTDOWN_SECS).contains(&secs) => {
+                    out.push(Sfx::Countdown);
+                }
+                Playing if (1..=LAST_SECS).contains(&secs) => out.push(Sfx::LastSeconds),
+                _ => {}
+            }
+        }
         if status.phase == Playing {
             self.peak = self.peak.max(alive);
             // shortcut: an own death the server takes back can latch it early;
@@ -333,7 +379,16 @@ fn match_cues(
     let riser = bank.music.riser_secs;
     let riser_at = (riser > 0.0).then(|| riser.ceil() as u16);
     for sfx in edges.step(status, name, match_won, alive, riser_at) {
-        cues.write(Cue::play(sfx));
+        let mut pitch = 1.0;
+        if sfx == Sfx::Countdown {
+            let step = i32::from(COUNTDOWN_SECS - status.secs_left.unwrap_or(0));
+            pitch = semitones(bank.music.countdown_semitones * step);
+        }
+        cues.write(Cue::Play {
+            sfx,
+            at: None,
+            pitch,
+        });
     }
     if director.duel != edges.duel {
         director.duel = edges.duel;
@@ -623,13 +678,154 @@ pub(super) fn ui_cues(mut ui: MessageReader<UiSound>, mut cues: MessageWriter<Cu
     for sound in ui.read() {
         cues.write(Cue::play(match sound {
             UiSound::Move => Sfx::UiMove,
+            UiSound::Confirm => Sfx::UiConfirm,
+            UiSound::Back => Sfx::UiBack,
+            UiSound::Toggle => Sfx::UiToggle,
         }));
+    }
+}
+
+/// The menu opening or closing over a game that stays live (a game starting
+/// or ending closes it without a sound).
+fn menu_cues(
+    menu: Res<MenuState>,
+    view: GameView,
+    mut was: Local<Option<bool>>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let open = view.live().then_some(menu.open);
+    if let (Some(before), Some(open)) = (std::mem::replace(&mut *was, open), open)
+        && before != open
+    {
+        cues.write(Cue::play(if open { Sfx::MenuOpen } else { Sfx::MenuClose }));
+    }
+}
+
+/// A rebind error shows: the key was refused.
+fn rebind_cues(
+    rebind: Res<RebindState>,
+    mut shown: Local<Option<String>>,
+    mut cues: MessageWriter<Cue>,
+) {
+    if *shown != rebind.error {
+        shown.clone_from(&rebind.error);
+        if rebind.error.is_some() {
+            cues.write(Cue::play(Sfx::UiError));
+        }
+    }
+}
+
+/// A line from a player (not the kill feed) arrived.
+fn chat_cues(log: Res<ChatLog>, mut seen: Local<f64>, mut cues: MessageWriter<Cue>) {
+    if log.0.iter().any(|e| !e.system && e.at > *seen) {
+        cues.write(Cue::play(Sfx::Chat));
+    }
+    if let Some(last) = log.0.back() {
+        *seen = seen.max(last.at);
+    }
+}
+
+/// Seconds after a session starts in which arriving riders are not "joins":
+/// the room's riders all appear then.
+const JOIN_QUIET_SECS: f64 = 2.0;
+
+/// Online session edges (connected, lost) and riders joining or leaving it.
+fn session_cues(
+    session: Res<Session>,
+    time: Res<Time<Real>>,
+    joined: Query<(), Added<Player>>,
+    mut left: RemovedComponents<Player>,
+    mut was: Local<ConnectionPhase>,
+    mut since: Local<f64>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let (now, phase) = (time.elapsed_secs_f64(), session.phase());
+    let before = std::mem::replace(&mut *was, phase);
+    let playing = phase == ConnectionPhase::Playing;
+    if playing && before != phase {
+        *since = now;
+        cues.write(Cue::play(Sfx::Connect));
+    } else if before == ConnectionPhase::Playing && !playing && session.lost() {
+        cues.write(Cue::play(Sfx::Lost));
+    }
+    let (joins, leaves) = (joined.iter().count(), left.read().count());
+    if playing && now - *since >= JOIN_QUIET_SECS {
+        if joins > 0 {
+            cues.write(Cue::play(Sfx::Join));
+        }
+        if leaves > 0 {
+            cues.write(Cue::play(Sfx::Leave));
+        }
+    }
+}
+
+/// The server or the local game refused a respawn request.
+fn respawn_cues(respawn: Res<RespawnUi>, mut cues: MessageWriter<Cue>) {
+    if respawn.is_changed()
+        && respawn
+            .outcome
+            .is_some_and(|outcome| outcome != RespawnOutcome::Accepted)
+    {
+        cues.write(Cue::play(Sfx::Refused));
+    }
+}
+
+/// The spectator switched to another rider.
+fn spectate_cues(
+    spectator: Res<Spectator>,
+    mut watched: Local<Option<Entity>>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let target = spectator.target().filter(|_| spectator.active());
+    let before = std::mem::replace(&mut *watched, target);
+    if before.is_some() && target.is_some() && before != target {
+        cues.write(Cue::play(Sfx::Spectate));
+    }
+}
+
+/// The tutorial as last seen: its countdown seconds and its results.
+#[derive(Default)]
+struct TutorialEdges(Option<(usize, u32, Phase, u32)>);
+
+impl TutorialEdges {
+    fn step(&mut self, status: &TutorialStatus) -> Option<Sfx> {
+        let secs = match status.phase {
+            Phase::Countdown => status.ticks_left.div_ceil(shared::TICK_HZ as u32),
+            _ => 0,
+        };
+        let key = (status.step, status.attempt, status.phase, secs);
+        let was = self.0.replace(key)?;
+        if was == key {
+            return None;
+        }
+        match status.phase {
+            Phase::Countdown => Some(Sfx::TutorialTick),
+            Phase::Passed => Some(Sfx::TutorialPass),
+            Phase::Failed => Some(Sfx::TutorialFail),
+            Phase::Done => Some(Sfx::TutorialDone),
+            Phase::Waiting | Phase::Playing => None,
+        }
+    }
+}
+
+fn tutorial_cues(
+    status: Option<Res<TutorialStatus>>,
+    mut edges: Local<TutorialEdges>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let Some(status) = status else {
+        *edges = TutorialEdges::default();
+        return;
+    };
+    if let Some(sfx) = edges.step(&status) {
+        cues.write(Cue::play(sfx));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::ChatEntry;
     use shared::protocol::KillLine;
 
     const FRAME: f64 = 1.0 / 60.0;
@@ -858,7 +1054,10 @@ mod tests {
             "first sight"
         );
         assert_eq!(step(&status(1, Starting, 4, None), 0, false), none);
-        assert_eq!(step(&status(1, Starting, 3, None), 0, false), [Sfx::Riser]);
+        assert_eq!(
+            step(&status(1, Starting, 3, None), 0, false),
+            [Sfx::Riser, Sfx::Countdown]
+        );
         assert_eq!(step(&status(1, Starting, 3, None), 0, false), none);
         assert_eq!(step(&status(1, Playing, 90, None), 4, false), [Sfx::Go]);
         assert_eq!(step(&status(1, Playing, 90, None), 4, false), none);
@@ -890,7 +1089,150 @@ mod tests {
             step(&status(3, MatchOver, 5, None), 0, true),
             [Sfx::MatchWin]
         );
-        assert_eq!(step(&status(3, MatchOver, 3, None), 0, true), [Sfx::Riser]);
+        assert_eq!(
+            step(&status(3, MatchOver, 3, None), 0, true),
+            [Sfx::Riser, Sfx::Countdown]
+        );
+    }
+
+    #[test]
+    fn the_break_ticks_its_last_seconds_and_a_round_its_own_once_each() {
+        use MatchPhase::*;
+        let mut edges = MatchEdges::default();
+        let mut run = |phase, secs: &[u16]| {
+            secs.iter()
+                .flat_map(|&s| {
+                    // Each second shows for two frames.
+                    let status = status(1, phase, s, None);
+                    [(); 2].map(|_| edges.step(&status, None, false, 0, None))
+                })
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        let ticks = |n| vec![Sfx::Countdown; n];
+        assert_eq!(run(Starting, &[5, 4, 3, 2, 1]), ticks(3));
+        assert_eq!(run(Playing, &[90, 6, 5, 4, 3, 2, 1]), {
+            let mut want = vec![Sfx::Go];
+            want.extend([Sfx::LastSeconds; 5]);
+            want
+        });
+        assert_eq!(run(Intermission, &[5, 3]), [Sfx::RoundDraw, Sfx::Countdown]);
+    }
+
+    fn tutorial_status(phase: Phase, ticks_left: u32) -> TutorialStatus {
+        TutorialStatus {
+            attempt: 1,
+            phase,
+            ticks_left,
+            ..TutorialStatus::default()
+        }
+    }
+
+    #[test]
+    fn the_tutorial_ticks_each_countdown_second_and_sounds_each_result_once() {
+        let hz = shared::TICK_HZ as u32;
+        let mut edges = TutorialEdges::default();
+        let mut sounds = Vec::new();
+        for (phase, ticks) in [
+            (Phase::Waiting, 0),
+            (Phase::Countdown, 2 * hz),
+            (Phase::Countdown, 2 * hz - 1),
+            (Phase::Countdown, hz),
+            (Phase::Playing, 600),
+            (Phase::Passed, 60),
+            (Phase::Passed, 59),
+            (Phase::Failed, 60),
+            (Phase::Done, 0),
+        ] {
+            sounds.extend(edges.step(&tutorial_status(phase, ticks)));
+        }
+        assert_eq!(
+            sounds,
+            [
+                Sfx::TutorialTick,
+                Sfx::TutorialTick,
+                Sfx::TutorialPass,
+                Sfx::TutorialFail,
+                Sfx::TutorialDone
+            ]
+        );
+    }
+
+    #[test]
+    fn menu_rebind_chat_and_respawn_cues_fire_once_per_change() {
+        let mut app = App::new();
+        app.add_message::<Cue>()
+            .init_resource::<Session>()
+            .init_resource::<MenuState>()
+            .init_resource::<RebindState>()
+            .init_resource::<ChatLog>()
+            .init_resource::<RespawnUi>()
+            .add_systems(Update, (menu_cues, rebind_cues, chat_cues, respawn_cues));
+        let line = |system, at| ChatEntry {
+            name: "a".into(),
+            text: "hi".into(),
+            color: 0,
+            at,
+            system,
+            parts: Vec::new(),
+        };
+        // The menu over no game is silent; over a live game it opens and closes.
+        assert_eq!(drain(&mut app), []);
+        app.world_mut()
+            .resource_mut::<Session>()
+            .force_phase(ConnectionPhase::Playing);
+        assert_eq!(drain(&mut app), [], "first sight of the game");
+        app.world_mut().resource_mut::<MenuState>().open = false;
+        assert_eq!(drain(&mut app), [Cue::play(Sfx::MenuClose)]);
+        assert_eq!(drain(&mut app), []);
+        app.world_mut().resource_mut::<MenuState>().open = true;
+        assert_eq!(drain(&mut app), [Cue::play(Sfx::MenuOpen)]);
+
+        app.world_mut().resource_mut::<RebindState>().error = Some("taken".into());
+        assert_eq!(drain(&mut app), [Cue::play(Sfx::UiError)]);
+        assert_eq!(drain(&mut app), []);
+        app.world_mut().resource_mut::<RebindState>().error = None;
+        assert_eq!(drain(&mut app), []);
+
+        // The kill feed is a system line: not a chat sound.
+        let mut log = app.world_mut().resource_mut::<ChatLog>();
+        log.0.push_back(line(true, 1.0));
+        assert_eq!(drain(&mut app), []);
+        let mut log = app.world_mut().resource_mut::<ChatLog>();
+        log.0.push_back(line(false, 2.0));
+        assert_eq!(drain(&mut app), [Cue::play(Sfx::Chat)]);
+        assert_eq!(drain(&mut app), []);
+
+        app.world_mut().resource_mut::<RespawnUi>().outcome = Some(RespawnOutcome::Accepted);
+        assert_eq!(drain(&mut app), []);
+        app.world_mut().resource_mut::<RespawnUi>().outcome = Some(RespawnOutcome::NoSafeSpace);
+        assert_eq!(drain(&mut app), [Cue::play(Sfx::Refused)]);
+        assert_eq!(drain(&mut app), []);
+    }
+
+    #[test]
+    fn a_session_connects_once_and_riders_join_only_after_the_quiet_start() {
+        let mut app = App::new();
+        app.add_message::<Cue>()
+            .init_resource::<Session>()
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, session_cues);
+        let step = |app: &mut App, secs: f64| {
+            let mut time = app.world_mut().resource_mut::<Time<Real>>();
+            time.advance_by(std::time::Duration::from_secs_f64(secs));
+            drain(app)
+        };
+        app.world_mut().spawn(Player);
+        assert_eq!(step(&mut app, 1.0), []);
+        app.world_mut()
+            .resource_mut::<Session>()
+            .force_phase(ConnectionPhase::Playing);
+        assert_eq!(step(&mut app, 0.1), [Cue::play(Sfx::Connect)]);
+        assert_eq!(step(&mut app, 0.1), [], "a repeat frame is silent");
+        app.world_mut().spawn(Player);
+        assert_eq!(step(&mut app, 0.1), [], "the room's riders arrive at once");
+        app.world_mut().spawn(Player);
+        assert_eq!(step(&mut app, 2.0), [Cue::play(Sfx::Join)]);
     }
 
     #[test]

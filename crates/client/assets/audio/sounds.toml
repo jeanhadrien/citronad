@@ -112,6 +112,8 @@ riser_secs = 3.0
 heat_secs = 15.0
 # Semitones of the kill chime: one step up per kill in a round.
 kill_scale = [0, 2, 4, 7, 9, 12]
+# Semitones the 3-2-1 countdown ticks climb per second.
+countdown_semitones = 2
 
 # All stems the same length to the sample; they start together and loop.
 [music.stems]

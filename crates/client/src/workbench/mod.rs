@@ -22,6 +22,7 @@
 //! Registration is [`add_workbench`] (the one call from `main.rs`). It never
 //! draws into the terminal grid.
 
+mod audio_tab;
 mod bots_tab;
 mod match_tab;
 mod panel;
@@ -315,6 +316,7 @@ pub fn add_workbench(app: &mut App) {
     match_tab::add_match_tab(app);
     bots_tab::add_bots_tab(app);
     session_tab::add_session_tab(app);
+    audio_tab::add_audio_tab(app);
 }
 
 /// The rest of the client inventory.

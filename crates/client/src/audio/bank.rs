@@ -145,6 +145,8 @@ pub struct Music {
     pub heat_secs: f32,
     /// Semitones of the kill chime, one per kill in a round.
     pub kill_scale: Vec<i32>,
+    /// Semitones the 3-2-1 countdown ticks climb per second.
+    pub countdown_semitones: i32,
     pub stems: Stems,
     pub state: States,
 }

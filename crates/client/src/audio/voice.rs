@@ -30,13 +30,59 @@ use crate::render::smooth::Rendered;
 use crate::render::spectate::Spectator;
 use crate::tui::UiCamera;
 
+/// The workbench's own-rider voice from sliders, for tuning the hum with no
+/// rider riding (the menu). It plays beside a real own rider's voice.
+#[derive(Resource, Reflect, Clone, Debug)]
+pub struct VoicePreview {
+    pub on: bool,
+    pub speed: f32,
+    pub grind_left: f32,
+    pub grind_right: f32,
+    pub wall: bool,
+    pub threat: bool,
+    pub drain: f32,
+}
+
+impl Default for VoicePreview {
+    fn default() -> Self {
+        Self {
+            on: false,
+            speed: 1.0,
+            grind_left: 0.0,
+            grind_right: 0.0,
+            wall: false,
+            threat: false,
+            drain: 0.0,
+        }
+    }
+}
+
+impl VoicePreview {
+    fn input(&self) -> VoiceInput {
+        VoiceInput {
+            speed: self.speed,
+            grind: [self.grind_left, self.grind_right],
+            wall: self.wall,
+            threat: self.threat,
+            drain: self.drain,
+            own: true,
+            color: 0,
+        }
+    }
+}
+
+/// The `Voice::rider` of the preview's loops: no rider has it.
+const PREVIEW: Entity = Entity::PLACEHOLDER;
+
 pub(super) fn add_voices(app: &mut App) {
-    app.add_systems(Startup, spawn_listener).add_systems(
-        Update,
-        (follow_listener, pick_voices, drive_voices)
-            .chain()
-            .in_set(AudioSet::Play),
-    );
+    app.init_resource::<VoicePreview>()
+        .add_systems(Startup, spawn_listener)
+        .add_systems(
+            Update,
+            (follow_listener, pick_voices, drive_voices)
+                .chain()
+                .in_set(AudioSet::Play),
+        );
 }
 
 fn spawn_listener(mut commands: Commands) {
@@ -269,6 +315,7 @@ fn pick_voices(
     bank: Res<Bank>,
     sounds: Res<Sounds>,
     fog: Option<Res<FogScene>>,
+    preview: Res<VoicePreview>,
     listener: Single<&Transform, (With<SpatialListener2D>, Without<Voice>)>,
     riders: Query<(Entity, &Rendered, &IsAlive, &Grinding, Has<LocalRider>), With<Player>>,
     mut voices: Query<(Entity, &mut Voice)>,
@@ -276,7 +323,12 @@ fn pick_voices(
     mut commands: Commands,
 ) {
     for (entity, voice) in &voices {
-        if !riders.contains(voice.rider) {
+        let gone = if voice.rider == PREVIEW {
+            !preview.on
+        } else {
+            !riders.contains(voice.rider)
+        };
+        if gone {
             commands.entity(entity).despawn();
         }
     }
@@ -284,6 +336,9 @@ fn pick_voices(
         .iter()
         .find_map(|(rider, .., own)| own.then_some(rider));
     let mut heard: Vec<(Entity, bool)> = own.map(|own| (own, true)).into_iter().collect();
+    if preview.on {
+        heard.push((PREVIEW, true));
+    }
     let now = time.elapsed_secs_f64();
     if now >= *next {
         let spatial = &bank.spatial;
@@ -312,7 +367,9 @@ fn pick_voices(
         };
         let picked = pick(candidates, k.min(OTHER_VOICES), spatial.hysteresis);
         for (_, mut voice) in &mut voices {
-            let dropped = Some(voice.rider) != own && !picked.contains(&voice.rider);
+            let dropped = Some(voice.rider) != own
+                && voice.rider != PREVIEW
+                && !picked.contains(&voice.rider);
             if voice.dropped != dropped {
                 voice.dropped = dropped;
             }
@@ -409,6 +466,7 @@ fn drive_voices(
     time: Res<Time>,
     bank: Res<Bank>,
     ducks: Res<Ducks>,
+    preview: Res<VoicePreview>,
     view: GameView,
     spectator: Res<Spectator>,
     fog: Option<Res<FogScene>>,
@@ -466,10 +524,13 @@ fn drive_voices(
     let others = db(ducks.others_db(&bank.mix.duck));
 
     for (entity, mut voice, mut playback, effects, transform) in &mut voices {
-        let Ok(r) = riders.get(voice.rider) else {
+        let r = riders.get(voice.rider).ok();
+        if r.is_none() && voice.rider != PREVIEW {
             continue;
-        };
-        let seen = r.own || fog.as_ref().is_none_or(|fog| fog.sees(r.entity));
+        }
+        let seen = r
+            .as_ref()
+            .is_none_or(|r| r.own || fog.as_ref().is_none_or(|fog| fog.sees(r.entity)));
         let (goal, fade_ms) = if voice.dropped {
             (0.0, spatial.fade_ms)
         } else {
@@ -482,35 +543,46 @@ fn drive_voices(
         }
 
         let side = |contact: Option<Contact<Entity>>| if contact.is_some() { 1.0 } else { 0.0 };
-        let grinding = r.grinding;
-        let input = VoiceInput {
-            speed: r.speed.0,
-            grind: [side(grinding.left), side(grinding.right)],
-            wall: grinding.touches(Contact::Wall),
-            threat: !r.own && own.is_some_and(|own| grinding.touches(Contact::Trail(own))),
-            drain: drain.rate,
-            own: r.own,
-            color: r.color.0,
-        };
+        let input = r.as_ref().map_or_else(
+            || preview.input(),
+            |r| {
+                let grinding = r.grinding;
+                VoiceInput {
+                    speed: r.speed.0,
+                    grind: [side(grinding.left), side(grinding.right)],
+                    wall: grinding.touches(Contact::Wall),
+                    threat: !r.own && own.is_some_and(|own| grinding.touches(Contact::Trail(own))),
+                    drain: drain.rate,
+                    own: r.own,
+                    color: r.color.0,
+                }
+            },
+        );
         let params = voice_params(&input, &bank, &room);
-        let head = r.rendered.head;
+        // The preview sits on the listener, facing up the screen.
+        let (head, heading) = r.as_ref().map_or((ear, Vec2::Y), |r| {
+            (r.rendered.head, r.rendered.heading(r.direction.0))
+        });
         let (mut target, at) = match voice.layer {
             Layer::Engine => (params.engine, head),
-            Layer::Grind => {
-                let across = r.rendered.heading(r.direction.0).perp();
-                (
-                    params.grind,
-                    head + across * bank.grind.side * params.grind_side,
-                )
-            }
+            Layer::Grind => (
+                params.grind,
+                head + heading.perp() * bank.grind.side * params.grind_side,
+            ),
             Layer::Squeal => (params.squeal, head),
         };
-        if voice.layer == Layer::Engine && !r.own && listening != Some(r.entity) {
-            target.speed *= f64::from(doppler(head, velocity(&r), ear, ear_v, spatial));
+        if voice.layer == Layer::Engine
+            && let Some(r) = &r
+            && !r.own
+            && listening != Some(r.entity)
+        {
+            target.speed *= f64::from(doppler(head, velocity(r), ear, ear_v, spatial));
         }
 
-        let heard = playing && r.alive.0 && r.rendered.is_finite();
-        if !r.own {
+        let heard = r
+            .as_ref()
+            .is_none_or(|r| playing && r.alive.0 && r.rendered.is_finite());
+        if !input.own {
             target.gain *= others;
         }
         let speed = glide(playback.speed, target.speed, dt, bank.engine.glide_ms);
@@ -772,6 +844,7 @@ mod tests {
             .insert_resource(bank)
             .init_resource::<Time>()
             .init_resource::<Ducks>()
+            .init_resource::<VoicePreview>()
             .init_resource::<Session>()
             .insert_resource(State::new(PlayMode::Local))
             .init_resource::<Spectator>()
@@ -893,5 +966,21 @@ mod tests {
         let world = app.world_mut();
         let effects = world.query::<&EffectOf>().iter(world).count();
         assert_eq!(effects, 0, "their effect nodes go with them");
+    }
+
+    #[test]
+    fn the_preview_hums_with_no_rider_and_stops_when_off() {
+        let mut app = voice_app();
+        frames(&mut app, 1);
+        assert!(voices(&mut app).is_empty());
+
+        app.world_mut().resource_mut::<VoicePreview>().on = true;
+        frames(&mut app, 1);
+        assert_eq!(voices(&mut app).len(), 3, "an own rider's three layers");
+        assert!(engine_gain(&mut app, PREVIEW) > 0.0);
+
+        app.world_mut().resource_mut::<VoicePreview>().on = false;
+        frames(&mut app, 1);
+        assert!(voices(&mut app).is_empty());
     }
 }

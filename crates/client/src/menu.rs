@@ -114,6 +114,7 @@ pub fn menu_controls(
     mut pending: ResMut<PendingInput>,
     chat: Res<ChatState>,
     mut focus: ResMut<Focus>,
+    mut sounds: MessageWriter<UiSound>,
 ) {
     // Escape takes precedence over other same-frame actions, except that it
     // cancels an open chat box instead (see `chat_controls`).
@@ -124,7 +125,12 @@ pub fn menu_controls(
         } else if focus.editing {
             focus.editing = false;
         } else {
+            let screen = menu.screen;
             menu.back(view.live());
+            // Closing the menu has its own cue.
+            if menu.open && menu.screen != screen {
+                sounds.write(UiSound::Back);
+            }
         }
         menu.block_this_frame = true;
     }
@@ -188,6 +194,22 @@ enum UiAction {
 impl UiAction {
     fn is_none(&self) -> bool {
         matches!(self, UiAction::None)
+    }
+
+    /// The sound of the action once applied. Sliders are silent (a drag is a
+    /// burst; the audio faders preview themselves), and so is `Resume`: the
+    /// menu closing over a game has its own cue.
+    fn sound(&self) -> Option<UiSound> {
+        use UiAction::*;
+        match self {
+            SetFader(..) | SetLookHsv(_) | Resume => Option::None,
+            Back | BackToSettings | CancelConnect => Some(UiSound::Back),
+            SetLookColor(_) | SetLookShape(_) | SetTheme(_) | SetEffects(_)
+            | SetCameraRotation(_) | SetOverlay(_) | SetTelemetry(_) | SetMute(_) => {
+                Some(UiSound::Toggle)
+            }
+            _ => Some(UiSound::Confirm),
+        }
     }
 }
 
@@ -878,6 +900,12 @@ pub struct Ctx<'w> {
 pub enum UiSound {
     /// The selection moved (keys or hover).
     Move,
+    /// An action row was applied.
+    Confirm,
+    /// One screen back, or a cancel.
+    Back,
+    /// A choice was picked.
+    Toggle,
 }
 
 /// What `menu_frame` remembers between frames.
@@ -1050,6 +1078,7 @@ pub fn menu_frame(
             auto.disarm();
         }
         let before = menu.screen;
+        sounds.write_batch(action.sound());
         apply(action, &mut ctx, &mut menu, &mut commands, hsv, now);
         if menu.screen != before || !menu.open {
             break;
@@ -1363,6 +1392,7 @@ mod tests {
         world.init_resource::<RebindState>();
         world.init_resource::<ChatState>();
         world.init_resource::<Focus>();
+        world.init_resource::<Messages<UiSound>>();
         world.init_resource::<Time<Real>>();
         world.init_resource::<ButtonInput<KeyCode>>();
         world.insert_resource(PendingInput(

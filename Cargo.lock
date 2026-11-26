@@ -1819,6 +1819,7 @@ checksum = "6eed25fb4afe842a76b9add67b294c2a5e0ebd0193412fe6391dd0dda746110d"
 dependencies = [
  "bevy_app",
  "bevy_asset",
+ "bevy_diagnostic",
  "bevy_ecs",
  "bevy_log",
  "bevy_math",
