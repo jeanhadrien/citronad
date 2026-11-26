@@ -21,6 +21,11 @@ sim_latency := env("TRON_SIM_LATENCY_MS", "20")
 local_config := env("SERVER_CONFIG", "crates/server/config/local.toml")
 # Tick rate of the session, the server and the client alike (they must agree); `TRON_TICK_HZ=60 just play`.
 tick_hz := env("TRON_TICK_HZ", "120")
+# `audio-placeholders`: ffmpeg flags (deterministic output), output formats, target folder.
+audio := "crates/client/assets/audio"
+ff := "ffmpeg -y -v error -nostdin"
+wav := "-fflags +bitexact -flags +bitexact -ac 1 -ar 44100 -c:a pcm_s16le"
+ogg := "-fflags +bitexact -flags +bitexact -ac 1 -ar 48000 -c:a libvorbis -q:a 3"
 
 # List the tasks
 default:
@@ -185,3 +190,42 @@ web *args:
 [unix]
 web:
     bash web/build.sh
+
+# Placeholder sounds -> crates/client/assets/audio (needs ffmpeg: `winget install Gyan.FFmpeg`). Outputs are committed.
+[group('tools')]
+audio-placeholders: _audio-dirs
+    # --- sfx: one-shots, mono 16-bit 44.1 kHz ---
+    {{ ff }} -f lavfi -i 'aevalsrc=0.6*sin(2*PI*(1200*t-833*t*t)):d=0.6:s=44100' -f lavfi -i 'anoisesrc=d=0.6:c=white:r=44100:a=0.5:seed=1' -filter_complex '[1:a]afade=t=out:st=0:d=0.25[n];[0:a][n]amix=inputs=2:duration=first:normalize=0,lowpass=f=6000,afade=t=out:st=0.4:d=0.2,volume=0.8' {{ wav }} {{ audio }}/sfx/derez.wav
+    {{ ff }} -f lavfi -i 'aevalsrc=0.6*sin(2*PI*(200*t+1200*t*t)):d=0.5:s=44100' -af 'afade=t=in:d=0.05,afade=t=out:st=0.4:d=0.1' {{ wav }} {{ audio }}/sfx/rezz.wav
+    {{ ff }} -f lavfi -i 'aevalsrc=0.7*sin(2*PI*2500*t)*exp(-t*300):d=0.015:s=44100' {{ wav }} {{ audio }}/sfx/click.wav
+    {{ ff }} -f lavfi -i 'aevalsrc=0.7*sin(2*PI*1000*t):d=0.06:s=44100' -af 'afade=t=in:d=0.005,afade=t=out:st=0.04:d=0.02' {{ wav }} {{ audio }}/sfx/tick.wav
+    {{ ff }} -f lavfi -i 'aevalsrc=0.4*(sin(2*PI*880*t)+0.4*sin(2*PI*2217*t))*exp(-t*8):d=0.4:s=44100' {{ wav }} {{ audio }}/sfx/chime.wav
+    {{ ff }} -f lavfi -i 'anoisesrc=d=0.3:c=pink:r=44100:a=0.9:seed=2' -af 'bandpass=f=1500:width_type=h:w=1500,afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.1,volume=4' {{ wav }} {{ audio }}/sfx/whoosh.wav
+    {{ ff }} -f lavfi -i 'aevalsrc=0.7*(gt(sin(2*PI*110*t)\,0)-0.5)*2:d=0.2:s=44100' -af 'lowpass=f=3000,afade=t=in:d=0.005,afade=t=out:st=0.17:d=0.03' {{ wav }} {{ audio }}/sfx/buzz.wav
+    {{ ff }} -f lavfi -i 'aevalsrc=0.7*sin(2*PI*1500*t):d=0.08:s=44100' -af 'afade=t=in:d=0.005,afade=t=out:st=0.06:d=0.02' {{ wav }} {{ audio }}/sfx/beep.wav
+    # --- ui ---
+    {{ ff }} -f lavfi -i 'aevalsrc=0.6*sin(2*PI*2400*t):d=0.03:s=44100' -af 'afade=t=in:d=0.003,afade=t=out:st=0.02:d=0.01' {{ wav }} {{ audio }}/ui/blip.wav
+    # --- engine: 1 s loops. engine and squeal hold whole cycles; the grind noise gets 10 ms fades ---
+    {{ ff }} -f lavfi -i 'aevalsrc=0.3*(sin(2*PI*55*t)+0.5*sin(2*PI*110*t)+0.33*sin(2*PI*165*t)+0.25*sin(2*PI*220*t)+0.2*sin(2*PI*275*t)):d=1:s=44100' {{ wav }} {{ audio }}/engine/engine.wav
+    {{ ff }} -f lavfi -i 'anoisesrc=d=1:c=pink:r=44100:a=0.9:seed=3' -af 'bandpass=f=2500:width_type=h:w=2000,volume=3,afade=t=in:d=0.01,afade=t=out:st=0.99:d=0.01' {{ wav }} {{ audio }}/engine/grind.wav
+    {{ ff }} -f lavfi -i 'aevalsrc=0.4*sin(2*PI*2200*t+8*sin(2*PI*5*t)):d=1:s=44100' {{ wav }} {{ audio }}/engine/squeal.wav
+    # --- music: 8 s = 4 bars at 120 bpm, 48 kHz ogg. Stem pitches are multiples of 1/8 Hz, so the loop closes ---
+    {{ ff }} -f lavfi -i 'aevalsrc=0.15*(sin(2*PI*220*t)+sin(2*PI*262.5*t)+sin(2*PI*330*t)):d=8:s=48000' {{ ogg }} {{ audio }}/music/grid/bed.ogg
+    {{ ff }} -f lavfi -i 'aevalsrc=0.5*sin(2*PI*110*t)*(1-exp(-mod(t\,0.25)*500))*exp(-mod(t\,0.25)*10):d=8:s=48000' {{ ogg }} {{ audio }}/music/grid/pulse.ogg
+    {{ ff }} -f lavfi -i 'aevalsrc=0.8*sin(2*PI*(45*mod(t\,0.5)+3.5*(1-exp(-30*mod(t\,0.5)))))*exp(-mod(t\,0.5)*9):d=8:s=48000' {{ ogg }} {{ audio }}/music/grid/drums.ogg
+    {{ ff }} -f lavfi -i 'aevalsrc=0.25*sin(2*PI*440*if(lt(mod(t\,0.5)\,0.125)\,1\,if(lt(mod(t\,0.5)\,0.25)\,1.189\,if(lt(mod(t\,0.5)\,0.375)\,1.498\,2)))*t)*(1-exp(-mod(t\,0.125)*400))*exp(-mod(t\,0.125)*14):d=8:s=48000' {{ ogg }} {{ audio }}/music/grid/peak.ogg
+    # --- stingers ---
+    {{ ff }} -f lavfi -i 'anoisesrc=d=3:c=white:r=48000:a=0.8:seed=4' -af 'bandpass=f=2000:width_type=h:w=3000,afade=t=in:d=2.8:curve=exp,afade=t=out:st=2.9:d=0.1' {{ ogg }} {{ audio }}/music/grid/riser.ogg
+    {{ ff }} -f lavfi -i 'aevalsrc=0.55*sin(2*PI*(60*t+4*(1-exp(-25*t))))*exp(-t*5)+0.2*sin(2*PI*880*t)*exp(-t*12):d=1.2:s=48000' -af 'afade=t=out:st=1.0:d=0.2' {{ ogg }} {{ audio }}/music/grid/go.ogg
+    {{ ff }} -f lavfi -i 'aevalsrc=0.5*sin(2*PI*(523*t+261*(t-0.25)*gt(t\,0.25)))*exp(-t*3):d=1.2:s=48000' -af 'afade=t=in:d=0.005,afade=t=out:st=1.0:d=0.2' {{ ogg }} {{ audio }}/music/grid/win.ogg
+    {{ ff }} -f lavfi -i 'aevalsrc=0.5*sin(2*PI*(523*t-131*(t-0.25)*gt(t\,0.25)))*exp(-t*3):d=1.2:s=48000' -af 'afade=t=in:d=0.005,afade=t=out:st=1.0:d=0.2' {{ ogg }} {{ audio }}/music/grid/lose.ogg
+
+[private]
+[windows]
+_audio-dirs:
+    New-Item -ItemType Directory -Force {{ audio }}/sfx, {{ audio }}/ui, {{ audio }}/engine, {{ audio }}/music/grid | Out-Null
+
+[private]
+[unix]
+_audio-dirs:
+    mkdir -p {{ audio }}/sfx {{ audio }}/ui {{ audio }}/engine {{ audio }}/music/grid
