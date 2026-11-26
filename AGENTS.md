@@ -14,6 +14,7 @@ humans respawn manually (Space). Rules: `docs/specs/core-gameplay-mechanics.md`.
   UDP for the desktop client (`PORT`, default 5000; unauthenticated,
   unencrypted) and WebTransport for browsers (`WEB_PORT`, default 5001;
   self-signed cert pinned by the `certHash` the server announces).
+- **Audio:** `bevy_seedling` (client only; the server and the lab are silent).
 - **Client UI:** a terminal-style character grid (`ratatui` rasterised by
   `soft_ratatui`, `tachyonfx` effects). `bevy_egui` only for dev tools (debug
   panel, F3 overlay, workbench).
@@ -99,7 +100,7 @@ feeds every recipe). Add a recipe rather than a script. Details:
 
 - Specs (`docs/specs/`): `core-gameplay-mechanics.md` (normative),
   `match-rules.md`, `netcode-design.md`, `matchmaking-elo.md`, `fog.md`,
-  `web.md`, `audio.md` (proposal, not built).
+  `web.md`, `audio.md`.
 - Guides (`docs/guides/`): `run.md` (which commands for which setup; start
   here), `dev.md`, `building.md`, `release.md`. Also `server-manager/README.md`,
   `web/README.md`, `deploy/gce/`.

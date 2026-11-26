@@ -158,17 +158,20 @@ and saved preferences (`localStorage`). The Quit button is hidden.
 Bevy features: the workspace dependency has `default-features = false` and each
 crate opts in. The client enables only 2D rendering (`2d_bevy_render`: camera,
 gizmos, sprites), `bevy_winit`, no bevy text or default font; `bevy_egui` runs with
-`render` only (no `bevy_ui`, picking, URL opening). No 3D, PBR, UI, audio,
-gamepad or scene support is compiled in.
+`render` only (no `bevy_ui`, picking, URL opening). No 3D, PBR, UI, gamepad or scene
+support is compiled in. Sound is `bevy_seedling` (cpal; on Linux it needs
+`libasound2-dev` and `pkg-config`); sounds are files in `assets/audio/`, not embedded.
 
-Size of `tron-zero-client_bg.wasm` (`wasm-release`, 2026-11-02):
+Size of `tron-zero-client_bg.wasm` (`wasm-release`; rows 1-4 2026-11-02, rows 5-6 2026-11-26, in MiB):
 
 | Build | raw | gzip -9 | brotli -q 11 |
 |-------|-----|---------|--------------|
 | Bevy default features, names kept | 57.5 MB | n/a | 8.7 MB |
 | Trimmed bevy/egui features, names kept | 57.1 MB | 12.6 MB | 7.6 MB |
-| + name/producers sections stripped (**current**) | 43.7 MB | 10.1 MB | 6.0 MB |
+| + name/producers sections stripped | 43.7 MB | 10.1 MB | 6.0 MB |
 | + `wasm-opt -O3` (opt-in) | 39.1 MB | 9.9 MB | 6.0 MB |
+| Stripped, code before audio | 46.6 MB | 10.9 MB | 6.4 MB |
+| + audio (`bevy_seedling`) (**current**) | 51.3 MB | 12.0 MB | 7.0 MB |
 
 Feature trimming alone barely moves the needle (Bevy's ECS monomorphisation
 dominates the code); the debug `name` section was 11 MB of the raw file.

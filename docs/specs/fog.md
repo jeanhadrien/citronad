@@ -174,5 +174,5 @@ Research notes (2026-11). No new dependency is needed.
   back to a death.
 - Bots. They still see the whole arena.
 - A death flash that reveals the place of a death.
-- Engine sounds heard through fog (`docs/specs/audio.md`).
+- Sound of hidden riders: they are silent (`docs/specs/audio.md`).
 - Own-trail glow limited to the last N seconds of trail.

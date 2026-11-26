@@ -163,6 +163,10 @@ the whole tab. `Export changes` writes `file: CONST old -> new` for every field
 that differs to the log (`info!`) and the clipboard, to paste into the code;
 making a value the new default is JH's call.
 
+**Audio tab**: tune the sound bank live and save it into `sounds.toml`;
+`just audio-placeholders` regenerates the placeholder files (needs ffmpeg).
+See `docs/specs/audio.md` (Dev loop).
+
 **Match tab** (the hosted match's physics, arena, turn timing, match rules, fog):
 `just client`, menu "Host a server", join it, F10, tab "Match". Editing the
 draft changes nothing by itself: **Apply at next break** proposes it to the
@@ -290,7 +294,7 @@ clickhouse -- clickhouse-client -q ...`) look in
 ## Settings file
 
 The client persists the player name, turn key bindings, rider look (color,
-shape), theme, effects toggle, performance overlay level (F3), telemetry toggle, saved accounts
+shape), theme, effects toggle, performance overlay level (F3), audio volumes and mute (F8), telemetry toggle, saved accounts
 and an optional `manager_url`
 to `client.json` in the platform config dir under `tron-zero\`
 (`%APPDATA%\tron-zero\client.json` on Windows; `TRON_CONFIG_FILE` overrides).

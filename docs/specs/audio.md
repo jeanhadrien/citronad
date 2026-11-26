@@ -1,9 +1,5 @@
 # Audio
 
-> **Status: v1 design, being built** (branch `feat/audio`). This page says what
-> v1 will sound like; it is updated to what ships as the slices land
-> (`plans/audio/03-plan.md`).
-
 Client only. The server, the lab and `nettest` make no sound. Engine:
 [`bevy_seedling`](https://github.com/CorvusPrudens/bevy_seedling) 0.8
 (Firewheel 0.12), on desktop and in the browser.
@@ -141,9 +137,13 @@ under `crates/client/assets/`, Bevy's file watcher).
 - The release build (no `workbench` feature) has no file watcher and no Save.
 - Browser: no live reload; rebuild and refresh.
 
-Add a sound: make a file, put it in `assets/audio/sfx/`, point the event at it
-in `sounds.toml`, tune it in F10 > Audio, Save. A moment that is not in the
-catalog needs code (a new cue).
+Add a sound in 3 steps:
+
+1. Make the file (see Tools) and put it in `assets/audio/sfx/`.
+2. Point the event at it in `sounds.toml`: `[event.death] files = ["sfx/mine.wav"]`.
+3. Tune it in F10 > Audio, then Save.
+
+A moment that is not in the catalog needs code (a new cue).
 
 ### Tools
 
