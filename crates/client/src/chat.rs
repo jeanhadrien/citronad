@@ -261,6 +261,11 @@ pub fn chat_controls(
     }
 }
 
+/// A kill line just entered the log, once per line (online from the server's
+/// feed, local from the game's own). Audio reads it.
+#[derive(Message)]
+pub struct KillNotice(pub KillLine);
+
 /// Move arriving chat lines and kill notices into the log.
 pub fn receive_chat(
     time: Res<Time<Real>>,
@@ -273,6 +278,7 @@ pub fn receive_chat(
     >,
     mut log: ResMut<ChatLog>,
     params: Res<ChatParams>,
+    mut notices: MessageWriter<KillNotice>,
 ) {
     let at = time.elapsed_secs_f64();
     for (mut chat, mut kills) in &mut clients {
@@ -291,6 +297,7 @@ pub fn receive_chat(
         }
         for kill in kills.receive() {
             push_kill(&mut log, &kill, at, params.log_cap);
+            notices.write(KillNotice(kill));
         }
     }
 }

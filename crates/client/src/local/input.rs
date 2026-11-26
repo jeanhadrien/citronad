@@ -9,7 +9,9 @@ use shared::protocol::RespawnOutcome;
 use shared::{ActionState, LifeGeneration, PlayerInput, TurnCooldown};
 
 use crate::chat::ChatState;
-use crate::input::{InputLifecycle, PendingInput, RespawnIntent, RespawnUi, next_press};
+use crate::input::{
+    InputLifecycle, PendingInput, RespawnIntent, RespawnUi, TurnPlayed, next_press,
+};
 use crate::menu::MenuState;
 use crate::play::{LocalKind, LocalRider};
 
@@ -23,6 +25,7 @@ pub fn write_turns(
     mut lifecycle: ResMut<InputLifecycle>,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
+    mut played: MessageWriter<TurnPlayed>,
     mut riders: Query<
         (
             Entity,
@@ -36,7 +39,7 @@ pub fn write_turns(
     let Some((entity, mut action, life, cooldown)) = riders.iter_mut().next() else {
         return;
     };
-    action.0 = next_press(
+    let press = next_press(
         &mut pending,
         &mut lifecycle,
         &menu,
@@ -44,8 +47,11 @@ pub fn write_turns(
         entity,
         life,
         cooldown,
-    )
-    .map_or(PlayerInput::None, |press| {
+    );
+    if press.is_some() {
+        played.write(TurnPlayed);
+    }
+    action.0 = press.map_or(PlayerInput::None, |press| {
         press.direction.to_input(press.generation)
     });
 }

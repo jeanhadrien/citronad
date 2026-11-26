@@ -58,6 +58,7 @@ use shared::protocol::{
     TurnDirection, TurnOutcome, TurnRejectReason,
 };
 
+use super::TurnPlayed;
 use super::outbox::TurnOutbox;
 use shared::{IsAlive, LifeGeneration, NetParams, TurnCooldown};
 
@@ -485,6 +486,7 @@ pub fn read_keyboard(
     mut lifecycle: ResMut<InputLifecycle>,
     mut turn_seq: ResMut<TurnSeq>,
     mut outbox: ResMut<TurnOutbox>,
+    mut played: MessageWriter<TurnPlayed>,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
     mut players: Query<
@@ -523,6 +525,7 @@ pub fn read_keyboard(
         return;
     };
     action.0 = press.direction.to_input(press.generation);
+    played.write(TurnPlayed);
     let seq = turn_seq.0;
     turn_seq.0 += 1;
     // Same tick (and delay) Lightyear's input buffering stamps this action with.
@@ -554,6 +557,7 @@ mod tests {
         world.init_resource::<TurnOutbox>();
         world.init_resource::<RespawnUi>();
         world.init_resource::<SpectateSteps>();
+        world.init_resource::<Messages<TurnPlayed>>();
         world.init_resource::<ChatState>();
         world.insert_resource(MenuState {
             open: false,
@@ -641,6 +645,30 @@ mod tests {
             world.get::<ActionState<PlayerInput>>(player).unwrap().0,
             PlayerInput::None
         );
+    }
+
+    #[test]
+    fn one_turn_played_per_accepted_press_and_none_for_a_held_back_one() {
+        let (mut world, _, player) = setup();
+        let turns =
+            |world: &mut World| world.resource_mut::<Messages<TurnPlayed>>().drain().count();
+        for _ in 0..2 {
+            world
+                .resource_mut::<PendingInput>()
+                .0
+                .push_back(queued(PlayerInput::TurnLeft));
+        }
+        world.run_system_once(read_keyboard).unwrap();
+        assert_eq!(turns(&mut world), 1);
+        // The cooldown keeps the second press queued: no turn, no click.
+        world.entity_mut(player).insert(TurnCooldown(3));
+        world.run_system_once(read_keyboard).unwrap();
+        assert_eq!(turns(&mut world), 0);
+        world.entity_mut(player).insert(TurnCooldown(0));
+        world.run_system_once(read_keyboard).unwrap();
+        assert_eq!(turns(&mut world), 1);
+        world.run_system_once(read_keyboard).unwrap();
+        assert_eq!(turns(&mut world), 0);
     }
 
     #[test]

@@ -125,6 +125,8 @@ pub fn add_input_and_prediction(app: &mut App) {
     play::add_play_mode(app);
     game::configure_sets(app);
     app.add_message::<input::RespawnIntent>();
+    app.add_message::<input::TurnPlayed>();
+    app.add_message::<chat::KillNotice>();
     app.init_resource::<chat::ChatState>();
     app.init_resource::<chat::ChatLog>();
     // receive_chat reads it; `add_chat` inits it too.

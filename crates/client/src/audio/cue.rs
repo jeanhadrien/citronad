@@ -3,10 +3,15 @@
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use shared::{Arena, IsAlive, LifeGeneration, Player, Rubber, SimParams, SpeedMult};
+use shared::protocol::KillCause;
+use shared::{
+    Arena, DisplayName, IsAlive, LifeGeneration, MatchStatus, Player, Rubber, SimParams, SpeedMult,
+};
 
 use super::bank::{Bank, Tiers};
 use super::{AudioSet, AudioSettings, Bus, Fader};
+use crate::chat::KillNotice;
+use crate::input::TurnPlayed;
 use crate::menu::{MenuScreen, MenuState, UiSound};
 use crate::play::{GameView, LocalRider};
 use crate::render::fog::FogScene;
@@ -190,7 +195,16 @@ impl Cue {
 pub(super) fn add_cues(app: &mut App) {
     app.add_message::<Cue>().add_systems(
         Update,
-        (ui_cues, fader_preview, life_cues, tier_cues, alarm_cues).in_set(AudioSet::Cues),
+        (
+            ui_cues,
+            fader_preview,
+            life_cues,
+            tier_cues,
+            alarm_cues,
+            turn_cues,
+            kill_cues,
+        )
+            .in_set(AudioSet::Cues),
     );
 }
 
@@ -428,6 +442,51 @@ fn fader_preview(
     }));
 }
 
+/// The own turn clicks once per accepted press: `TurnPlayed` comes from the key
+/// queue, never from a rollback replay.
+fn turn_cues(mut played: MessageReader<TurnPlayed>, mut cues: MessageWriter<Cue>) {
+    for _ in played.read() {
+        cues.write(Cue::play(Sfx::Turn));
+    }
+}
+
+/// Semitones to a pitch ratio.
+fn semitones(n: i32) -> f32 {
+    2f32.powf(n as f32 / 12.0)
+}
+
+/// Every kill line ticks (no position: the feed shows riders the fog hides). A
+/// kill by the own rider also chimes, one scale step higher per kill this round.
+fn kill_cues(
+    mut notices: MessageReader<KillNotice>,
+    bank: Res<Bank>,
+    own: Query<&DisplayName, With<LocalRider>>,
+    status: Query<&MatchStatus>,
+    mut streak: Local<(u32, usize)>,
+    mut cues: MessageWriter<Cue>,
+) {
+    let round = status.single().map_or(0, |s| s.round);
+    if streak.0 != round {
+        *streak = (round, 0);
+    }
+    for KillNotice(line) in notices.read() {
+        cues.write(Cue::play(Sfx::Feed));
+        let KillCause::Trail { killer, .. } = &line.cause else {
+            continue;
+        };
+        if own.single().is_ok_and(|me| &me.0 == killer) {
+            let scale = &bank.music.kill_scale;
+            let step = scale.get(streak.1.min(scale.len().saturating_sub(1)));
+            streak.1 += 1;
+            cues.write(Cue::Play {
+                sfx: Sfx::Kill,
+                at: None,
+                pitch: semitones(step.copied().unwrap_or(0)),
+            });
+        }
+    }
+}
+
 pub(super) fn ui_cues(mut ui: MessageReader<UiSound>, mut cues: MessageWriter<Cue>) {
     for sound in ui.read() {
         cues.write(Cue::play(match sound {
@@ -439,6 +498,7 @@ pub(super) fn ui_cues(mut ui: MessageReader<UiSound>, mut cues: MessageWriter<Cu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::protocol::KillLine;
 
     const FRAME: f64 = 1.0 / 60.0;
 
@@ -571,6 +631,73 @@ mod tests {
             at: Some(other_head),
             pitch: 1.0
         }));
+    }
+
+    fn kill_app(scale: Vec<i32>) -> App {
+        let mut app = App::new();
+        let mut bank = Bank::default();
+        bank.music.kill_scale = scale;
+        app.insert_resource(bank)
+            .add_message::<KillNotice>()
+            .add_message::<Cue>()
+            .add_systems(Update, kill_cues);
+        app.world_mut()
+            .spawn((LocalRider, DisplayName("me".into())));
+        app
+    }
+
+    fn notice(app: &mut App, killer: &str) {
+        let cause = KillCause::Trail {
+            killer: killer.into(),
+            color: 0,
+        };
+        app.world_mut().write_message(KillNotice(KillLine {
+            victim: "v".into(),
+            victim_color: 0,
+            cause,
+        }));
+    }
+
+    fn drain(app: &mut App) -> Vec<Cue> {
+        app.update();
+        app.world_mut()
+            .resource_mut::<Messages<Cue>>()
+            .drain()
+            .collect()
+    }
+
+    #[test]
+    fn every_kill_line_ticks_and_only_the_own_kills_chime_higher_each_time() {
+        let mut app = kill_app(vec![0, 12]);
+        notice(&mut app, "other");
+        assert_eq!(drain(&mut app), [Cue::play(Sfx::Feed)]);
+
+        notice(&mut app, "me");
+        notice(&mut app, "me");
+        notice(&mut app, "me");
+        let pitches: Vec<f32> = drain(&mut app)
+            .into_iter()
+            .filter_map(|cue| match cue {
+                Cue::Play {
+                    sfx: Sfx::Kill,
+                    pitch,
+                    ..
+                } => Some(pitch),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pitches, [1.0, 2.0, 2.0], "the scale tops out");
+    }
+
+    #[test]
+    fn a_wall_death_ticks_but_never_chimes() {
+        let mut app = kill_app(vec![0]);
+        app.world_mut().write_message(KillNotice(KillLine {
+            victim: "me".into(),
+            victim_color: 0,
+            cause: KillCause::Wall,
+        }));
+        assert_eq!(drain(&mut app), [Cue::play(Sfx::Feed)]);
     }
 
     #[test]
