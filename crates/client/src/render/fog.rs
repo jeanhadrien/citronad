@@ -113,6 +113,20 @@ impl FogScene {
     pub fn sees(&self, rider: Entity) -> bool {
         self.seen.contains(&rider)
     }
+
+    /// A scene that shows exactly `riders` (audio tests).
+    #[cfg(test)]
+    pub fn seeing(riders: impl IntoIterator<Item = Entity>) -> Self {
+        Self {
+            mask: default(),
+            shapes: default(),
+            material: default(),
+            sparks: Sparks::default(),
+            ghosts: Ghosts::default(),
+            pose: None,
+            seen: riders.into_iter().collect(),
+        }
+    }
 }
 
 /// The fog quad: opaque where the mask is black, with the dim grid drawn on it

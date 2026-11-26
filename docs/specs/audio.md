@@ -13,11 +13,15 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
 - **Your engine:** a low hum. Pitch and brightness rise with your speed.
 - **Other engines:** the same hum, quieter, panned left/right by where the rider
   is on screen and fainter with distance. Each rider has a small pitch offset
-  from its color. A subtle doppler on fast passes.
-- **Grinding:** a sizzle on the side you grind (both ears in a tunnel). A rider
-  grinding *your* trail hisses brighter and louder.
-- **Rubber:** pushing into an obstacle squeals; low rubber beeps, faster as it
-  drains.
+  from its color. A subtle doppler on fast passes. Riders grinding your trail
+  get a voice first, then the riders on screen, then the nearest.
+- **Grinding:** a sizzle on the side you grind, louder in a tunnel (both ears).
+  Grind is in range or not (`core-gameplay-mechanics.md` §4), so the sizzle
+  does not change with the distance to the trail. A wall sounds brighter than
+  a trail. A rider grinding *your* trail hisses brighter, higher and louder.
+- **Rubber:** pushing into an obstacle squeals, louder as the rubber drains;
+  low rubber beeps, faster as it drains.
+- Pitch changes glide (speed, turns, doppler), so nothing steps or zips.
 - **Moments:** your turns click, deaths derez, respawns rezz, speed tiers
   whoosh, the kill feed ticks, your kills chime on the beat (higher with each
   kill in a round).
@@ -34,6 +38,7 @@ Rules:
 
 - **Sound follows the picture.** A rider hidden by fog makes no sound at all
   (`docs/specs/fog.md`); it is heard as soon as part of its body shows. Its
+  voice fades out and in over a short time (`fog_fade_ms`). Its
   death is only heard as the kill-feed tick.
   Without fog, off-screen riders are heard, fainter with distance.
 - **The listener is the rider the camera follows** (you, or the rider you
@@ -44,6 +49,7 @@ Rules:
 - **One loud thing at a time:** stingers and deaths win over engines, engines
   over clicks. A limiter sits on the master bus.
 - A local game paused by the menu silences the world; music and menu keep going.
+  A dead rider's engine stops at once (also at round end: survivors are retired).
 
 ## Event catalog (v1)
 

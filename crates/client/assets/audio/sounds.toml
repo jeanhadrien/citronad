@@ -29,15 +29,22 @@ rolloff = 1.0
 # 0 = no pan, 1 = hard pan (one ear silent).
 pan_threshold = 0.6
 far_cutoff_hz = 2000.0
+# Doppler on other riders' engines: the speed of "sound" (riders top out
+# near 600 u/s), how much of the effect is kept (0 to 1), its limit.
 doppler_speed = 4000.0
 doppler_amount = 0.5
 doppler_max_semitones = 2.0
-# A heard rider keeps its voice until another is this much closer (fraction).
+# Other riders with a voice: those grinding your trail, then the ones the fog
+# shows, then the nearest. Re-ranked pick_hz times a second; a heard rider
+# keeps its voice until another is this much closer (fraction).
 hysteresis = 0.15
 pick_hz = 4.0
+# At most 6 (the engine pool's budget).
 voices = 6
 voices_web = 4
+# Fade of a voice that is dropped or picked.
 fade_ms = 100
+# Fade of a rider the fog hides or shows.
 fog_fade_ms = 150
 
 # The engine hum. [a, b] pairs: at the room's min speed, at its max speed.
@@ -48,24 +55,37 @@ loop_hz = 55.0
 pitch_hz = [55.0, 165.0]
 cutoff_hz = [600.0, 4000.0]
 gain_db = -6.0
+# Other riders' voices (engine and grind), relative to yours.
 others_db = -6.0
-# Largest pitch offset given by a rider's color.
+# Largest pitch offset given by a rider's color (others only).
 color_cents = 40.0
+# How fast a voice's pitch follows speed, turns and doppler (time constant).
+# Longer is smoother, shorter is snappier; 0 jumps (zipper noise).
+glide_ms = 60
 
+# The sizzle of a side in grind range. The game's grind is flat (in range or
+# not), so one side is gain_db and a tunnel (both sides) 3 dB more.
 [grind]
 file = "engine/grind.wav"
 gain_db = -6.0
 wall_cutoff_hz = 7000.0
 trail_cutoff_hz = 4000.0
-# A rider grinding your trail: louder and higher.
+# A rider grinding your trail: louder, higher and brighter.
 threat_gain_db = 4.0
 threat_pitch = 1.3
+threat_cutoff_hz = 12000.0
 # How far to the side of the head the grind sits (world units).
 side = 40.0
 
+# Your rider pushing into an obstacle: loudness follows the rubber it loses.
 [squeal]
 file = "engine/squeal.wav"
 gain_db = -9.0
+# Rubber lost per second, as a fraction of full, at full loudness. Pinned
+# at base speed loses about 3 per second, at the 3x cap about 4.5.
+full_drain = 3.0
+# Time constant of the drain it follows (frames and ticks do not line up).
+smooth_ms = 80
 
 # Low rubber beeps per second: at the HUD's red band, at empty.
 [alarm]

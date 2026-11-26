@@ -62,6 +62,9 @@ pub const CAN_QUIT: bool = cfg!(not(target_family = "wasm"));
 /// Whether the player can host a server (a browser cannot bind a socket).
 pub const CAN_HOST: bool = cfg!(not(target_family = "wasm"));
 
+/// The browser build: fewer rider voices (audio runs on the main thread).
+pub const IS_WEB: bool = cfg!(target_family = "wasm");
+
 #[cfg(test)]
 mod tests {
     use super::is_local_dev_host;

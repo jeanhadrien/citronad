@@ -58,14 +58,17 @@ pub struct InterfacePool;
 #[derive(NodeLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MusicFilter;
 
+/// Other riders that can have a voice at once; the bank's `voices` is held to it.
+pub(super) const OTHER_VOICES: usize = 6;
 /// Voice budget per pool: 4 stems + 2 stingers; world one-shots; own engine,
-/// grind and squeal + 2 loops for each of 6 other riders; menu and feed.
+/// grind and squeal + 2 loops per other rider, twice (as many fading out as
+/// heard) + the engines slider's preview; menu and feed.
 const MUSIC_VOICES: usize = 6;
 const EFFECTS_VOICES: usize = 16;
-const ENGINE_VOICES: usize = 3 + 2 * 6;
+const ENGINE_VOICES: usize = 3 + 2 * 2 * OTHER_VOICES + 1;
 const INTERFACE_VOICES: usize = 4;
-/// The music filter's resting cutoff: open.
-const OPEN_HZ: f32 = 20_000.0;
+/// A low-pass cutoff that lets everything through.
+pub(super) const OPEN_HZ: f32 = 20_000.0;
 
 /// The player's volumes and mute, saved with the preferences.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -225,7 +228,7 @@ fn bus_volumes(
     }
 }
 
-fn set_volume(node: &mut VolumeNode, linear: f32) {
+pub(super) fn set_volume(node: &mut VolumeNode, linear: f32) {
     let volume = Volume::Linear(linear);
     if node.volume != volume {
         node.volume = volume;

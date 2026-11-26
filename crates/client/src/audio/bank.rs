@@ -22,7 +22,7 @@ pub struct Bank {
     pub spatial: Spatial,
     pub engine: EngineLayer,
     pub grind: GrindLayer,
-    pub squeal: Layer,
+    pub squeal: SquealLayer,
     pub alarm: Alarm,
     pub tiers: Tiers,
     pub music: Music,
@@ -82,8 +82,11 @@ pub struct EngineLayer {
     pub pitch_hz: [f32; 2],
     pub cutoff_hz: [f32; 2],
     pub gain_db: f32,
+    /// Other riders' voices (engine and grind) relative to the own one.
     pub others_db: f32,
     pub color_cents: f32,
+    /// Time constant of a voice's pitch following its target.
+    pub glide_ms: u32,
 }
 
 #[derive(Reflect, Serialize, Deserialize, Clone, Default, Debug)]
@@ -95,14 +98,19 @@ pub struct GrindLayer {
     pub trail_cutoff_hz: f32,
     pub threat_gain_db: f32,
     pub threat_pitch: f32,
+    pub threat_cutoff_hz: f32,
     pub side: f32,
 }
 
 #[derive(Reflect, Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(default, deny_unknown_fields)]
-pub struct Layer {
+pub struct SquealLayer {
     pub file: String,
     pub gain_db: f32,
+    /// Rubber lost per second (a fraction of full) at which it is loudest.
+    pub full_drain: f32,
+    /// Time constant of the drain it follows.
+    pub smooth_ms: u32,
 }
 
 /// Beeps per second: at the HUD's red band, at empty.
