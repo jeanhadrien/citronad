@@ -1,4 +1,5 @@
-//! Lightcycle + trail rendering. A trail is a solid mesh (`wall`).
+//! Lightcycle, trail and name tag rendering. A trail is a solid mesh (`wall`), a
+//! rider a solid shape (`rider`), a name tag a textured quad turned to the camera.
 
 use bevy::prelude::*;
 use ratatui::buffer::Buffer;
@@ -6,23 +7,23 @@ use ratatui::style::{Color as Tint, Style};
 use ratatui::text::Line;
 use shared::{Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
 
-use super::camera::CameraAngle;
-use super::shape;
+use super::rider::{self, RiderMeshes};
 use super::smooth::Rendered;
 use super::wall;
 use crate::theme::{Rgb, Theme};
+use crate::tui::UiCamera;
 use crate::tui::panel::{K as PANEL_K, Panel};
 use crate::tui::raster::RasterParams;
 
-/// Radius of the outline drawn for a lightcycle, in world units.
+/// Radius of a lightcycle, in world units.
 pub(super) const RIDER_RADIUS: f32 = 9.0;
+/// Height of a lightcycle above the plane, in world units.
+pub const RIDER_HEIGHT: f32 = 8.0;
 /// Height of a trail above the plane, in world units.
 pub const TRAIL_HEIGHT: f32 = 6.0;
 /// Thickness of a trail, in world units: visible from a steep top view.
 pub const TRAIL_THICKNESS: f32 = 3.0;
-/// Depth of the name tags: sprites, which a 3D camera does not draw yet.
-const Z_LABEL: f32 = 10.0;
-/// World-space Y offset of the name label above the rider.
+/// How far a name label floats above the rider's head, in world units.
 const NAME_Y_OFFSET: f32 = 30.0;
 /// World height of a name tag's cell (twice its width); small relative to the
 /// 13-unit rider radius.
@@ -35,6 +36,7 @@ const FALLBACK_NAME: &str = "Player";
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct RiderLookParams {
     pub rider_radius: f32,
+    pub rider_height: f32,
     /// How far a trail rises above the plane.
     pub trail_height: f32,
     /// Across a trail; 0 is a flat vertical strip.
@@ -49,6 +51,7 @@ impl Default for RiderLookParams {
     fn default() -> Self {
         RiderLookParams {
             rider_radius: RIDER_RADIUS,
+            rider_height: RIDER_HEIGHT,
             trail_height: TRAIL_HEIGHT,
             trail_thickness: TRAIL_THICKNESS,
             name_y_offset: NAME_Y_OFFSET,
@@ -61,6 +64,7 @@ impl Default for RiderLookParams {
 /// Register [`RiderLookParams`].
 pub fn add_rider_look(app: &mut App) {
     app.init_resource::<RiderLookParams>();
+    app.add_systems(Startup, rider::build_meshes);
 }
 
 /// Local-only name tag entity tracking its rider.
@@ -147,26 +151,101 @@ pub fn sync_trails(
     }
 }
 
-/// Draw every living lightcycle's shape outline; a dead rider is not drawn.
-pub fn draw_players(
-    players: Query<(&Rendered, &Direction, &PlayerColor, &RiderShape, &IsAlive), With<Player>>,
+/// Local-only entity drawing one rider as a solid shape.
+#[derive(Component)]
+pub struct RiderBody {
+    rider: Entity,
+}
+
+/// Spawn, place and despawn one shape mesh per rider, from the smoothed render
+/// pose. A dead rider is hidden; a rider that changes look changes mesh and
+/// color.
+pub fn sync_riders(
+    mut commands: Commands,
+    shapes: Res<RiderMeshes>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     look: Res<RiderLookParams>,
-    mut gizmos: Gizmos,
+    riders: Query<
+        (
+            Entity,
+            &Rendered,
+            &Direction,
+            &PlayerColor,
+            &RiderShape,
+            &IsAlive,
+        ),
+        With<Player>,
+    >,
+    mut bodies: Query<(
+        Entity,
+        &RiderBody,
+        &mut Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+        &mut Transform,
+        &mut Visibility,
+    )>,
 ) {
-    for (rendered, dir, color, rider_shape, alive) in &players {
-        if !alive.0 || !rendered.is_finite() {
+    let mut by_rider = bevy::platform::collections::HashMap::new();
+    for (entity, body, ..) in &bodies {
+        by_rider.insert(body.rider, entity);
+    }
+
+    for (rider, rendered, dir, color, shape, alive) in &riders {
+        if !rendered.is_finite() {
+            by_rider.remove(&rider);
             continue;
         }
-        let head = rendered.head;
-        let heading = rendered.heading(dir.0);
-        gizmos.linestrip_2d(
-            shape::placed(*rider_shape, head, heading, look.rider_radius),
-            Color::srgb_u32(color.0),
-        );
+        let color = Color::srgb_u32(color.0);
+        let mesh = shapes.get(*shape);
+        let transform = rider::placed(rendered.head, rendered.heading(dir.0), &look);
+        let visibility = if alive.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        match by_rider.remove(&rider) {
+            Some(entity) => {
+                let Ok((_, _, mut current, material, mut at, mut vis)) = bodies.get_mut(entity)
+                else {
+                    continue;
+                };
+                if current.0 != *mesh {
+                    current.0 = mesh.clone();
+                }
+                if materials
+                    .get(&material.0)
+                    .is_some_and(|m| m.base_color != color)
+                    && let Some(mut m) = materials.get_mut(&material.0)
+                {
+                    m.base_color = color;
+                }
+                *at = transform;
+                *vis = visibility;
+            }
+            None => {
+                commands.spawn((
+                    RiderBody { rider },
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: color,
+                        perceptual_roughness: 1.0,
+                        reflectance: 0.0,
+                        ..default()
+                    })),
+                    transform,
+                    visibility,
+                ));
+            }
+        }
+    }
+
+    for (_, leftover) in by_rider {
+        commands.entity(leftover).despawn();
     }
 }
 
-/// Spawn/update one world-space name tag (a floating [`Panel`]) per rider.
+/// Spawn/update one world-space name tag per rider: a floating [`Panel`] as the
+/// texture of an unlit quad, turned every frame to the world camera.
 ///
 /// Local-only: tags are never replicated. Text comes from the replicated
 /// `DisplayName` (server-set; the chosen name for humans, the build's name for
@@ -176,9 +255,11 @@ pub fn draw_players(
 pub fn sync_name_labels(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     look: Res<RiderLookParams>,
     raster: Res<RasterParams>,
-    angle: Res<CameraAngle>,
+    camera: Query<&Transform, (With<Camera3d>, Without<UiCamera>, Without<NameLabel>)>,
     riders: Query<
         (
             Entity,
@@ -194,7 +275,7 @@ pub fn sync_name_labels(
         &NameLabel,
         &mut Transform,
         &mut Panel,
-        &mut Sprite,
+        &MeshMaterial3d<StandardMaterial>,
         &mut Visibility,
     )>,
 ) {
@@ -203,6 +284,8 @@ pub fn sync_name_labels(
     for (entity, label, ..) in &labels {
         by_rider.insert(label.rider, entity);
     }
+    // Parallel to the screen: upright on it, whatever the camera's roll.
+    let facing = camera.single().map_or(Quat::IDENTITY, |at| at.rotation);
 
     for (rider, name, rendered, color, alive) in &riders {
         let text = name.map_or(FALLBACK_NAME, |name| {
@@ -213,41 +296,38 @@ pub fn sync_name_labels(
             }
         });
         if !rendered.is_finite() {
+            by_rider.remove(&rider);
             continue;
         }
         let tint = Rgb::from_u32(color.0).into();
-        // The tag sits "above" the rider on screen and stays upright, so its
-        // offset and its roll follow the camera's.
-        let upright = Quat::from_rotation_z(angle.0);
-        let above = (upright * Vec3::new(0.0, look.name_y_offset, 0.0)).truncate();
-        let translation = Vec3::new(
-            rendered.head.x + above.x,
-            rendered.head.y + above.y,
-            Z_LABEL,
-        );
+        let translation = rendered.head.extend(look.name_y_offset);
         let visibility = if alive.0 {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
         let cols = Line::from(text).width().max(1) as u16;
+        let size = tag_size(cols, look.name_cell_h).extend(1.0);
 
         if let Some(label_entity) = by_rider.remove(&rider) {
-            let Ok((_, _, mut transform, mut panel, mut sprite, mut vis)) =
+            let Ok((_, _, mut transform, mut panel, material, mut vis)) =
                 labels.get_mut(label_entity)
             else {
                 continue;
             };
             if panel.cols() != cols || panel.k() != look.panel_k.max(1) {
                 *panel = Panel::new(cols, 1, look.panel_k, &mut images);
-                sprite.image = panel.image.clone();
+                if let Some(mut m) = materials.get_mut(&material.0) {
+                    m.base_color_texture = Some(panel.image.clone());
+                }
             }
-            // Cheap: keeps a changed `name_cell_h` in step with the tag.
-            sprite.custom_size = Some(tag_size(cols, look.name_cell_h));
             draw_name(&mut panel.buf, text, tint);
             panel.flush(&mut images, &raster);
-            transform.translation = translation;
-            transform.rotation = upright;
+            *transform = Transform {
+                translation,
+                rotation: facing,
+                scale: size,
+            };
             *vis = visibility;
         } else {
             let mut panel = Panel::new(cols, 1, look.panel_k, &mut images);
@@ -255,13 +335,19 @@ pub fn sync_name_labels(
             panel.flush(&mut images, &raster);
             commands.spawn((
                 NameLabel { rider },
-                Sprite {
-                    image: panel.image.clone(),
-                    custom_size: Some(tag_size(cols, look.name_cell_h)),
+                Mesh3d(meshes.add(Rectangle::new(1.0, 1.0))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color_texture: Some(panel.image.clone()),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Blend,
                     ..default()
-                },
+                })),
                 panel,
-                Transform::from_translation(translation).with_rotation(upright),
+                Transform {
+                    translation,
+                    rotation: facing,
+                    scale: size,
+                },
                 visibility,
             ));
         }

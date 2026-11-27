@@ -391,6 +391,7 @@ fn expose_client_params(app: &mut App) {
         "render/player.rs",
         &[
             Field::new("rider_radius", "RIDER_RADIUS").range(4.0, 60.0),
+            Field::new("rider_height", "RIDER_HEIGHT").range(1.0, 60.0),
             Field::new("trail_height", "TRAIL_HEIGHT").range(0.5, 60.0),
             Field::new("trail_thickness", "TRAIL_THICKNESS").range(0.0, 20.0),
             Field::new("name_y_offset", "NAME_Y_OFFSET").range(0.0, 100.0),
