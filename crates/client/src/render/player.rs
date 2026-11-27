@@ -20,16 +20,16 @@ use crate::tui::raster::RasterParams;
 /// Radius of a lightcycle, in world units.
 pub(super) const RIDER_RADIUS: f32 = 9.0;
 /// Height of a lightcycle above the plane, in world units.
-pub const RIDER_HEIGHT: f32 = 8.0;
+pub const RIDER_HEIGHT: f32 = 11.0;
 /// Height of a trail above the plane, in world units.
-pub const TRAIL_HEIGHT: f32 = 6.0;
+pub const TRAIL_HEIGHT: f32 = 10.0;
 /// Thickness of a trail, in world units: visible from a steep top view.
-pub const TRAIL_THICKNESS: f32 = 3.0;
+pub const TRAIL_THICKNESS: f32 = 0.35;
 /// How far a name label floats above the rider's head, in world units.
-const NAME_Y_OFFSET: f32 = 30.0;
+const NAME_Y_OFFSET: f32 = 27.0;
 /// World height of a name tag's cell (twice its width); small relative to the
 /// 9-unit rider radius.
-const NAME_CELL_H: f32 = 20.0;
+const NAME_CELL_H: f32 = 13.0;
 /// Fallback label when `DisplayName` is missing or empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
 

@@ -14,17 +14,17 @@ use super::wall;
 /// How opaque a trail is (1 draws it opaque, not blended).
 pub const OPACITY: f32 = 0.9;
 /// How far the top goes from the rider's color toward white (0 to 1).
-pub const TOP_LIGHTEN: f32 = 0.35;
+pub const TOP_LIGHTEN: f32 = 0.41;
 /// The same for the stripes.
-pub const STRIPE_LIGHTEN: f32 = 0.35;
+pub const STRIPE_LIGHTEN: f32 = 0.41;
 /// Distance between two stripes along the trail, in world units.
-pub const STRIPE_PERIOD: f32 = 12.0;
+pub const STRIPE_PERIOD: f32 = 50.0;
 /// The lit fraction of a stripe period (0 to 1).
-pub const STRIPE_DUTY: f32 = 0.3;
+pub const STRIPE_DUTY: f32 = 0.01;
 /// How far a stripe leans from vertical, in degrees.
-pub const STRIPE_ANGLE_DEG: f32 = 45.0;
+pub const STRIPE_ANGLE_DEG: f32 = 37.0;
 /// Camera distance where the stripes are gone; they fade from half of it.
-pub const STRIPE_FADE_DIST: f32 = 600.0;
+pub const STRIPE_FADE_DIST: f32 = 1700.0;
 
 /// The trail look's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
