@@ -156,9 +156,9 @@ foreign server. There, settings come from the build-time `TRONZERO_MANAGER_URL`
 and saved preferences (`localStorage`). The Quit button is hidden.
 
 Bevy features: the workspace dependency has `default-features = false` and each
-crate opts in. The client enables only 2D rendering (`2d_bevy_render`: camera,
-gizmos, sprites), `bevy_winit`, no bevy text or default font; `bevy_egui` runs with
-`render` only (no `bevy_ui`, picking, URL opening). No 3D, PBR, UI, gamepad or scene
+crate opts in. The client enables only the 3D world render (`bevy_camera`, `bevy_pbr`,
+gizmos), `bevy_winit`, no bevy text or default font; `bevy_egui` runs with
+`render` only (no `bevy_ui`, picking, URL opening). No UI, gamepad or scene
 support is compiled in. Sound is `bevy_seedling` (cpal; on Linux it needs
 `libasound2-dev` and `pkg-config`); sounds are files in `assets/audio/`, not embedded.
 

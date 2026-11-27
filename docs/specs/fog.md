@@ -1,6 +1,6 @@
 # Fog of war
 
-Status: implemented 2026-11 (config, replicated `FogRules`, `shared::visibility`, client fog in `crates/client/src/render/fog.rs`). A room option, on only when the config's `[fog]` table has `enabled = true`; off in the shipped configs. v1
+Status: implemented 2026-11 (config, replicated `FogRules`, `shared::visibility`, client fog in `crates/client/src/render/fog.rs`). A room option, on only when the config's `[fog]` table has `enabled = true`; off in the shipped configs. The client fog render is switched off while the world moves to 3D, to be redone in 3D. v1
 is a client-side experiment to find out whether fog is fun: the server only
 says whether fog is on, and each client hides what its rider cannot see.
 

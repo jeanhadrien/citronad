@@ -32,7 +32,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `settings`, `config` (bindings, room list, preferences), `browser` (server list), `local_scan`, `account` (manager account, ranked), `chat` (chat and kill feed).
 - `tui/` — the terminal grid: `grid`, `panel`, `raster`, `widgets`, `focus`, `fx` (tachyonfx).
 - `menu` — every menu screen, built as rows from game state each frame.
-- `render/` — arena, trails, riders, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
+- `render/` — 3D arena, trail and wall meshes (`wall`), rider meshes (`rider`), light, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
 - `stats` — `FrameStats`, `NetStats`, `GraphHistory`, `RemoteServerStats`.
 - `telemetry` — client export; `decide` documents whether and where it sends.
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank`, previews a voice through `VoicePreview`, and saves the changed values into `sounds.toml` with `toml_edit`, the one write path into the assets). The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
@@ -45,8 +45,11 @@ same code. It also plays the tutorial and a practice match as a local game
 - **UI:** new UI draws into the terminal grid (a `TuiSet::Draw` system calling
   a pure `draw_*` on a `Buffer`), never egui. egui is for the debug panel, the
   F3 overlay and the workbench only.
-- **Camera order:** fog mask -2, fog scene -1, main 0, terminal UI 1, egui 2.
-  The UI cameras are `UiCamera`: a world-camera query needs `Without<UiCamera>`.
+- **Camera order:** fog mask -2 and fog scene -1 (both unused while fog is
+  inert), main 0, terminal UI 1, look preview 2, egui 3. The UI cameras and the
+  look preview are `UiCamera`: a world-camera query needs `Without<UiCamera>`.
+- **View centre:** the point the camera looks at is `CameraFocus`, never the
+  camera transform (the camera sits behind and above it).
 - **Draw order:** draw systems that paint the same cells must be ordered.
 - **Menu input:** the selection moves on hover only when the cursor moved. The
   key that ends a rebind capture belongs to the capture. Never use
@@ -56,11 +59,10 @@ same code. It also plays the tutorial and a practice match as a local game
   `GameView`/`PlayMode`, not `ConnectionPhase` or a Controlled match.
 - **Room values** (`SimParams`, `NetParams`, `ArenaSize`) are read from the
   replicated Arena, never from `constants.rs`.
-- **Fog:** anything that must show through fog draws with `Gizmos<FogGizmos>`;
-  anything it must hide stays on the default layer (`render/fog.rs` header).
-- **Trails:** a drawn trail drops exact repeated points only, never a short
-  leg: Bevy's miter joint has no limit, and a U-turn without its tiny middle
-  leg draws as an infinite line.
+- **Fog:** its rendering is off during the 3D switch (`render/fog.rs` header);
+  the `FogGizmos` group stays until fog is redone in 3D.
+- **Trails:** the mesh builder (`render/wall.rs`) skips zero-length legs only.
+  A U-turn's tiny middle leg is kept.
 - **Other riders** are step-interpolated. No client-side guesses about them
   without a netcode decision (`NETWORK.md`).
 - A one-shot player action is a message on a channel, never a `PlayerInput`.

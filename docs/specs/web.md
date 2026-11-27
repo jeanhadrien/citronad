@@ -13,7 +13,7 @@ play.
 | Server listeners | **One Lightyear server entity, two transports**: raw UDP on `PORT` (5000) for desktop, WebTransport on `WEB_PORT` (5001, UDP) for browsers; `crates/server/src/web.rs` turns each WebTransport session into a `LinkOf` child of the same server | Same game, same simulation, same admission/session/turn code. Two server entities break Lightyear's `Replicate::to_clients` (it resolves a single started `Server`); QUIC can't share the raw socket. |
 | Certificate | **Self-signed ECDSA P-256, ≤14 days, pinned by SHA-256** (`serverCertificateHashes`) by default; a real CA cert (`WEB_CERT`/`WEB_KEY`) when the server has a DNS name | Self-signed works for any IP host (friends hosting, a VM without DNS), and needs no ACME. Browsers only accept pinned certs that are ECDSA and valid ≤14 days, so the server restarts itself before expiry (`WEB_MAX_UPTIME_HOURS`) and re-announces the new hash. |
 | Discovery | The manager's `RoomEntry` gains optional `webPort` and `certHash` (64 lowercase hex). The browser lists only rooms with a `webPort`; desktop keeps using `port`. | A room without `webPort` is native-only. A room with `webPort` but no `certHash` (server started with `WEB_CERT`/`WEB_KEY`) would need CA validation against a DNS name, but Lightyear's client only dials `https://<ip>:<port>`, so the browser lists such rooms disabled ("no certificate hash announced"). Same for a room whose host is a hostname instead of an IP: the browser dials a `SocketAddr`, so it is disabled with a message. |
-| Renderer | **WebGL2** | The game draws a few thousand line segments; GPU is never the bottleneck. WebGL2 runs everywhere; WebGPU buys nothing here and costs a second code path. |
+| Renderer | **WebGL2** | The world is a small 3D scene (unlit trail meshes, a few lit meshes, no shadows, `Tonemapping::None` so no LUT files); GPU is never the bottleneck. WebGL2 runs everywhere; WebGPU buys nothing here and costs a second code path. |
 | Build | `wasm32-unknown-unknown`, `wasm-bindgen --target web` (name and producers sections stripped), profile `wasm-release` (fat LTO, `codegen-units = 1`, `opt-level = 3`); `wasm-opt -O3` is optional (`WASM_OPT=1`) | Speed over size. Size is paid once per visit, then cached; frame time is paid every frame. `wasm-opt` shrinks the raw file by about 10% but not the compressed transfer, and costs 5+ minutes. |
 | Hosting | Static files: `web/dist` on GitHub Pages at `play.tronzero.dev` (free, CDN, gzip, correct `application/wasm`) | No server-side logic needed; no GCP load balancer (about $18/month just for a forwarding rule). |
 
@@ -28,7 +28,7 @@ rollback. Where the time goes, in order:
    the main thread. Keep `simulate_players` allocation-free; it already uses
    `+ - * /` only, which compiles to straight wasm f32 ops (bit-identical to
    native, so prediction matches the server).
-2. **Trail rendering.** Gizmo/mesh rebuilds per frame; same as native.
+2. **Trail rendering.** Trail mesh rebuilds per frame; same as native.
 3. **egui.** Only the debug panel (dev); the UI is the terminal grid.
 4. **Terminal grid upload.** Any changed cell re-uploads the whole grid
    texture (full window size, RGBA) and each changed name tag its own; a
