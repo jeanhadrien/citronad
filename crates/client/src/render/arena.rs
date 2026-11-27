@@ -21,11 +21,11 @@ use crate::theme::Theme;
 use crate::tui::UiCamera;
 
 /// Grid line spacing in world units.
-pub const GRID_STEP: f32 = 200.0;
+pub const GRID_STEP: f32 = 10.0;
 /// Grid line thickness in world units.
-pub const GRID_THICKNESS: f32 = 1.5;
+pub const GRID_THICKNESS: f32 = 0.33;
 /// How far the walls go down from the plane, in world units.
-pub const WALL_DEPTH: f32 = 40.0;
+pub const WALL_DEPTH: f32 = -50.0;
 /// Smallest grid step the draw accepts (a smaller one is raised to it).
 const MIN_GRID_STEP: f32 = 1.0;
 /// Most grid lines per axis: a huge arena or a tiny step grows the spacing

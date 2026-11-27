@@ -241,7 +241,7 @@ enum Cmd {
 const NARROW: u16 = 62;
 const WIDE: u16 = 78;
 /// Height of the look preview window (rows).
-const PREVIEW_ROWS: u16 = 7;
+const PREVIEW_ROWS: u16 = 10;
 
 /// The menu's layout numbers, as a resource so the workbench can edit them
 /// (widths in cells). `menu_frame` copies it into `Focus::params` for the
@@ -1310,10 +1310,10 @@ struct PreviewRider;
 struct PreviewTrail;
 
 /// Trail samples behind the preview rider, and the time between them (s).
-const PREVIEW_TRAIL_POINTS: usize = 28;
+const PREVIEW_TRAIL_POINTS: usize = 56;
 const PREVIEW_TRAIL_STEP: f32 = 0.035;
 /// World units the preview camera sees vertically at the origin.
-const PREVIEW_VIEW_HEIGHT: f32 = 80.0;
+const PREVIEW_VIEW_HEIGHT: f32 = 105.0;
 
 /// Position and unit heading of the preview rider at time `t` (seconds) in a
 /// y-up frame centred on the preview window: a figure eight of half-width and

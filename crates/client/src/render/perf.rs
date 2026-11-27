@@ -26,13 +26,13 @@ use crate::theme::{Rgb, Theme};
 /// Key that cycles the overlay level.
 pub const OVERLAY_KEY: KeyCode = KeyCode::F3;
 /// Overlay text size (points).
-const TEXT_SIZE: f32 = 12.0;
+const TEXT_SIZE: f32 = 9.0;
 /// Distance from the screen corner (points).
-const CORNER_MARGIN: f32 = 16.0;
+const CORNER_MARGIN: f32 = 8.0;
 /// Overlay text opacity, like the HUD.
-const OVERLAY_ALPHA: f32 = 0.8;
+const OVERLAY_ALPHA: f32 = 0.6;
 /// Size of one graph (points).
-const GRAPH_SIZE: [f32; 2] = [220.0, 36.0];
+const GRAPH_SIZE: [f32; 2] = [170.0, 36.0];
 /// Lowest top of the frame-time graph (ms): one 60 Hz frame, so a smooth
 /// run sits low instead of filling the box.
 const FRAME_GRAPH_FLOOR_MS: f32 = 1000.0 / 60.0;

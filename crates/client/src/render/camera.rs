@@ -12,11 +12,11 @@ use super::spectate::Spectator;
 use crate::tui::UiCamera;
 
 /// World units visible vertically at the focus point of the follow camera.
-pub(super) const CAMERA_VIEW_HEIGHT: f32 = 800.0;
+pub(super) const CAMERA_VIEW_HEIGHT: f32 = 400.0;
 /// Angle of the view from straight down, in degrees (0 = top-down).
-const CAMERA_PITCH_DEG: f32 = 35.0;
+const CAMERA_PITCH_DEG: f32 = 51.0;
 /// Vertical field of view, in degrees.
-const CAMERA_FOV_DEG: f32 = 45.0;
+const CAMERA_FOV_DEG: f32 = 75.0;
 /// Far plane: the tilted view sees past the arena's edge, and the camera
 /// stands about a view height away.
 const CAMERA_FAR: f32 = 20_000.0;

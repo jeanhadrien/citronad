@@ -16,7 +16,7 @@ use crate::theme::Rgb;
 /// Left/Right step of a slider, as a fraction of its range.
 pub const SLIDER_STEP: f32 = 0.02;
 /// Cells of a slider bar.
-pub const BAR_W: u16 = 24;
+pub const BAR_W: u16 = 35;
 /// Cells before a row's label (the caret column).
 pub const CARET_W: u16 = 2;
 /// Cells a label takes before its value (choice, chips, slider, text).
