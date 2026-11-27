@@ -2,8 +2,11 @@
 //! down so top faces read a bit brighter than sides. No shadows. Unlit
 //! materials (trails) ignore it.
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
+
+use crate::tui::LOOK_LAYER;
 
 /// Ambient brightness (cd/m^2); what a vertical face receives.
 pub const AMBIENT_BRIGHTNESS: f32 = 600.0;
@@ -35,10 +38,14 @@ pub fn add_light(app: &mut App) {
 
 /// An unrotated directional light shines along -Z: straight down.
 fn spawn_light(mut commands: Commands) {
-    commands.spawn(DirectionalLight {
-        shadow_maps_enabled: false,
-        ..default()
-    });
+    commands.spawn((
+        DirectionalLight {
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        // The look preview's camera is on its own layer.
+        RenderLayers::from_layers(&[0, LOOK_LAYER]),
+    ));
 }
 
 fn apply_light(

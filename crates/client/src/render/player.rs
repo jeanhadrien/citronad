@@ -123,13 +123,7 @@ pub fn sync_trails(
                 (mesh, material)
             }
         };
-        if materials
-            .get(&material)
-            .is_some_and(|m| m.base_color != color)
-            && let Some(mut m) = materials.get_mut(&material)
-        {
-            m.base_color = color;
-        }
+        rider::recolor(&mut materials, &material, color);
         if !rendered.is_finite() {
             continue;
         }
@@ -212,13 +206,7 @@ pub fn sync_riders(
                 if current.0 != *mesh {
                     current.0 = mesh.clone();
                 }
-                if materials
-                    .get(&material.0)
-                    .is_some_and(|m| m.base_color != color)
-                    && let Some(mut m) = materials.get_mut(&material.0)
-                {
-                    m.base_color = color;
-                }
+                rider::recolor(&mut materials, &material.0, color);
                 *at = transform;
                 *vis = visibility;
             }

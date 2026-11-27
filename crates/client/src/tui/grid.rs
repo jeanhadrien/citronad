@@ -89,21 +89,16 @@ impl Grid {
         inside.then_some((x as u16, y as u16))
     }
 
-    /// Where `r` lies in camera space for a window of `win` physical pixels at
-    /// `scale`: centre and size in logical units, y up, origin at the window
-    /// centre (the default 2D camera). Used to put Bevy drawing into a hole of
-    /// the grid.
-    pub fn world_rect(&self, win: (u32, u32), scale: f32, r: Rect) -> (Vec2, Vec2) {
-        let size = Vec2::new(
-            f32::from(r.width) * self.cell.0 as f32,
-            f32::from(r.height) * self.cell.1 as f32,
-        );
-        let top_left = Vec2::new(
-            self.margin.0 as f32 + f32::from(r.x) * self.cell.0 as f32,
-            self.margin.1 as f32 + f32::from(r.y) * self.cell.1 as f32,
-        );
-        let centre = top_left + size / 2.0 - Vec2::new(win.0 as f32, win.1 as f32) / 2.0;
-        (Vec2::new(centre.x, -centre.y) / scale, size / scale)
+    /// Where `r` lies in the window, in physical pixels: top-left corner and
+    /// size. Used to put a Bevy camera's viewport into a hole of the grid.
+    pub fn pixel_rect(&self, r: Rect) -> (UVec2, UVec2) {
+        let cell = UVec2::new(self.cell.0, self.cell.1);
+        let top_left = UVec2::new(self.margin.0, self.margin.1)
+            + UVec2::new(u32::from(r.x), u32::from(r.y)) * cell;
+        (
+            top_left,
+            UVec2::new(u32::from(r.width), u32::from(r.height)) * cell,
+        )
     }
 
     /// Size in pixels of the area the grid covers.
@@ -173,19 +168,18 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_rect_lands_in_camera_space() {
+    fn a_cell_rect_lands_in_window_pixels() {
         let g = Grid::fit((1920, 1080), NATIVE, MIN).unwrap();
-        // The whole grid is centred on the window centre.
+        // The whole grid is what the window shows, less the margin above.
         let all = Rect::new(0, 0, g.cols, g.rows);
-        let (c, s) = g.world_rect((1920, 1080), 1.0, all);
-        assert_eq!((c, s), (Vec2::ZERO, Vec2::new(1920.0, 1056.0)));
-        // One cell at the top-left corner, on a 2x display.
-        let (c, s) = g.world_rect((1920, 1080), 2.0, Rect::new(0, 0, 1, 1));
-        assert_eq!(s, Vec2::new(8.0, 16.0));
         assert_eq!(
-            c,
-            Vec2::new((8.0 - 960.0) / 2.0, (540.0 - 12.0 - 16.0) / 2.0)
+            g.pixel_rect(all),
+            (UVec2::new(0, 12), UVec2::new(1920, 1056))
         );
+        let (at, size) = g.pixel_rect(Rect::new(2, 3, 4, 5));
+        assert_eq!((at, size), (UVec2::new(32, 12 + 96), UVec2::new(64, 160)));
+        // A pixel inside the rect is a cell inside it.
+        assert_eq!(g.cell_at((at + size - UVec2::ONE).as_vec2()), Some((5, 7)));
     }
 
     #[test]

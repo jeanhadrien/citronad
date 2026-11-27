@@ -6,14 +6,15 @@
 //! Each frame `menu_frame` builds the open screen as a list of rows from the
 //! game state ([`build`]), feeds keys, mouse and touch to the shared selection
 //! (`tui::focus`), turns what they ask for into a [`UiAction`] and applies it,
-//! then draws the rebuilt screen. The look preview is drawn by Bevy into the
-//! empty window the Look screen leaves in the grid.
+//! then draws the rebuilt screen. The look preview is a 3D camera whose
+//! viewport is the empty window the Look screen leaves in the grid.
 
 use bevy::camera::visibility::RenderLayers;
-use bevy::color::{Alpha, Hsva, Srgba};
+use bevy::camera::{ClearColorConfig, Viewport};
+use bevy::color::{Hsva, Srgba};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
-use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
@@ -30,7 +31,9 @@ use crate::input::PendingInput;
 use crate::local_scan::LocalServers;
 use crate::look::{Look, random_look};
 use crate::play::{GameView, LocalKind};
-use crate::render::{CameraSettings, FxSettings, OverlayLevel, shape};
+use crate::render::player::RiderLookParams;
+use crate::render::rider::{self, RiderMeshes};
+use crate::render::{CameraSettings, FxSettings, OverlayLevel, wall};
 use crate::settings::{
     MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
 };
@@ -39,7 +42,7 @@ use crate::theme::{Rgb, Theme, ThemeId};
 use crate::tui::focus::{Act, Focus, Kind, Nav, Opt, Row, Screen};
 use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{dimmed, draw_screen, text};
-use crate::tui::{OVERLAY_LAYER, Tui, TuiSet};
+use crate::tui::{LOOK_LAYER, Tui, TuiSet, UiCamera};
 use crate::tutorial::TutorialState;
 use shared::RiderShape;
 use shared::protocol::{DEFAULT_NAME, MAX_NAME_CHARS, sanitize_name};
@@ -249,7 +252,6 @@ pub struct MenuParams {
     /// Panel width of the screens with wide rows.
     pub wide: u16,
     pub preview_rows: u16,
-    pub preview_line: f32,
     pub preview_trail_points: usize,
     pub preview_trail_step: f32,
     pub slider_step: f32,
@@ -265,7 +267,6 @@ impl Default for MenuParams {
             narrow: NARROW,
             wide: WIDE,
             preview_rows: PREVIEW_ROWS,
-            preview_line: PREVIEW_LINE,
             preview_trail_points: PREVIEW_TRAIL_POINTS,
             preview_trail_step: PREVIEW_TRAIL_STEP,
             slider_step: crate::tui::focus::SLIDER_STEP,
@@ -1294,17 +1295,22 @@ fn apply(
     }
 }
 
-/// Gizmos for the look preview: on the overlay camera's layer, so they draw
-/// over the grid (Bevy draws gizmos after sprites) inside the hole the Look
-/// screen leaves.
-#[derive(Default, Reflect, GizmoConfigGroup)]
-pub struct LookGizmos;
+/// Marks everything of the look preview: its camera, rider and trail. They
+/// exist while the Look screen has its empty window.
+#[derive(Component)]
+struct LookPreview;
+#[derive(Component)]
+struct PreviewRider;
+#[derive(Component)]
+struct PreviewTrail;
 
-/// Width in pixels of the preview's lines.
-const PREVIEW_LINE: f32 = 3.0;
 /// Trail samples behind the preview rider, and the time between them (s).
 const PREVIEW_TRAIL_POINTS: usize = 28;
 const PREVIEW_TRAIL_STEP: f32 = 0.035;
+/// World units the preview camera sees vertically at the origin, and its tilt
+/// from straight down (like the game camera's), in degrees.
+const PREVIEW_VIEW_HEIGHT: f32 = 80.0;
+const PREVIEW_PITCH_DEG: f32 = 35.0;
 
 /// Position and unit heading of the preview rider at time `t` (seconds) in a
 /// y-up frame centred on the preview window: a figure eight of half-width and
@@ -1316,42 +1322,143 @@ fn preview_pose(t: f32, r: Vec2) -> (Vec2, Vec2) {
     (position, heading)
 }
 
-/// The moving preview: the chosen shape on a short fading trail.
-fn draw_look_preview(
+/// Keep the preview's camera on the Look screen's empty window: spawn it (with
+/// the rider and the trail) when the window appears, follow its pixels, and
+/// despawn everything when it is gone.
+fn look_preview_scene(
+    mut commands: Commands,
     focus: Res<Focus>,
     tui: Res<Tui>,
-    look: Res<Look>,
-    params: Res<MenuParams>,
-    time: Res<Time<Real>>,
-    mut gizmos: Gizmos<LookGizmos>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cameras: Query<&mut Camera, With<LookPreview>>,
+    preview: Query<Entity, With<LookPreview>>,
 ) {
-    let Some((centre, size)) = focus.hole.and_then(|hole| tui.world_rect(hole)) else {
+    let hole = focus
+        .hole
+        .and_then(|hole| tui.pixel_rect(hole))
+        .filter(|(_, size)| size.x > 0 && size.y > 0);
+    let Some((position, size)) = hole else {
+        for entity in &preview {
+            commands.entity(entity).despawn();
+        }
         return;
     };
-    let r = size * Vec2::new(0.4, 0.3);
-    let radius = size.y * 0.12;
-    let color = Rgb::from_u32(look.color).bevy();
-    let t = time.elapsed_secs();
-    let mut previous = None;
-    for k in 0..params.preview_trail_points {
-        let p = centre + preview_pose(t - k as f32 * params.preview_trail_step, r).0;
-        if let Some(last) = previous {
-            let fade = 1.0 - k as f32 / params.preview_trail_points as f32;
-            gizmos.line_2d(last, p, color.with_alpha(fade * 0.8));
+    let viewport = Viewport {
+        physical_position: position,
+        physical_size: size,
+        ..default()
+    };
+    if let Ok(mut camera) = cameras.single_mut() {
+        let same = camera
+            .viewport
+            .as_ref()
+            .is_some_and(|v| v.physical_position == position && v.physical_size == size);
+        if !same {
+            camera.viewport = Some(viewport);
         }
-        previous = Some(p);
+        return;
     }
-    let (position, heading) = preview_pose(t, r);
-    gizmos.linestrip_2d(
-        shape::placed(look.shape, centre + position, heading, radius),
-        color,
-    );
+    let projection = PerspectiveProjection::default();
+    let distance = PREVIEW_VIEW_HEIGHT / (2.0 * (projection.fov / 2.0).tan());
+    let pitch = PREVIEW_PITCH_DEG.to_radians();
+    let eye = Vec3::new(0.0, -pitch.sin(), pitch.cos()) * distance;
+    let layer = RenderLayers::layer(LOOK_LAYER);
+    commands.spawn((
+        LookPreview,
+        UiCamera,
+        Camera3d::default(),
+        Projection::Perspective(projection),
+        Camera {
+            order: 2,
+            clear_color: ClearColorConfig::None,
+            viewport: Some(viewport),
+            ..default()
+        },
+        // Exact rider colors, as in the world.
+        Tonemapping::None,
+        Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y),
+        layer.clone(),
+    ));
+    commands.spawn((
+        LookPreview,
+        PreviewRider,
+        Mesh3d(Handle::default()),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            perceptual_roughness: 1.0,
+            reflectance: 0.0,
+            ..default()
+        })),
+        layer.clone(),
+    ));
+    commands.spawn((
+        LookPreview,
+        PreviewTrail,
+        Mesh3d(meshes.add(wall::empty_mesh())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            unlit: true,
+            ..default()
+        })),
+        layer,
+    ));
 }
 
-/// The preview's line width follows `MenuParams::preview_line`.
-fn apply_preview_line(params: Res<MenuParams>, mut store: ResMut<GizmoConfigStore>) {
-    if params.is_changed() {
-        store.config_mut::<LookGizmos>().0.line.width = params.preview_line;
+/// The moving preview: the chosen shape on a short trail, in the preview's
+/// own frame (origin at the window centre, world units).
+fn animate_look_preview(
+    look: Res<Look>,
+    params: Res<MenuParams>,
+    rider_look: Res<RiderLookParams>,
+    shapes: Res<RiderMeshes>,
+    time: Res<Time<Real>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    cameras: Query<&Camera, With<LookPreview>>,
+    mut rider: Query<
+        (
+            &mut Mesh3d,
+            &MeshMaterial3d<StandardMaterial>,
+            &mut Transform,
+        ),
+        (With<PreviewRider>, Without<PreviewTrail>),
+    >,
+    trail: Query<
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>),
+        (With<PreviewTrail>, Without<PreviewRider>),
+    >,
+) {
+    let (Ok(camera), Ok((mut mesh, material, mut at)), Ok((trail_mesh, trail_material))) =
+        (cameras.single(), rider.single_mut(), trail.single())
+    else {
+        return;
+    };
+    let Some(size) = camera.physical_viewport_size() else {
+        return;
+    };
+    let aspect = size.x as f32 / size.y as f32;
+    let r = Vec2::new(0.4 * aspect, 0.3) * PREVIEW_VIEW_HEIGHT;
+    let color = Rgb::from_u32(look.color).bevy();
+    let t = time.elapsed_secs();
+
+    let shape = shapes.get(look.shape);
+    if mesh.0 != *shape {
+        mesh.0 = shape.clone();
+    }
+    rider::recolor(&mut materials, &material.0, color);
+    let (position, heading) = preview_pose(t, r);
+    *at = rider::placed(position, heading, &rider_look);
+
+    rider::recolor(&mut materials, &trail_material.0, color);
+    let mut boxes = wall::Boxes::default();
+    boxes.polyline(
+        (0..params.preview_trail_points)
+            .map(|k| preview_pose(t - k as f32 * params.preview_trail_step, r).0),
+        0.0,
+        rider_look.trail_height,
+        rider_look.trail_thickness,
+    );
+    if let Some(mut mesh) = meshes.get_mut(&trail_mesh.0) {
+        boxes.write(&mut mesh);
     }
 }
 
@@ -1359,18 +1466,14 @@ pub fn add_menu(app: &mut App) {
     app.init_resource::<Focus>();
     app.init_resource::<MenuParams>();
     app.add_message::<UiSound>();
-    app.init_gizmo_group::<LookGizmos>();
-    let mut store = app.world_mut().resource_mut::<GizmoConfigStore>();
-    let config = &mut store.config_mut::<LookGizmos>().0;
-    config.render_layers = RenderLayers::layer(OVERLAY_LAYER);
-    config.line.width = PREVIEW_LINE;
-    app.add_systems(Update, apply_preview_line);
     app.add_systems(
         Update,
         (
             // Last of the grid's draws: it wipes them while the menu is open.
             menu_frame.after(crate::render::death::draw_death),
-            draw_look_preview.after(menu_frame),
+            (look_preview_scene, animate_look_preview)
+                .chain()
+                .after(menu_frame),
         )
             .in_set(TuiSet::Draw),
     );

@@ -34,6 +34,19 @@ pub fn placed(head: Vec2, heading: Vec2, look: &RiderLookParams) -> Transform {
     }
 }
 
+/// Set a material's color, touching it only when it differs.
+pub fn recolor(
+    materials: &mut Assets<StandardMaterial>,
+    handle: &Handle<StandardMaterial>,
+    color: Color,
+) {
+    if materials.get(handle).is_some_and(|m| m.base_color != color)
+        && let Some(mut m) = materials.get_mut(handle)
+    {
+        m.base_color = color;
+    }
+}
+
 /// Build the meshes at startup.
 pub fn build_meshes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     let by_shape = RiderShape::ALL

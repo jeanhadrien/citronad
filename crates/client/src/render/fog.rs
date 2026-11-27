@@ -10,7 +10,7 @@
 //! * scene camera (order -1, layer 0): the whole world;
 //! * the main camera (order 0) moves to [`FOG_LAYER`] and stops clearing: it
 //!   draws the fog quad and the walls over the scene. The terminal UI and egui
-//!   cameras (`UiCamera`, orders 1 and 2) come after it.
+//!   cameras (`UiCamera`, orders 1 to 3) come after it.
 //!
 //! Switched off while the world is 3D (`FOG_IN_3D`): the scene below is never
 //! built, a room with fog shows everything. The code is written for the old 2D

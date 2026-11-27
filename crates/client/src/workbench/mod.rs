@@ -461,7 +461,6 @@ fn expose_client_params(app: &mut App) {
             Field::new("narrow", "NARROW").range(30.0, 120.0),
             Field::new("wide", "WIDE").range(30.0, 120.0),
             Field::new("preview_rows", "PREVIEW_ROWS").range(1.0, 16.0),
-            Field::new("preview_line", "PREVIEW_LINE").range(1.0, 10.0),
             Field::new("preview_trail_points", "PREVIEW_TRAIL_POINTS").range(2.0, 100.0),
             Field::new("preview_trail_step", "PREVIEW_TRAIL_STEP").range(0.001, 0.2),
             Field::new("slider_step", "SLIDER_STEP").range(0.001, 0.2),

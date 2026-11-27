@@ -11,7 +11,6 @@ pub mod player;
 pub mod rider;
 pub mod round;
 pub mod scoreboard;
-pub(crate) mod shape;
 pub mod smooth;
 pub mod spectate;
 pub(crate) mod wall;

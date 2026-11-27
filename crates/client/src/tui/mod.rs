@@ -8,9 +8,9 @@
 //! changed and uploads the image when something did.
 //!
 //! Cameras (back to front): fog -2/-1, main 0, the overlay camera here (1,
-//! [`OVERLAY_LAYER`]) and an egui camera (2) so the debug panel stays
-//! above the grid. Both are [`UiCamera`]: queries over "the" world camera
-//! must exclude it.
+//! [`OVERLAY_LAYER`]), the look preview's (2, [`LOOK_LAYER`], in `menu`) and an
+//! egui camera (3) so the debug panel stays above the grid. All are
+//! [`UiCamera`]: queries over "the" world camera must exclude them.
 
 pub mod focus;
 pub mod fx;
@@ -36,8 +36,11 @@ use raster::Raster;
 /// Render layer of the overlay camera and the grid sprite (the fog uses 1
 /// and 2).
 pub const OVERLAY_LAYER: usize = 3;
+/// Render layer of the look preview: its camera, rider and trail, and the
+/// world's light (a light only shines on the layers it is on).
+pub const LOOK_LAYER: usize = 4;
 
-/// The overlay and egui cameras: not the world camera.
+/// The overlay, look preview and egui cameras: not the world camera.
 #[derive(Component)]
 pub struct UiCamera;
 
@@ -74,9 +77,9 @@ impl Tui {
         self.grid?.cell_at(px)
     }
 
-    /// Centre and size of `r` in camera space (see [`Grid::world_rect`]).
-    pub fn world_rect(&self, r: Rect) -> Option<(Vec2, Vec2)> {
-        Some(self.grid?.world_rect(self.win, self.scale, r))
+    /// Corner and size of `r` in physical window pixels (see [`Grid::pixel_rect`]).
+    pub fn pixel_rect(&self, r: Rect) -> Option<(UVec2, UVec2)> {
+        Some(self.grid?.pixel_rect(r))
     }
 }
 
@@ -117,7 +120,7 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         UiCamera,
         Camera2d,
         Camera {
-            order: 2,
+            order: 3,
             clear_color: ClearColorConfig::None,
             ..default()
         },
