@@ -90,10 +90,10 @@ Then build the server targeting Linux, from WSL:
 
 ```
 cd /mnt/c/dev/tron-zero-rust
-cargo build --release -p tron-zero-server
+cargo build --profile dist -p tron-zero-server
 ```
 
-Output: `target/x86_64-unknown-linux-gnu/release/tron-zero-server` (or `target/release/...` if the host triple already matches). Copy to the server.
+Output: `target/x86_64-unknown-linux-gnu/dist/tron-zero-server` (or `target/dist/...` if the host triple already matches). Copy to the server.
 
 Caveat: building from `/mnt/c/...` reads source over the 9P bridge. For a one-shot release build that's fine; for repeated prod builds, copy the repo into the WSL filesystem first (`cp -r /mnt/c/dev/tron-zero-rust ~/tron-zero-rust && cd ~/tron-zero-rust`).
 
@@ -103,7 +103,7 @@ No WSL toolchain touches needed; runs the build in a container:
 
 ```
 cargo install cross --git https://github.com/cross-rs/cross
-cross build --release -p tron-zero-server --target x86_64-unknown-linux-gnu
+cross build --profile dist -p tron-zero-server --target x86_64-unknown-linux-gnu
 ```
 
 Requires Docker Desktop with WSL2 backend. Slower than Option A per build, but reproducible across machines.
@@ -127,10 +127,10 @@ The server crate depends on Bevy with default features off (`bevy_log`,
 ## Client — Windows (native)
 
 ```
-cargo build --release -p tron-zero-client
+cargo build --profile dist -p tron-zero-client
 ```
 
-Output: `target/release/tron-zero-client.exe`. Distribute the `.exe` with the `crates/client/assets` folder next to it as `assets/` (the sounds; the release zip does this). Bevy reads `assets/` from the exe's folder, or from `crates/client/assets` under `cargo run`; to run `target/release/*.exe` in place, set `BEVY_ASSET_ROOT=crates/client`. No runtime DLLs are expected for a static release build; verify with a clean-machine test.
+Output: `target/dist/tron-zero-client.exe` (`--release` for a quicker local build: `target/release/`). Distribute the `.exe` with the `crates/client/assets` folder next to it as `assets/` (the sounds; the release zip does this). Bevy reads `assets/` from the exe's folder, or from `crates/client/assets` under `cargo run`; to run `target/release/*.exe` in place, set `BEVY_ASSET_ROOT=crates/client`. No runtime DLLs are expected for a static release build; verify with a clean-machine test.
 
 ## Client - WASM (web)
 
@@ -182,4 +182,4 @@ opt-in (`WASM_OPT=1` / `-WasmOpt`); frame time was not measurable in the pane.
 
 - `rust-toolchain.toml` pins `stable` + `clippy`/`rustfmt` for every contributor; no per-machine drift.
 - `Cargo.lock` is committed (workspace with binaries) — reproducible builds.
-- Release profile uses Cargo defaults (`opt-level = 3`). Tune in `[profile.release]` only if profiling demands it.
+- `release` uses Cargo defaults (`opt-level = 3`) so the lab and local runs link fast. Shipped builds use `[profile.dist]`: release plus fat LTO, one codegen unit and stripped symbols (slow to build, smaller and faster binary).

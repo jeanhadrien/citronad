@@ -41,7 +41,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release client
-        run: cargo build --release -p tron-zero-client --locked
+        run: cargo build --profile dist -p tron-zero-client --locked
 
       - name: Package client
         id: zip
@@ -51,7 +51,7 @@ jobs:
         run: |
           $zip = "tron-zero-$env:TAG-windows-x86_64.zip"
           # `assets/` next to the exe is where Bevy looks for the sounds.
-          Compress-Archive -Path target/release/tron-zero-client.exe, crates/client/assets -DestinationPath $zip
+          Compress-Archive -Path target/dist/tron-zero-client.exe, crates/client/assets -DestinationPath $zip
           "zip=$zip" >> $env:GITHUB_OUTPUT
 
       # `gh release upload` answers "release not found" on this release even

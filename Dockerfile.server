@@ -17,12 +17,11 @@ WORKDIR /app
 COPY --from=planner /app/recipe.json recipe.json
 # [patch.crates-io] path deps: cargo must find them before the dependency build.
 COPY vendor vendor
-RUN cargo chef cook --release -p tron-zero-server --bin tron-zero-server --recipe-path recipe.json
+RUN cargo chef cook --profile dist -p tron-zero-server --bin tron-zero-server --recipe-path recipe.json
 COPY . .
 # The context has no .git: the commit reported as `tron.git_sha` comes from here.
 ARG GIT_SHA=unknown
-RUN cargo build --release -p tron-zero-server --bin tron-zero-server \
-    && strip target/release/tron-zero-server
+RUN cargo build --profile dist -p tron-zero-server --bin tron-zero-server
 
 # --- runtime ------------------------------------------------------------------
 FROM debian:bookworm-slim AS runtime
@@ -30,7 +29,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin tron
-COPY --from=builder /app/target/release/tron-zero-server /usr/local/bin/tron-zero-server
+COPY --from=builder /app/target/dist/tron-zero-server /usr/local/bin/tron-zero-server
 USER 10001:10001
 ENV PORT=5000 RUST_LOG=info
 EXPOSE 5000/udp 5001/udp

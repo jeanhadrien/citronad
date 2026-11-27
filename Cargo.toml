@@ -54,6 +54,14 @@ debug = false
 inherits = "release"
 debug = true
 
+# Shipped native builds (deploy.yml, Dockerfile.server): smallest and fastest
+# binary, slow to build. `release` stays quick to link for the lab and local runs.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+
 # Browser build (`web/build.ps1`): speed over size, single codegen unit for
 # the best inlining. Not for native builds.
 [profile.wasm-release]
