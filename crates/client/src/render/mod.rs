@@ -5,6 +5,7 @@ pub mod debug;
 pub mod fog;
 pub mod fx;
 pub mod hud;
+pub mod light;
 pub mod perf;
 pub mod player;
 pub mod round;

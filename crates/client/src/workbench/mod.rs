@@ -46,6 +46,7 @@ use crate::render::debug::DebugDrawParams;
 use crate::render::fog::FogViewParams;
 use crate::render::fx::WorldFxParams;
 use crate::render::hud::HudParams;
+use crate::render::light::LightParams;
 use crate::render::perf::PerfParams;
 use crate::render::player::RiderLookParams;
 use crate::render::round::PanelParams;
@@ -392,6 +393,14 @@ fn expose_client_params(app: &mut App) {
             Field::new("name_y_offset", "NAME_Y_OFFSET").range(0.0, 100.0),
             Field::new("name_cell_h", "NAME_CELL_H").range(8.0, 60.0),
             Field::new("panel_k", "K (tui/panel.rs)").range(1.0, 4.0),
+        ],
+    );
+    Workbench::expose::<LightParams>(
+        app,
+        "render/light.rs",
+        &[
+            Field::new("ambient_brightness", "AMBIENT_BRIGHTNESS").range(0.0, 2000.0),
+            Field::new("top_illuminance", "TOP_ILLUMINANCE").range(0.0, 5000.0),
         ],
     );
     Workbench::expose::<SmoothParams>(
