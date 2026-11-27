@@ -33,6 +33,8 @@ const MIN_GRID_STEP: f32 = 1.0;
 const GRID_LINES_MAX: f32 = 400.0;
 /// Pushes the grid a little behind what shares its plane (0 to 1).
 const GRID_DEPTH_BIAS: f32 = 0.01;
+/// Draws a gizmo group over everything, whatever stands in front (-1).
+const OVERLAY_DEPTH_BIAS: f32 = -1.0;
 
 /// The arena grid's numbers, as a resource so the workbench can edit them (the
 /// fog shader keeps a copy).
@@ -42,6 +44,8 @@ pub struct ArenaLookParams {
     pub grid_thickness: f32,
     /// How far the walls go down from the plane.
     pub wall_depth: f32,
+    /// How far behind the plane's meshes the grid sits (0 to 1).
+    pub grid_depth_bias: f32,
 }
 
 impl Default for ArenaLookParams {
@@ -50,6 +54,7 @@ impl Default for ArenaLookParams {
             grid_step: GRID_STEP,
             grid_thickness: GRID_THICKNESS,
             wall_depth: WALL_DEPTH,
+            grid_depth_bias: GRID_DEPTH_BIAS,
         }
     }
 }
@@ -122,22 +127,31 @@ pub fn apply_world_theme(
     let Some(pixels) = cameras.iter().find_map(Camera::physical_viewport_size) else {
         return;
     };
-    let width = camera.gizmo_width(theme.line_width, pixels.y);
-    let grid_width = camera.gizmo_width(look.grid_thickness, pixels.y);
+    // shortcut: a line keeps the pixel width of the focus point at any depth
+    // (Bevy 0.19 applies `perspective` to the fragment shader only, not to the
+    // vertex shader that sets the width), upgrade when Bevy shrinks line
+    // vertices by depth, or draw these lines as meshes.
+    let px = |world: f32| world * pixels.y as f32 / camera.view_height;
+    let width = px(theme.line_width);
+    let grid_width = px(look.grid_thickness);
     let (config, _) = gizmo_config.config_mut::<DefaultGizmoConfigGroup>();
     if config.line.width != width {
         config.line.width = width;
         // Sharp corners where a trail turns, however thick the line.
         config.line.joints = GizmoLineJoint::Miter;
-        config.line.perspective = true;
-        let line = config.line.clone();
-        gizmo_config.config_mut::<FogGizmos>().0.line = line;
+        config.line.perspective = false;
+        // Overlays (goal rect, particles, bot debug) draw over the meshes.
+        config.depth_bias = OVERLAY_DEPTH_BIAS;
+        let (line, bias) = (config.line.clone(), config.depth_bias);
+        let (fog, _) = gizmo_config.config_mut::<FogGizmos>();
+        fog.line = line;
+        fog.depth_bias = bias;
     }
     let (grid, _) = gizmo_config.config_mut::<GridGizmos>();
-    if grid.line.width != grid_width {
+    if grid.line.width != grid_width || grid.depth_bias != look.grid_depth_bias {
         grid.line.width = grid_width;
-        grid.line.perspective = true;
-        grid.depth_bias = GRID_DEPTH_BIAS;
+        grid.line.perspective = false;
+        grid.depth_bias = look.grid_depth_bias;
     }
 }
 

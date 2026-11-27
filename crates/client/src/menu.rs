@@ -31,6 +31,7 @@ use crate::input::PendingInput;
 use crate::local_scan::LocalServers;
 use crate::look::{Look, random_look};
 use crate::play::{GameView, LocalKind};
+use crate::render::camera::{CameraParams, projection};
 use crate::render::player::RiderLookParams;
 use crate::render::rider::{self, RiderMeshes};
 use crate::render::{CameraSettings, FxSettings, OverlayLevel, wall};
@@ -254,6 +255,9 @@ pub struct MenuParams {
     pub preview_rows: u16,
     pub preview_trail_points: usize,
     pub preview_trail_step: f32,
+    /// World units the preview camera sees vertically at the origin; its tilt
+    /// and field of view are the game camera's.
+    pub preview_view_height: f32,
     pub slider_step: f32,
     pub bar_w: u16,
     pub caret_w: u16,
@@ -269,6 +273,7 @@ impl Default for MenuParams {
             preview_rows: PREVIEW_ROWS,
             preview_trail_points: PREVIEW_TRAIL_POINTS,
             preview_trail_step: PREVIEW_TRAIL_STEP,
+            preview_view_height: PREVIEW_VIEW_HEIGHT,
             slider_step: crate::tui::focus::SLIDER_STEP,
             bar_w: crate::tui::focus::BAR_W,
             caret_w: crate::tui::focus::CARET_W,
@@ -1307,10 +1312,8 @@ struct PreviewTrail;
 /// Trail samples behind the preview rider, and the time between them (s).
 const PREVIEW_TRAIL_POINTS: usize = 28;
 const PREVIEW_TRAIL_STEP: f32 = 0.035;
-/// World units the preview camera sees vertically at the origin, and its tilt
-/// from straight down (like the game camera's), in degrees.
+/// World units the preview camera sees vertically at the origin.
 const PREVIEW_VIEW_HEIGHT: f32 = 80.0;
-const PREVIEW_PITCH_DEG: f32 = 35.0;
 
 /// Position and unit heading of the preview rider at time `t` (seconds) in a
 /// y-up frame centred on the preview window: a figure eight of half-width and
@@ -1329,9 +1332,11 @@ fn look_preview_scene(
     mut commands: Commands,
     focus: Res<Focus>,
     tui: Res<Tui>,
+    params: Res<MenuParams>,
+    camera_params: Res<CameraParams>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut cameras: Query<&mut Camera, With<LookPreview>>,
+    mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), With<LookPreview>>,
     preview: Query<Entity, With<LookPreview>>,
 ) {
     let hole = focus
@@ -1349,7 +1354,16 @@ fn look_preview_scene(
         physical_size: size,
         ..default()
     };
-    if let Ok(mut camera) = cameras.single_mut() {
+    // The game's camera, seen from the preview's height.
+    let view = CameraParams {
+        view_height: params.preview_view_height,
+        ..camera_params.clone()
+    };
+    if let Ok((mut camera, mut at, mut lens)) = cameras.single_mut() {
+        if params.is_changed() || camera_params.is_changed() {
+            *at = view.place(Vec2::ZERO, 0.0);
+            *lens = projection(&view);
+        }
         let same = camera
             .viewport
             .as_ref()
@@ -1359,16 +1373,12 @@ fn look_preview_scene(
         }
         return;
     }
-    let projection = PerspectiveProjection::default();
-    let distance = PREVIEW_VIEW_HEIGHT / (2.0 * (projection.fov / 2.0).tan());
-    let pitch = PREVIEW_PITCH_DEG.to_radians();
-    let eye = Vec3::new(0.0, -pitch.sin(), pitch.cos()) * distance;
     let layer = RenderLayers::layer(LOOK_LAYER);
     commands.spawn((
         LookPreview,
         UiCamera,
         Camera3d::default(),
-        Projection::Perspective(projection),
+        projection(&view),
         Camera {
             order: 2,
             clear_color: ClearColorConfig::None,
@@ -1377,7 +1387,7 @@ fn look_preview_scene(
         },
         // Exact rider colors, as in the world.
         Tonemapping::None,
-        Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y),
+        view.place(Vec2::ZERO, 0.0),
         layer.clone(),
     ));
     commands.spawn((
@@ -1436,7 +1446,7 @@ fn animate_look_preview(
         return;
     };
     let aspect = size.x as f32 / size.y as f32;
-    let r = Vec2::new(0.4 * aspect, 0.3) * PREVIEW_VIEW_HEIGHT;
+    let r = Vec2::new(0.4 * aspect, 0.3) * params.preview_view_height;
     let color = Rgb::from_u32(look.color).bevy();
     let t = time.elapsed_secs();
 

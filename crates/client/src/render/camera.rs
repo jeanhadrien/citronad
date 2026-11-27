@@ -97,15 +97,9 @@ impl CameraParams {
         self.view_height / (2.0 * (self.fov_deg.to_radians() / 2.0).tan())
     }
 
-    /// The gizmo line width, in pixels, that keeps a line `world` units wide
-    /// at any camera distance (perspective gizmos divide it by the depth).
-    pub(super) fn gizmo_width(&self, world: f32, viewport_px_height: u32) -> f32 {
-        world * viewport_px_height as f32 / (2.0 * (self.fov_deg.to_radians() / 2.0).tan())
-    }
-
     /// The camera's place for a view centred on `focus`, turned by `angle`.
     /// Its up is the view's screen-up on the plane, so pitch 0 stays valid.
-    fn place(&self, focus: Vec2, angle: f32) -> Transform {
+    pub(crate) fn place(&self, focus: Vec2, angle: f32) -> Transform {
         let up = Vec3::new(-angle.sin(), angle.cos(), 0.0);
         let pitch = self.pitch_deg.to_radians();
         let focus = focus.extend(0.0);
@@ -119,8 +113,7 @@ impl CameraParams {
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraFocus(pub Vec2);
 
-/// The roll of the world cameras, in radians (0 = north up). Things drawn in
-/// the world that must stay upright (name tags) turn against it.
+/// The roll of the world cameras, in radians (0 = north up).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraAngle(pub f32);
 
@@ -145,7 +138,7 @@ pub fn setup_camera(mut commands: Commands, params: Res<CameraParams>) {
     ));
 }
 
-fn projection(params: &CameraParams) -> Projection {
+pub(crate) fn projection(params: &CameraParams) -> Projection {
     Projection::Perspective(PerspectiveProjection {
         fov: params.fov_deg.to_radians(),
         far: CAMERA_FAR,

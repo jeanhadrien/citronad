@@ -384,6 +384,7 @@ fn expose_client_params(app: &mut App) {
             Field::new("grid_step", "GRID_STEP").range(10.0, 400.0),
             Field::new("grid_thickness", "GRID_THICKNESS").range(0.5, 10.0),
             Field::new("wall_depth", "WALL_DEPTH").range(0.0, 200.0),
+            Field::new("grid_depth_bias", "GRID_DEPTH_BIAS").range(0.0, 1.0),
         ],
     );
     Workbench::expose::<RiderLookParams>(
@@ -463,6 +464,7 @@ fn expose_client_params(app: &mut App) {
             Field::new("preview_rows", "PREVIEW_ROWS").range(1.0, 16.0),
             Field::new("preview_trail_points", "PREVIEW_TRAIL_POINTS").range(2.0, 100.0),
             Field::new("preview_trail_step", "PREVIEW_TRAIL_STEP").range(0.001, 0.2),
+            Field::new("preview_view_height", "PREVIEW_VIEW_HEIGHT").range(20.0, 300.0),
             Field::new("slider_step", "SLIDER_STEP").range(0.001, 0.2),
             Field::new("bar_w", "BAR_W").range(4.0, 60.0),
             Field::new("caret_w", "CARET_W").range(0.0, 8.0),

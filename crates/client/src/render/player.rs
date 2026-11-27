@@ -26,7 +26,7 @@ pub const TRAIL_THICKNESS: f32 = 3.0;
 /// How far a name label floats above the rider's head, in world units.
 const NAME_Y_OFFSET: f32 = 30.0;
 /// World height of a name tag's cell (twice its width); small relative to the
-/// 13-unit rider radius.
+/// 9-unit rider radius.
 const NAME_CELL_H: f32 = 20.0;
 /// Fallback label when `DisplayName` is missing or empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
@@ -124,16 +124,16 @@ pub fn sync_trails(
             }
         };
         rider::recolor(&mut materials, &material, color);
-        if !rendered.is_finite() {
-            continue;
-        }
+        // A non-finite pose draws nothing: the mesh is written empty.
         let mut boxes = wall::Boxes::default();
-        boxes.polyline(
-            rendered.trail.iter().copied(),
-            0.0,
-            look.trail_height,
-            look.trail_thickness,
-        );
+        if rendered.is_finite() {
+            boxes.polyline(
+                rendered.trail.iter().copied(),
+                0.0,
+                look.trail_height,
+                look.trail_thickness,
+            );
+        }
         if let Some(mut mesh) = meshes.get_mut(&mesh) {
             boxes.write(&mut mesh);
         }
@@ -186,7 +186,11 @@ pub fn sync_riders(
 
     for (rider, rendered, dir, color, shape, alive) in &riders {
         if !rendered.is_finite() {
-            by_rider.remove(&rider);
+            if let Some(entity) = by_rider.remove(&rider)
+                && let Ok((.., mut vis)) = bodies.get_mut(entity)
+            {
+                *vis = Visibility::Hidden;
+            }
             continue;
         }
         let color = Color::srgb_u32(color.0);
@@ -284,11 +288,16 @@ pub fn sync_name_labels(
             }
         });
         if !rendered.is_finite() {
-            by_rider.remove(&rider);
+            if let Some(entity) = by_rider.remove(&rider)
+                && let Ok((.., mut vis)) = labels.get_mut(entity)
+            {
+                *vis = Visibility::Hidden;
+            }
             continue;
         }
         let tint = Rgb::from_u32(color.0).into();
-        let translation = rendered.head.extend(look.name_y_offset);
+        // Up on the screen, whatever the pitch: a world-Z lift vanishes at pitch 0.
+        let translation = rendered.head.extend(0.0) + facing * Vec3::Y * look.name_y_offset;
         let visibility = if alive.0 {
             Visibility::Visible
         } else {
