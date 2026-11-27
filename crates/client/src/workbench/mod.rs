@@ -383,6 +383,7 @@ fn expose_client_params(app: &mut App) {
         &[
             Field::new("grid_step", "GRID_STEP").range(10.0, 400.0),
             Field::new("grid_thickness", "GRID_THICKNESS").range(0.5, 10.0),
+            Field::new("wall_depth", "WALL_DEPTH").range(0.0, 200.0),
         ],
     );
     Workbench::expose::<RiderLookParams>(
@@ -390,6 +391,8 @@ fn expose_client_params(app: &mut App) {
         "render/player.rs",
         &[
             Field::new("rider_radius", "RIDER_RADIUS").range(4.0, 60.0),
+            Field::new("trail_height", "TRAIL_HEIGHT").range(0.5, 60.0),
+            Field::new("trail_thickness", "TRAIL_THICKNESS").range(0.0, 20.0),
             Field::new("name_y_offset", "NAME_Y_OFFSET").range(0.0, 100.0),
             Field::new("name_cell_h", "NAME_CELL_H").range(8.0, 60.0),
             Field::new("panel_k", "K (tui/panel.rs)").range(1.0, 4.0),

@@ -1,4 +1,4 @@
-//! Lightcycle + trail rendering.
+//! Lightcycle + trail rendering. A trail is a solid mesh (`wall`).
 
 use bevy::prelude::*;
 use ratatui::buffer::Buffer;
@@ -9,12 +9,17 @@ use shared::{Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
 use super::camera::CameraAngle;
 use super::shape;
 use super::smooth::Rendered;
+use super::wall;
 use crate::theme::{Rgb, Theme};
 use crate::tui::panel::{K as PANEL_K, Panel};
 use crate::tui::raster::RasterParams;
 
 /// Radius of the outline drawn for a lightcycle, in world units.
 pub(super) const RIDER_RADIUS: f32 = 9.0;
+/// Height of a trail above the plane, in world units.
+pub const TRAIL_HEIGHT: f32 = 6.0;
+/// Thickness of a trail, in world units: visible from a steep top view.
+pub const TRAIL_THICKNESS: f32 = 3.0;
 /// Depth of the name tags: sprites, which a 3D camera does not draw yet.
 const Z_LABEL: f32 = 10.0;
 /// World-space Y offset of the name label above the rider.
@@ -30,6 +35,10 @@ const FALLBACK_NAME: &str = "Player";
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct RiderLookParams {
     pub rider_radius: f32,
+    /// How far a trail rises above the plane.
+    pub trail_height: f32,
+    /// Across a trail; 0 is a flat vertical strip.
+    pub trail_thickness: f32,
     pub name_y_offset: f32,
     pub name_cell_h: f32,
     /// Font scale of a name tag's image (`tui::panel::K`).
@@ -40,6 +49,8 @@ impl Default for RiderLookParams {
     fn default() -> Self {
         RiderLookParams {
             rider_radius: RIDER_RADIUS,
+            trail_height: TRAIL_HEIGHT,
+            trail_thickness: TRAIL_THICKNESS,
             name_y_offset: NAME_Y_OFFSET,
             name_cell_h: NAME_CELL_H,
             panel_k: PANEL_K,
@@ -58,36 +69,82 @@ pub struct NameLabel {
     rider: Entity,
 }
 
-/// Draw trail line segments for every player, from the smoothed render pose.
-pub fn draw_trails(
-    players: Query<(&Rendered, &PlayerColor, &IsAlive), With<Player>>,
+/// Local-only entity drawing one rider's trail as a solid mesh.
+#[derive(Component)]
+pub struct TrailMesh {
+    rider: Entity,
+}
+
+/// Spawn, rewrite and despawn one trail mesh per rider, from the smoothed
+/// render pose. The mesh asset is reused every frame.
+pub fn sync_trails(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    look: Res<RiderLookParams>,
     theme: Res<Theme>,
-    mut gizmos: Gizmos,
+    riders: Query<(Entity, &Rendered, &PlayerColor, &IsAlive), With<Player>>,
+    trails: Query<(
+        Entity,
+        &TrailMesh,
+        &Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
 ) {
-    for (rendered, color, alive) in &players {
-        if !rendered.is_finite() {
-            continue;
-        }
-        let trail_color = if alive.0 {
+    let mut by_rider = bevy::platform::collections::HashMap::new();
+    for (entity, trail, mesh, material) in &trails {
+        by_rider.insert(trail.rider, (entity, mesh.0.clone(), material.0.clone()));
+    }
+
+    for (rider, rendered, color, alive) in &riders {
+        let color = if alive.0 {
             Color::srgb_u32(color.0)
         } else {
             theme.dead_trail.bevy()
         };
-        // One strip, not loose segments, so the corners get joints.
-        gizmos.linestrip_2d(without_repeated_points(&rendered.trail), trail_color);
+        let (mesh, material) = match by_rider.remove(&rider) {
+            Some((_, mesh, material)) => (mesh, material),
+            None => {
+                let mesh = meshes.add(wall::empty_mesh());
+                let material = materials.add(StandardMaterial {
+                    base_color: color,
+                    unlit: true,
+                    ..default()
+                });
+                commands.spawn((
+                    TrailMesh { rider },
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                ));
+                (mesh, material)
+            }
+        };
+        if materials
+            .get(&material)
+            .is_some_and(|m| m.base_color != color)
+            && let Some(mut m) = materials.get_mut(&material)
+        {
+            m.base_color = color;
+        }
+        if !rendered.is_finite() {
+            continue;
+        }
+        let mut boxes = wall::Boxes::default();
+        boxes.polyline(
+            rendered.trail.iter().copied(),
+            0.0,
+            look.trail_height,
+            look.trail_thickness,
+        );
+        if let Some(mut mesh) = meshes.get_mut(&mesh) {
+            boxes.write(&mut mesh);
+        }
     }
-}
 
-/// The trail points without exact repeats (right after a turn the head sits on
-/// the corner), which give a line joint no direction. A short leg is never
-/// dropped: it is what makes a U-turn two right angles, and the miter joint of
-/// the reversal left without it is infinitely long.
-fn without_repeated_points(points: &[Vec2]) -> impl Iterator<Item = Vec2> + '_ {
-    let mut last = None;
-    points
-        .iter()
-        .copied()
-        .filter(move |&point| last.replace(point) != Some(point))
+    // Despawn trails whose rider is gone.
+    for (_, (leftover, ..)) in by_rider {
+        commands.entity(leftover).despawn();
+    }
 }
 
 /// Draw every living lightcycle's shape outline; a dead rider is not drawn.
@@ -239,41 +296,5 @@ mod tests {
         assert_eq!(buf[(0, 0)].symbol(), "j");
         assert_eq!(buf[(1, 0)].fg, Tint::Rgb(1, 2, 3));
         assert_eq!(buf[(2, 0)].symbol(), " ");
-    }
-
-    #[test]
-    fn coincident_points_are_dropped_but_corners_stay() {
-        let points = [
-            Vec2::new(0.0, 0.0),
-            Vec2::new(100.0, 0.0),
-            Vec2::new(100.0, 0.0),
-            Vec2::new(100.0, 50.0),
-            Vec2::new(100.0, 50.0),
-        ];
-        let kept: Vec<Vec2> = without_repeated_points(&points).collect();
-        assert_eq!(
-            kept,
-            vec![
-                Vec2::new(0.0, 0.0),
-                Vec2::new(100.0, 0.0),
-                Vec2::new(100.0, 50.0)
-            ]
-        );
-    }
-
-    /// A U-turn squeezed against a wall: without its tiny middle leg it would
-    /// be a full reversal, whose miter joint is infinitely long.
-    #[test]
-    fn the_tiny_middle_leg_of_a_u_turn_is_kept() {
-        for gap in [0.002, 0.000_2] {
-            let points = [
-                Vec2::new(1200.0 - gap, 0.0),
-                Vec2::new(1200.0 - gap, 815.0),
-                Vec2::new(1200.0, 815.0),
-                Vec2::new(1200.0, 378.0),
-            ];
-            let kept: Vec<Vec2> = without_repeated_points(&points).collect();
-            assert_eq!(kept, points, "gap {gap}");
-        }
     }
 }

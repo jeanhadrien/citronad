@@ -184,9 +184,8 @@ fn main() {
     app.add_systems(
         Update,
         (
-            render::draw_arena,
             render::draw_bot_debug,
-            render::draw_trails,
+            render::sync_trails,
             render::draw_players,
             render::follow_player,
             // The tags turn against this frame's roll.

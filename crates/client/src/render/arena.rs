@@ -1,4 +1,4 @@
-//! Arena boundary wall + faint grid rendering.
+//! Arena walls (solid mesh) + faint grid rendering.
 //!
 //! The grid is always drawn (connected or not) so the overlay's 32x32 cell
 //! highlights have a visible reference. Colors and line width come from the
@@ -16,6 +16,7 @@ use shared::{Arena, ArenaSize, WallSegments};
 use super::camera::CameraParams;
 use super::fog::FogGizmos;
 use super::smooth::RenderSet;
+use super::wall;
 use crate::theme::Theme;
 use crate::tui::UiCamera;
 
@@ -23,6 +24,8 @@ use crate::tui::UiCamera;
 pub const GRID_STEP: f32 = 200.0;
 /// Grid line thickness in world units.
 pub const GRID_THICKNESS: f32 = 1.5;
+/// How far the walls go down from the plane, in world units.
+pub const WALL_DEPTH: f32 = 40.0;
 /// Smallest grid step the draw accepts (a smaller one is raised to it).
 const MIN_GRID_STEP: f32 = 1.0;
 /// Most grid lines per axis: a huge arena or a tiny step grows the spacing
@@ -37,6 +40,8 @@ const GRID_DEPTH_BIAS: f32 = 0.01;
 pub struct ArenaLookParams {
     pub grid_step: f32,
     pub grid_thickness: f32,
+    /// How far the walls go down from the plane.
+    pub wall_depth: f32,
 }
 
 impl Default for ArenaLookParams {
@@ -44,6 +49,7 @@ impl Default for ArenaLookParams {
         ArenaLookParams {
             grid_step: GRID_STEP,
             grid_thickness: GRID_THICKNESS,
+            wall_depth: WALL_DEPTH,
         }
     }
 }
@@ -56,7 +62,8 @@ pub struct GridGizmos;
 pub fn add_arena(app: &mut App) {
     app.init_resource::<ArenaLookParams>();
     app.init_gizmo_group::<GridGizmos>();
-    app.add_systems(Update, draw_grid.in_set(RenderSet::Draw));
+    app.add_systems(Startup, spawn_walls);
+    app.add_systems(Update, (draw_grid, sync_walls).in_set(RenderSet::Draw));
 }
 
 /// The spacing of at most `GRID_LINES_MAX` lines over `extent`, at least `step`.
@@ -134,18 +141,69 @@ pub fn apply_world_theme(
     }
 }
 
-/// Draw the boundary walls when replicated state is present, above any fog.
-pub fn draw_arena(
-    walls: Query<&WallSegments, With<Arena>>,
+/// The one entity drawing the walls.
+#[derive(Component)]
+pub struct WallMesh;
+
+/// Spawned once at startup so no shader compiles mid-match.
+fn spawn_walls(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     theme: Res<Theme>,
-    mut gizmos: Gizmos<FogGizmos>,
 ) {
-    let Ok(segments) = walls.single() else {
+    commands.spawn((
+        WallMesh,
+        Mesh3d(meshes.add(wall::empty_mesh())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: theme.wall.bevy(),
+            perceptual_roughness: 1.0,
+            reflectance: 0.0,
+            ..default()
+        })),
+        Visibility::Hidden,
+    ));
+}
+
+/// Rebuild the wall mesh when the walls, the depth or the theme change: boxes
+/// going down from the plane, the arena being the roof of a building.
+fn sync_walls(
+    walls: Query<Ref<WallSegments>, With<Arena>>,
+    look: Res<ArenaLookParams>,
+    theme: Res<Theme>,
+    mut entity: Query<
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &mut Visibility),
+        With<WallMesh>,
+    >,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Ok((mesh, material, mut visibility)) = entity.single_mut() else {
         return;
     };
-    let color = theme.wall.bevy();
+    let Ok(segments) = walls.single() else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    visibility.set_if_neq(Visibility::Inherited);
+    if !(segments.is_changed() || look.is_changed() || theme.is_changed()) {
+        return;
+    }
+    if let Some(mut material) = materials.get_mut(&material.0) {
+        material.base_color = theme.wall.bevy();
+    }
+    let mut boxes = wall::Boxes::default();
     for seg in &segments.0 {
-        gizmos.line_2d(Vec2::new(seg[0], seg[1]), Vec2::new(seg[2], seg[3]), color);
+        boxes.leg(
+            Vec2::new(seg[0], seg[1]),
+            Vec2::new(seg[2], seg[3]),
+            -look.wall_depth,
+            0.0,
+            theme.line_width,
+        );
+    }
+    if let Some(mut mesh) = meshes.get_mut(&mesh.0) {
+        boxes.write(&mut mesh);
     }
 }
 
