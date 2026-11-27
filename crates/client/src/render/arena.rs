@@ -12,9 +12,11 @@ use bevy::gizmos::config::{DefaultGizmoConfigGroup, GizmoConfigStore, GizmoLineJ
 use bevy::prelude::*;
 use shared::{Arena, ArenaSize, WallSegments};
 
+use super::camera::CameraParams;
 use super::fog::FogGizmos;
 use super::layers::Z_GRID;
 use crate::theme::Theme;
+use crate::tui::UiCamera;
 
 /// Grid line spacing in world units.
 pub const GRID_STEP: f32 = 200.0;
@@ -135,24 +137,34 @@ fn spawn_lines(commands: &mut Commands, params: &ArenaLookParams, theme: &Theme,
 }
 
 /// Push the theme's world tokens to the renderer: clear color, grid color and
-/// gizmo line style. Runs when the theme changes (and once at startup, since a
-/// freshly inserted resource counts as changed).
+/// gizmo line style. Colors follow a theme change (and startup, since a freshly
+/// inserted resource counts as changed); the line width follows every frame.
 pub fn apply_world_theme(
     theme: Res<Theme>,
+    camera: Res<CameraParams>,
+    cameras: Query<&Camera, (With<Camera2d>, Without<UiCamera>)>,
     mut clear: ResMut<ClearColor>,
     mut grid: Query<&mut Sprite, With<GridLine>>,
     mut gizmo_config: ResMut<GizmoConfigStore>,
 ) {
-    if !theme.is_changed() {
+    if theme.is_changed() {
+        clear.0 = theme.background.bevy();
+        let color = theme.grid.bevy();
+        for mut sprite in &mut grid {
+            sprite.color = color;
+        }
+    }
+    // Gizmo widths are in viewport pixels, and an orthographic camera never
+    // scales them: convert so a line keeps its world width at any zoom.
+    let Some(pixels) = cameras.iter().find_map(Camera::physical_viewport_size) else {
+        return;
+    };
+    let width = theme.line_width * pixels.y as f32 / camera.view_height;
+    let (config, _) = gizmo_config.config_mut::<DefaultGizmoConfigGroup>();
+    if config.line.width == width {
         return;
     }
-    clear.0 = theme.background.bevy();
-    let color = theme.grid.bevy();
-    for mut sprite in &mut grid {
-        sprite.color = color;
-    }
-    let (config, _) = gizmo_config.config_mut::<DefaultGizmoConfigGroup>();
-    config.line.width = theme.line_width;
+    config.line.width = width;
     // Sharp corners where a trail turns, however thick the line.
     config.line.joints = GizmoLineJoint::Miter;
     let line = config.line.clone();

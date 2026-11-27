@@ -71,7 +71,7 @@ pub struct Theme {
     pub grid: Rgb,
     pub wall: Rgb,
     pub dead_trail: Rgb,
-    /// Width in pixels of every gizmo line (trails, riders, walls).
+    /// Width in world units of every gizmo line (trails, riders, walls).
     pub line_width: f32,
     /// How many particles each effect makes (1.0 = baseline).
     pub fx_scale: f32,
@@ -113,7 +113,7 @@ impl Theme {
             grid: Rgb(15, 31, 38),
             wall: Rgb(115, 128, 140),
             dead_trail: Rgb(77, 77, 77),
-            line_width: 2.0,
+            line_width: 1.5,
             fx_scale: 1.0,
             accent: Rgb(0, 255, 204),
             body: Rgb(165, 180, 195),
@@ -133,7 +133,7 @@ impl Theme {
             grid: Rgb(6, 38, 58),
             wall: Rgb(140, 235, 255),
             dead_trail: Rgb(55, 65, 75),
-            line_width: 2.5,
+            line_width: 1.85,
             fx_scale: 0.8,
             accent: Rgb(120, 232, 255),
             body: Rgb(140, 180, 200),
@@ -153,7 +153,7 @@ impl Theme {
             grid: Rgb(44, 20, 80),
             wall: Rgb(255, 64, 200),
             dead_trail: Rgb(80, 60, 100),
-            line_width: 3.0,
+            line_width: 2.2,
             fx_scale: 1.6,
             accent: Rgb(255, 230, 0),
             body: Rgb(190, 170, 230),
