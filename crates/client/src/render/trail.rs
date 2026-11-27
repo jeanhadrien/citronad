@@ -4,9 +4,14 @@
 //! instance per trail.
 
 use bevy::asset::embedded_asset;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{
+    AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+};
 use bevy::shader::ShaderRef;
 
 use super::wall;
@@ -66,6 +71,21 @@ pub struct TrailExt {
 impl MaterialExtension for TrailExt {
     fn fragment_shader() -> ShaderRef {
         "embedded://tron_zero_client/render/trail.wgsl".into()
+    }
+
+    // shortcut: a blended trail writes depth so trails occlude each other by
+    // geometry, but whether one shows through another depends on draw order,
+    // upgrade to a depth-only pre-pass for an exact nearest-surface blend.
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(true);
+        }
+        Ok(())
     }
 }
 
