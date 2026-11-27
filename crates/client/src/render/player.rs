@@ -1,4 +1,5 @@
-//! Lightcycle, trail and name tag rendering. A trail is a solid mesh (`wall`), a
+//! Lightcycle, trail and name tag rendering. A trail is a solid mesh (`wall`)
+//! in the trail material (`trail`), a
 //! rider a solid shape (`rider`), a name tag a textured quad turned to the camera.
 
 use bevy::prelude::*;
@@ -9,6 +10,7 @@ use shared::{Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
 
 use super::rider::{self, RiderMeshes};
 use super::smooth::Rendered;
+use super::trail::{self, TrailMaterial, TrailParams};
 use super::wall;
 use crate::theme::{Rgb, Theme};
 use crate::tui::UiCamera;
@@ -84,16 +86,12 @@ pub struct TrailMesh {
 pub fn sync_trails(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<TrailMaterial>>,
     look: Res<RiderLookParams>,
+    style: Res<TrailParams>,
     theme: Res<Theme>,
     riders: Query<(Entity, &Rendered, &PlayerColor, &IsAlive), With<Player>>,
-    trails: Query<(
-        Entity,
-        &TrailMesh,
-        &Mesh3d,
-        &MeshMaterial3d<StandardMaterial>,
-    )>,
+    trails: Query<(Entity, &TrailMesh, &Mesh3d, &MeshMaterial3d<TrailMaterial>)>,
 ) {
     let mut by_rider = bevy::platform::collections::HashMap::new();
     for (entity, trail, mesh, material) in &trails {
@@ -110,11 +108,7 @@ pub fn sync_trails(
             Some((_, mesh, material)) => (mesh, material),
             None => {
                 let mesh = meshes.add(wall::empty_mesh());
-                let material = materials.add(StandardMaterial {
-                    base_color: color,
-                    unlit: true,
-                    ..default()
-                });
+                let material = materials.add(trail::material(color, &style));
                 commands.spawn((
                     TrailMesh { rider },
                     Mesh3d(mesh.clone()),
@@ -123,7 +117,7 @@ pub fn sync_trails(
                 (mesh, material)
             }
         };
-        rider::recolor(&mut materials, &material, color);
+        trail::restyle(&mut materials, &material, color, &style);
         // A non-finite pose draws nothing: the mesh is written empty.
         let mut boxes = wall::Boxes::default();
         if rendered.is_finite() {

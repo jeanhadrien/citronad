@@ -51,6 +51,7 @@ use crate::render::perf::PerfParams;
 use crate::render::player::RiderLookParams;
 use crate::render::round::PanelParams;
 use crate::render::smooth::SmoothParams;
+use crate::render::trail::TrailParams;
 use crate::settings::RebindState;
 use crate::tui::fx::FxParams;
 use crate::tui::grid::GridParams;
@@ -398,6 +399,19 @@ fn expose_client_params(app: &mut App) {
             Field::new("name_y_offset", "NAME_Y_OFFSET").range(0.0, 100.0),
             Field::new("name_cell_h", "NAME_CELL_H").range(8.0, 60.0),
             Field::new("panel_k", "K (tui/panel.rs)").range(1.0, 4.0),
+        ],
+    );
+    Workbench::expose::<TrailParams>(
+        app,
+        "render/trail.rs",
+        &[
+            Field::new("opacity", "OPACITY").range(0.0, 1.0),
+            Field::new("top_lighten", "TOP_LIGHTEN").range(0.0, 1.0),
+            Field::new("stripe_lighten", "STRIPE_LIGHTEN").range(0.0, 1.0),
+            Field::new("stripe_period", "STRIPE_PERIOD").range(1.0, 100.0),
+            Field::new("stripe_duty", "STRIPE_DUTY").range(0.0, 1.0),
+            Field::new("stripe_angle_deg", "STRIPE_ANGLE_DEG").range(-80.0, 80.0),
+            Field::new("stripe_fade_dist", "STRIPE_FADE_DIST").range(50.0, 3000.0),
         ],
     );
     Workbench::expose::<LightParams>(

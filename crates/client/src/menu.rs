@@ -34,6 +34,7 @@ use crate::play::{GameView, LocalKind};
 use crate::render::camera::{CameraParams, projection};
 use crate::render::player::RiderLookParams;
 use crate::render::rider::{self, RiderMeshes};
+use crate::render::trail::{self, TrailMaterial, TrailParams};
 use crate::render::{CameraSettings, FxSettings, OverlayLevel, wall};
 use crate::settings::{
     MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
@@ -1336,6 +1337,8 @@ fn look_preview_scene(
     camera_params: Res<CameraParams>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut trails: ResMut<Assets<TrailMaterial>>,
+    style: Res<TrailParams>,
     mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), With<LookPreview>>,
     preview: Query<Entity, With<LookPreview>>,
 ) {
@@ -1405,10 +1408,7 @@ fn look_preview_scene(
         LookPreview,
         PreviewTrail,
         Mesh3d(meshes.add(wall::empty_mesh())),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            unlit: true,
-            ..default()
-        })),
+        MeshMaterial3d(trails.add(trail::material(Color::BLACK, &style))),
         layer,
     ));
 }
@@ -1423,6 +1423,8 @@ fn animate_look_preview(
     time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut trails: ResMut<Assets<TrailMaterial>>,
+    style: Res<TrailParams>,
     cameras: Query<&Camera, With<LookPreview>>,
     mut rider: Query<
         (
@@ -1433,7 +1435,7 @@ fn animate_look_preview(
         (With<PreviewRider>, Without<PreviewTrail>),
     >,
     trail: Query<
-        (&Mesh3d, &MeshMaterial3d<StandardMaterial>),
+        (&Mesh3d, &MeshMaterial3d<TrailMaterial>),
         (With<PreviewTrail>, Without<PreviewRider>),
     >,
 ) {
@@ -1458,7 +1460,7 @@ fn animate_look_preview(
     let (position, heading) = preview_pose(t, r);
     *at = rider::placed(position, heading, &rider_look);
 
-    rider::recolor(&mut materials, &trail_material.0, color);
+    trail::restyle(&mut trails, &trail_material.0, color, &style);
     let mut boxes = wall::Boxes::default();
     boxes.polyline(
         (0..params.preview_trail_points)

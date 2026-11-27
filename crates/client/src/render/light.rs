@@ -1,6 +1,5 @@
 //! The world's light: overcast. Mostly ambient, plus one weak light straight
-//! down so top faces read a bit brighter than sides. No shadows. Unlit
-//! materials (trails) ignore it.
+//! down so top faces read a bit brighter than sides. No shadows.
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::GlobalAmbientLight;

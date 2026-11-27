@@ -180,6 +180,7 @@ fn main() {
     render::add_smoothing(&mut app);
     render::add_fx(&mut app);
     render::add_fog(&mut app);
+    render::trail::add_trail(&mut app);
     render::light::add_light(&mut app);
     app.add_systems(
         Update,

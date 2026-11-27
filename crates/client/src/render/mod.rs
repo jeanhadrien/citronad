@@ -13,6 +13,7 @@ pub mod round;
 pub mod scoreboard;
 pub mod smooth;
 pub mod spectate;
+pub mod trail;
 pub(crate) mod wall;
 
 pub use arena::apply_world_theme;

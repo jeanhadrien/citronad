@@ -32,7 +32,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `settings`, `config` (bindings, room list, preferences), `browser` (server list), `local_scan`, `account` (manager account, ranked), `chat` (chat and kill feed).
 - `tui/` — the terminal grid: `grid`, `panel`, `raster`, `widgets`, `focus`, `fx` (tachyonfx).
 - `menu` — every menu screen, built as rows from game state each frame.
-- `render/` — 3D arena, trail and wall meshes (`wall`), rider meshes (`rider`), light, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
+- `render/` — 3D arena, trail and wall meshes (`wall`), the trail material and its shader (`trail`), rider meshes (`rider`), light, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
 - `stats` — `FrameStats`, `NetStats`, `GraphHistory`, `RemoteServerStats`.
 - `telemetry` — client export; `decide` documents whether and where it sends.
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank`, previews a voice through `VoicePreview`, and saves the changed values into `sounds.toml` with `toml_edit`, the one write path into the assets). The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
@@ -62,7 +62,13 @@ same code. It also plays the tutorial and a practice match as a local game
 - **Fog:** its rendering is off during the 3D switch (`render/fog.rs` header);
   the `FogGizmos` group stays until fog is redone in 3D.
 - **Trails:** the mesh builder (`render/wall.rs`) skips zero-length legs only.
-  A U-turn's tiny middle leg is kept.
+  A U-turn's tiny middle leg is kept. Legs join on mitre planes and share no
+  volume (the trail is blended). `UV_0` is (distance along the leg from the
+  world origin, height): the stripes in `trail.wgsl` are stateless and stay on
+  the world, with a phase jump at each corner. Shader switches are uniform
+  values (`TrailParams`), never shader defs; `trail::warm_pipelines` makes the
+  main camera specialize both alpha modes at startup. Keep one `UV_0` layout on
+  every `wall` mesh, empty ones included.
 - **Other riders** are step-interpolated. No client-side guesses about them
   without a netcode decision (`NETWORK.md`).
 - A one-shot player action is a message on a channel, never a `PlayerInput`.
