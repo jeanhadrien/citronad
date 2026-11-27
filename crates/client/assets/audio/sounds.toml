@@ -67,7 +67,7 @@ others_db = -6.0
 color_cents = 40.0
 # How fast a voice's pitch follows speed, turns and doppler (time constant).
 # Longer is smoother, shorter is snappier; 0 jumps (zipper noise).
-glide_ms = 60
+glide_ms = 30
 
 # The sizzle of a side in grind range. The game's grind is flat (in range or
 # not), so one side is gain_db and a tunnel (both sides) 3 dB more.
@@ -104,7 +104,7 @@ hysteresis = 0.1
 
 # Changes land on this beat grid ("beat", "bar"); the stems must be whole bars.
 [music]
-bpm = 120.0
+bpm = 120
 beats_per_bar = 4
 # The riser starts when the break clock shows this; the countdown state too.
 riser_secs = 3.0
@@ -120,7 +120,7 @@ last_secs = 5
 
 # All stems the same length to the sample; they start together and loop.
 [music.stems]
-bed = "music/grid/bed.ogg"
+bed = "music/1638026_Orbital.ogg"
 pulse = "music/grid/pulse.ogg"
 drums = "music/grid/drums.ogg"
 peak = "music/grid/peak.ogg"
@@ -144,7 +144,7 @@ peak = "music/grid/peak.ogg"
 [music.state.menu]
 bed = 1.0
 pulse = 0.0
-drums = 0.0
+drums = 0
 peak = 0.0
 cutoff_hz = 1500.0
 gain_db = 0.0
@@ -152,7 +152,7 @@ change = "now"
 fade_ms = 2000
 
 [music.state.spectator]
-bed = 1.0
+bed = 0.6
 pulse = 1.0
 drums = 0.5
 peak = 0.0
@@ -162,7 +162,7 @@ change = "now"
 fade_ms = 500
 
 [music.state.duel]
-bed = 1.0
+bed = 0
 pulse = 1.0
 drums = 1.0
 peak = 1.0
@@ -172,7 +172,7 @@ change = "beat"
 fade_ms = 500
 
 [music.state.heat]
-bed = 1.0
+bed = 0
 pulse = 1.0
 drums = 1.0
 peak = 0.5
@@ -182,7 +182,7 @@ change = "bar"
 fade_ms = 500
 
 [music.state.round]
-bed = 1.0
+bed = 0
 pulse = 1.0
 drums = 1.0
 peak = 0.0
@@ -192,7 +192,7 @@ change = "now"
 fade_ms = 0
 
 [music.state.countdown]
-bed = 1.0
+bed = 0
 pulse = 1.0
 drums = 0.0
 peak = 0.0
@@ -202,7 +202,7 @@ change = "now"
 fade_ms = 500
 
 [music.state.intermission]
-bed = 1.0
+bed = 0
 pulse = 0.7
 drums = 0.0
 peak = 0.0
@@ -212,7 +212,7 @@ change = "bar"
 fade_ms = 1000
 
 [music.state.over]
-bed = 1.0
+bed = 0.6
 pulse = 0.0
 drums = 0.0
 peak = 0.0
@@ -222,7 +222,7 @@ change = "bar"
 fade_ms = 1000
 
 [music.state.waiting]
-bed = 1.0
+bed = 0.6
 pulse = 0.5
 drums = 0.0
 peak = 0.0
@@ -232,7 +232,7 @@ change = "bar"
 fade_ms = 1000
 
 [music.state.tutorial]
-bed = 1.0
+bed = 0.6
 pulse = 1.0
 drums = 0.0
 peak = 0.0
