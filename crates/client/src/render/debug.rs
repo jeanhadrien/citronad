@@ -14,8 +14,8 @@ use shared::{
 
 use crate::menu::MenuState;
 use crate::play::{GameView, LocalRider};
-use crate::tui::UiCamera;
 
+use super::camera::CameraFocus;
 use super::fog::FogGizmos;
 use super::hud::room_physics;
 use super::smooth::Rendered;
@@ -180,13 +180,13 @@ pub fn draw_bot_debug(
     sizes: Query<&ArenaSize, With<Arena>>,
     locals: Query<&Rendered, LocalPlayer>,
     bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
-    camera: Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
+    camera: Res<CameraFocus>,
     mut gizmos: Gizmos<FogGizmos>,
 ) {
     if !overlay.enabled {
         return;
     }
-    let anchor = debug_anchor(&locals, &camera);
+    let anchor = debug_anchor(&locals, *camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
         .filter(|(_, _, _, _, alive)| alive.0)
@@ -209,19 +209,9 @@ pub fn draw_bot_debug(
     draw_ray_cells(&mut gizmos, &size, pos.head, dir.0, dbg, params.ray_cap);
 }
 
-/// Resolve the selection anchor: local rider, else camera centre, else origin.
-fn debug_anchor(
-    locals: &Query<&Rendered, LocalPlayer>,
-    camera: &Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
-) -> Vec2 {
-    if let Some(pos) = locals.iter().next() {
-        return pos.head;
-    }
-    camera
-        .iter()
-        .next()
-        .map(|t| t.translation.truncate())
-        .unwrap_or(Vec2::ZERO)
+/// Resolve the selection anchor: local rider, else the camera focus.
+fn debug_anchor(locals: &Query<&Rendered, LocalPlayer>, camera: CameraFocus) -> Vec2 {
+    locals.iter().next().map_or(camera.0, |pos| pos.head)
 }
 
 /// Eight clearance rays, faded by how open each direction is.
@@ -356,7 +346,7 @@ pub fn debug_panel_ui(
     menu: Res<MenuState>,
     locals: Query<&Rendered, LocalPlayer>,
     bots: Query<(Entity, &Rendered, &BotDebug, Option<&DisplayName>, &IsAlive), DebugBot>,
-    camera: Query<&Transform, (With<Camera2d>, Without<UiCamera>)>,
+    camera: Res<CameraFocus>,
 ) {
     if !overlay.enabled || menu.open || !view.live() {
         return;
@@ -364,7 +354,7 @@ pub fn debug_panel_ui(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let anchor = debug_anchor(&locals, &camera);
+    let anchor = debug_anchor(&locals, *camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
         .filter(|(_, _, _, _, alive)| alive.0)

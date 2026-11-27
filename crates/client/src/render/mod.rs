@@ -5,7 +5,6 @@ pub mod debug;
 pub mod fog;
 pub mod fx;
 pub mod hud;
-pub mod layers;
 pub mod perf;
 pub mod player;
 pub mod round;
@@ -14,7 +13,7 @@ pub(crate) mod shape;
 pub mod smooth;
 pub mod spectate;
 
-pub use arena::{apply_world_theme, draw_arena, spawn_grid};
+pub use arena::{apply_world_theme, draw_arena};
 pub use camera::{CameraSettings, follow_player, setup_camera};
 pub use death::add_death;
 pub use debug::{DebugOverlay, debug_panel_ui, draw_bot_debug};

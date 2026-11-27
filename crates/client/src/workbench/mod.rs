@@ -363,6 +363,8 @@ fn expose_client_params(app: &mut App) {
         "render/camera.rs",
         &[
             Field::new("view_height", "CAMERA_VIEW_HEIGHT").range(200.0, 2000.0),
+            Field::new("pitch_deg", "CAMERA_PITCH_DEG").range(0.0, 80.0),
+            Field::new("fov_deg", "CAMERA_FOV_DEG").range(20.0, 100.0),
             Field::new("respawn_ease_secs", "RESPAWN_EASE_SECS").range(0.0, 2.0),
             Field::new("rotate_smooth_secs", "ROTATE_SMOOTH_SECS").range(0.0, 1.0),
             Field::new("rotate_max_deg_per_sec", "ROTATE_MAX_DEG_PER_SEC").range(0.0, 360.0),

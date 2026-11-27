@@ -7,7 +7,6 @@ use ratatui::text::Line;
 use shared::{Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
 
 use super::camera::CameraAngle;
-use super::layers::Z_LABEL;
 use super::shape;
 use super::smooth::Rendered;
 use crate::theme::{Rgb, Theme};
@@ -16,6 +15,8 @@ use crate::tui::raster::RasterParams;
 
 /// Radius of the outline drawn for a lightcycle, in world units.
 pub(super) const RIDER_RADIUS: f32 = 9.0;
+/// Depth of the name tags: sprites, which a 3D camera does not draw yet.
+const Z_LABEL: f32 = 10.0;
 /// World-space Y offset of the name label above the rider.
 const NAME_Y_OFFSET: f32 = 30.0;
 /// World height of a name tag's cell (twice its width); small relative to the

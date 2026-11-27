@@ -23,12 +23,11 @@ use super::play::spatial_node;
 use super::{AudioSet, EnginePool, OPEN_HZ, OTHER_VOICES, set_volume};
 use crate::platform::IS_WEB;
 use crate::play::{GameView, LocalRider};
-use crate::render::camera::CameraAngle;
+use crate::render::camera::{CameraAngle, CameraFocus};
 use crate::render::fog::FogScene;
 use crate::render::hud::room_physics;
 use crate::render::smooth::Rendered;
 use crate::render::spectate::Spectator;
-use crate::tui::UiCamera;
 
 /// The workbench's own-rider voice from sliders, for tuning the hum with no
 /// rider riding (the menu). It plays beside a real own rider's voice.
@@ -89,20 +88,13 @@ fn spawn_listener(mut commands: Commands) {
     commands.spawn(SpatialListener2D);
 }
 
-/// The spectated rider, else the own one, else the camera's center. Not the
-/// camera itself: it leads and lags, which would pull the own sounds off center.
+/// The spectated rider, else the own one, else the camera focus. Not the focus
+/// first: it leads and lags, which would pull the own sounds off center.
 fn follow_listener(
     spectator: Res<Spectator>,
     angle: Res<CameraAngle>,
     riders: Query<(&Rendered, Has<LocalRider>), With<Player>>,
-    camera: Query<
-        &Transform,
-        (
-            With<Camera2d>,
-            Without<UiCamera>,
-            Without<SpatialListener2D>,
-        ),
-    >,
+    camera: Res<CameraFocus>,
     mut listener: Single<&mut Transform, With<SpatialListener2D>>,
 ) {
     let followed = spectator
@@ -111,12 +103,7 @@ fn follow_listener(
         .or_else(|| riders.iter().find(|(_, own)| *own))
         .map(|(rendered, _)| rendered)
         .filter(|rendered| rendered.is_finite());
-    let at = followed.map(|r| r.head).unwrap_or_else(|| {
-        camera
-            .iter()
-            .next()
-            .map_or(Vec2::ZERO, |t| t.translation.truncate())
-    });
+    let at = followed.map_or(camera.0, |r| r.head);
     let goal =
         Transform::from_translation(at.extend(0.0)).with_rotation(Quat::from_rotation_z(angle.0));
     if **listener != goal {
@@ -691,6 +678,7 @@ mod tests {
     fn with_the_view_rolled_the_right_of_the_screen_is_the_right_ear() {
         let mut world = World::new();
         world.init_resource::<Spectator>();
+        world.init_resource::<CameraFocus>();
         world.insert_resource(CameraAngle(std::f32::consts::FRAC_PI_2));
         let head = Vec2::new(100.0, -50.0);
         world.spawn((

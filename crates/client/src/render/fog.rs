@@ -12,9 +12,10 @@
 //!   draws the fog quad and the walls over the scene. The terminal UI and egui
 //!   cameras (`UiCamera`, orders 1 and 2) come after it.
 //!
-//! All these cameras are `Camera2d`, so `follow_player` keeps them on the same
-//! spot; the `UiCamera`s are excluded from it and from every world-camera query.
-//! Without `FogRules` none of this exists.
+//! Switched off while the world is 3D (`FOG_IN_3D`): the scene below is never
+//! built, a room with fog shows everything. The code is written for the old 2D
+//! cameras and stays until fog is redone in 3D. Without `FogRules` none of this
+//! exists.
 
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
@@ -52,6 +53,8 @@ const FOG_LAYER: usize = 2;
 const MASK_DOWNSCALE: u32 = 2;
 /// Sides of the polygon that stands for a circle in the mask.
 const CIRCLE_SIDES: u32 = 32;
+/// 3D has no fog yet: the fog scene is never built.
+const FOG_IN_3D: bool = false;
 /// Distance of the fog quad in front of its camera.
 const QUAD_DEPTH: f32 = 100.0;
 /// How far a ghost's color is mixed toward the floor color.
@@ -204,7 +207,7 @@ fn fog_lifecycle(
     scene: Option<Res<FogScene>>,
     mut main: Query<
         (Entity, &mut Camera, &Projection, &Transform),
-        (With<Camera2d>, Without<FogEntity>, Without<UiCamera>),
+        (With<Camera3d>, Without<FogEntity>, Without<UiCamera>),
     >,
     fog: Query<Entity, With<FogEntity>>,
     mut images: ResMut<Assets<Image>>,
@@ -212,6 +215,10 @@ fn fog_lifecycle(
     mut colors: ResMut<Assets<ColorMaterial>>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
+    // shortcut: no fog in 3D, so the scene is never built; revisit with fog in 3D.
+    if !FOG_IN_3D {
+        return;
+    }
     let want = !rules.is_empty() && !tutorial.active() && !off.0;
     let Ok((cam, mut camera, projection, transform)) = main.single_mut() else {
         return;

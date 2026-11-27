@@ -3,17 +3,23 @@
 
 use std::f32::consts::{PI, TAU};
 
-use bevy::camera::ScalingMode;
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use shared::{Arena, Direction, IsAlive, Player, SimParams, SpeedMult};
 
-use super::layers::{CAMERA_FAR, CAMERA_Z};
 use super::smooth::{OwnRider, Rendered};
 use super::spectate::Spectator;
 use crate::tui::UiCamera;
 
-/// Vertical world-units visible in the follow camera.
+/// World units visible vertically at the focus point of the follow camera.
 pub(super) const CAMERA_VIEW_HEIGHT: f32 = 800.0;
+/// Angle of the view from straight down, in degrees (0 = top-down).
+const CAMERA_PITCH_DEG: f32 = 35.0;
+/// Vertical field of view, in degrees.
+const CAMERA_FOV_DEG: f32 = 45.0;
+/// Far plane: the tilted view sees past the arena's edge, and the camera
+/// stands about a view height away.
+const CAMERA_FAR: f32 = 20_000.0;
 /// Duration of the camera glide after the rider respawns somewhere else, or
 /// after the followed rider changes (spectating).
 const RESPAWN_EASE_SECS: f32 = 0.2;
@@ -46,6 +52,8 @@ const SPECTATE_DELAY_SECS: f32 = 2.0;
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct CameraParams {
     pub view_height: f32,
+    pub pitch_deg: f32,
+    pub fov_deg: f32,
     pub respawn_ease_secs: f32,
     pub rotate_smooth_secs: f32,
     pub rotate_max_deg_per_sec: f32,
@@ -61,6 +69,8 @@ impl Default for CameraParams {
     fn default() -> Self {
         CameraParams {
             view_height: CAMERA_VIEW_HEIGHT,
+            pitch_deg: CAMERA_PITCH_DEG,
+            fov_deg: CAMERA_FOV_DEG,
             respawn_ease_secs: RESPAWN_EASE_SECS,
             rotate_smooth_secs: ROTATE_SMOOTH_SECS,
             rotate_max_deg_per_sec: ROTATE_MAX_DEG_PER_SEC,
@@ -81,6 +91,34 @@ pub struct CameraSettings {
     pub rotate: bool,
 }
 
+impl CameraParams {
+    /// Distance from the focus at which `view_height` fills the screen.
+    fn distance(&self) -> f32 {
+        self.view_height / (2.0 * (self.fov_deg.to_radians() / 2.0).tan())
+    }
+
+    /// The gizmo line width, in pixels, that keeps a line `world` units wide
+    /// at any camera distance (perspective gizmos divide it by the depth).
+    pub(super) fn gizmo_width(&self, world: f32, viewport_px_height: u32) -> f32 {
+        world * viewport_px_height as f32 / (2.0 * (self.fov_deg.to_radians() / 2.0).tan())
+    }
+
+    /// The camera's place for a view centred on `focus`, turned by `angle`.
+    /// Its up is the view's screen-up on the plane, so pitch 0 stays valid.
+    fn place(&self, focus: Vec2, angle: f32) -> Transform {
+        let up = Vec3::new(-angle.sin(), angle.cos(), 0.0);
+        let pitch = self.pitch_deg.to_radians();
+        let focus = focus.extend(0.0);
+        let eye = focus + (Vec3::Z * pitch.cos() - up * pitch.sin()) * self.distance();
+        Transform::from_translation(eye).looking_at(focus, up)
+    }
+}
+
+/// The point of the plane the world cameras look at, eased by `follow_player`.
+/// Read it for "the view centre", never a camera's transform.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraFocus(pub Vec2);
+
 /// The roll of the world cameras, in radians (0 = north up). Things drawn in
 /// the world that must stay upright (name tags) turn against it.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
@@ -90,41 +128,42 @@ pub struct CameraAngle(pub f32);
 pub fn add_camera(app: &mut App) {
     app.init_resource::<CameraParams>();
     app.init_resource::<CameraSettings>();
+    app.init_resource::<CameraFocus>();
     app.init_resource::<CameraAngle>();
     app.add_systems(Startup, setup_camera);
     app.add_systems(Update, apply_camera_params);
 }
 
-/// Spawn a 2D orthographic follow camera centred on the origin.
+/// Spawn the perspective follow camera, Z up, looking at the origin.
 pub fn setup_camera(mut commands: Commands, params: Res<CameraParams>) {
     commands.spawn((
-        Camera2d,
-        Projection::Orthographic(OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical {
-                viewport_height: params.view_height,
-            },
-            far: CAMERA_FAR,
-            ..OrthographicProjection::default_2d()
-        }),
-        Transform::from_xyz(0.0, 0.0, CAMERA_Z),
+        Camera3d::default(),
+        projection(&params),
+        // Exact theme and rider colors: no tone curve.
+        Tonemapping::None,
+        params.place(Vec2::ZERO, 0.0),
     ));
 }
 
-/// A changed `view_height` rewrites the projection of every world camera (the
-/// fog adds two more, copied from the main one).
+fn projection(params: &CameraParams) -> Projection {
+    Projection::Perspective(PerspectiveProjection {
+        fov: params.fov_deg.to_radians(),
+        far: CAMERA_FAR,
+        ..default()
+    })
+}
+
+/// A changed [`CameraParams`] rewrites the projection of every world camera
+/// (the distance follows in `follow_player`, every frame).
 pub fn apply_camera_params(
     params: Res<CameraParams>,
-    mut cameras: Query<&mut Projection, (With<Camera2d>, Without<UiCamera>)>,
+    mut cameras: Query<&mut Projection, (With<Camera3d>, Without<UiCamera>)>,
 ) {
     if !params.is_changed() {
         return;
     }
-    for mut projection in &mut cameras {
-        if let Projection::Orthographic(ortho) = &mut *projection {
-            ortho.scaling_mode = ScalingMode::FixedVertical {
-                viewport_height: params.view_height,
-            };
-        }
+    for mut camera in &mut cameras {
+        *camera = projection(&params);
     }
 }
 
@@ -291,15 +330,13 @@ pub fn follow_player(
     settings: Res<CameraSettings>,
     spectator: Res<Spectator>,
     mut angle: ResMut<CameraAngle>,
+    mut focus: ResMut<CameraFocus>,
     arena: Query<&SimParams, With<Arena>>,
     riders: Query<Followable, With<Player>>,
-    mut camera: Query<&mut Transform, (With<Camera2d>, Without<UiCamera>)>,
+    mut camera: Query<&mut Transform, (With<Camera3d>, Without<UiCamera>)>,
     mut follow: Local<Follow>,
 ) {
-    // One position for every camera (fog adds more), eased from the first.
-    let Some(shown) = camera.iter().next().map(|t| t.translation.truncate()) else {
-        return;
-    };
+    let shown = focus.0;
     let own = riders.iter().find(|(.., own)| own.is_some());
     let watched = spectator
         .target()
@@ -361,11 +398,12 @@ pub fn follow_player(
             angle.0 = rolled;
         }
     }
-    let rotation = Quat::from_rotation_z(angle.0);
+    if focus.0 != at {
+        focus.0 = at;
+    }
+    let placed = params.place(at, angle.0);
     for mut transform in &mut camera {
-        transform.translation.x = at.x;
-        transform.translation.y = at.y;
-        transform.rotation = rotation;
+        *transform = placed;
     }
 }
 
