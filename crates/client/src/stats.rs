@@ -34,8 +34,9 @@ use crate::render::perf::PerfParams;
 /// Frames `FrameTimeDiagnosticsPlugin` keeps: the window of the frame p99
 /// (about 5 s at 60 fps).
 pub const FRAME_HISTORY: usize = 300;
-/// A frame longer than this (ms) is a hitch.
-pub const HITCH_MS: f64 = 50.0;
+/// A frame longer than this (ms) is a hitch: 1.5 frames at 60 Hz, so a missed
+/// vblank counts and vsync jitter does not.
+pub const HITCH_MS: f64 = 25.0;
 /// Percentile of the frame time shown as "frame p99".
 pub(crate) const FRAME_PERCENTILE: f64 = 0.99;
 /// Window (seconds) of the rollback rate and depth.

@@ -52,7 +52,7 @@ const SAMPLE_SECS: f64 = 1.0;
 pub mod metric {
     /// Histogram (ms): every frame's time.
     pub const FRAME_TIME: &str = "client.frame.time";
-    /// Counter: frames over `stats::HITCH_MS`.
+    /// Counter: frames over `stats::HITCH_MS` (25 ms).
     pub const FRAME_HITCHES: &str = "client.frame.hitch.total";
     /// Gauge: smoothed frames per second.
     pub const FPS: &str = "client.fps";

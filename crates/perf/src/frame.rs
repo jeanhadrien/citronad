@@ -1,7 +1,11 @@
 //! The `client-frame` target: the real client as one of the humans,
 //! windowed, vsync off, joining by itself and idling (then spectating). It
-//! writes its frame times (`TRON_BENCH_BMF`) when the server's BMF appears
-//! (`TRON_BENCH_STOP`), the session ends, or the cap passes.
+//! records every frame from launch, tagged by view (menu, connecting,
+//! riding...), up to `secs` in all: a bench file sets `secs` to cover a whole
+//! match. It writes its frame times (`TRON_BENCH_BMF`) when the server's BMF
+//! appears (`TRON_BENCH_STOP`) or the session ends. The bench client never
+//! opens the menu itself, so `menu` holds at most the frames before the
+//! autoconnect closes it.
 //!
 //! `headless = true` (an offscreen render target of `resolution` instead of a
 //! window) is not implemented: a bench file asking for it is refused.

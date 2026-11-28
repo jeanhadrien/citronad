@@ -34,7 +34,10 @@ repeat = 3
 
 # The real client is one of the humans (`--only client-frame`): it idles,
 # crashes, then spectates. As the only human its rounds end 2 s after it
-# crashes; `--set humans.count=2` keeps a bot human riding.
+# crashes; `--set humans.count=2` keeps a bot human riding. It records every
+# frame from launch, so `secs` covers a whole match: joining, the countdown,
+# 3 rounds of at most 60 s, 2 intermissions of 3 s and the 8 s end screen
+# (about 200 s at most), plus slack.
 [client-frame]
 headless = false
-secs = 30
+secs = 240

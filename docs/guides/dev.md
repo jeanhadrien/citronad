@@ -712,7 +712,7 @@ simulated humans (`[humans]`: `count`, `behaviour = "idle"` or
 | `lab` | `lab match`: the match offline, the humans played by stand-ins of their build, the bots on the server's path, one thread | `bots/tick/*` (the whole `drive_with` of a tick), `sim/tick/*` (`simulate_players`); the decision hash goes to the manifest |
 | `server` | the release server in bench mode (`BENCH_MATCHES`, `BENCH_BMF`, `BOT_VALVE=off`, `BOT_THREADS`) and the `humans` process (`crates/nettest`) | `update/*` (a main-loop iteration that ran a tick: receive, ticks, bots, replication, send), `tick/*`, `bots/tick/*`, `busy` (% of the wall time spent in iterations), `rounds` |
 | `client-net` | the same session's headless humans | `frame/*` (each client's `app.update()`), `rollbacks`, `replayed_ticks` |
-| `client-frame` | the real client as one of the humans, windowed, vsync off | `frame/*` (`FrameStats`' frame times) |
+| `client-frame` | the real client as one of the humans, windowed, vsync off | `frame/<view>/*` and `hitches/<view>`: every frame from launch to exit (the whole match, joining included), for `all` and per view (`menu`, `connecting`, `match_over`, `between`, `riding`, `spectating`; a view with no frames is absent). A hitch is a frame over the overlay's threshold (25 ms) |
 
 Latencies are nanoseconds (`*/mean`, `/p99`, `/p999`, `/max`), measured
 only while a round is played. Benchmark names are `<label>/<target>/<name>`,
@@ -971,7 +971,7 @@ above. Unit tests and nettest cover the logic, not the windowed UI.
 
 **F3** cycles the performance overlay (bottom right): off (default), `fps`
 (one number) and `net` (fps; frame time, its p99 over the last 300 frames and
-hitches over 50 ms since launch; ping, jitter and packet loss; rollbacks per
+hitches over 25 ms since launch; ping, jitter and packet loss; rollbacks per
 second, mean depth in ticks over 5 s and total; late turns out of all turn
 verdicts seen on this connection) and `full` (everything `net` shows, a graph
 of the last 240 frame times and pings, and the server's figures: tick p50/p99

@@ -59,7 +59,7 @@ the code; no label ever holds a player, an address or free text.
 | Metric | Kind | Labels | What |
 |--------|------|--------|------|
 | `client.frame.time` | histogram (ms) | | time of every frame |
-| `client.frame.hitch.total` | counter | | frames over 50 ms |
+| `client.frame.hitch.total` | counter | | frames over 25 ms |
 | `client.fps` | gauge | | frames per second |
 | `client.rtt` | histogram (ms) | | ping, once a second while connected |
 | `client.jitter` | histogram (ms) | | ping variation, same |
