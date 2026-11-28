@@ -14,6 +14,8 @@ use super::trail::{self, TrailMaterial, TrailParams};
 use super::wall;
 use crate::theme::{Rgb, Theme};
 use crate::tui::UiCamera;
+use crate::tui::atlas::Atlases;
+use crate::tui::material::GridMaterial;
 use crate::tui::panel::{PANEL_K, Panel};
 use crate::tui::raster::RasterParams;
 
@@ -237,8 +239,8 @@ pub fn sync_riders(
     }
 }
 
-/// Spawn/update one world-space name tag per rider: a floating [`Panel`] as the
-/// texture of an unlit quad, turned every frame to the world camera.
+/// Spawn/update one world-space name tag per rider: a floating [`Panel`] drawn on
+/// an unlit quad ([`GridMaterial`]), turned every frame to the world camera.
 ///
 /// Local-only: tags are never replicated. Text comes from the replicated
 /// `DisplayName` (server-set; the chosen name for humans, the build's name for
@@ -249,7 +251,8 @@ pub fn sync_name_labels(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<GridMaterial>>,
+    mut atlases: ResMut<Atlases>,
     look: Res<RiderLookParams>,
     raster: Res<RasterParams>,
     camera: Query<&Transform, (With<Camera3d>, Without<UiCamera>, Without<NameLabel>)>,
@@ -268,7 +271,7 @@ pub fn sync_name_labels(
         &NameLabel,
         &mut Transform,
         &mut Panel,
-        &MeshMaterial3d<StandardMaterial>,
+        &MeshMaterial3d<GridMaterial>,
         &mut Visibility,
     )>,
 ) {
@@ -314,13 +317,13 @@ pub fn sync_name_labels(
                 continue;
             };
             if panel.cols() != cols || panel.k() != look.panel_k.max(1) {
-                *panel = Panel::new(cols, 1, look.panel_k, &mut images);
+                *panel = Panel::new(cols, 1, look.panel_k, &mut images, &mut atlases);
                 if let Some(mut m) = materials.get_mut(&material.0) {
-                    m.base_color_texture = Some(panel.image.clone());
+                    *m = panel.material(&raster);
                 }
             }
             draw_name(&mut panel.buf, text, tint);
-            panel.flush(&mut images, &raster);
+            panel.flush(&mut images, &mut atlases, &raster);
             *transform = Transform {
                 translation,
                 rotation: facing,
@@ -328,18 +331,13 @@ pub fn sync_name_labels(
             };
             *vis = visibility;
         } else {
-            let mut panel = Panel::new(cols, 1, look.panel_k, &mut images);
+            let mut panel = Panel::new(cols, 1, look.panel_k, &mut images, &mut atlases);
             draw_name(&mut panel.buf, text, tint);
-            panel.flush(&mut images, &raster);
+            panel.flush(&mut images, &mut atlases, &raster);
             commands.spawn((
                 NameLabel { rider },
                 Mesh3d(meshes.add(Rectangle::new(1.0, 1.0))),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    base_color_texture: Some(panel.image.clone()),
-                    unlit: true,
-                    alpha_mode: AlphaMode::Blend,
-                    ..default()
-                })),
+                MeshMaterial3d(materials.add(panel.material(&raster))),
                 panel,
                 Transform {
                     translation,

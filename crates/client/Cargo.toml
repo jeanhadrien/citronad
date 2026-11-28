@@ -48,10 +48,11 @@ webbrowser = "1"
 telemetry = { path = "../telemetry", package = "tron-zero-telemetry", features = ["pull"] }
 # The facade the figures are published to (same version as Lightyear's).
 metrics = "0.24"
-# Terminal-style UI: ratatui buffers rasterised on the CPU into a Bevy image
-# (`tui/`). No crossterm; ratatui is only used for layout and widgets.
+# Terminal-style UI (`tui/`): ratatui buffers drawn by a GPU glyph-atlas grid.
+# No crossterm; ratatui is only used for layout and widgets.
 ratatui = { version = "0.30", default-features = false }
-soft_ratatui = { version = "0.2", default-features = false, features = ["embedded-ttf"] }
+# Glyph masks of the atlas (`tui/atlas.rs`).
+ab_glyph = "0.2"
 ehttp = "0.7"
 # Join tickets arrive base64-encoded from the manager.
 base64 = "0.22"

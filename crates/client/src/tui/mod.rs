@@ -1,39 +1,43 @@
 //! Terminal-style UI: a character grid over the whole window, drawn with
-//! ratatui and shown as one sprite.
+//! ratatui and shown by the GPU as one quad.
 //!
 //! Each frame, in [`TuiSet`] order: `Begin` follows the window size and clears
 //! the frame, draw systems write their cells into [`Tui::buf`] (pure
 //! `draw_*` functions on a `Buffer`), `Fx` applies the running effects
-//! (`fx.rs`), `Raster` paints only the cells that
-//! changed and uploads the image when something did.
+//! (`fx.rs`), `Raster` writes the cells that changed into a small image (one
+//! texel per cell, `raster.rs`). Glyph masks come from an atlas filled on
+//! demand (`atlas.rs`); `grid.wgsl` draws the pixels and applies the alpha
+//! rule. Name tags use the same path (`panel.rs`, `material.rs`).
 //!
 //! Cameras (back to front): fog -2/-1, main 0, the overlay camera here (1,
 //! [`OVERLAY_LAYER`]), the look preview's (2, [`LOOK_LAYER`], in `menu`) and an
 //! egui camera (3) so the debug panel stays above the grid. All are
 //! [`UiCamera`]: queries over "the" world camera must exclude them.
 
+pub mod atlas;
 pub mod focus;
 pub mod fx;
 pub mod grid;
+pub mod material;
 pub mod panel;
 pub mod raster;
 pub mod widgets;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::camera::ClearColorConfig;
 use bevy::camera::visibility::RenderLayers;
-use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::sprite_render::MeshMaterial2d;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{EguiGlobalSettings, PrimaryEguiContext};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+use atlas::Atlases;
 use grid::Grid;
-use raster::Raster;
+use material::{GridMaterial2d, GridUniform};
+use raster::Cells;
 
-/// Render layer of the overlay camera and the grid sprite (the fog uses 1
+/// Render layer of the overlay camera and the grid quad (the fog uses 1
 /// and 2).
 pub const OVERLAY_LAYER: usize = 3;
 /// Render layer of the look preview: its camera, rider and trail, and the
@@ -60,7 +64,7 @@ pub struct Tui {
     /// Cells of this frame; empty cells are transparent.
     pub buf: Buffer,
     grid: Option<Grid>,
-    raster: Option<Raster>,
+    cells: Option<Cells>,
     /// Window size (physical pixels) and scale factor the grid was fitted to.
     win: (u32, u32),
     scale: f32,
@@ -83,8 +87,9 @@ impl Tui {
     }
 }
 
+/// The quad that shows the grid.
 #[derive(Component)]
-struct GridSprite;
+struct GridQuad;
 
 pub fn add_tui(app: &mut App) {
     // The first camera would otherwise get egui, under the grid.
@@ -100,6 +105,8 @@ pub fn add_tui(app: &mut App) {
     app.init_resource::<raster::RasterParams>();
     grid::add_grid(app);
     fx::add_fx(app);
+    atlas::add_atlases(app);
+    material::add_materials(app);
     app.configure_sets(
         Update,
         (TuiSet::Begin, TuiSet::Draw, TuiSet::Fx, TuiSet::Raster).chain(),
@@ -109,7 +116,14 @@ pub fn add_tui(app: &mut App) {
     app.add_systems(Update, paint.in_set(TuiSet::Raster));
 }
 
-fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+fn spawn_cameras(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<GridMaterial2d>>,
+    mut atlases: ResMut<Atlases>,
+    params: Res<raster::RasterParams>,
+) {
     commands.spawn((
         UiCamera,
         Camera2d,
@@ -131,41 +145,41 @@ fn spawn_cameras(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         RenderLayers::none(),
         PrimaryEguiContext,
     ));
+    // Real images from the start: `begin` swaps them when a grid fits.
+    let cells = Cells::new(1, 1, &mut images);
+    let material = GridMaterial2d {
+        uniform: GridUniform::new((1, 1), 1, (0, 0), &params),
+        cells: cells.image,
+        atlas: atlases.image(1, &mut images),
+    };
     commands.spawn((
-        GridSprite,
-        Sprite::from_image(images.add(blank(1, 1))),
+        GridQuad,
+        Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
+        MeshMaterial2d(materials.add(material)),
         RenderLayers::layer(OVERLAY_LAYER),
         Visibility::Hidden,
     ));
 }
 
-/// A transparent image the grid is painted into. Both worlds keep the data:
-/// it is edited on the CPU and uploaded whole when it changes.
-pub(crate) fn blank(w: u32, h: u32) -> Image {
-    let mut image = Image::new_fill(
-        Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        &[0, 0, 0, 0],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.sampler = ImageSampler::nearest();
-    image
-}
-
-/// Follow the window: rebuild the grid and image when the grid changes, and
-/// place the sprite whenever the window size or scale factor does (a 1 px
+/// Follow the window: rebuild the grid and its cells when the grid changes,
+/// and place the quad whenever the window size or scale factor does (a 1 px
 /// resize keeps the grid but moves the margin), then clear the frame.
 fn begin(
     mut tui: ResMut<Tui>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut sprite: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<GridSprite>>,
+    mut quad: Query<
+        (
+            &MeshMaterial2d<GridMaterial2d>,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        With<GridQuad>,
+    >,
+    mut materials: ResMut<Assets<GridMaterial2d>>,
     mut images: ResMut<Assets<Image>>,
+    mut atlases: ResMut<Atlases>,
     params: Res<grid::GridParams>,
+    raster: Res<raster::RasterParams>,
 ) {
     let Ok(window) = window.single() else {
         return;
@@ -175,14 +189,14 @@ fn begin(
     let grid = Grid::fit(win, raster::NATIVE_CELL, params.min());
     let rebuilt = grid != tui.grid;
     if rebuilt || (win, scale) != (tui.win, tui.scale) {
-        let Ok((mut sprite, mut at, mut visibility)) = sprite.single_mut() else {
+        let Ok((material, mut at, mut visibility)) = quad.single_mut() else {
             return;
         };
         tui.win = win;
         tui.scale = scale;
         if rebuilt {
             tui.grid = grid;
-            tui.raster = grid.as_ref().map(Raster::new);
+            tui.cells = grid.map(|g| Cells::new(g.cols, g.rows, &mut images));
             tui.buf = grid.map_or_else(Buffer::default, |g| {
                 Buffer::empty(Rect::new(0, 0, g.cols, g.rows))
             });
@@ -192,15 +206,20 @@ fn begin(
         } else {
             Visibility::Hidden
         };
-        if let (Some(grid), Some(raster)) = (grid, &tui.raster) {
-            let (w, h) = raster.size_px();
-            if rebuilt && let Some(mut image) = images.get_mut(sprite.image.id()) {
-                *image = blank(w as u32, h as u32);
+        if let (Some(grid), Some(cells)) = (grid, &tui.cells)
+            && let Some(mut material) = materials.get_mut(&material.0)
+        {
+            if rebuilt {
+                material.cells = cells.image.clone();
+                material.atlas = atlases.image(grid.k, &mut images);
             }
+            material.uniform =
+                GridUniform::new((grid.cols, grid.rows), grid.k, grid.margin, &raster);
+            let (w, h) = grid.size_px();
             // Pixel-exact: the top-left corner lands on a whole window pixel.
             let left = -(win.0 as f32) / 2.0 + grid.margin.0 as f32;
             let top = win.1 as f32 / 2.0 - grid.margin.1 as f32;
-            sprite.custom_size = Some(Vec2::new(w as f32, h as f32) / scale);
+            at.scale = Vec3::new(w as f32 / scale, h as f32 / scale, 1.0);
             at.translation = Vec3::new(
                 (left + w as f32 / 2.0) / scale,
                 (top - h as f32 / 2.0) / scale,
@@ -211,30 +230,19 @@ fn begin(
     tui.buf.reset();
 }
 
-/// Paint what changed and upload the image, or do nothing if nothing did.
+/// Write what changed into the cells image, or do nothing if nothing did.
 fn paint(
     mut tui: ResMut<Tui>,
-    sprite: Query<&Sprite, With<GridSprite>>,
     mut images: ResMut<Assets<Image>>,
+    mut atlases: ResMut<Atlases>,
     params: Res<raster::RasterParams>,
 ) {
-    let Tui { buf, raster, .. } = &mut *tui;
-    let Some(raster) = raster else {
-        return;
-    };
-    let dirty = raster.diff(buf);
-    if dirty.is_empty() {
-        return;
-    }
-    let Ok(sprite) = sprite.single() else {
-        return;
-    };
-    // shortcut: the whole texture is uploaded on change; write only the
-    // dirty row bands if a profile on wasm shows it matters.
-    let Some(mut image) = images.get_mut(&sprite.image) else {
-        return;
-    };
-    if let Some(data) = image.data.as_mut() {
-        raster.paint(&dirty, data, &params);
+    let Tui {
+        buf, cells, grid, ..
+    } = &mut *tui;
+    if let (Some(cells), Some(grid)) = (cells, grid)
+        && let Some(atlas) = atlases.get_mut(grid.k)
+    {
+        cells.update(buf, atlas, &params, &mut images);
     }
 }

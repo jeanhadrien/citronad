@@ -30,7 +30,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `tutorial` — the menu's Tutorial and Practice buttons.
 - `host` — "Host a server" (desktop). `draft` — the match draft the workbench edits.
 - `settings`, `config` (bindings, room list, preferences), `browser` (server list), `local_scan`, `account` (manager account, ranked), `chat` (chat and kill feed).
-- `tui/` — the terminal grid: `grid`, `panel`, `raster`, `widgets`, `focus`, `fx` (tachyonfx).
+- `tui/` — the terminal grid, drawn on the GPU: `grid` (sizes), `raster` (a `Buffer` to a cells image), `atlas` (glyph masks), `material` and `grid*.wgsl` (the overlay quad and the name tags), `panel`, `widgets`, `focus`, `fx` (tachyonfx).
 - `menu` — every menu screen, built as rows from game state each frame.
 - `render/` — 3D arena, trail and wall meshes (`wall`), the trail material and its shader (`trail`), rider meshes (`rider`), light, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
 - `stats` — `FrameStats`, `NetStats`, `GraphHistory`, `RemoteServerStats`.
@@ -54,7 +54,8 @@ same code. It also plays the tutorial and a practice match as a local game
 - **Menu input:** the selection moves on hover only when the cursor moved. The
   key that ends a rebind capture belongs to the capture. Never use
   `Modifier::REVERSED` for a selection: invert with explicit colours. Cell
-  background sets alpha: `Reset` transparent, `Color::Black` translucent, `Rgb` opaque.
+  background sets alpha: `Reset` transparent, `Color::Black` translucent, `Rgb` opaque
+  (implemented in `grid.wgsl`).
 - **My rider:** every "my rider" query is `With<LocalRider>`. Draw systems use
   `GameView`/`PlayMode`, not `ConnectionPhase` or a Controlled match.
 - **Room values** (`SimParams`, `NetParams`, `ArenaSize`) are read from the

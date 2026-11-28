@@ -15,8 +15,8 @@ humans respawn manually (Space). Rules: `docs/specs/core-gameplay-mechanics.md`.
   unencrypted) and WebTransport for browsers (`WEB_PORT`, default 5001;
   self-signed cert pinned by the `certHash` the server announces).
 - **Audio:** `bevy_seedling` (client only; the server and the lab are silent).
-- **Client UI:** a terminal-style character grid (`ratatui` rasterised by
-  `soft_ratatui`, `tachyonfx` effects). `bevy_egui` only for dev tools (debug
+- **Client UI:** a terminal-style character grid (`ratatui` drawn by an own
+  GPU glyph-atlas grid, `tachyonfx` effects). `bevy_egui` only for dev tools (debug
   panel, F3 overlay, workbench).
 - **Lobby:** `server-manager/` (Bun + Express): servers register and
   heartbeat over HTTP with a per-room bearer token.
