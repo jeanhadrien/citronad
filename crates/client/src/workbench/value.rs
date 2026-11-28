@@ -4,7 +4,7 @@
 //! Supported leaves are `f32`, `f64`, `u16`, `u32`, `i32`, `usize` and `bool`;
 //! a nested struct is walked into, and a field name may be a dotted path
 //! (`physics.base_speed`) into one. Everything else is read-only (shown, never
-//! edited or exported).
+//! edited, exported or saved).
 
 use std::fmt;
 
@@ -41,6 +41,18 @@ impl Scalar {
             Some(Scalar::Usize(*v))
         } else {
             value.try_downcast_ref::<bool>().map(|v| Scalar::Bool(*v))
+        }
+    }
+
+    /// The value as a Rust literal of its type (`400.0`, not `400`); `None`
+    /// for a float that has none (NaN, infinity).
+    pub fn literal(self) -> Option<String> {
+        match self {
+            Scalar::F32(v) if !v.is_finite() => None,
+            Scalar::F64(v) if !v.is_finite() => None,
+            Scalar::F32(v) => Some(format!("{v:?}")),
+            Scalar::F64(v) => Some(format!("{v:?}")),
+            other => Some(other.to_string()),
         }
     }
 
@@ -137,11 +149,19 @@ fn leaves<'a>(
     }
 }
 
-/// `file: CONST old -> new` for every exposed scalar of `entry` that differs
-/// from the default (a nested field is `CONST.sub`). Empty when nothing
-/// changed.
-pub fn export_entry(current: &dyn PartialReflect, entry: &Entry) -> Vec<String> {
-    let mut lines = Vec::new();
+/// One exposed scalar that differs from the default.
+pub struct Changed {
+    /// The const it comes from; a nested field is `CONST.sub`.
+    pub konst: String,
+    /// Whether it is the field itself, not a field nested under it.
+    pub top: bool,
+    pub old: Scalar,
+    pub new: Scalar,
+}
+
+/// Every exposed scalar of `entry` that differs from the default.
+pub fn changed(current: &dyn PartialReflect, entry: &Entry) -> Vec<Changed> {
+    let mut out = Vec::new();
     for spec in &entry.fields {
         let root = path_of(spec.field);
         let Some(now) = resolve(current, &root) else {
@@ -160,11 +180,33 @@ pub fn export_entry(current: &dyn PartialReflect, entry: &Entry) -> Vec<String> 
                 continue;
             }
             let sub: String = path[root.len()..].iter().map(|p| format!(".{p}")).collect();
-            lines.push(format!(
-                "{}: {}{sub} {old} -> {new}",
-                entry.file, spec.konst
-            ));
+            out.push(Changed {
+                konst: format!("{}{sub}", spec.konst),
+                top: sub.is_empty(),
+                old,
+                new,
+            });
         }
     }
-    lines
+    out
+}
+
+/// Whether `filter` (lower case, may be empty) matches `text`.
+pub fn matches(filter: &str, text: &str) -> bool {
+    filter.is_empty() || text.to_lowercase().contains(filter)
+}
+
+/// Whether a leaf under `value` (at `path`, labelled `label`) matches `filter`.
+pub fn any_leaf_matches(
+    filter: &str,
+    label: &str,
+    path: &[String],
+    value: &dyn PartialReflect,
+) -> bool {
+    if matches(filter, label) {
+        return true;
+    }
+    let mut found = Vec::new();
+    leaves(value, &mut path.to_vec(), &mut found);
+    found.iter().any(|(p, _)| matches(filter, &p.join(".")))
 }

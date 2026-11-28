@@ -4,21 +4,21 @@
 //!
 //! A params resource (an ordinary `Resource + Reflect + Default`, owned by the
 //! module whose consts it holds) is put on the panel with
-//! [`Workbench::expose`]. The panel (F10) edits it through reflection, resets
-//! a field or a tab to `T::default()` (or [`Workbench::set_default`]'s value),
-//! and exports what differs from the
-//! default as `file: CONST old -> new` lines. Nothing is clamped or checked:
-//! a slider range is only a hint.
+//! [`Workbench::expose`]: every field, named after the const in capitals that
+//! is its default (`view_height` is `VIEW_HEIGHT`), with an optional slider
+//! range `#[reflect(@lo..=hi)]` in `f64`. The panel (F10) edits it through
+//! reflection, resets a field or a tab to `T::default()` (or
+//! [`Workbench::set_default`]'s value), keeps a tab's values aside to compare
+//! (A/B), filters the fields by name, exports what differs from the default,
+//! and saves it: each tab writes into the file its defaults come from (a
+//! client const's literal, `local.toml`, a roster, `sounds.toml`). Nothing is
+//! clamped or checked: a slider range is only a hint.
 //!
-//! Tabs: every exposed resource belongs to a tab ([`Workbench::expose_in`]);
-//! the plain [`Workbench::expose`] uses [`CLIENT_TAB`]. The Match and Bots tabs
-//! (`match_tab`, `bots_tab`) and later the Session tab by exposing into their own tab name from
-//! their own `add_*` function, called from [`add_workbench`].
-//!
-//! A tab may carry a [`TabHead`]: a header drawn above its entries (status,
-//! hints, a button that acts on the world) that can also hide the entries, and
-//! an entry may print its own export instead of `file: CONST old -> new` lines
-//! ([`Workbench::expose_custom`]); the Match tab (`match_tab`) uses both.
+//! Tabs: the plain [`Workbench::expose`] uses [`CLIENT_TAB`]; the Match,
+//! Session, Bots and Audio tabs (`*_tab`) expose into their own tab, with a
+//! [`TabHead`] drawn above the entries (status, hints, buttons that act on the
+//! world; it may hide the entries) and their own export and save
+//! ([`Workbench::expose_custom`]).
 //!
 //! Registration is [`add_workbench`] (the one call from `main.rs`). It never
 //! draws into the terminal grid.
@@ -28,12 +28,17 @@ mod bots_tab;
 mod match_tab;
 mod panel;
 mod session_tab;
+mod source;
 pub mod value;
+
+use std::any::TypeId;
+use std::borrow::Cow;
+use std::ops::RangeInclusive;
 
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use bevy::reflect::structs::Struct;
-use bevy::reflect::{GetTypeRegistration, Reflect, TypePath};
+use bevy::reflect::{GetTypeRegistration, PartialReflect, Reflect, TypePath, Typed};
 use bevy_egui::{EguiPrimaryContextPass, egui};
 
 use crate::chat::{ChatParams, ChatState};
@@ -65,10 +70,10 @@ pub const CLIENT_TAB: &str = "Client";
 
 /// One field of an exposed struct: its name, the const it came from, and an
 /// optional slider range (a hint; typed values are never clamped).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Field {
     pub field: &'static str,
-    pub konst: &'static str,
+    pub konst: Cow<'static, str>,
     pub range: Option<(f64, f64)>,
 }
 
@@ -76,7 +81,7 @@ impl Field {
     pub const fn new(field: &'static str, konst: &'static str) -> Self {
         Field {
             field,
-            konst,
+            konst: Cow::Borrowed(konst),
             range: None,
         }
     }
@@ -91,58 +96,92 @@ impl Field {
 /// What a params resource must be to go on the panel: a mutable resource,
 /// reflected as a struct, with a `Default` to reset to.
 pub trait Exposable:
-    Resource<Mutability = Mutable> + Reflect + Struct + Default + GetTypeRegistration + TypePath
+    Resource<Mutability = Mutable>
+    + Reflect
+    + Struct
+    + Typed
+    + Clone
+    + Default
+    + GetTypeRegistration
+    + TypePath
 {
 }
 
 impl<T> Exposable for T where
-    T: Resource<Mutability = Mutable> + Reflect + Struct + Default + GetTypeRegistration + TypePath
+    T: Resource<Mutability = Mutable>
+        + Reflect
+        + Struct
+        + Typed
+        + Clone
+        + Default
+        + GetTypeRegistration
+        + TypePath
 {
 }
 
 /// A change to the world a tab head asks for; applied after the frame's draw.
 pub type WorldAction = Box<dyn FnOnce(&mut World) + Send + Sync>;
 
-/// A tab's header: drawn above its entries. Returns whether the entries are
-/// drawn (editable) this frame.
-pub type TabHead = fn(&mut egui::Ui, &World, &mut Vec<WorldAction>) -> bool;
+/// A tab's header: drawn above its entries, given the filter (lower case,
+/// may be empty). Returns whether the entries are drawn (editable) this frame.
+pub type TabHead = fn(&mut egui::Ui, &World, &str, &mut Vec<WorldAction>) -> bool;
 
-/// Prints one entry's block of the export (empty: nothing changed).
-type Exporter = fn(&World) -> String;
+/// Prints one entry's block of the export against its default (empty:
+/// nothing changed).
+type Exporter = fn(&World, &dyn Reflect) -> String;
+
+/// Writes one entry's changes into the file its defaults come from. `Ok`: all
+/// written (the live values become the default), with the line to show (empty
+/// when there was nothing to write); `Err`: what was not.
+pub type Saver = fn(&mut World, &Entry) -> Result<String, String>;
 
 type Getter = fn(&World) -> Option<&dyn Reflect>;
 type GetterMut = fn(&mut World) -> Option<&mut dyn Reflect>;
+type Cloner = fn(&World) -> Option<Box<dyn Reflect>>;
 
 /// One exposed resource.
 pub struct Entry {
-    /// Source file the consts live in, as printed by the export.
-    pub file: &'static str,
+    /// Source file of the resource (of its consts, for a client one), as the
+    /// export prints it.
+    pub file: Cow<'static, str>,
     /// Short type name, the panel heading.
     pub title: &'static str,
     pub fields: Vec<Field>,
-    /// `T::default()` unless [`Workbench::set_default`] moved it: what reset
-    /// goes back to and the export compares with.
+    /// `T::default()` unless [`Workbench::set_default`] or a Save moved it:
+    /// what reset goes back to and the export compares with.
     pub default: Box<dyn Reflect>,
     get: Getter,
     get_mut: GetterMut,
+    clone: Cloner,
     /// Prints this entry's block of the export in place of the
     /// `file: CONST old -> new` lines.
     pub export: Option<Exporter>,
+    pub save: Option<Saver>,
 }
 
 impl Entry {
-    fn new<T: Exposable>(file: &'static str, fields: &[Field], export: Option<Exporter>) -> Self {
+    fn new<T: Exposable>(
+        file: Cow<'static, str>,
+        fields: Vec<Field>,
+        export: Option<Exporter>,
+        save: Option<Saver>,
+    ) -> Self {
         Entry {
             file,
             title: T::type_path().rsplit("::").next().unwrap_or("?"),
-            fields: fields.to_vec(),
+            fields,
             default: Box::new(T::default()),
             get: |w| w.get_resource::<T>().map(|r| r as &dyn Reflect),
             get_mut: |w| {
                 w.get_resource_mut::<T>()
                     .map(|r| r.into_inner() as &mut dyn Reflect)
             },
+            clone: |w| {
+                w.get_resource::<T>()
+                    .map(|r| Box::new(r.clone()) as Box<dyn Reflect>)
+            },
             export,
+            save,
         }
     }
 
@@ -155,13 +194,25 @@ impl Entry {
     pub fn current_mut<'w>(&self, world: &'w mut World) -> Option<&'w mut dyn Reflect> {
         (self.get_mut)(world)
     }
+
+    /// A copy of the live resource.
+    pub fn snapshot(&self, world: &World) -> Option<Box<dyn Reflect>> {
+        (self.clone)(world)
+    }
 }
+
+/// Values a tab kept aside for A/B: `(entry, field path, value)`.
+pub type Stash = Vec<(usize, Vec<String>, Box<dyn PartialReflect>)>;
 
 /// A named group of exposed resources.
 pub struct Tab {
     pub name: &'static str,
     pub entries: Vec<Entry>,
     pub head: Option<TabHead>,
+    /// The values kept aside ("Keep as A"); swapped with the live ones.
+    pub stash: Option<Stash>,
+    /// Whether the live values are B (the stash holds A).
+    pub live_b: bool,
 }
 
 /// The registry and the panel state.
@@ -173,36 +224,56 @@ pub struct Workbench {
     pub tabs: Vec<Tab>,
     /// The last export text, shown under the button.
     pub exported: String,
+    /// The last Save's lines.
+    pub saved: String,
+    /// Shows only the fields whose name or const contains it (any case).
+    pub filter: String,
 }
 
 impl Workbench {
-    /// Put `T` on the [`CLIENT_TAB`].
-    pub fn expose<T: Exposable>(app: &mut App, file: &'static str, fields: &[Field]) {
-        Self::expose_in::<T>(app, CLIENT_TAB, file, fields);
+    /// Put `T` on the [`CLIENT_TAB`]: its fields are consts of the client,
+    /// saved into their literal.
+    pub fn expose<T: Exposable>(app: &mut App) {
+        let file = source::module_file(T::type_path());
+        Self::register::<T>(
+            app,
+            CLIENT_TAB,
+            file.into(),
+            fields_of::<T>(),
+            None,
+            Some(save_consts),
+        );
     }
 
-    /// Put `T` on the tab `tab` (created on first use) and register its type
-    /// (`reflect_auto_register` is off on purpose).
+    /// Put `T` on the tab `tab` (created on first use), with nothing to save.
     pub fn expose_in<T: Exposable>(
         app: &mut App,
         tab: &'static str,
         file: &'static str,
         fields: &[Field],
     ) {
-        Self::register::<T>(app, tab, file, fields, None);
+        Self::register::<T>(app, tab, file.into(), fields.to_vec(), None, None);
     }
 
     /// Like [`Workbench::expose_in`], with `export` printing the entry's block
-    /// of the export (an empty text means no change). A field name may be a
-    /// dotted path into a nested struct.
+    /// of the export (an empty text means no change) and `save` writing it.
+    /// A field name may be a dotted path into a nested struct.
     pub fn expose_custom<T: Exposable>(
         app: &mut App,
         tab: &'static str,
         file: &'static str,
         fields: &[Field],
         export: Exporter,
+        save: Saver,
     ) {
-        Self::register::<T>(app, tab, file, fields, Some(export));
+        Self::register::<T>(
+            app,
+            tab,
+            file.into(),
+            fields.to_vec(),
+            Some(export),
+            Some(save),
+        );
     }
 
     /// What reset goes back to (and the panel compares with) for `T`, when it
@@ -233,22 +304,27 @@ impl Workbench {
                     name: tab,
                     entries: Vec::new(),
                     head: None,
+                    stash: None,
+                    live_b: false,
                 });
                 bench.tabs.len() - 1
             }
         }
     }
 
+    /// Register `T`'s type (`reflect_auto_register` is off on purpose) and
+    /// put it on `tab`.
     fn register<T: Exposable>(
         app: &mut App,
         tab: &'static str,
-        file: &'static str,
-        fields: &[Field],
+        file: Cow<'static, str>,
+        fields: Vec<Field>,
         export: Option<Exporter>,
+        save: Option<Saver>,
     ) {
         app.register_type::<T>();
         app.init_resource::<T>();
-        let entry = Entry::new::<T>(file, fields, export);
+        let entry = Entry::new::<T>(file, fields, export, save);
         let mut bench = app
             .world_mut()
             .get_resource_or_insert_with(Workbench::default);
@@ -266,9 +342,12 @@ impl Workbench {
         for tab in &self.tabs {
             for entry in &tab.entries {
                 if let Some(print) = entry.export {
-                    blocks.push(print(world));
+                    blocks.push(print(world, entry.default.as_ref()));
                 } else if let Some(now) = entry.current(world) {
-                    lines.extend(value::export_entry(now.as_partial_reflect(), entry));
+                    for c in value::changed(now.as_partial_reflect(), entry) {
+                        let file = const_file(entry, &c.konst).unwrap_or(entry.file.to_string());
+                        lines.push(format!("{file}: {} {} -> {}", c.konst, c.old, c.new));
+                    }
                 }
             }
         }
@@ -276,6 +355,74 @@ impl Workbench {
         parts.extend(blocks);
         parts.retain(|part| !part.is_empty());
         parts.join("\n\n")
+    }
+}
+
+/// The fields of `T` as the Client tab shows them. A field attribute other
+/// than an `f64` range is a mistake: it would be ignored, so it panics.
+fn fields_of<T: Exposable>() -> Vec<Field> {
+    // `Exposable` requires `Struct`, so the type info is a struct's.
+    let Ok(info) = T::type_info().as_struct() else {
+        return Vec::new();
+    };
+    info.iter()
+        .map(|f| {
+            for (id, _) in f.custom_attributes().iter() {
+                assert!(
+                    *id == TypeId::of::<RangeInclusive<f64>>(),
+                    "{}.{}: a workbench range is `#[reflect(@lo..=hi)]` in f64 (20.0, not 20)",
+                    T::short_type_path(),
+                    f.name()
+                );
+            }
+            Field {
+                field: f.name(),
+                konst: f.name().to_uppercase().into(),
+                range: f
+                    .get_attribute::<RangeInclusive<f64>>()
+                    .map(|r| (*r.start(), *r.end())),
+            }
+        })
+        .collect()
+}
+
+/// The file (under `client/src/`) that defines a client entry's const;
+/// `None` for an entry that is not one (no Save) or a const not found.
+fn const_file(entry: &Entry, konst: &str) -> Option<String> {
+    entry.save?;
+    let file = source::locate(&entry.file, konst).ok()?;
+    let src = source::crates_dir().join("client/src");
+    let rel = file.strip_prefix(src).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
+}
+
+/// The Client tab's Save: each changed field into its const's literal.
+fn save_consts(world: &mut World, entry: &Entry) -> Result<String, String> {
+    let Some(now) = entry.current(world) else {
+        return Ok(String::new());
+    };
+    let mut edits = Vec::new();
+    let mut notes = Vec::new();
+    for c in value::changed(now.as_partial_reflect(), entry) {
+        let Some(literal) = c.new.literal().filter(|_| c.top) else {
+            notes.push(format!("{} = {}: not a const literal", c.konst, c.new));
+            continue;
+        };
+        match source::locate(&entry.file, &c.konst) {
+            Ok(file) => edits.push((file, c.konst, literal)),
+            Err(e) => notes.push(e),
+        }
+    }
+    if edits.is_empty() && notes.is_empty() {
+        return Ok(String::new());
+    }
+    let (done, mut more) = source::write_consts(&edits);
+    notes.append(&mut more);
+    let line = source::summary(done, entry.title, &notes);
+    if notes.is_empty() {
+        Ok(line)
+    } else {
+        Err(line)
     }
 }
 
@@ -296,244 +443,36 @@ fn toggle_workbench(
 /// per params struct.
 pub fn add_workbench(app: &mut App) {
     app.init_resource::<Workbench>();
-    app.add_systems(PreUpdate, toggle_workbench.after(bevy::input::InputSystems));
+    app.add_systems(
+        PreUpdate,
+        toggle_workbench.after(bevy_egui::EguiPreUpdateSet::ProcessInput),
+    );
     app.add_systems(
         EguiPrimaryContextPass,
         panel::workbench_ui.after(render::perf_overlay_ui),
     );
-    Workbench::expose::<GridParams>(
-        app,
-        "tui/grid.rs",
-        &[
-            Field::new("min_cols", "MIN_COLS").range(20.0, 200.0),
-            Field::new("min_rows", "MIN_ROWS").range(8.0, 80.0),
-        ],
-    );
-    Workbench::expose::<FxParams>(
-        app,
-        "tui/fx.rs",
-        &[
-            Field::new("screen_coalesce_ms", "SCREEN_COALESCE_MS").range(0.0, 1000.0),
-            Field::new("death_coalesce_ms", "DEATH_COALESCE_MS").range(0.0, 1000.0),
-            Field::new("death_glitch_ms", "DEATH_GLITCH_MS").range(0.0, 1500.0),
-            Field::new("glitch_cell_ratio", "GLITCH_CELL_RATIO").range(0.0, 1.0),
-            Field::new("glitch_delay_max_ms", "GLITCH_DELAY_MAX_MS").range(1.0, 500.0),
-            Field::new("glitch_action_min_ms", "GLITCH_ACTION_MIN_MS").range(0.0, 500.0),
-            Field::new("glitch_action_max_ms", "GLITCH_ACTION_MAX_MS").range(1.0, 500.0),
-            Field::new("rubber_fade_ms", "RUBBER_FADE_MS").range(0.0, 1500.0),
-            Field::new("banner_sweep_width", "BANNER_SWEEP_WIDTH").range(0.0, 40.0),
-            Field::new("banner_sweep_randomness", "BANNER_SWEEP_RANDOMNESS").range(0.0, 40.0),
-            Field::new("banner_sweep_ms", "BANNER_SWEEP_MS").range(0.0, 1500.0),
-            Field::new("chat_fade_ms", "CHAT_FADE_MS").range(0.0, 1500.0),
-        ],
-    );
-    expose_client_params(app);
+    Workbench::expose::<GridParams>(app);
+    Workbench::expose::<FxParams>(app);
+    Workbench::expose::<ChatParams>(app);
+    Workbench::expose::<HudParams>(app);
+    Workbench::expose::<CameraParams>(app);
+    Workbench::expose::<ArenaLookParams>(app);
+    Workbench::expose::<RiderLookParams>(app);
+    Workbench::expose::<TrailParams>(app);
+    Workbench::expose::<LightParams>(app);
+    Workbench::expose::<SmoothParams>(app);
+    Workbench::expose::<WorldFxParams>(app);
+    Workbench::expose::<FogViewParams>(app);
+    Workbench::expose::<PanelParams>(app);
+    Workbench::expose::<MenuParams>(app);
+    Workbench::expose::<RasterParams>(app);
+    Workbench::expose::<PerfParams>(app);
+    Workbench::expose::<DebugDrawParams>(app);
+    Workbench::expose::<ClientNetParams>(app);
     match_tab::add_match_tab(app);
     bots_tab::add_bots_tab(app);
     session_tab::add_session_tab(app);
     audio_tab::add_audio_tab(app);
-}
-
-/// The rest of the client inventory.
-fn expose_client_params(app: &mut App) {
-    Workbench::expose::<ChatParams>(
-        app,
-        "chat.rs",
-        &[
-            Field::new("log_cap", "LOG_CAP").range(1.0, 200.0),
-            Field::new("shown_while_typing", "SHOWN_WHILE_TYPING").range(1.0, 50.0),
-            Field::new("shown_while_idle", "SHOWN_WHILE_IDLE").range(1.0, 50.0),
-            Field::new("visible_secs", "VISIBLE_SECS").range(0.0, 30.0),
-            Field::new("fade_secs", "FADE_SECS").range(0.1, 10.0),
-            Field::new("width", "WIDTH").range(10.0, 120.0),
-            Field::new("fade_steps", "FADE_STEPS").range(1.0, 16.0),
-        ],
-    );
-    Workbench::expose::<HudParams>(
-        app,
-        "render/hud.rs",
-        &[
-            Field::new("ping_refresh_secs", "PING_REFRESH_SECS").range(0.05, 5.0),
-            Field::new("speed_refresh_secs", "SPEED_REFRESH_SECS").range(0.02, 2.0),
-            Field::new("gauge_cells", "GAUGE_CELLS").range(2.0, 24.0),
-            Field::new("rubber_red_max", "RUBBER_RED_MAX").range(0.0, 1.0),
-            Field::new("rubber_amber_max", "RUBBER_AMBER_MAX").range(0.0, 1.0),
-        ],
-    );
-    Workbench::expose::<CameraParams>(
-        app,
-        "render/camera.rs",
-        &[
-            Field::new("view_height", "CAMERA_VIEW_HEIGHT").range(200.0, 2000.0),
-            Field::new("pitch_deg", "CAMERA_PITCH_DEG").range(0.0, 80.0),
-            Field::new("fov_deg", "CAMERA_FOV_DEG").range(20.0, 100.0),
-            Field::new("respawn_ease_secs", "RESPAWN_EASE_SECS").range(0.0, 2.0),
-            Field::new("rotate_smooth_secs", "ROTATE_SMOOTH_SECS").range(0.0, 1.0),
-            Field::new("rotate_max_deg_per_sec", "ROTATE_MAX_DEG_PER_SEC").range(0.0, 360.0),
-            Field::new("rotate_window", "ROTATE_WINDOW").range(0.0, 1000.0),
-            Field::new("rotate_heading_mix", "ROTATE_HEADING_MIX").range(0.0, 1.0),
-            Field::new("follow_smooth_secs", "FOLLOW_SMOOTH_SECS").range(0.0, 1.0),
-            Field::new("follow_lead", "FOLLOW_LEAD").range(0.0, 400.0),
-            Field::new("follow_max_offset", "FOLLOW_MAX_OFFSET").range(0.0, 600.0),
-            Field::new("spectate_delay_secs", "SPECTATE_DELAY_SECS").range(0.0, 3.0),
-        ],
-    );
-    Workbench::expose::<ArenaLookParams>(
-        app,
-        "render/arena.rs",
-        &[
-            Field::new("grid_step", "GRID_STEP").range(10.0, 400.0),
-            Field::new("grid_thickness", "GRID_THICKNESS").range(0.5, 10.0),
-            Field::new("wall_depth", "WALL_DEPTH").range(0.0, 200.0),
-            Field::new("grid_depth_bias", "GRID_DEPTH_BIAS").range(0.0, 1.0),
-        ],
-    );
-    Workbench::expose::<RiderLookParams>(
-        app,
-        "render/player.rs",
-        &[
-            Field::new("rider_radius", "RIDER_RADIUS").range(4.0, 60.0),
-            Field::new("rider_height", "RIDER_HEIGHT").range(1.0, 60.0),
-            Field::new("trail_height", "TRAIL_HEIGHT").range(0.5, 60.0),
-            Field::new("trail_thickness", "TRAIL_THICKNESS").range(0.0, 20.0),
-            Field::new("name_y_offset", "NAME_Y_OFFSET").range(0.0, 100.0),
-            Field::new("name_cell_h", "NAME_CELL_H").range(8.0, 60.0),
-            Field::new("panel_k", "K (tui/panel.rs)").range(1.0, 4.0),
-        ],
-    );
-    Workbench::expose::<TrailParams>(
-        app,
-        "render/trail.rs",
-        &[
-            Field::new("opacity", "OPACITY").range(0.0, 1.0),
-            Field::new("top_lighten", "TOP_LIGHTEN").range(0.0, 1.0),
-            Field::new("stripe_lighten", "STRIPE_LIGHTEN").range(0.0, 1.0),
-            Field::new("stripe_period", "STRIPE_PERIOD").range(1.0, 100.0),
-            Field::new("stripe_duty", "STRIPE_DUTY").range(0.0, 1.0),
-            Field::new("stripe_angle_deg", "STRIPE_ANGLE_DEG").range(-80.0, 80.0),
-            Field::new("stripe_fade_dist", "STRIPE_FADE_DIST").range(50.0, 3000.0),
-        ],
-    );
-    Workbench::expose::<LightParams>(
-        app,
-        "render/light.rs",
-        &[
-            Field::new("ambient_brightness", "AMBIENT_BRIGHTNESS").range(0.0, 2000.0),
-            Field::new("top_illuminance", "TOP_ILLUMINANCE").range(0.0, 5000.0),
-        ],
-    );
-    Workbench::expose::<SmoothParams>(
-        app,
-        "render/smooth.rs",
-        &[
-            Field::new("lag_decay_secs", "LAG_DECAY_SECS").range(0.001, 0.5),
-            Field::new("lag_epsilon", "LAG_EPSILON").range(0.0, 1.0),
-            Field::new("max_lag", "MAX_LAG").range(0.0, 200.0),
-            Field::new("on_trail_tolerance", "ON_TRAIL_TOLERANCE").range(0.0, 10.0),
-            Field::new("teleport_distance", "TELEPORT_DISTANCE").range(0.0, 400.0),
-        ],
-    );
-    Workbench::expose::<WorldFxParams>(
-        app,
-        "render/fx.rs",
-        &[
-            Field::new("max_particles", "MAX_PARTICLES").range(0.0, 5000.0),
-            Field::new("max_step_secs", "MAX_STEP_SECS").range(0.01, 1.0),
-            Field::new("drag_per_sec", "DRAG_PER_SEC").range(0.0, 1.0),
-            Field::new("sparks_per_sec", "SPARKS_PER_SEC").range(0.0, 200.0),
-            Field::new("derez_streaks", "DEREZ_STREAKS").range(0.0, 100.0),
-            Field::new("fresh_spawn_trail", "FRESH_SPAWN_TRAIL").range(0.0, 500.0),
-            Field::new("ring_radius_wide", "RING_RADIUS_WIDE").range(0.0, 300.0),
-        ],
-    );
-    Workbench::expose::<FogViewParams>(
-        app,
-        "render/fog.rs",
-        &[
-            Field::new("mask_downscale", "MASK_DOWNSCALE").range(1.0, 8.0),
-            Field::new("circle_sides", "CIRCLE_SIDES").range(3.0, 128.0),
-            Field::new("ghost_dim", "GHOST_DIM").range(0.0, 1.0),
-        ],
-    );
-    Workbench::expose::<PanelParams>(
-        app,
-        "render/round.rs, death.rs, scoreboard.rs",
-        &[
-            Field::new("banner_top", "BANNER_TOP").range(0.0, 20.0),
-            Field::new("banner_min_width", "BANNER_MIN_WIDTH").range(10.0, 100.0),
-            Field::new("scoreboard_name_max", "NAME_MAX").range(6.0, 40.0),
-            Field::new("kills_w", "KILLS_W").range(1.0, 20.0),
-            Field::new("deaths_w", "DEATHS_W").range(1.0, 20.0),
-            Field::new("wins_w", "WINS_W").range(1.0, 20.0),
-            Field::new("ping_w", "PING_W").range(1.0, 20.0),
-            Field::new("gap", "GAP").range(0.0, 8.0),
-        ],
-    );
-    Workbench::expose::<MenuParams>(
-        app,
-        "menu.rs, tui/focus.rs, tui/widgets.rs",
-        &[
-            Field::new("narrow", "NARROW").range(30.0, 120.0),
-            Field::new("wide", "WIDE").range(30.0, 120.0),
-            Field::new("preview_rows", "PREVIEW_ROWS").range(1.0, 16.0),
-            Field::new("preview_trail_points", "PREVIEW_TRAIL_POINTS").range(2.0, 100.0),
-            Field::new("preview_trail_step", "PREVIEW_TRAIL_STEP").range(0.001, 0.2),
-            Field::new("preview_view_height", "PREVIEW_VIEW_HEIGHT").range(20.0, 300.0),
-            Field::new("slider_step", "SLIDER_STEP").range(0.001, 0.2),
-            Field::new("bar_w", "BAR_W").range(4.0, 60.0),
-            Field::new("caret_w", "CARET_W").range(0.0, 8.0),
-            Field::new("label_w", "LABEL_W").range(4.0, 40.0),
-            Field::new("field_w", "FIELD_W").range(4.0, 60.0),
-        ],
-    );
-    Workbench::expose::<RasterParams>(
-        app,
-        "tui/raster.rs",
-        &[
-            Field::new("backing_alpha", "BACKING_ALPHA").range(0.0, 255.0),
-            Field::new("default_fg", "DEFAULT_FG"),
-        ],
-    );
-    Workbench::expose::<PerfParams>(
-        app,
-        "render/perf.rs, stats.rs",
-        &[
-            Field::new("text_size", "TEXT_SIZE").range(6.0, 32.0),
-            Field::new("corner_margin", "CORNER_MARGIN").range(0.0, 100.0),
-            Field::new("overlay_alpha", "OVERLAY_ALPHA").range(0.0, 1.0),
-            Field::new("graph_width", "GRAPH_SIZE.0").range(50.0, 600.0),
-            Field::new("graph_height", "GRAPH_SIZE.1").range(10.0, 200.0),
-            Field::new("frame_graph_floor_ms", "FRAME_GRAPH_FLOOR_MS").range(1.0, 100.0),
-            Field::new("ping_graph_floor_ms", "PING_GRAPH_FLOOR_MS").range(1.0, 300.0),
-            Field::new("graph_fill_alpha", "GRAPH_FILL_ALPHA").range(0.0, 255.0),
-            Field::new("hitch_ms", "HITCH_MS").range(10.0, 500.0),
-            Field::new("frame_percentile", "FRAME_PERCENTILE").range(0.5, 1.0),
-            Field::new("rollback_window_secs", "ROLLBACK_WINDOW_SECS").range(0.5, 30.0),
-        ],
-    );
-    Workbench::expose::<DebugDrawParams>(
-        app,
-        "render/debug.rs",
-        &[
-            Field::new("ray_cap", "RAY_CAP").range(10.0, 1000.0),
-            Field::new("duel_range", "DUEL_RANGE").range(50.0, 2000.0),
-            Field::new("foe_heading_len", "FOE_HEADING_LEN").range(10.0, 500.0),
-            Field::new("threat_radius", "THREAT_RADIUS").range(10.0, 300.0),
-        ],
-    );
-    Workbench::expose::<ClientNetParams>(
-        app,
-        "connection.rs, local_scan.rs, look.rs, account.rs",
-        &[
-            Field::new("connect_timeout_secs", "CONNECT_TIMEOUT_SECS").range(1.0, 60.0),
-            Field::new("quit_grace_secs", "QUIT_GRACE_SECS").range(0.0, 10.0),
-            Field::new("autoconnect_retry_secs", "AUTOCONNECT_RETRY_SECS").range(0.1, 10.0),
-            Field::new("scan_period_secs", "SCAN_PERIOD_SECS").range(0.2, 10.0),
-            Field::new("scan_expiry_secs", "EXPIRY_SECS").range(0.5, 20.0),
-            Field::new("look_send_min_secs", "LOOK_SEND_MIN_SECS").range(0.0, 2.0),
-            Field::new("request_timeout_secs", "REQUEST_TIMEOUT_SECS").range(1.0, 60.0),
-        ],
-    );
 }
 
 #[cfg(test)]
@@ -549,36 +488,30 @@ mod tests {
 
     #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
     struct Probe {
-        speed: f32,
-        count: usize,
-        inner: Inner,
-        name: String,
+        #[reflect(@0.0..=1000.0)]
+        probe_speed: f32,
+        probe_count: usize,
+        probe_inner: Inner,
+        probe_name: String,
     }
 
     impl Default for Probe {
         fn default() -> Self {
             Probe {
-                speed: 360.0,
-                count: 3,
-                inner: Inner {
+                probe_speed: 360.0,
+                probe_count: 3,
+                probe_inner: Inner {
                     depth: 2,
                     on: false,
                 },
-                name: "x".into(),
+                probe_name: "x".into(),
             }
         }
     }
 
-    const FIELDS: [Field; 4] = [
-        Field::new("speed", "SPEED"),
-        Field::new("count", "COUNT"),
-        Field::new("inner", "INNER"),
-        Field::new("name", "NAME"),
-    ];
-
     fn app() -> App {
         let mut app = App::new();
-        Workbench::expose::<Probe>(&mut app, "demo.rs", &FIELDS);
+        Workbench::expose::<Probe>(&mut app);
         app
     }
 
@@ -590,19 +523,48 @@ mod tests {
     }
 
     #[test]
+    fn the_fields_come_from_the_struct_with_their_const_and_range() {
+        let app = app();
+        let entry = &app.world().resource::<Workbench>().tabs[0].entries[0];
+        let fields: Vec<(&str, &str)> = entry
+            .fields
+            .iter()
+            .map(|f| (f.field, f.konst.as_ref()))
+            .collect();
+        assert_eq!(fields[0], ("probe_speed", "PROBE_SPEED"));
+        assert_eq!(fields.len(), 4);
+        assert_eq!(entry.fields[0].range, Some((0.0, 1000.0)));
+        assert_eq!(entry.fields[1].range, None);
+        assert_eq!(entry.file, "workbench/tests.rs");
+    }
+
+    #[derive(Resource, Reflect, Clone, Default)]
+    struct IntRange {
+        #[reflect(@0..=10)]
+        n: u16,
+    }
+
+    #[test]
+    #[should_panic(expected = "in f64")]
+    fn an_integer_range_is_refused() {
+        Workbench::expose::<IntRange>(&mut App::new());
+    }
+
+    #[test]
     fn a_changed_field_prints_old_and_new() {
         let mut app = app();
         {
             let mut probe = app.world_mut().resource_mut::<Probe>();
-            probe.speed = 400.5;
-            probe.inner.depth = 5;
+            probe.probe_speed = 400.5;
+            probe.probe_inner.depth = 5;
             // Not an editable type: never exported.
-            probe.name = "changed".into();
+            probe.probe_name = "changed".into();
         }
         let bench = app.world().resource::<Workbench>();
         assert_eq!(
             bench.export(app.world()),
-            "demo.rs: SPEED 360 -> 400.5\ndemo.rs: INNER.depth 2 -> 5"
+            "workbench/tests.rs: PROBE_SPEED 360 -> 400.5\n\
+             workbench/tests.rs: PROBE_INNER.depth 2 -> 5"
         );
     }
 
@@ -621,7 +583,7 @@ mod tests {
     #[test]
     fn writing_and_resetting_go_through_the_paths() {
         let mut app = app();
-        let path = vec!["inner".to_owned(), "depth".to_owned()];
+        let path = vec!["probe_inner".to_owned(), "depth".to_owned()];
         let world = app.world_mut();
         let entry_default;
         {
@@ -634,7 +596,7 @@ mod tests {
             value::Scalar::U16(9).write(target)
         };
         assert!(wrote);
-        assert_eq!(world.resource::<Probe>().inner.depth, 9);
+        assert_eq!(world.resource::<Probe>().probe_inner.depth, 9);
         // Reset copies the default's value back.
         let old = value::resolve(entry_default.as_partial_reflect(), &path)
             .and_then(value::Scalar::read)
@@ -642,7 +604,7 @@ mod tests {
         let mut probe = world.resource_mut::<Probe>();
         let target = value::resolve_mut(probe.as_partial_reflect_mut(), &path).unwrap();
         assert!(old.write(target));
-        assert_eq!(world.resource::<Probe>().inner.depth, 2);
+        assert_eq!(world.resource::<Probe>().probe_inner.depth, 2);
         // A type mismatch is refused, not coerced.
         let mut probe = world.resource_mut::<Probe>();
         let target = value::resolve_mut(probe.as_partial_reflect_mut(), &path).unwrap();
@@ -656,19 +618,25 @@ mod tests {
         let mut app = App::new();
         add_workbench(&mut app);
         app.world_mut().resource_mut::<GridParams>().min_cols = 96;
+        // A const that lives in another file than its struct is named there.
+        app.world_mut().resource_mut::<PanelParams>().kills_w = 9;
         {
             let mut draft = app.world_mut().resource_mut::<MatchDraft>();
             draft.physics.base_speed = 400.0;
             draft.turn_interval_secs = 0.05;
         }
         let text = app.world().resource::<Workbench>().export(app.world());
+        let kills = crate::render::round::PanelParams::default().kills_w;
         assert_eq!(
             text,
-            "tui/grid.rs: MIN_COLS 80 -> 96\n\n\
-             [physics]\n\
-             base_speed = 400.0 # BASE_SPEED in shared/src/constants.rs\n\n\
-             # add under [round]:\n\
-             turn_interval_secs = 0.05 # MIN_TURN_INTERVAL_SECS in shared/src/constants.rs"
+            format!(
+                "tui/grid.rs: MIN_COLS 80 -> 96\n\
+                 render/scoreboard.rs: KILLS_W {kills} -> 9\n\n\
+                 [physics]\n\
+                 base_speed = 400.0 # BASE_SPEED in shared/src/constants.rs\n\n\
+                 # add under [round]:\n\
+                 turn_interval_secs = 0.05 # MIN_TURN_INTERVAL_SECS in shared/src/constants.rs"
+            )
         );
         // A dotted field is a path into the nested struct, and resets there.
         let path = value::path_of("physics.base_speed");
@@ -685,5 +653,23 @@ mod tests {
         assert_eq!(bench.tabs[1].name, match_tab::MATCH_TAB);
         assert_eq!(bench.tabs[2].name, bots_tab::BOTS_TAB);
         assert_eq!(bench.export(app.world()), "");
+    }
+
+    #[test]
+    fn every_client_const_is_found_in_the_source() {
+        let mut app = App::new();
+        add_workbench(&mut app);
+        let bench = app.world().resource::<Workbench>();
+        for entry in &bench.tabs[0].entries {
+            for field in &entry.fields {
+                assert!(
+                    source::locate(&entry.file, &field.konst).is_ok(),
+                    "{}.{}: no const {} (the const of a field is its name in capitals)",
+                    entry.title,
+                    field.field,
+                    field.konst
+                );
+            }
+        }
     }
 }

@@ -1,9 +1,9 @@
 //! The Audio tab: the live sound bank, a rider voice from sliders, the cue
 //! log, the music state and the audio thread's load. The bank's numbers edit
 //! live (`Res<Bank>` is read every frame); strings and lists show read only.
-//! Save writes the values that differ from `sounds.toml` into it, keeping the
-//! rest of the file as it is; Reload reads it again. Reset goes back to the
-//! file as last loaded.
+//! Save tab writes the values that differ from `sounds.toml` into it, keeping
+//! the rest of the file as it is; Reload reads it again. Reset goes back to
+//! the file as last loaded.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use bevy_egui::egui;
 use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 use toml_edit::{DocumentMut, Item, Value};
 
-use super::{Field, Workbench, WorldAction};
+use super::{Entry, Field, Workbench, WorldAction};
 use crate::audio::bank::{BANK_PATH, Bank, BankHandle};
 use crate::audio::cue::{Cue, CueLog, Sfx};
 use crate::audio::music::{MusicDirector, MusicState};
@@ -60,13 +60,14 @@ pub fn add_audio_tab(app: &mut App) {
             Field::new("event", "[event.*]"),
         ],
         bank_export,
+        bank_save,
     );
     Workbench::head_for(app, AUDIO_TAB, audio_head);
     app.init_resource::<FileLine>()
         .add_systems(PreUpdate, follow_file.run_if(resource_exists::<BankHandle>));
 }
 
-/// The last Save or Reload, for the head.
+/// The last Reload, for the head.
 #[derive(Resource, Default)]
 struct FileLine(String);
 
@@ -89,7 +90,7 @@ fn follow_file(
 
 /// The values the live bank changed from the file as last loaded: what Save
 /// writes.
-fn bank_export(world: &World) -> String {
+fn bank_export(world: &World, _: &dyn Reflect) -> String {
     let file = world
         .get_resource::<BankHandle>()
         .zip(world.get_resource::<Assets<Bank>>())
@@ -215,7 +216,7 @@ fn write_bank(live: &Bank) -> Result<String, String> {
     let (saved, changes) =
         merge(&text, live).map_err(|e| format!("Not saved: {shown} does not parse: {e}"))?;
     if changes.is_empty() {
-        return Ok(format!("Nothing to save: {shown} has these values"));
+        return Ok(String::new());
     }
     fs::write(&path, saved).map_err(|e| format!("Cannot write {shown}: {e}"))?;
     let keys: Vec<String> = changes.iter().map(|c| c.path.join(".")).collect();
@@ -223,12 +224,11 @@ fn write_bank(live: &Bank) -> Result<String, String> {
     Ok(format!("Saved {} values to {shown}", changes.len()))
 }
 
-fn save(world: &mut World) {
-    let line = write_bank(world.resource::<Bank>()).unwrap_or_else(|e| {
-        warn!("{e}");
-        e
-    });
-    world.resource_mut::<FileLine>().0 = line;
+fn bank_save(world: &mut World, _: &Entry) -> Result<String, String> {
+    match world.get_resource::<Bank>() {
+        Some(live) => write_bank(live).map_err(|e| format!("sound bank not saved: {e}")),
+        None => Ok(String::new()),
+    }
 }
 
 fn reload(world: &mut World) {
@@ -236,15 +236,12 @@ fn reload(world: &mut World) {
     world.resource_mut::<FileLine>().0 = format!("Reloaded {BANK_PATH}");
 }
 
-fn audio_head(ui: &mut egui::Ui, world: &World, asked: &mut Vec<WorldAction>) -> bool {
+fn audio_head(ui: &mut egui::Ui, world: &World, _: &str, asked: &mut Vec<WorldAction>) -> bool {
     if !world.contains_resource::<CueLog>() {
         ui.label("Audio is off: no output device.");
         return false;
     }
     ui.horizontal(|ui| {
-        if ui.button("Save").clicked() {
-            asked.push(Box::new(save));
-        }
         if ui.button("Reload").clicked() {
             asked.push(Box::new(reload));
         }

@@ -7,16 +7,22 @@
 //!
 //! The client never names a `bots` type: the roster crosses as TOML text
 //! (`TuningState::roster`, `HostHandle::propose_roster`). The two views edit
-//! one [`RosterDraft`]: a tree edit re-serialises into the text (comments and
-//! key order are lost then), a text edit re-parses into the tree, and text that
-//! does not parse keeps its characters and shows the error.
+//! one [`RosterDraft`]: a tree edit rewrites its values in the text (comments
+//! and key order stay), a text edit re-parses into the tree, and text that
+//! does not parse keeps its characters and shows the error. Save writes the
+//! text into `rosters/default.toml`, the roster a hosted match seats.
+
+use std::fs;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
 use server::embedded::{RosterChange, roster_changes};
 use toml::{Table, Value};
+use toml_edit::DocumentMut;
 
-use super::{Workbench, WorldAction};
+use super::source;
+use super::value::matches;
+use super::{Entry, Workbench, WorldAction};
 use crate::host::{HostState, HostView};
 
 /// Name of the tab.
@@ -77,9 +83,66 @@ fn get_mut<'a>(root: &'a mut Table, path: &[Step]) -> Option<&'a mut Value> {
     Some(at)
 }
 
+/// The scalars of `new` that differ from `old`, with their path.
+fn leaf_changes(
+    old: Option<&Value>,
+    new: &Value,
+    path: &mut Vec<Step>,
+    out: &mut Vec<(Vec<Step>, Value)>,
+) {
+    match new {
+        Value::Table(table) => {
+            for (key, child) in table {
+                path.push(Step::Key(key.clone()));
+                leaf_changes(old.and_then(|o| o.get(key.as_str())), child, path, out);
+                path.pop();
+            }
+        }
+        Value::Array(items) => {
+            for (i, child) in items.iter().enumerate() {
+                path.push(Step::Index(i));
+                leaf_changes(old.and_then(|o| o.get(i)), child, path, out);
+                path.pop();
+            }
+        }
+        scalar if old != Some(scalar) => out.push((path.clone(), scalar.clone())),
+        _ => {}
+    }
+}
+
+/// Set the scalar at `path` of a TOML document, keeping its comments; false
+/// when there is no such scalar.
+fn set_in(root: &mut toml_edit::Item, path: &[Step], value: Value) -> bool {
+    let mut at = root;
+    for step in path {
+        let next = match step {
+            Step::Key(key) => at.get_mut(key.as_str()),
+            Step::Index(i) => at.get_mut(*i),
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        at = next;
+    }
+    let new = match value {
+        Value::Integer(v) => toml_edit::Value::from(v),
+        Value::Float(v) => v.into(),
+        Value::Boolean(v) => v.into(),
+        Value::String(v) => v.into(),
+        _ => return false,
+    };
+    let Some(old) = at.as_value_mut() else {
+        return false;
+    };
+    let decor = old.decor().clone();
+    *old = new;
+    *old.decor_mut() = decor;
+    true
+}
+
 /// What the Bots tab edits: the roster text, the roster the server started
 /// with, and the parsed form of the text.
-#[derive(Resource, Reflect, Default)]
+#[derive(Resource, Reflect, Clone, Default)]
 pub struct RosterDraft {
     /// The text being edited; what "Apply at next break" sends.
     pub text: String,
@@ -114,14 +177,33 @@ impl RosterDraft {
         self.text = text;
     }
 
-    /// The tree changed: write it back as text.
+    /// The tree changed: write its changed values into the text, in place.
+    /// Text that does not parse is written anew from the tree.
     pub fn set_tree(&mut self, tree: Table) {
-        match toml::to_string(&tree) {
+        let old = Value::Table(self.tree.clone());
+        let mut changed = Vec::new();
+        leaf_changes(
+            Some(&old),
+            &Value::Table(tree.clone()),
+            &mut Vec::new(),
+            &mut changed,
+        );
+        let in_place = self.text.parse::<DocumentMut>().ok().and_then(|mut doc| {
+            let all = changed
+                .into_iter()
+                .all(|(path, value)| set_in(doc.as_item_mut(), &path, value));
+            all.then(|| doc.to_string())
+        });
+        let text = match in_place {
+            Some(text) => Ok(text),
+            None => toml::to_string(&tree).map_err(|e| e.to_string()),
+        };
+        match text {
             Ok(text) => {
                 self.text = text;
                 self.error = None;
             }
-            Err(e) => self.error = Some(e.to_string()),
+            Err(e) => self.error = Some(e),
         }
         self.tree = tree;
     }
@@ -155,7 +237,7 @@ impl RosterDraft {
 }
 
 /// The roster block of the export: the changed keys under their table paths.
-fn roster_export(world: &World) -> String {
+fn roster_export(world: &World, _: &dyn Reflect) -> String {
     let Some(draft) = world.get_resource::<RosterDraft>() else {
         return String::new();
     };
@@ -175,9 +257,38 @@ fn export_text(draft: &RosterDraft) -> String {
 /// Put the roster on the Bots tab, with its head (status, buttons, both
 /// editors) and its export.
 pub fn add_bots_tab(app: &mut App) {
-    Workbench::expose_custom::<RosterDraft>(app, BOTS_TAB, ROSTER_FILE, &[], roster_export);
+    Workbench::expose_custom::<RosterDraft>(
+        app,
+        BOTS_TAB,
+        ROSTER_FILE,
+        &[],
+        roster_export,
+        roster_save,
+    );
     Workbench::head_for(app, BOTS_TAB, bots_head);
     app.add_systems(Update, seed_roster_draft);
+}
+
+/// The text into the roster file; it becomes what resets go back to.
+fn roster_save(world: &mut World, _: &Entry) -> Result<String, String> {
+    let Some(draft) = world.get_resource::<RosterDraft>() else {
+        return Ok(String::new());
+    };
+    if !draft.seeded || draft.text == draft.original {
+        return Ok(String::new());
+    }
+    if let Some(error) = &draft.error {
+        return Err(format!(
+            "roster not saved: the text does not parse: {error}"
+        ));
+    }
+    let text = draft.text.clone();
+    let path = source::crates_dir().join("..").join(ROSTER_FILE);
+    fs::write(&path, &text).map_err(|e| format!("roster not saved: {}: {e}", path.display()))?;
+    world.resource_mut::<RosterDraft>().original = text;
+    Ok(format!(
+        "Saved the roster to {ROSTER_FILE} (the bots' rating ids change with it)"
+    ))
 }
 
 /// Fill the draft from a freshly hosted server's roster, once, and forget it
@@ -200,16 +311,31 @@ fn seed_roster_draft(host: Res<HostState>, bench: Res<Workbench>, mut draft: Res
     }
 }
 
-/// The tree of a value, edited in place. Returns whether anything changed;
-/// `resets` collects the paths whose reset button was pressed.
+/// Whether `value` (labelled `label`), a key or a text under it matches
+/// `filter`.
+fn shows(filter: &str, label: &str, value: &Value) -> bool {
+    matches(filter, label)
+        || match value {
+            Value::Table(t) => t.iter().any(|(k, v)| shows(filter, k, v)),
+            Value::Array(a) => a.iter().any(|v| shows(filter, "", v)),
+            Value::String(s) => matches(filter, s),
+            _ => false,
+        }
+}
+
+/// The tree of a value, edited in place, filtered (a matching node shows all
+/// under it). Returns whether anything changed; `resets` collects the paths
+/// whose reset button was pressed.
 fn draw_value(
     ui: &mut egui::Ui,
+    filter: &str,
     label: &str,
     value: &mut Value,
     original: Option<&Value>,
     path: &mut Vec<Step>,
     resets: &mut Vec<Vec<Step>>,
 ) -> bool {
+    let filter = if matches(filter, label) { "" } else { filter };
     let mut changed = false;
     match value {
         Value::Table(table) => {
@@ -218,9 +344,12 @@ fn draw_value(
                 .default_open(path.len() < 2)
                 .show(ui, |ui| {
                     for (key, child) in table.iter_mut() {
+                        if !shows(filter, key, child) {
+                            continue;
+                        }
                         path.push(Step::Key(key.clone()));
                         let before = original.and_then(|o| o.get(key.as_str()));
-                        changed |= draw_value(ui, key, child, before, path, resets);
+                        changed |= draw_value(ui, filter, key, child, before, path, resets);
                         path.pop();
                     }
                 });
@@ -235,9 +364,12 @@ fn draw_value(
                             .get("name")
                             .and_then(Value::as_str)
                             .map_or_else(|| format!("#{}", i + 1), str::to_owned);
+                        if !shows(filter, &name, item) {
+                            continue;
+                        }
                         path.push(Step::Index(i));
                         let before = original.and_then(|o| o.get(i));
-                        changed |= draw_value(ui, &name, item, before, path, resets);
+                        changed |= draw_value(ui, filter, &name, item, before, path, resets);
                         path.pop();
                     }
                 });
@@ -279,7 +411,7 @@ fn edit_scalar(ui: &mut egui::Ui, value: &mut Value) -> bool {
     }
 }
 
-fn bots_head(ui: &mut egui::Ui, world: &World, asked: &mut Vec<WorldAction>) -> bool {
+fn bots_head(ui: &mut egui::Ui, world: &World, filter: &str, asked: &mut Vec<WorldAction>) -> bool {
     let Some(host) = world.get_resource::<HostState>() else {
         return false;
     };
@@ -353,8 +485,12 @@ fn bots_head(ui: &mut egui::Ui, world: &World, asked: &mut Vec<WorldAction>) -> 
             let mut resets = Vec::new();
             let mut changed = false;
             for (key, child) in tree.iter_mut() {
+                if !shows(filter, key, child) {
+                    continue;
+                }
                 let mut path = vec![Step::Key(key.clone())];
-                changed |= draw_value(ui, key, child, original.get(key), &mut path, &mut resets);
+                let before = original.get(key);
+                changed |= draw_value(ui, filter, key, child, before, &mut path, &mut resets);
             }
             if changed {
                 asked.push(Box::new(move |world: &mut World| {
@@ -459,6 +595,26 @@ mod tests {
         draft.reset_all();
         assert_eq!(draft.text, ROSTER);
         assert!(draft.changes().is_empty());
+    }
+
+    #[test]
+    fn a_tree_edit_keeps_the_comments_and_the_key_order() {
+        let text = format!("# why these numbers\n{ROSTER}");
+        let mut draft = RosterDraft::default();
+        draft.seed(&text);
+        let mut tree = draft.tree.clone();
+        let noise = [
+            Step::Key("build".into()),
+            Step::Index(0),
+            Step::Key("knobs".into()),
+            Step::Key("noise".into()),
+        ];
+        *get_mut(&mut tree, &noise).unwrap() = Value::Float(0.15);
+        draft.set_tree(tree);
+        assert_eq!(
+            draft.text,
+            text.replacen("noise = 0.1\n", "noise = 0.15\n", 1)
+        );
     }
 
     #[test]

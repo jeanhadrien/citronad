@@ -8,7 +8,8 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 
-use super::{Field, Workbench, WorldAction};
+use super::source::{self, LOCAL_CONFIG};
+use super::{Entry, Field, Workbench, WorldAction};
 use crate::connection::Session;
 use crate::host::HostState;
 
@@ -40,6 +41,7 @@ pub fn add_session_tab(app: &mut App) {
         "shared/src/tick_rate.rs",
         &[Field::new("tick_hz", "TICK_HZ").range(30.0, 480.0)],
         session_export,
+        session_save,
     );
     Workbench::head_for(app, SESSION_TAB, session_head);
     app.add_systems(Startup, seed_draft);
@@ -52,18 +54,40 @@ fn seed_draft(rate: Option<Res<shared::TickRate>>, mut draft: ResMut<SessionDraf
     }
 }
 
+fn base_hz(default: &dyn Reflect) -> f64 {
+    default
+        .downcast_ref::<SessionDraft>()
+        .map_or(shared::TICK_HZ, |d| d.tick_hz)
+}
+
 /// The `[session]` table of a server config that sets the rate, when it is not
-/// the compiled one.
-fn session_export(world: &World) -> String {
+/// the default one.
+fn session_export(world: &World, default: &dyn Reflect) -> String {
     match world.get_resource::<SessionDraft>() {
-        Some(draft) if (draft.tick_hz - shared::TICK_HZ).abs() > f64::EPSILON => {
+        Some(draft) if (draft.tick_hz - base_hz(default)).abs() > f64::EPSILON => {
             format!("[session]\ntick_hz = {}", draft.tick_hz)
         }
         _ => String::new(),
     }
 }
 
-fn session_head(ui: &mut egui::Ui, world: &World, asked: &mut Vec<WorldAction>) -> bool {
+/// The rate into `local.toml`; the compiled rate removes the key.
+fn session_save(world: &mut World, entry: &Entry) -> Result<String, String> {
+    let Some(draft) = world.get_resource::<SessionDraft>() else {
+        return Ok(String::new());
+    };
+    let hz = draft.tick_hz;
+    if (hz - base_hz(entry.default.as_ref())).abs() <= f64::EPSILON {
+        return Ok(String::new());
+    }
+    let value = (hz != shared::TICK_HZ).then(|| hz.into());
+    source::edit_toml(LOCAL_CONFIG, |doc| {
+        source::set_key(doc, "session", "tick_hz", value);
+    })?;
+    Ok(format!("Saved tick_hz = {hz} to {LOCAL_CONFIG}"))
+}
+
+fn session_head(ui: &mut egui::Ui, world: &World, _: &str, asked: &mut Vec<WorldAction>) -> bool {
     let current = world
         .get_resource::<shared::TickRate>()
         .map_or(shared::TICK_HZ, |rate| rate.hz());

@@ -1,8 +1,8 @@
 //! The egui panel: tabs, one section per exposed resource, a row per field.
 //!
-//! Drawing only reads the world. Edits, resets and the export are collected
-//! as [`Action`]s and applied afterwards, so a resource is touched mutably
-//! (and so marked changed) only when the user did something.
+//! Drawing only reads the world. Edits, resets, A/B swaps, the export and the
+//! save are collected as [`Action`]s and applied afterwards, so a resource is
+//! touched mutably (and so marked changed) only when the user did something.
 
 use bevy::prelude::*;
 use bevy::reflect::{PartialReflect, ReflectRef};
@@ -10,10 +10,12 @@ use bevy_egui::egui::emath::Numeric;
 use bevy_egui::{EguiContext, PrimaryEguiContext, egui};
 
 use super::value::{self, Scalar};
-use super::{Entry, Workbench, WorldAction};
+use super::{Entry, Stash, Tab, Workbench, WorldAction};
 
 /// Colour of a field that differs from its default.
 const CHANGED: egui::Color32 = egui::Color32::from_rgb(255, 200, 80);
+/// Colour of a Save that left something unwritten.
+const FAILED: egui::Color32 = egui::Color32::from_rgb(255, 120, 120);
 /// Window width at first open (points).
 const WIDTH: f32 = 380.0;
 
@@ -31,6 +33,10 @@ enum Action {
         path: Vec<String>,
     },
     ResetTab(usize),
+    Save(usize),
+    KeepA(usize),
+    Swap(usize),
+    DropA(usize),
     Export,
     /// A change a tab header asked for.
     World(WorldAction),
@@ -41,6 +47,8 @@ struct At<'a> {
     tab: usize,
     entry: usize,
     default: &'a dyn PartialReflect,
+    /// Lower case; empty shows every field.
+    filter: &'a str,
 }
 
 pub fn workbench_ui(world: &mut World) {
@@ -59,6 +67,7 @@ pub fn workbench_ui(world: &mut World) {
         let mut actions = Vec::new();
         let mut open = true;
         let mut tab = bench.tab.min(bench.tabs.len().saturating_sub(1));
+        let mut filter = bench.filter.clone();
         egui::Window::new("Workbench (F10)")
             .open(&mut open)
             .default_width(WIDTH)
@@ -73,20 +82,25 @@ pub fn workbench_ui(world: &mut World) {
                     return;
                 };
                 ui.horizontal(|ui| {
-                    if ui.button("Reset tab").clicked() {
-                        actions.push(Action::ResetTab(tab));
-                    }
-                    if ui.button("Export changes").clicked() {
-                        actions.push(Action::Export);
-                    }
+                    ui.label("Filter");
+                    ui.text_edit_singleline(&mut filter);
                 });
+                tab_buttons(ui, shown, tab, &mut actions);
+                if !bench.saved.is_empty() {
+                    let failed = bench.saved.contains("not saved");
+                    let text = egui::RichText::new(&bench.saved);
+                    ui.label(if failed { text.color(FAILED) } else { text });
+                }
+                let low = filter.to_lowercase();
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let mut asked = Vec::new();
-                    let editable = shown.head.is_none_or(|head| head(ui, world, &mut asked));
+                    let editable = shown
+                        .head
+                        .is_none_or(|head| head(ui, world, &low, &mut asked));
                     actions.extend(asked.into_iter().map(Action::World));
                     if editable {
                         for (i, entry) in shown.entries.iter().enumerate() {
-                            draw_entry(ui, world, entry, tab, i, &mut actions);
+                            draw_entry(ui, world, entry, tab, i, &low, &mut actions);
                         }
                     }
                     if !bench.exported.is_empty() {
@@ -98,8 +112,57 @@ pub fn workbench_ui(world: &mut World) {
             });
         bench.tab = tab;
         bench.open = open;
+        bench.filter = filter;
         for action in actions {
             apply(world, &mut bench, action, &ctx);
+        }
+    });
+}
+
+fn tab_buttons(ui: &mut egui::Ui, tab: &Tab, at: usize, actions: &mut Vec<Action>) {
+    let fields = tab.entries.iter().any(|e| !e.fields.is_empty());
+    ui.horizontal(|ui| {
+        if fields && ui.button("Reset tab").clicked() {
+            actions.push(Action::ResetTab(at));
+        }
+        if tab.entries.iter().any(|e| e.save.is_some())
+            && ui
+                .button("Save tab")
+                .on_hover_text("Write the changed values into the files their defaults come from")
+                .clicked()
+        {
+            actions.push(Action::Save(at));
+        }
+        if ui.button("Export changes").clicked() {
+            actions.push(Action::Export);
+        }
+    });
+    if !fields {
+        return;
+    }
+    ui.horizontal(|ui| match &tab.stash {
+        None => {
+            if ui
+                .button("Keep as A")
+                .on_hover_text("Keep this tab's values aside; edit on to make B")
+                .clicked()
+            {
+                actions.push(Action::KeepA(at));
+            }
+        }
+        Some(_) => {
+            let (live, other) = if tab.live_b { ("B", "A") } else { ("A", "B") };
+            ui.label(format!("Playing {live}"));
+            if ui.button(format!("Swap to {other}")).clicked() {
+                actions.push(Action::Swap(at));
+            }
+            if ui
+                .button(format!("Drop {other}"))
+                .on_hover_text(format!("Keep {live} and forget {other}"))
+                .clicked()
+            {
+                actions.push(Action::DropA(at));
+            }
         }
     });
 }
@@ -110,32 +173,59 @@ fn draw_entry(
     entry: &Entry,
     tab: usize,
     index: usize,
+    filter: &str,
     actions: &mut Vec<Action>,
 ) {
     let Some(now) = entry.current(world) else {
         ui.label(format!("{}: not in the world", entry.title));
         return;
     };
+    // The entry's own name matching shows all its fields.
+    let filter = if value::matches(filter, entry.title) {
+        ""
+    } else {
+        filter
+    };
+    let shown: Vec<_> = entry
+        .fields
+        .iter()
+        .filter_map(|spec| {
+            let path = value::path_of(spec.field);
+            let value = value::resolve(now.as_partial_reflect(), &path)?;
+            let label = format!("{} {}", spec.field, spec.konst);
+            value::any_leaf_matches(filter, &label, &path, value).then_some((spec, path, value))
+        })
+        .collect();
+    if shown.is_empty() {
+        return;
+    }
     let at = At {
         tab,
         entry: index,
         default: entry.default.as_partial_reflect(),
+        filter,
     };
     egui::CollapsingHeader::new(format!("{} ({})", entry.title, entry.file))
         .default_open(true)
         .show(ui, |ui| {
             let mut group = "";
-            for spec in &entry.fields {
-                let path = value::path_of(spec.field);
+            for (spec, path, value) in shown {
                 // A dotted field starts a new group when its first step changes.
                 if path.len() > 1 && path[0] != group {
                     group = spec.field.split('.').next().unwrap_or("");
                     ui.separator();
                     ui.strong(group);
                 }
-                if let Some(value) = value::resolve(now.as_partial_reflect(), &path) {
-                    draw_value(ui, &at, spec.konst, spec.range, path, value, actions);
-                }
+                let label = if value::matches(filter, &format!("{} {}", spec.field, spec.konst)) {
+                    ""
+                } else {
+                    filter
+                };
+                let at = At {
+                    filter: label,
+                    ..at
+                };
+                draw_value(ui, &at, &spec.konst, spec.range, path, value, actions);
             }
         });
 }
@@ -162,7 +252,9 @@ fn draw_value(
                     };
                     let mut inner = path.clone();
                     inner.push(sub.to_owned());
-                    draw_value(ui, at, sub, range, inner, field, actions);
+                    if value::any_leaf_matches(at.filter, sub, &inner, field) {
+                        draw_value(ui, at, sub, range, inner, field, actions);
+                    }
                 }
             });
         return;
@@ -244,16 +336,82 @@ fn apply(world: &mut World, bench: &mut Workbench, action: Action, ctx: &egui::C
         }
         Action::Reset { tab, entry, path } => {
             if let Some(entry) = bench.tabs.get(tab).and_then(|t| t.entries.get(entry)) {
-                reset(world, entry, &path);
+                let from = value::resolve(entry.default.as_partial_reflect(), &path);
+                if let Some(from) = from {
+                    put(world, entry, &path, from);
+                }
             }
         }
         Action::ResetTab(tab) => {
             if let Some(tab) = bench.tabs.get(tab) {
                 for entry in &tab.entries {
                     for spec in &entry.fields {
-                        reset(world, entry, &value::path_of(spec.field));
+                        let path = value::path_of(spec.field);
+                        if let Some(from) =
+                            value::resolve(entry.default.as_partial_reflect(), &path)
+                        {
+                            put(world, entry, &path, from);
+                        }
                     }
                 }
+            }
+        }
+        Action::Save(tab) => {
+            let Some(tab) = bench.tabs.get_mut(tab) else {
+                return;
+            };
+            let mut lines = Vec::new();
+            for entry in &mut tab.entries {
+                let Some(save) = entry.save else {
+                    continue;
+                };
+                match save(world, entry) {
+                    Ok(line) => {
+                        if let Some(now) = entry.snapshot(world) {
+                            entry.default = now;
+                        }
+                        lines.push(line);
+                    }
+                    Err(line) => {
+                        warn!("workbench save: {line}");
+                        lines.push(line);
+                    }
+                }
+            }
+            lines.retain(|l| !l.is_empty());
+            for line in &lines {
+                info!("workbench save: {line}");
+            }
+            bench.saved = if lines.is_empty() {
+                "Nothing to save: every value is its file's".to_owned()
+            } else {
+                lines.join("\n")
+            };
+        }
+        Action::KeepA(tab) => {
+            if let Some(tab) = bench.tabs.get_mut(tab) {
+                tab.stash = Some(stash(world, &tab.entries));
+                tab.live_b = true;
+            }
+        }
+        Action::Swap(tab) => {
+            let Some(tab) = bench.tabs.get_mut(tab) else {
+                return;
+            };
+            let Some(kept) = tab.stash.take() else {
+                return;
+            };
+            let live = stash(world, &tab.entries);
+            for (entry, path, from) in &kept {
+                put(world, &tab.entries[*entry], path, from.as_ref());
+            }
+            tab.stash = Some(live);
+            tab.live_b = !tab.live_b;
+        }
+        Action::DropA(tab) => {
+            if let Some(tab) = bench.tabs.get_mut(tab) {
+                tab.stash = None;
+                tab.live_b = false;
             }
         }
         Action::World(change) => change(world),
@@ -271,13 +429,27 @@ fn apply(world: &mut World, bench: &mut Workbench, action: Action, ctx: &egui::C
     }
 }
 
-/// Put the field at `path` (and everything under it) back to its default.
-fn reset(world: &mut World, entry: &Entry, path: &[String]) {
-    let Some(from) = value::resolve(entry.default.as_partial_reflect(), path) else {
-        return;
-    };
-    // Only touch the resource when something differs: a no-op reset must not
-    // mark it changed.
+/// A copy of every exposed field of `entries`.
+fn stash(world: &World, entries: &[Entry]) -> Stash {
+    let mut out = Stash::new();
+    for (i, entry) in entries.iter().enumerate() {
+        let Some(now) = entry.current(world) else {
+            continue;
+        };
+        for spec in &entry.fields {
+            let path = value::path_of(spec.field);
+            if let Some(value) = value::resolve(now.as_partial_reflect(), &path) {
+                out.push((i, path, value.to_dynamic()));
+            }
+        }
+    }
+    out
+}
+
+/// Put `from` at `path` (and everything under it).
+fn put(world: &mut World, entry: &Entry, path: &[String], from: &dyn PartialReflect) {
+    // Only touch the resource when something differs: a no-op must not mark
+    // it changed.
     let differs = entry
         .current(world)
         .and_then(|now| value::resolve(now.as_partial_reflect(), path))
