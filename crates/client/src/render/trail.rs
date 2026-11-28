@@ -34,12 +34,19 @@ pub const STRIPE_FADE_DIST: f32 = 1700.0;
 /// The trail look's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct TrailParams {
+    #[reflect(@0.0..=1.0)]
     pub opacity: f32,
+    #[reflect(@0.0..=1.0)]
     pub top_lighten: f32,
+    #[reflect(@0.0..=1.0)]
     pub stripe_lighten: f32,
+    #[reflect(@1.0..=100.0)]
     pub stripe_period: f32,
+    #[reflect(@0.0..=1.0)]
     pub stripe_duty: f32,
+    #[reflect(@-80.0..=80.0)]
     pub stripe_angle_deg: f32,
+    #[reflect(@50.0..=3000.0)]
     pub stripe_fade_dist: f32,
 }
 

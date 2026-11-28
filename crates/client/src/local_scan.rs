@@ -3,7 +3,7 @@
 //! While the menu is open and no session exists, a probe datagram goes to a few
 //! fixed loopback ports every [`SCAN_PERIOD_SECS`]; servers answer from their
 //! link layer (`shared::probe`). A server that stops answering disappears after
-//! [`EXPIRY_SECS`]. Native only: a browser cannot send raw UDP, so there the
+//! [`SCAN_EXPIRY_SECS`]. Native only: a browser cannot send raw UDP, so there the
 //! list stays empty (see `browser::local_rows` for the dev-host escape hatch).
 //!
 //! Each round binds a fresh socket: the server forgets a probe's source address
@@ -27,7 +27,7 @@ pub const LOCAL_PORTS: RangeInclusive<u16> = 5000..=5003;
 
 pub(crate) const SCAN_PERIOD_SECS: f64 = 1.5;
 /// A little over two periods, so one lost probe does not make an entry flicker.
-pub(crate) const EXPIRY_SECS: f64 = 3.5;
+pub(crate) const SCAN_EXPIRY_SECS: f64 = 3.5;
 
 /// A local server that answered a probe.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,10 +201,10 @@ mod tests {
         assert_eq!(servers.found()[1].reply.players, 3);
 
         // 5000 was last seen at 1.0, 5002 at 2.0.
-        servers.expire(1.0 + EXPIRY_SECS + 0.1, EXPIRY_SECS);
+        servers.expire(1.0 + SCAN_EXPIRY_SECS + 0.1, SCAN_EXPIRY_SECS);
         let ports: Vec<u16> = servers.found().iter().map(|s| s.port).collect();
         assert_eq!(ports, [5002]);
-        servers.expire(2.0 + EXPIRY_SECS + 0.1, EXPIRY_SECS);
+        servers.expire(2.0 + SCAN_EXPIRY_SECS + 0.1, SCAN_EXPIRY_SECS);
         assert!(servers.found().is_empty());
     }
 

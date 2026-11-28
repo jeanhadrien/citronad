@@ -65,8 +65,11 @@ const GHOST_DIM: f32 = 0.6;
 /// shows at once.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct FogViewParams {
+    #[reflect(@1.0..=8.0)]
     pub mask_downscale: u32,
+    #[reflect(@3.0..=128.0)]
     pub circle_sides: u32,
+    #[reflect(@0.0..=1.0)]
     pub ghost_dim: f32,
 }
 

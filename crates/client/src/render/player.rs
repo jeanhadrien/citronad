@@ -14,7 +14,7 @@ use super::trail::{self, TrailMaterial, TrailParams};
 use super::wall;
 use crate::theme::{Rgb, Theme};
 use crate::tui::UiCamera;
-use crate::tui::panel::{K as PANEL_K, Panel};
+use crate::tui::panel::{PANEL_K, Panel};
 use crate::tui::raster::RasterParams;
 
 /// Radius of a lightcycle, in world units.
@@ -37,15 +37,22 @@ const FALLBACK_NAME: &str = "Player";
 /// it. A new `panel_k` rebuilds the tags' images.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct RiderLookParams {
+    #[reflect(@4.0..=60.0)]
     pub rider_radius: f32,
+    #[reflect(@1.0..=60.0)]
     pub rider_height: f32,
     /// How far a trail rises above the plane.
+    #[reflect(@0.5..=60.0)]
     pub trail_height: f32,
     /// Across a trail; 0 is a flat vertical strip.
+    #[reflect(@0.0..=20.0)]
     pub trail_thickness: f32,
+    #[reflect(@0.0..=100.0)]
     pub name_y_offset: f32,
+    #[reflect(@8.0..=60.0)]
     pub name_cell_h: f32,
-    /// Font scale of a name tag's image (`tui::panel::K`).
+    /// Font scale of a name tag's image (`tui::panel::PANEL_K`).
+    #[reflect(@1.0..=4.0)]
     pub panel_k: u32,
 }
 

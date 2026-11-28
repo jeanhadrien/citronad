@@ -43,7 +43,7 @@ physics. The radii are room values like the cone: the consts of
 
 Numbers in parentheses are starting values, to tune by playing. The cone
 range should stay below what the camera shows, or the fog edge is never on
-screen. The camera shows 800 units of height (`CAMERA_VIEW_HEIGHT`), so 400
+screen. The camera shows 800 units of height (`VIEW_HEIGHT` in `render/camera.rs`), so 400
 above and below the rider, hence the default of 380. The camera does not zoom
 out with fog. At the 3.0x cap, 380 units is about 0.35 s of travel.
 

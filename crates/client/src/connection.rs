@@ -44,16 +44,23 @@ const AUTOCONNECT_RETRY_SECS: f64 = 1.5;
 /// `shared`, not here; `LEADERBOARD_ROWS` is a query size, not a timing.)
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct ClientNetParams {
+    #[reflect(@1.0..=60.0)]
     pub connect_timeout_secs: f64,
+    #[reflect(@0.0..=10.0)]
     pub quit_grace_secs: f64,
+    #[reflect(@0.1..=10.0)]
     pub autoconnect_retry_secs: f64,
     /// `local_scan::SCAN_PERIOD_SECS`.
+    #[reflect(@0.2..=10.0)]
     pub scan_period_secs: f64,
-    /// `local_scan::EXPIRY_SECS`.
+    /// `local_scan::SCAN_EXPIRY_SECS`.
+    #[reflect(@0.5..=20.0)]
     pub scan_expiry_secs: f64,
     /// `look::LOOK_SEND_MIN_SECS`.
+    #[reflect(@0.0..=2.0)]
     pub look_send_min_secs: f64,
     /// `account::REQUEST_TIMEOUT_SECS`.
+    #[reflect(@1.0..=60.0)]
     pub request_timeout_secs: f64,
 }
 
@@ -64,7 +71,7 @@ impl Default for ClientNetParams {
             quit_grace_secs: QUIT_GRACE_SECS,
             autoconnect_retry_secs: AUTOCONNECT_RETRY_SECS,
             scan_period_secs: crate::local_scan::SCAN_PERIOD_SECS,
-            scan_expiry_secs: crate::local_scan::EXPIRY_SECS,
+            scan_expiry_secs: crate::local_scan::SCAN_EXPIRY_SECS,
             look_send_min_secs: crate::look::LOOK_SEND_MIN_SECS,
             request_timeout_secs: crate::account::REQUEST_TIMEOUT_SECS,
         }

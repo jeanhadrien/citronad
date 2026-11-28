@@ -140,7 +140,7 @@ under `crates/client/assets/`, Bevy's file watcher).
 - **F10 > Audio** edits the bank live (mix, spatial, voices, music states,
   every event), plays any event, shows the last cues and the music state, and
   overrides your own voice (speed, grind, squeal) to hear 3x in a tunnel from
-  the menu. **Save** writes only the values you changed into `sounds.toml`;
+  the menu. **Save tab** writes only the values you changed into `sounds.toml`;
   comments, order and spacing stay. **Reload** reads the file again (undo).
   **Reset** goes back to the file. **Export changes** lists what Save would
   write.
@@ -151,7 +151,7 @@ Add a sound in 3 steps:
 
 1. Make the file (see Tools) and put it in `assets/audio/sfx/`.
 2. Point the event at it in `sounds.toml`: `[event.death] files = ["sfx/mine.wav"]`.
-3. Tune it in F10 > Audio, then Save.
+3. Tune it in F10 > Audio, then Save tab.
 
 A moment that is not in the catalog needs code (a new cue).
 

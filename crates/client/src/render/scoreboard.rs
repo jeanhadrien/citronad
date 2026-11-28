@@ -23,7 +23,7 @@ use crate::tui::{Tui, TuiSet};
 const KEY: KeyCode = KeyCode::Tab;
 
 /// Widest name column, in cells (longer names are cut).
-pub(super) const NAME_MAX: u16 = 20;
+pub(super) const SCOREBOARD_NAME_MAX: u16 = 20;
 /// Fixed columns: kills, deaths, wins, ping.
 pub(super) const KILLS_W: u16 = 5;
 pub(super) const DEATHS_W: u16 = 6;

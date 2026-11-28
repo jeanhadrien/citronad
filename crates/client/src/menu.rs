@@ -19,6 +19,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use bevy_egui::input::EguiWantsInput;
 use ratatui::text::Line;
 
 use crate::account::{Accounts, RankedJoin, Standing};
@@ -250,19 +251,30 @@ const PREVIEW_ROWS: u16 = 10;
 #[derive(Resource, Reflect, Clone, Copy, Debug, PartialEq)]
 pub struct MenuParams {
     /// Panel width of the small screens.
+    #[reflect(@30.0..=120.0)]
     pub narrow: u16,
     /// Panel width of the screens with wide rows.
+    #[reflect(@30.0..=120.0)]
     pub wide: u16,
+    #[reflect(@1.0..=16.0)]
     pub preview_rows: u16,
+    #[reflect(@2.0..=100.0)]
     pub preview_trail_points: usize,
+    #[reflect(@0.001..=0.2)]
     pub preview_trail_step: f32,
     /// World units the preview camera sees vertically at the origin; its tilt
     /// and field of view are the game camera's.
+    #[reflect(@20.0..=300.0)]
     pub preview_view_height: f32,
+    #[reflect(@0.001..=0.2)]
     pub slider_step: f32,
+    #[reflect(@4.0..=60.0)]
     pub bar_w: u16,
+    #[reflect(@0.0..=8.0)]
     pub caret_w: u16,
+    #[reflect(@4.0..=40.0)]
     pub label_w: u16,
+    #[reflect(@4.0..=60.0)]
     pub field_w: u16,
 }
 
@@ -982,6 +994,7 @@ pub fn menu_frame(
     mut key_events: MessageReader<KeyboardInput>,
     mouse: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
+    egui: Option<Res<EguiWantsInput>>,
     window: Query<&Window, With<PrimaryWindow>>,
     time: Res<Time<Real>>,
     mut auto: Option<ResMut<AutoConnect>>,
@@ -1066,10 +1079,14 @@ pub fn menu_frame(
             .map(|p| p * window.scale_factor());
         let moved = cursor != focus.cursor;
         focus.cursor = cursor;
-        let click = mouse.just_pressed(MouseButton::Left) || tap.is_some();
-        let held = mouse.pressed(MouseButton::Left);
-        let cell = cursor.and_then(|px| tui.cell_at(px));
-        acts.push(focus.pointer(&screen.rows, cell, moved, click, held));
+        // The absorb clears clicks, not the cursor: hovering an egui window
+        // must not move the selection under it.
+        if !egui.is_some_and(|e| e.wants_pointer_input()) {
+            let click = mouse.just_pressed(MouseButton::Left) || tap.is_some();
+            let held = mouse.pressed(MouseButton::Left);
+            let cell = cursor.and_then(|px| tui.cell_at(px));
+            acts.push(focus.pointer(&screen.rows, cell, moved, click, held));
+        }
     }
 
     for act in acts {

@@ -15,7 +15,9 @@ pub const TOP_ILLUMINANCE: f32 = 1000.0;
 /// The light's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct LightParams {
+    #[reflect(@0.0..=2000.0)]
     pub ambient_brightness: f32,
+    #[reflect(@0.0..=5000.0)]
     pub top_illuminance: f32,
 }
 

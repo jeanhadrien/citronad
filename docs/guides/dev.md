@@ -154,17 +154,29 @@ measured `ping`.
 `workbench` (desktop only; the web build never enables it, and a plain
 `cargo run -p tron-zero-client` does not have it: add `--features workbench`,
 with `--release` too). **F10** opens the panel (not while a key is being
-rebound or the chat box is open; nothing else is bound to F10). It is egui,
-over the game, and edits the client's params resources live: `GridParams`
-(`tui/grid.rs`) and `FxParams` (`tui/fx.rs`) so far. Each field shows its const
-name; sliders are only hints, a typed value is never clamped or checked.
-`reset` puts one field back to the default (the compiled consts), `Reset tab`
-the whole tab. `Export changes` writes `file: CONST old -> new` for every field
-that differs to the log (`info!`) and the clipboard, to paste into the code;
-making a value the new default is JH's call.
+rebound, the chat box is open or a panel field has the keyboard; nothing else
+is bound to F10). It is egui, over the game; a click or a key the panel takes
+does not reach the game or the menu (click outside a field to give the keys
+back). The Client tab edits every client params resource live. Each field shows
+its const name; sliders are only hints, a typed value is never clamped or
+checked.
 
-**Audio tab**: tune the sound bank live and save it into `sounds.toml`;
-`just audio-placeholders` regenerates the placeholder files (needs ffmpeg).
+- **Filter**: shows only the fields whose name or const contains the text (a
+  matching section shows all its fields).
+- `reset` puts one field back to the default, `Reset tab` the whole tab.
+- **Keep as A** keeps the tab's values aside; edit on (that is B), then **Swap
+  to A / B** flips between the two, **Drop** forgets the one not playing.
+- **Save tab** writes the yellow values into the files their defaults come
+  from: a client const's literal (Client), the `shared` consts and
+  `crates/server/config/local.toml` (Match), `local.toml` (Session),
+  `rosters/default.toml` (Bots), `sounds.toml` (Audio). Saved values stop being
+  yellow. A const that is not a plain literal is listed as not saved. `git diff`
+  is the review, and committing is JH's call.
+- `Export changes` writes `file: CONST old -> new` for every field that differs
+  to the log (`info!`) and the clipboard.
+
+**Audio tab**: tune the sound bank live and save it into `sounds.toml`
+(Save tab); `just audio-placeholders` regenerates the placeholder files (needs ffmpeg).
 See `docs/specs/audio.md` (Dev loop).
 
 **Match tab** (the hosted match's physics, arena, turn timing, match rules, fog):
@@ -182,14 +194,19 @@ the tab lists the room's replicated values read only. `Export changes` also
 prints the Match tab's changes as TOML: new `[physics]`, `[arena]` and `[net]`
 tables with a `# CONST in file` comment per key, and the `[match]`, `[round]`
 and `[fog]` keys bare under a `# add under [round]:` comment, since a config
-already has those tables.
+already has those tables. **Save tab** writes the physics, arena and net keys
+into their `shared` consts (every room's default: no config sets them) and the
+match, round and fog keys into `local.toml` (each config sets its own). After a
+const changes, update the numbers `docs/specs/core-gameplay-mechanics.md`
+quotes and re-bless the lab goldens (`just bless`).
 
 **Bots tab** (the hosted match's bot roster, `rosters/default.toml` as text):
 the roster is shown as a tree (numbers, booleans and strings; tables and the
 `[[build]]` entries, labelled by name, are collapsing headers) and as raw text.
-A tree edit rewrites the text (comments and key order are lost then); a text
-edit re-parses, and text that does not parse stays as typed with its error
-shown. A changed value turns yellow, and `reset` puts it back to the roster the
+A tree edit rewrites its values in the text (comments and key order stay); a
+text edit re-parses, and text that does not parse stays as typed with its error
+shown. Save tab writes the text into `rosters/default.toml`; the bots' rating
+ids change with it. A changed value turns yellow, and `reset` puts it back to the roster the
 server started with; `Reset all` does it for the whole text. **Apply at next
 break** sends the text; the server applies it at the same kind of break as the
 Match tab (at least 0.5 s left, not in a round): it rebuilds every bot's brain

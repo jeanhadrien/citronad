@@ -26,10 +26,15 @@ const SPEED_REFRESH_SECS: f64 = 0.25;
 /// The HUD's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct HudParams {
+    #[reflect(@0.05..=5.0)]
     pub ping_refresh_secs: f64,
+    #[reflect(@0.02..=2.0)]
     pub speed_refresh_secs: f64,
+    #[reflect(@2.0..=24.0)]
     pub gauge_cells: usize,
+    #[reflect(@0.0..=1.0)]
     pub rubber_red_max: f32,
+    #[reflect(@0.0..=1.0)]
     pub rubber_amber_max: f32,
 }
 

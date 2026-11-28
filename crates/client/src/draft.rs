@@ -529,28 +529,31 @@ pub fn export_toml(now: &MatchDraft, base: &MatchDraft) -> String {
     blocks.join("\n\n")
 }
 
-fn placed_line(now: &MatchDraft, p: &Placed) -> Option<String> {
+/// A placed key's value as config text; `Err` with the plain text when a
+/// config cannot hold it (a whole-seconds key given a fraction).
+fn placed_value(now: &MatchDraft, p: &Placed) -> Option<Result<String, String>> {
     let value = now.reflect_path(p.path).ok()?;
     let text = scalar_text(value)?;
-    let (value, note) = match p.kind {
-        Kind::Float | Kind::Int | Kind::Bool => (toml_text(&text), ""),
+    Some(match p.kind {
+        Kind::Float | Kind::Int | Kind::Bool => Ok(toml_text(&text)),
         Kind::WholeSecs => match scalar_f64(value) {
             Some(secs) if secs.fract() == 0.0 && secs >= 0.0 && secs < f64::from(u32::MAX) => {
-                ((secs as u32).to_string(), "")
+                Ok((secs as u32).to_string())
             }
-            _ => (
-                toml_text(&text),
-                "  # this key takes whole seconds in a config file",
-            ),
+            _ => Err(toml_text(&text)),
         },
-        Kind::Respawn => (
-            if text == "true" {
-                "\"anytime\"".to_owned()
-            } else {
-                "\"next_round\"".to_owned()
-            },
-            "",
-        ),
+        Kind::Respawn => Ok(if text == "true" {
+            "\"anytime\"".to_owned()
+        } else {
+            "\"next_round\"".to_owned()
+        }),
+    })
+}
+
+fn placed_line(now: &MatchDraft, p: &Placed) -> Option<String> {
+    let (value, note) = match placed_value(now, p)? {
+        Ok(value) => (value, ""),
+        Err(value) => (value, "  # this key takes whole seconds in a config file"),
     };
     let konst = match p.path {
         "rules.respawn_delay_secs"
@@ -578,6 +581,55 @@ fn glow_radius_line(now: &MatchDraft, base: &MatchDraft) -> Option<String> {
             comment(key_of("fog.glow_radius"))
         )
     })
+}
+
+/// What a Save writes for the draft `now` against `base`.
+#[derive(Debug, Default, PartialEq)]
+pub struct SaveEdits {
+    /// `(file under crates/, CONST, literal)`: the physics, arena and net
+    /// keys, whose const is the value of every room (no config sets them).
+    pub consts: Vec<(&'static str, &'static str, String)>,
+    /// `(table, key, TOML value)` of the local config, `None` to remove the
+    /// key: the match, round and fog keys, which every config sets.
+    pub keys: Vec<(&'static str, &'static str, Option<String>)>,
+    /// What cannot be written, and why.
+    pub skipped: Vec<String>,
+}
+
+pub fn save_edits(now: &MatchDraft, base: &MatchDraft) -> SaveEdits {
+    let mut edits = SaveEdits::default();
+    for (_, _, k) in physics_arena_net().filter(|(.., k)| differs(now, base, k.path)) {
+        let Ok(value) = now.reflect_path(k.path) else {
+            continue;
+        };
+        match scalar_text(value) {
+            Some(text) if scalar_f64(value).is_none_or(f64::is_finite) => {
+                edits.consts.push((k.file, k.konst, text));
+            }
+            _ => edits
+                .skipped
+                .push(format!("{}: not a finite number", k.path)),
+        }
+    }
+    for p in PLACED.iter().filter(|p| differs(now, base, p.path)) {
+        match placed_value(now, p) {
+            Some(Ok(value)) => edits.keys.push((p.table, p.name, Some(value))),
+            Some(Err(value)) => edits.skipped.push(format!(
+                "[{}] {} = {value}: this key takes whole seconds",
+                p.table, p.name
+            )),
+            None => {}
+        }
+    }
+    if now.fog.glow_live {
+        if !base.fog.glow_live {
+            edits.keys.push(("fog", "glow_radius", None));
+        }
+    } else if base.fog.glow_live || differs(now, base, "fog.glow_radius") {
+        let text = toml_text(&format!("{:?}", now.fog.glow_radius));
+        edits.keys.push(("fog", "glow_radius", Some(text)));
+    }
+    edits
 }
 
 /// Ticks of a break the server needs to apply a change (`TUNING_HOLD_TICKS`),
@@ -901,6 +953,46 @@ mod tests {
         let mut back = base();
         back.fog.glow_live = true;
         assert!(export_toml(&back, &draft).contains("remove glow_radius"));
+    }
+
+    #[test]
+    fn a_save_writes_physics_into_consts_and_rules_into_the_config() {
+        let mut draft = base();
+        assert_eq!(save_edits(&draft, &base()), SaveEdits::default());
+        draft.physics.base_speed = 400.0;
+        draft.net.late_window_ticks = 6;
+        draft.physics.grind_range = f32::NAN;
+        draft.rules.rounds = 3;
+        draft.rules.intermission_secs = 2.5;
+        draft.fog.glow_live = false;
+        let edits = save_edits(&draft, &base());
+        assert_eq!(
+            edits.consts,
+            [
+                (CONSTANTS, "BASE_SPEED", "400.0".to_owned()),
+                (PROTOCOL, "TURN_LATE_WINDOW_TICKS", "6".to_owned()),
+            ]
+        );
+        assert_eq!(
+            edits.keys,
+            [
+                ("match", "rounds", Some("3".to_owned())),
+                (
+                    "fog",
+                    "glow_radius",
+                    Some(format!("{:?}", draft.fog.glow_radius))
+                ),
+            ]
+        );
+        assert_eq!(edits.skipped.len(), 2, "{:?}", edits.skipped);
+        // Back to following the grind range removes the key.
+        let mut back = base();
+        back.fog.glow_live = true;
+        assert!(
+            save_edits(&back, &draft)
+                .keys
+                .contains(&("fog", "glow_radius", None))
+        );
     }
 
     #[test]

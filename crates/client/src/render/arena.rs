@@ -40,11 +40,15 @@ const OVERLAY_DEPTH_BIAS: f32 = -1.0;
 /// fog shader keeps a copy).
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct ArenaLookParams {
+    #[reflect(@10.0..=400.0)]
     pub grid_step: f32,
+    #[reflect(@0.5..=10.0)]
     pub grid_thickness: f32,
     /// How far the walls go down from the plane.
+    #[reflect(@0.0..=200.0)]
     pub wall_depth: f32,
     /// How far behind the plane's meshes the grid sits (0 to 1).
+    #[reflect(@0.0..=1.0)]
     pub grid_depth_bias: f32,
 }
 

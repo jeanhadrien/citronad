@@ -39,6 +39,7 @@ const DEFAULT_FG: [u8; 3] = [204, 204, 255];
 /// as it is). `default_fg` is shown read-only: the panel edits no `u8`.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct RasterParams {
+    #[reflect(@0.0..=255.0)]
     pub backing_alpha: f32,
     pub default_fg: [u8; 3],
 }

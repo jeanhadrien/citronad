@@ -18,7 +18,9 @@ pub const MIN_ROWS: u32 = 24;
 /// every frame by `tui::begin`.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq, Eq)]
 pub struct GridParams {
+    #[reflect(@20.0..=200.0)]
     pub min_cols: u32,
+    #[reflect(@8.0..=80.0)]
     pub min_rows: u32,
 }
 

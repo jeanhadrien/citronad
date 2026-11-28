@@ -47,12 +47,19 @@ const FADE_STEPS: f32 = 16.0;
 /// The chat's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct ChatParams {
+    #[reflect(@1.0..=200.0)]
     pub log_cap: usize,
+    #[reflect(@1.0..=50.0)]
     pub shown_while_typing: usize,
+    #[reflect(@1.0..=50.0)]
     pub shown_while_idle: usize,
+    #[reflect(@0.0..=30.0)]
     pub visible_secs: f64,
+    #[reflect(@0.1..=10.0)]
     pub fade_secs: f64,
+    #[reflect(@10.0..=120.0)]
     pub width: u16,
+    #[reflect(@1.0..=16.0)]
     pub fade_steps: f32,
 }
 

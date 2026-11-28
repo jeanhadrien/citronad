@@ -26,13 +26,21 @@ const BANNER_MIN_WIDTH: u16 = 40;
 /// resource so the workbench can edit them. Widths are cells.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct PanelParams {
+    #[reflect(@0.0..=20.0)]
     pub banner_top: u16,
+    #[reflect(@10.0..=100.0)]
     pub banner_min_width: u16,
+    #[reflect(@6.0..=40.0)]
     pub scoreboard_name_max: u16,
+    #[reflect(@1.0..=20.0)]
     pub kills_w: u16,
+    #[reflect(@1.0..=20.0)]
     pub deaths_w: u16,
+    #[reflect(@1.0..=20.0)]
     pub wins_w: u16,
+    #[reflect(@1.0..=20.0)]
     pub ping_w: u16,
+    #[reflect(@0.0..=8.0)]
     pub gap: u16,
 }
 
@@ -41,7 +49,7 @@ impl Default for PanelParams {
         PanelParams {
             banner_top: BANNER_TOP,
             banner_min_width: BANNER_MIN_WIDTH,
-            scoreboard_name_max: super::scoreboard::NAME_MAX,
+            scoreboard_name_max: super::scoreboard::SCOREBOARD_NAME_MAX,
             kills_w: super::scoreboard::KILLS_W,
             deaths_w: super::scoreboard::DEATHS_W,
             wins_w: super::scoreboard::WINS_W,

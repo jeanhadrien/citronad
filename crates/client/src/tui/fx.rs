@@ -59,17 +59,29 @@ pub const CHAT_FADE_MS: u32 = 250;
 /// A change shows from the next effect started.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct FxParams {
+    #[reflect(@0.0..=1000.0)]
     pub screen_coalesce_ms: u32,
+    #[reflect(@0.0..=1000.0)]
     pub death_coalesce_ms: u32,
+    #[reflect(@0.0..=1500.0)]
     pub death_glitch_ms: u32,
+    #[reflect(@0.0..=1.0)]
     pub glitch_cell_ratio: f32,
+    #[reflect(@1.0..=500.0)]
     pub glitch_delay_max_ms: u32,
+    #[reflect(@0.0..=500.0)]
     pub glitch_action_min_ms: u32,
+    #[reflect(@1.0..=500.0)]
     pub glitch_action_max_ms: u32,
+    #[reflect(@0.0..=1500.0)]
     pub rubber_fade_ms: u32,
+    #[reflect(@0.0..=40.0)]
     pub banner_sweep_width: u16,
+    #[reflect(@0.0..=40.0)]
     pub banner_sweep_randomness: u16,
+    #[reflect(@0.0..=1500.0)]
     pub banner_sweep_ms: u32,
+    #[reflect(@0.0..=1500.0)]
     pub chat_fade_ms: u32,
 }
 

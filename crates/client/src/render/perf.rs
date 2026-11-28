@@ -32,7 +32,8 @@ const CORNER_MARGIN: f32 = 8.0;
 /// Overlay text opacity, like the HUD.
 const OVERLAY_ALPHA: f32 = 0.6;
 /// Size of one graph (points).
-const GRAPH_SIZE: [f32; 2] = [170.0, 36.0];
+const GRAPH_WIDTH: f32 = 170.0;
+const GRAPH_HEIGHT: f32 = 36.0;
 /// Lowest top of the frame-time graph (ms): one 60 Hz frame, so a smooth
 /// run sits low instead of filling the box.
 const FRAME_GRAPH_FLOOR_MS: f32 = 1000.0 / 60.0;
@@ -46,16 +47,27 @@ const GRAPH_FILL_ALPHA: u8 = 48;
 /// 255); the history lengths stay consts (`stats::GRAPH_SAMPLES`).
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct PerfParams {
+    #[reflect(@6.0..=32.0)]
     pub text_size: f32,
+    #[reflect(@0.0..=100.0)]
     pub corner_margin: f32,
+    #[reflect(@0.0..=1.0)]
     pub overlay_alpha: f32,
+    #[reflect(@50.0..=600.0)]
     pub graph_width: f32,
+    #[reflect(@10.0..=200.0)]
     pub graph_height: f32,
+    #[reflect(@1.0..=100.0)]
     pub frame_graph_floor_ms: f32,
+    #[reflect(@1.0..=300.0)]
     pub ping_graph_floor_ms: f32,
+    #[reflect(@0.0..=255.0)]
     pub graph_fill_alpha: u32,
+    #[reflect(@10.0..=500.0)]
     pub hitch_ms: f64,
+    #[reflect(@0.5..=1.0)]
     pub frame_percentile: f64,
+    #[reflect(@0.5..=30.0)]
     pub rollback_window_secs: f64,
 }
 
@@ -65,8 +77,8 @@ impl Default for PerfParams {
             text_size: TEXT_SIZE,
             corner_margin: CORNER_MARGIN,
             overlay_alpha: OVERLAY_ALPHA,
-            graph_width: GRAPH_SIZE[0],
-            graph_height: GRAPH_SIZE[1],
+            graph_width: GRAPH_WIDTH,
+            graph_height: GRAPH_HEIGHT,
             frame_graph_floor_ms: FRAME_GRAPH_FLOOR_MS,
             ping_graph_floor_ms: PING_GRAPH_FLOOR_MS,
             graph_fill_alpha: u32::from(GRAPH_FILL_ALPHA),

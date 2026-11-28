@@ -7,7 +7,7 @@ use bevy::asset::AssetMetaCheck;
 use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
 use bevy::window::WindowCloseRequested;
-use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass};
 use tron_zero_client::{
     account, add_input_and_prediction, add_network, audio, browser, chat, config, connection, host,
     input, local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial,
@@ -134,6 +134,7 @@ fn main() {
         )
             .chain()
             .after(connection::monitor_connection)
+            .after(EguiPreUpdateSet::ProcessInput)
             .before(input::buffer_keyboard_input),
     );
     // Frame and network figures (FPS from Bevy's frame-time diagnostic) and
@@ -144,7 +145,7 @@ fn main() {
         // Before the rebind capture: F3 pressed while capturing is bound,
         // and must not also cycle once the capture has closed.
         render::cycle_overlay
-            .after(bevy::input::InputSystems)
+            .after(EguiPreUpdateSet::ProcessInput)
             .before(input::buffer_keyboard_input),
     );
     // The terminal grid (`tui/`) draws the HUD, round bar, tutorial panel,

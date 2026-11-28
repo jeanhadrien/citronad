@@ -35,7 +35,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `render/` — 3D arena, trail and wall meshes (`wall`), the trail material and its shader (`trail`), rider meshes (`rider`), light, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
 - `stats` — `FrameStats`, `NetStats`, `GraphHistory`, `RemoteServerStats`.
 - `telemetry` — client export; `decide` documents whether and where it sends.
-- `workbench/` — feature `workbench`: F10 live-tuning panel (Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank`, previews a voice through `VoicePreview`, and saves the changed values into `sounds.toml` with `toml_edit`, the one write path into the assets). The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
+- `workbench/` — feature `workbench`: F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank` and previews a voice through `VoicePreview`). Each tab's Save writes into the file its defaults come from, through `source` (const literals, `toml_edit` for TOML): the workbench's only write paths into the repository. The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
 - `bench` — benchmark mode (`TRON_BENCH_*`; `crates/perf`'s `client-frame`).
 - `theme` — design tokens; new UI uses them.
 - `audio/` — `bevy_seedling` graph (buses = pools; the music bus is two, stems through the music filter and stingers beside it), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table). Spec: `docs/specs/audio.md`.
@@ -75,10 +75,15 @@ same code. It also plays the tutorial and a practice match as a local game
 - UI text states what the server said; it does not re-derive game state.
 - A figure (frame, network) is computed once, in `stats`; displays and
   exporters read the resource and compute nothing.
-- **Params:** a module's tuning numbers are a `Resource + Reflect + Default`
-  built from named consts, inited by the module with or without the workbench.
-  A new group adds a struct plus one `expose` line in
-  `workbench::expose_client_params`. The workbench range is a hint, never a clamp.
+- **Params:** a module's tuning numbers are a `Resource + Reflect + Clone +
+  Default` built from named consts, inited by the module with or without the
+  workbench. A field's const is its name in capitals, a plain literal, so the
+  workbench can find and save it (a test checks every field has one). A slider
+  range is `#[reflect(@lo..=hi)]` in `f64`: a hint, never a clamp. A new group
+  adds a struct plus one `Workbench::expose` line in `add_workbench`.
+- **egui input:** egui absorbs the clicks and keys it takes. A system that reads
+  keys or mouse buttons in `PreUpdate` runs `.after(EguiPreUpdateSet::ProcessInput)`;
+  the menu's hover checks `EguiWantsInput` (the absorb leaves the cursor).
 - **Audio:** only `main.rs` calls `audio::add_audio`; tests and `nettest` stay
   silent. Audio reads the drawn world and messages in `Update`, never the sim
   or `FixedUpdate`. A new sound moment is one `Sfx`, one `Events` field, one

@@ -143,7 +143,7 @@ pub fn add_input_and_prediction(app: &mut App) {
             input::send_respawn_request.run_if(in_state(play::PlayMode::Online)),
         )
             .chain()
-            .after(bevy::input::InputSystems)
+            .after(bevy_egui::EguiPreUpdateSet::ProcessInput)
             .after(MessageSystems::Receive),
     );
     // The outbox leaves in this frame's packet: after the fixed ticks that

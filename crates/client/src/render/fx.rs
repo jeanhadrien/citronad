@@ -42,12 +42,19 @@ const RING_RADIUS_WIDE: f32 = 155.0;
 /// A lower `max_particles` drops the extra live particles at once.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct WorldFxParams {
+    #[reflect(@0.0..=5000.0)]
     pub max_particles: usize,
+    #[reflect(@0.01..=1.0)]
     pub max_step_secs: f32,
+    #[reflect(@0.0..=1.0)]
     pub drag_per_sec: f32,
+    #[reflect(@0.0..=200.0)]
     pub sparks_per_sec: f32,
+    #[reflect(@0.0..=100.0)]
     pub derez_streaks: f32,
+    #[reflect(@0.0..=500.0)]
     pub fresh_spawn_trail: f32,
+    #[reflect(@0.0..=300.0)]
     pub ring_radius_wide: f32,
 }
 

@@ -43,10 +43,15 @@ const TELEPORT_DISTANCE: f32 = 50.0;
 /// The render smoothing's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct SmoothParams {
+    #[reflect(@0.001..=0.5)]
     pub lag_decay_secs: f32,
+    #[reflect(@0.0..=1.0)]
     pub lag_epsilon: f32,
+    #[reflect(@0.0..=200.0)]
     pub max_lag: f32,
+    #[reflect(@0.0..=10.0)]
     pub on_trail_tolerance: f32,
+    #[reflect(@0.0..=400.0)]
     pub teleport_distance: f32,
 }
 

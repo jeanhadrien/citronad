@@ -88,8 +88,12 @@ struct GridSprite;
 
 pub fn add_tui(app: &mut App) {
     // The first camera would otherwise get egui, under the grid.
+    // Absorb: a click or key egui takes (workbench, debug panel) must not also
+    // reach the menu and the turns. Input systems run after
+    // `EguiPreUpdateSet::ProcessInput` for it to apply.
     app.insert_resource(EguiGlobalSettings {
         auto_create_primary_context: false,
+        enable_absorb_bevy_input_system: true,
         ..default()
     });
     app.init_resource::<Tui>();

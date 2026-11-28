@@ -12,11 +12,11 @@ use super::spectate::Spectator;
 use crate::tui::UiCamera;
 
 /// World units visible vertically at the focus point of the follow camera.
-pub(super) const CAMERA_VIEW_HEIGHT: f32 = 400.0;
+const VIEW_HEIGHT: f32 = 400.0;
 /// Angle of the view from straight down, in degrees (0 = top-down).
-const CAMERA_PITCH_DEG: f32 = 51.0;
+const PITCH_DEG: f32 = 51.0;
 /// Vertical field of view, in degrees.
-const CAMERA_FOV_DEG: f32 = 75.0;
+const FOV_DEG: f32 = 63.0;
 /// Far plane: the tilted view sees past the arena's edge, and the camera
 /// stands about a view height away.
 const CAMERA_FAR: f32 = 20_000.0;
@@ -24,7 +24,7 @@ const CAMERA_FAR: f32 = 20_000.0;
 /// after the followed rider changes (spectating).
 const RESPAWN_EASE_SECS: f32 = 0.2;
 /// How long the camera position takes to settle on the rider (0 = locked to it).
-const FOLLOW_SMOOTH_SECS: f32 = 0.15;
+const FOLLOW_SMOOTH_SECS: f32 = 1.0;
 /// World units the camera aims ahead of the rider along the view's direction
 /// (the chord of `ROTATE_WINDOW`, which does not jump on a turn). It offsets
 /// the lag on a straight (speed x smooth time); the leash caps what is left,
@@ -32,18 +32,18 @@ const FOLLOW_SMOOTH_SECS: f32 = 0.15;
 const FOLLOW_LEAD: f32 = 0.0;
 /// The camera never lags farther than this behind the rider (a quarter of the
 /// view height).
-const FOLLOW_MAX_OFFSET: f32 = 200.0;
+const FOLLOW_MAX_OFFSET: f32 = 0.0;
 /// Time constant of the rotation toward the heading (about 3x it to settle).
 const ROTATE_SMOOTH_SECS: f32 = 0.42;
 /// Fastest the view may turn, in degrees per second.
-const ROTATE_MAX_DEG_PER_SEC: f32 = 10.0;
+const ROTATE_MAX_DEG_PER_SEC: f32 = 9999.0;
 /// How much trail behind the head sets the view's direction, in world units:
 /// the straight line from that far back to the head is "the way the rider is
 /// going", so a run of quick turns averages out instead of whipping the view.
-const ROTATE_WINDOW: f32 = 710.0;
+const ROTATE_WINDOW: f32 = 0.0;
 /// Share of the rider's own heading mixed into the chord (0 = chord only), so
 /// the nose stays roughly up.
-const ROTATE_HEADING_MIX: f32 = 0.0;
+const ROTATE_HEADING_MIX: f32 = 1.0;
 /// How long a rider must stay dead before the camera moves on to a living one
 /// (a predicted death can still be revoked, and the crash is worth a look).
 const SPECTATE_DELAY_SECS: f32 = 2.0;
@@ -51,26 +51,38 @@ const SPECTATE_DELAY_SECS: f32 = 2.0;
 /// The camera's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct CameraParams {
+    #[reflect(@200.0..=2000.0)]
     pub view_height: f32,
+    #[reflect(@0.0..=80.0)]
     pub pitch_deg: f32,
+    #[reflect(@20.0..=100.0)]
     pub fov_deg: f32,
+    #[reflect(@0.0..=2.0)]
     pub respawn_ease_secs: f32,
+    #[reflect(@0.0..=1.0)]
     pub rotate_smooth_secs: f32,
+    #[reflect(@0.0..=360.0)]
     pub rotate_max_deg_per_sec: f32,
+    #[reflect(@0.0..=1000.0)]
     pub rotate_window: f32,
+    #[reflect(@0.0..=1.0)]
     pub rotate_heading_mix: f32,
+    #[reflect(@0.0..=1.0)]
     pub follow_smooth_secs: f32,
+    #[reflect(@0.0..=400.0)]
     pub follow_lead: f32,
+    #[reflect(@0.0..=600.0)]
     pub follow_max_offset: f32,
+    #[reflect(@0.0..=3.0)]
     pub spectate_delay_secs: f32,
 }
 
 impl Default for CameraParams {
     fn default() -> Self {
         CameraParams {
-            view_height: CAMERA_VIEW_HEIGHT,
-            pitch_deg: CAMERA_PITCH_DEG,
-            fov_deg: CAMERA_FOV_DEG,
+            view_height: VIEW_HEIGHT,
+            pitch_deg: PITCH_DEG,
+            fov_deg: FOV_DEG,
             respawn_ease_secs: RESPAWN_EASE_SECS,
             rotate_smooth_secs: ROTATE_SMOOTH_SECS,
             rotate_max_deg_per_sec: ROTATE_MAX_DEG_PER_SEC,

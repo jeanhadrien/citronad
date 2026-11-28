@@ -11,7 +11,7 @@ use super::grid::Grid;
 use super::raster::{NATIVE_CELL, Raster, RasterParams};
 
 /// Font scale of a panel's image (crisp when the sprite is drawn smaller).
-pub const K: u32 = 2;
+pub const PANEL_K: u32 = 2;
 
 #[derive(Component)]
 pub struct Panel {
@@ -25,7 +25,7 @@ pub struct Panel {
 
 impl Panel {
     /// A transparent panel of `cols` x `rows` cells at font scale `k`
-    /// (default [`K`]).
+    /// (default [`PANEL_K`]).
     pub fn new(cols: u16, rows: u16, k: u32, images: &mut Assets<Image>) -> Panel {
         let k = k.max(1);
         let cell = NATIVE_CELL;

@@ -38,9 +38,13 @@ pub const DEBUG_GRID_N: usize = 32;
 /// them (`DEBUG_GRID_N` is not one: it is an array length).
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct DebugDrawParams {
+    #[reflect(@10.0..=1000.0)]
     pub ray_cap: f32,
+    #[reflect(@50.0..=2000.0)]
     pub duel_range: f32,
+    #[reflect(@10.0..=500.0)]
     pub foe_heading_len: f32,
+    #[reflect(@10.0..=300.0)]
     pub threat_radius: f32,
 }
 
