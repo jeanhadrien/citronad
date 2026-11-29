@@ -8,7 +8,7 @@
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use shared::protocol::DEFAULT_NAME;
+use shared::protocol::clean_name;
 
 pub const MAX_KEYS_PER_SIDE: usize = 5;
 
@@ -29,13 +29,41 @@ pub struct Binding {
 
 /// The name typed in the menu, as the player wrote it. Sanitized when sent;
 /// the server may still adjust it (see `Session::name` for the final one).
+/// Never left blank: a blank name is replaced by a random one.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct PlayerName(pub String);
 
 impl Default for PlayerName {
     fn default() -> Self {
-        Self(DEFAULT_NAME.to_owned())
+        Self(random_name())
     }
+}
+
+impl PlayerName {
+    /// Nothing would be left of it once sanitized.
+    pub fn is_blank(&self) -> bool {
+        clean_name(&self.0).is_none()
+    }
+}
+
+const NAME_ADJECTIVES: [&str; 36] = [
+    // Fruity.
+    "Mango", "Citrus", "Lime", "Kiwi", "Peach", "Cherry", "Melon", "Papaya", "Guava", "Lychee",
+    "Yuzu", "Plum", // Retro.
+    "Neon", "Pixel", "Turbo", "Laser", "Chrome", "Disco", "Synth", "Vector", "Arcade", "Retro",
+    "Cyber", "Cobalt", // Aero.
+    "Aero", "Aqua", "Glassy", "Bubble", "Frost", "Sky", "Crystal", "Glossy", "Breezy", "Azure",
+    "Lagoon", "Vapor",
+];
+const NAME_NOUNS: [&str; 7] = [
+    "Rider", "User", "Human", "Player", "Pilot", "Racer", "Biker",
+];
+
+/// A random name: adjective, noun and one digit (`NeonRider7`).
+pub fn random_name() -> String {
+    let adjective = NAME_ADJECTIVES[rand::random_range(0..NAME_ADJECTIVES.len())];
+    let noun = NAME_NOUNS[rand::random_range(0..NAME_NOUNS.len())];
+    format!("{adjective}{noun}{}", rand::random_range(0..10))
 }
 
 impl Binding {
@@ -307,6 +335,16 @@ pub fn label_for(code: KeyCode, logical: &Key) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_random_name_is_sent_as_is() {
+        for adjective in NAME_ADJECTIVES {
+            for noun in NAME_NOUNS {
+                let longest = format!("{adjective}{noun}9");
+                assert_eq!(shared::protocol::sanitize_name(&longest), longest);
+            }
+        }
+    }
 
     fn codes(bindings: &[Binding]) -> Vec<KeyCode> {
         bindings.iter().map(|b| b.code).collect()

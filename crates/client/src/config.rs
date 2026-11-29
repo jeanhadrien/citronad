@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use shared::protocol::sanitize_name;
+use shared::protocol::clean_name;
 use shared::{PlayerColor, RiderShape};
 
 use crate::account::{Accounts, SavedAccount};
@@ -142,11 +142,14 @@ impl SavedConfig {
         (look, rolled.is_some())
     }
 
-    /// The name to start with (sanitized so a bad file cannot poison it).
-    pub fn name(&self) -> PlayerName {
-        self.player_name
-            .as_deref()
-            .map_or_else(PlayerName::default, |raw| PlayerName(sanitize_name(raw)))
+    /// The name to start with (sanitized so a bad file cannot poison it). A
+    /// missing or blank one is rolled randomly; the flag says so, like
+    /// [`Self::look`].
+    pub fn name(&self) -> (PlayerName, bool) {
+        match self.player_name.as_deref().and_then(clean_name) {
+            Some(name) => (PlayerName(name), false),
+            None => (PlayerName::default(), true),
+        }
     }
 
     /// Saved bindings if present and legal, else the defaults.
@@ -390,7 +393,7 @@ mod tests {
         save_to(&path, &config).unwrap();
         let loaded = load_from(&path);
         assert_eq!(loaded, config);
-        assert_eq!(loaded.name().0, "Neo");
+        assert_eq!(loaded.name().0.0, "Neo");
         assert_eq!(loaded.bindings(), bindings);
         assert_eq!(loaded.overlay(), OverlayLevel::Net);
         assert_eq!(loaded.interface_scale(), InterfaceScale(12));
@@ -410,7 +413,7 @@ mod tests {
         let config: SavedConfig = serde_json::from_str(text).unwrap();
         assert_eq!(config.theme, None);
         assert_eq!(config.theme().id, ThemeId::default());
-        assert_eq!(config.name().0, "Neo");
+        assert_eq!(config.name().0.0, "Neo");
         assert_eq!(config.effects, Some(false));
     }
 
@@ -419,9 +422,28 @@ mod tests {
         let text = r#"{ "player_name": "Neo", "rider_shape": "Blob", "rider_color": -4 }"#;
         let config: SavedConfig = serde_json::from_str(text).unwrap();
         assert_eq!((config.rider_shape, config.rider_color), (None, None));
-        assert_eq!(config.name().0, "Neo");
+        assert_eq!(config.name().0.0, "Neo");
         let (_, rolled) = config.look();
         assert!(rolled);
+    }
+
+    #[test]
+    fn a_missing_or_blank_name_is_rolled() {
+        for player_name in [None, Some(" \u{200B} ".to_owned())] {
+            let (name, rolled) = SavedConfig {
+                player_name,
+                ..Default::default()
+            }
+            .name();
+            assert!(rolled);
+            assert!(!name.is_blank());
+        }
+        let (_, rolled) = SavedConfig {
+            player_name: Some("Neo".into()),
+            ..Default::default()
+        }
+        .name();
+        assert!(!rolled);
     }
 
     #[test]
@@ -501,7 +523,7 @@ mod tests {
         let config: SavedConfig = serde_json::from_str(text).unwrap();
         assert_eq!(config.overlay, None);
         assert_eq!(config.overlay(), OverlayLevel::Off);
-        assert_eq!(config.name().0, "Neo");
+        assert_eq!(config.name().0.0, "Neo");
         assert_eq!(config.effects, Some(false));
         // An older file without the field: off.
         let config: SavedConfig = serde_json::from_str(r#"{ "player_name": "Neo" }"#).unwrap();
@@ -515,7 +537,7 @@ mod tests {
         let garbage: SavedConfig =
             serde_json::from_str(r#"{ "player_name": "Neo", "audio": "loud" }"#).unwrap();
         assert_eq!(garbage.audio, None);
-        assert_eq!(garbage.name().0, "Neo");
+        assert_eq!(garbage.name().0.0, "Neo");
         let partial: SavedConfig =
             serde_json::from_str(r#"{ "audio": { "music": 7.0, "muted": true } }"#).unwrap();
         let audio = partial.audio();
@@ -656,7 +678,7 @@ mod tests {
             accounts: BTreeMap::new(),
         };
         assert_eq!(config.bindings(), TurnBindings::default());
-        assert_eq!(config.name().0, "Trinity");
+        assert_eq!(config.name().0.0, "Trinity");
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 

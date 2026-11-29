@@ -257,6 +257,11 @@ pub fn name_key(name: &str) -> String {
 /// them, trim, cap the length, and fall back to [`DEFAULT_NAME`] when nothing
 /// is left.
 pub fn sanitize_name(raw: &str) -> String {
+    clean_name(raw).unwrap_or_else(|| DEFAULT_NAME.to_owned())
+}
+
+/// [`sanitize_name`] without the fallback: `None` when nothing is left.
+pub fn clean_name(raw: &str) -> Option<String> {
     let mut cleaned = String::new();
     for c in raw
         .chars()
@@ -269,11 +274,7 @@ pub fn sanitize_name(raw: &str) -> String {
     }
     let capped: String = cleaned.trim().chars().take(MAX_NAME_CHARS).collect();
     let name = capped.trim_end();
-    if name.is_empty() {
-        DEFAULT_NAME.to_owned()
-    } else {
-        name.to_owned()
-    }
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// Longest accepted chat message, in characters.

@@ -51,7 +51,7 @@ use crate::tui::widgets::{dimmed, draw_screen, text};
 use crate::tui::{LOOK_LAYER, Tui, TuiSet, UiCamera};
 use crate::tutorial::TutorialState;
 use shared::RiderShape;
-use shared::protocol::{DEFAULT_NAME, MAX_NAME_CHARS, sanitize_name};
+use shared::protocol::{MAX_NAME_CHARS, sanitize_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MenuScreen {
@@ -498,7 +498,7 @@ fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
             "Name",
             Kind::Text {
                 value: v.name.to_owned(),
-                hint: DEFAULT_NAME.to_owned(),
+                hint: "random name".to_owned(),
             },
         )
         .enabled(idle),
@@ -1065,6 +1065,11 @@ pub fn menu_frame(
 ) {
     // Read even when closed, so old keys do not pile up for the next opening.
     let events: Vec<KeyboardInput> = key_events.read().cloned().collect();
+    // An edit that ended on a blank name (Enter, Escape, a click away, the
+    // menu closing) gets a new random one.
+    if !focus.editing && ctx.name.is_blank() {
+        *ctx.name = PlayerName::default();
+    }
     focus.hole = None;
     focus.params = *ctx.params;
     if !menu.open {
@@ -1211,6 +1216,10 @@ fn apply(
     // The rows are off when these fail; the checks guard a same-frame change.
     let activity = ctx.activity();
     let (idle, local_ok) = (activity.idle(), activity.can_play_local());
+    // An action taken while the field is still blank (a click on Play).
+    if ctx.name.is_blank() {
+        *ctx.name = PlayerName::default();
+    }
     let join_name = sanitize_name(&ctx.name.0);
     match action {
         UiAction::None => {}

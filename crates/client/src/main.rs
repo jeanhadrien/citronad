@@ -65,7 +65,8 @@ fn main() {
 
     // Saved preferences (name, key bindings, manager URL); never fatal.
     let (mut preferences, saved) = config::Preferences::load();
-    app.insert_resource(saved.name());
+    let (name, name_rolled) = saved.name();
+    app.insert_resource(name);
     app.insert_resource(saved.bindings());
     app.insert_resource(saved.theme());
     app.insert_resource(saved.fx());
@@ -73,8 +74,8 @@ fn main() {
     app.insert_resource(saved.interface_scale());
     app.insert_resource(saved.overlay());
     app.insert_resource(saved.audio());
-    let (look, rolled) = saved.look();
-    if rolled {
+    let (look, look_rolled) = saved.look();
+    if name_rolled || look_rolled {
         // First launch (or an unreadable part): keep the roll across launches.
         preferences.mark_dirty();
     }
