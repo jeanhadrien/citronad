@@ -51,7 +51,7 @@ cannot repoint the lobby or auto-join a foreign server:
 | `MANAGER_URL` | Lobby base URL |
 | `CITRONAD_CERT_DIGEST` | Certificate hash of a local dev server, enables the pinned "Localhost" row (the server logs it at startup) |
 | `CITRONAD_AUTOCONNECT=ip:webport` | Join straight away (with `CITRONAD_CERT_DIGEST`) |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Telemetry collector base URL. Without it a local page exports nothing; the deployed page exports to `https://telemetry.tronzero.dev`. The collector must allow the page's origin (CORS). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Telemetry collector base URL. Without it a local page exports nothing; the deployed page exports to `https://telemetry.citron.ad`. The collector must allow the page's origin (CORS). |
 | `CITRONAD_TELEMETRY=off` | No telemetry for this load |
 
 The room list shows only rooms that announce a `webPort`. A room is joinable
@@ -76,7 +76,7 @@ The canvas prevents the browser's default key handling, so Tab never moves the p
 
 `.github/workflows/deploy.yml` job `client-web` builds on Linux with
 `web/build.sh` and publishes `web/dist` to GitHub Pages (custom domain
-`play.tronzero.dev`). One-time repository setup: Settings > Pages > Source:
-GitHub Actions; custom domain `play.tronzero.dev`; DNS `CNAME play ->
+`play.citron.ad`). One-time repository setup: Settings > Pages > Source:
+GitHub Actions; custom domain `play.citron.ad`; DNS `CNAME play ->
 <owner>.github.io`. Like the Windows job it builds the latest `client-v*` tag
 (so `web/build.sh` must exist at that tag) and bakes `MANAGER_URL`.

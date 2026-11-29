@@ -81,7 +81,7 @@ mod tests {
             assert!(is_local_dev_host(host), "{host}");
         }
         for host in [
-            "play.tronzero.dev",
+            "play.citron.ad",
             "localhost.evil.com",
             "evil-localhost",
             "127.0.0.1.evil.com",

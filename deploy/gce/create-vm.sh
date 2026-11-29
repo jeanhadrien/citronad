@@ -15,30 +15,22 @@ ZONE="${ZONE:-europe-west1-b}"
 VM="${VM:-citronad-eu}"
 MACHINE="${MACHINE:-e2-small}"
 IMAGE="europe-west1-docker.pkg.dev/${PROJECT}/citronad/citronad-server:${TAG}"
-MANAGER_URL="${MANAGER_URL:-https://server-manager.tronzero.dev}"
+MANAGER_URL="${MANAGER_URL:-https://server-manager.citron.ad}"
 # Rooms on the VM, always running (1 to 10, see cloud-init.yaml).
 ROOMS="${ROOMS:-3}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-# The identity the server proves to the manager (RANKED_IDENTITY=gcp). Trust it there with
-#   STORE=firestore bun scripts/add-identity.ts "$SA_EMAIL" official
-SA_NAME="${SA_NAME:-citronad-game}"
-SA_EMAIL="${SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
+# The identity the server proves to the manager (RANKED_IDENTITY=gcp), created by
+# bootstrap.sh. Trust it there with
+#   STORE=firestore FIRESTORE_PROJECT="$PROJECT" bun scripts/add-identity.ts "$SA_EMAIL" official
+SA_EMAIL="citronad-game@${PROJECT}.iam.gserviceaccount.com"
+DEPLOY_SA="github-deploy@${PROJECT}.iam.gserviceaccount.com"
+if ! gcloud iam service-accounts describe "$SA_EMAIL" --project "$PROJECT" >/dev/null 2>&1; then
+  echo "$SA_EMAIL does not exist: run deploy/gce/bootstrap.sh first" >&2
+  exit 1
+fi
 
 METADATA="citronad-image=${IMAGE},citronad-manager-url=${MANAGER_URL},citronad-rooms=${ROOMS}"
-
-# Image registry (Docker, europe-west1); Cloud Build pushes the server image here.
-if ! gcloud artifacts repositories describe citronad --location europe-west1 --project "$PROJECT" >/dev/null 2>&1; then
-  gcloud artifacts repositories create citronad --repository-format docker --location europe-west1 --project "$PROJECT"
-fi
-
-# A dedicated service account: a name the manager can trust, holding only the right to
-# pull the server image. (The default compute account holds broad roles.)
-if ! gcloud iam service-accounts describe "$SA_EMAIL" --project "$PROJECT" >/dev/null 2>&1; then
-  gcloud iam service-accounts create "$SA_NAME" --project "$PROJECT" --display-name "Citronad game server"
-fi
-gcloud artifacts repositories add-iam-policy-binding citronad --location europe-west1 --project "$PROJECT" \
-  --member "serviceAccount:$SA_EMAIL" --role roles/artifactregistry.reader >/dev/null
 
 # Game ports: raw UDP for desktop clients, WebTransport (QUIC, UDP) for browsers;
 # two per room, for up to 10 rooms. An existing rule is widened to the range.
@@ -71,3 +63,7 @@ else
     --scopes https://www.googleapis.com/auth/devstorage.read_only,https://www.googleapis.com/auth/logging.write \
     --metadata "$METADATA" --metadata-from-file user-data="$HERE/cloud-init.yaml"
 fi
+
+# CI (.github/workflows/deploy.yml) may change and restart this VM, and nothing else in Compute.
+gcloud compute instances add-iam-policy-binding "$VM" --zone "$ZONE" --project "$PROJECT" \
+  --role roles/compute.instanceAdmin.v1 --member "serviceAccount:${DEPLOY_SA}" >/dev/null

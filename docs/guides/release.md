@@ -17,9 +17,9 @@ GitHub Pages and rolls the game server image out to the GCE VM).
    build). It attaches `citronad-client-vX.Y.Z-windows-x86_64.zip` (the exe and
    its `assets/` folder, which must stay next to it) to the `client-vX.Y.Z` Release.
 4. Share this link (always points at the newest Release):
-   `https://github.com/jeanhadrien/citronad-rust/releases/latest`
+   `https://github.com/jeanhadrien/citronad/releases/latest`
 
-Released clients point at `https://server-manager.tronzero.dev` by default
+Released clients point at `https://server-manager.citron.ad` by default
 (baked in at build time via `CITRONAD_MANAGER_URL`; override with a repo
 `MANAGER_URL` Actions variable, no code change). A `MANAGER_URL` env var at
 runtime still wins, so dev builds keep pointing at localhost.
@@ -37,7 +37,7 @@ machine, so it must be reachable from the internet:
    recommended so the target doesn't drift).
 3. Run the server with your **public** IP advertised (not loopback):
    ```
-   set MANAGER_URL=https://server-manager.tronzero.dev
+   set MANAGER_URL=https://server-manager.citron.ad
    set ADVERTISED_HOST=<your-public-ip>
    set SERVER_CONFIG=crates\server\config\dev-cloud.toml
    cargo run --release -p citronad-server
@@ -46,7 +46,7 @@ machine, so it must be reachable from the internet:
    room). The full variable and key list (`PORT`, `ADVERTISED_PORT`,
    `server.max_players`, ...) is in `docs/guides/building.md`. The transport is not authenticated or encrypted yet, so
    treat a public server as a friends-only convenience.
-4. Sanity: `curl https://server-manager.tronzero.dev/api/rooms` should list
+4. Sanity: `curl https://server-manager.citron.ad/api/rooms` should list
    your room with the public host. Friends Refresh in-game and Connect.
 
 CGNAT check: compare your router's WAN IP with a public "what is my IP"

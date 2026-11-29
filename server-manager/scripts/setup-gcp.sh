@@ -56,8 +56,13 @@ Done. Deploy the manager with Firestore and the signing key:
 
   gcloud run deploy $SERVICE --project $PROJECT --region $REGION \\
     --image <image> --min-instances 0 --max-instances 1 --memory 256Mi --cpu 1 \\
-    --update-env-vars STORE=firestore,FIRESTORE_PROJECT=$PROJECT \\
-    --update-secrets TICKET_SIGNING_KEY=$SECRET:latest
+    --update-env-vars STORE=firestore,FIRESTORE_PROJECT=$PROJECT,LOG_LEVEL=info,WEB_ORIGINS=https://play.citron.ad,IDENTITY_AUDIENCE=https://server-manager.citron.ad \\
+    --update-secrets TICKET_SIGNING_KEY=$SECRET:latest --allow-unauthenticated
+
+Map the domain (once; the domain must be verified for your Google account):
+
+  gcloud beta run domain-mappings create --project $PROJECT --region $REGION \\
+    --service $SERVICE --domain server-manager.citron.ad
 
 Then issue a key for each ranked game server:
 

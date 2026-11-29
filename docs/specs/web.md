@@ -15,7 +15,7 @@ play.
 | Discovery | The manager's `RoomEntry` gains optional `webPort` and `certHash` (64 lowercase hex). The browser lists only rooms with a `webPort`; desktop keeps using `port`. | A room without `webPort` is native-only. A room with `webPort` but no `certHash` (server started with `WEB_CERT`/`WEB_KEY`) would need CA validation against a DNS name, but Lightyear's client only dials `https://<ip>:<port>`, so the browser lists such rooms disabled ("no certificate hash announced"). Same for a room whose host is a hostname instead of an IP: the browser dials a `SocketAddr`, so it is disabled with a message. |
 | Renderer | **WebGL2** | The world is a small 3D scene (trail meshes in one custom material, a few lit meshes, no shadows, `Tonemapping::None` so no LUT files); GPU is never the bottleneck. WebGL2 runs everywhere; WebGPU buys nothing here and costs a second code path. |
 | Build | `wasm32-unknown-unknown`, `wasm-bindgen --target web` (name and producers sections stripped), profile `wasm-release` (fat LTO, `codegen-units = 1`, `opt-level = 3`); `wasm-opt -O3` is optional (`WASM_OPT=1`) | Speed over size. Size is paid once per visit, then cached; frame time is paid every frame. `wasm-opt` shrinks the raw file by about 10% but not the compressed transfer, and costs 5+ minutes. |
-| Hosting | Static files: `web/dist` on GitHub Pages at `play.tronzero.dev` (free, CDN, gzip, correct `application/wasm`) | No server-side logic needed; no GCP load balancer (about $18/month just for a forwarding rule). |
+| Hosting | Static files: `web/dist` on GitHub Pages at `play.citron.ad` (free, CDN, gzip, correct `application/wasm`) | No server-side logic needed; no GCP load balancer (about $18/month just for a forwarding rule). |
 
 ## Performance model
 

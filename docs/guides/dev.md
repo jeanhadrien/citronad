@@ -12,11 +12,11 @@ Day-to-day development on Windows. Builds run natively on Windows for fast itera
 
 ## Repo location
 
-`C:\dev\citronad-rust` — the Windows filesystem. Editable from WSL at `/mnt/c/dev/citronad-rust`, but **run all cargo commands from Windows**. WSL's 9P bridge can write inconsistent mtimes that force cargo to recompile everything; staying on the Windows side for builds avoids that.
+`C:\dev\citronad` — the Windows filesystem. Editable from WSL at `/mnt/c/dev/citronad`, but **run all cargo commands from Windows**. WSL's 9P bridge can write inconsistent mtimes that force cargo to recompile everything; staying on the Windows side for builds avoids that.
 
 ## The dev loop
 
-From PowerShell / Windows Terminal, in `C:\dev\citronad-rust`:
+From PowerShell / Windows Terminal, in `C:\dev\citronad`:
 
 ```
 cargo run -p citronad-client --features dev   # builds + runs the client (opens a window)
@@ -283,7 +283,7 @@ Whether a launch exports (`telemetry::decide`, first match wins):
 | any | unset | set | that endpoint |
 | debug (native) | unset | unset | off |
 | release, browser on a local page | unset | unset | off |
-| release (native, or the deployed page) | unset | unset | `https://telemetry.tronzero.dev` |
+| release (native, or the deployed page) | unset | unset | `https://telemetry.citron.ad` |
 
 In the browser both variables are URL query parameters, read only on a local
 dev host (`?OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318`; the

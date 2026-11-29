@@ -33,12 +33,12 @@ use crate::stats::{FrameStats, NetStats};
 /// Where release builds send, unless `OTEL_EXPORTER_OTLP_ENDPOINT` says
 /// otherwise. Public and unauthenticated: the collector trusts nothing a
 /// client sends (allowlists, size and rate limits).
-pub const PUBLIC_ENDPOINT: &str = "https://telemetry.tronzero.dev";
+pub const PUBLIC_ENDPOINT: &str = "https://telemetry.citron.ad";
 /// `CITRONAD_TELEMETRY=off` (or `0`, `false`, `no`) turns telemetry off for this
 /// launch, whatever the build and the toggle say.
 pub const SWITCH_ENV: &str = "CITRONAD_TELEMETRY";
 /// What is sent and what never is, linked from Settings.
-pub const PRIVACY_URL: &str = "https://github.com/jeanhadrien/citronad-rust/blob/main/PRIVACY.md";
+pub const PRIVACY_URL: &str = "https://github.com/jeanhadrien/citronad/blob/main/PRIVACY.md";
 /// Every exported metric name starts with this; nothing else in the process
 /// (a hosted server's `server.*`, Lightyear's `transport/*`) is recorded.
 pub const METRIC_PREFIX: &str = "client.";

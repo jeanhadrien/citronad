@@ -87,7 +87,7 @@ Behaviour:
 ## Docker / Cloud Run
 
 Deployed as the Cloud Run service `server-manager` (project `citronad-game`, `europe-west1`),
-mapped to `https://server-manager.tronzero.dev`. Rooms live in memory, so the service must
+mapped to `https://server-manager.citron.ad`. Rooms live in memory, so the service must
 keep **max instances = 1** (two instances would split the room list); min instances is 0
 (a live server's 2 s heartbeats keep the instance warm, and an empty list after a cold
 start is correct, since servers re-register on 404). The Dockerfile sets `TRUST_PROXY=1`.

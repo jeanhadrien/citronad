@@ -1,9 +1,9 @@
 # Game server on GCP (GCE)
 
-Status: updated 2026-11-02. Verified end to end: image built on Cloud Build,
-VM registers with `https://server-manager.tronzero.dev`, a browser joined over
-the internet (WebTransport), SIGTERM unregisters cleanly. Several rooms per VM
-(2026-11-29) are not verified on a VM yet.
+Status: moved to project `citronad-game` and `citron.ad` on 2026-11-29, not
+verified there yet. Earlier, in the old project: image built on Cloud Build,
+VM registered with the manager, a browser joined over the internet
+(WebTransport), SIGTERM unregistered cleanly.
 
 The game server needs inbound UDP, so it runs on a Compute Engine VM, not
 Cloud Run. The VM runs Container-Optimized OS; `cloud-init.yaml` installs a
@@ -16,6 +16,15 @@ Room `i` listens on UDP `5000+2i` (raw UDP, desktop) and `5001+2i`
 at most. Every room is always running: placement fills one room to 80% before
 it sends anyone to an empty one (`docs/specs/matchmaking-elo.md`), and an
 empty room costs little.
+
+## Set up a project (once)
+
+In this order: `deploy/gce/bootstrap.sh` (APIs, the `citronad` registry, the
+`citronad-game` and `github-deploy` service accounts, GitHub's Workload
+Identity pool), the manager (`server-manager/README.md` § Ranked mode in
+production), the first image below, `create-vm.sh`, then the official identity
+(§ Official ranked status). In another project, put the project number that
+`bootstrap.sh` prints into `deploy.yml` (`workload_identity_provider`).
 
 ## Build the image
 
@@ -36,10 +45,10 @@ The room name, capacity, match rules (five last-standing rounds) and bots are th
 the image (`crates/server/config/official.toml`); change them there and ship a
 new image.
 
-Idempotent: creates the Artifact Registry repo `citronad` if missing, creates
-or widens the `citronad-game` firewall rule (udp:5000-5019 to the
+Idempotent: creates or widens the `citronad-game` firewall rule (udp:5000-5019 to the
 `citronad-game` tag), then creates the VM (`citronad-eu`, `e2-small`,
-`europe-west1-b`) or updates its metadata. After a metadata update,
+`europe-west1-b`) or updates its metadata, and lets `github-deploy` administer
+that VM only. After a metadata update,
 `sudo systemctl restart 'citronad@*'` on the VM picks up a new image; changes
 to `cloud-init.yaml` or to `ROOMS` need a VM restart.
 
@@ -56,8 +65,7 @@ stops and starts the VM (live games are dropped, the ephemeral IP changes), then
 every room (`citronad-rooms`) to reappear as `ranked` and `official` in the manager, failing
 the job otherwise. A VM created before rooms existed needs one `create-vm.sh` run first.
 Auth is keyless: GitHub's OIDC token is exchanged through the `github` Workload Identity
-pool for `github-deploy`. One-time setup: `deploy/gce/grant-ci.sh` (allows this repository
-on the pool, and gives `github-deploy` `compute.instanceAdmin.v1` on the VM only). The manual
+pool for `github-deploy`; the pool accepts this repository only (`bootstrap.sh`). The manual
 route above still works. A manual run of the workflow (`workflow_dispatch`) redeploys the
 latest `client-v*` tag.
 
@@ -68,16 +76,16 @@ the metadata server for an ID token of the VM's service account (`citronad-game`
 created by `create-vm.sh`) and the manager checks it against its allowlist. Nothing is
 stored in GitHub, Secret Manager or instance metadata. One-time setup:
 
-1. Manager: set `IDENTITY_AUDIENCE=https://server-manager.tronzero.dev` (must equal the
+1. Manager: set `IDENTITY_AUDIENCE=https://server-manager.citron.ad` (must equal the
    VM's `citronad-manager-url`) and redeploy it.
 2. Trust the account:
-   `STORE=firestore bun scripts/add-identity.ts citronad-game@citronad-game.iam.gserviceaccount.com official`
+   `STORE=firestore FIRESTORE_PROJECT=citronad-game bun scripts/add-identity.ts citronad-game@citronad-game.iam.gserviceaccount.com official`
    (in `server-manager/`).
 3. An existing VM must switch service account while stopped; `create-vm.sh` prints the
    exact commands when it finds a mismatch. Then `sudo systemctl restart 'citronad@*'`
    (or restart the VM, as `cloud-init.yaml` changed).
 
-Check `curl https://server-manager.tronzero.dev/api/rooms`: every room of the VM should say
+Check `curl https://server-manager.citron.ad/api/rooms`: every room of the VM should say
 `"ranked":true,"official":true`. The rooms share the VM's key id; a join ticket names its
 room, so it works on that room only. The server logs `Registered as a ranked server` and
 warns if the manager only trusts it as a community server.

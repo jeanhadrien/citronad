@@ -15,7 +15,7 @@ set dotenv-load := true
 # see belongs in an [env] attribute, not an assignment earlier in the recipe:
 # a split line would otherwise launch without it.
 
-prod_manager := "https://server-manager.tronzero.dev/"
+prod_manager := "https://server-manager.citron.ad/"
 # `play` defaults; set the env var beforehand (shell or `.env`) to override (0 = no simulated ping).
 sim_latency := env("CITRONAD_SIM_LATENCY_MS", "20")
 local_config := env("SERVER_CONFIG", "crates/server/config/local.toml")
@@ -71,7 +71,7 @@ play profile="dev":
 # Local server on the PUBLIC prod lobby (advertises 127.0.0.1) + a client on it
 [env("ADVERTISED_HOST", "127.0.0.1")]
 [env("ALLOW_LOOPBACK_ANNOUNCE", "1")]
-[env("MANAGER_URL", "https://server-manager.tronzero.dev/")]
+[env("MANAGER_URL", "https://server-manager.citron.ad/")]
 [env("CITRONAD_BOT_DEBUG", "1")]
 [group('play')]
 [windows]
@@ -87,7 +87,7 @@ dev-cloud $SERVER_CONFIG="crates/server/config/dev-cloud.toml":
 # Local server on the PUBLIC prod lobby (advertises 127.0.0.1) + a client on it
 [env("ADVERTISED_HOST", "127.0.0.1")]
 [env("ALLOW_LOOPBACK_ANNOUNCE", "1")]
-[env("MANAGER_URL", "https://server-manager.tronzero.dev/")]
+[env("MANAGER_URL", "https://server-manager.citron.ad/")]
 [env("CITRONAD_BOT_DEBUG", "1")]
 [group('play')]
 [unix]

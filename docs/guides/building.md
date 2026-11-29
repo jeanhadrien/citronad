@@ -53,7 +53,7 @@ The official config plays five 90-second last-standing rounds. Other files there
 | `BENCH_BMF` | unset | With `BENCH_MATCHES`: where the BMF goes. |
 | `CITRONAD_BOT_DEBUG` | unset | Truthy: replicate bot decision snapshots for the client debug overlay (extra bandwidth; not for public servers). |
 | `RUST_LOG` | `info` | Standard Bevy/tracing filter. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL for metrics and WARN/ERROR logs (production: `https://telemetry.tronzero.dev`, once deployed). Unset: telemetry fully off. See `docs/guides/dev.md` § Telemetry. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL for metrics and WARN/ERROR logs (production: `https://telemetry.citron.ad`, once deployed). Unset: telemetry fully off. See `docs/guides/dev.md` § Telemetry. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | unset | Headers for the collector, e.g. `authorization=Bearer <token>`. A secret: env only, never logged. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports. |
 | `OTEL_RESOURCE_ATTRIBUTES` | unset | Extra resource attributes, e.g. `cloud.region=europe-west1`. |
@@ -64,7 +64,7 @@ Client (`citronad-client`): `MANAGER_URL` (runtime) / `CITRONAD_MANAGER_URL`
 `CITRONAD_CONFIG_FILE`, `CITRONAD_TICK_HZ` (ticks per second of the session; must equal the server's, 120 by default), `CITRONAD_TUTORIAL`, `CITRONAD_AUTOCONNECT=host:port`, `CITRONAD_SIM_LATENCY_MS`,
 `CITRONAD_SIM_JITTER_MS`, `CITRONAD_SIM_LOSS_PCT`, `CITRONAD_BOT_DEBUG`, `CITRONAD_TELEMETRY=off`
 (no telemetry for this launch) and `OTEL_EXPORTER_OTLP_ENDPOINT` (where the
-client exports; unset, release builds use `https://telemetry.tronzero.dev`
+client exports; unset, release builds use `https://telemetry.citron.ad`
 and debug builds export nothing; in the browser both are query parameters on
 a local dev host only). Semantics are in
 `docs/guides/dev.md`; the fields sent are in `PRIVACY.md`. Settings live in `client.json` under the platform config dir.
@@ -72,7 +72,7 @@ a local dev host only). Semantics are in
 Manager (`server-manager/`): `PORT` (3001; `MANAGER_PORT` fallback), `HOST`,
 `LOG_LEVEL`, `TRUST_PROXY`, `REGISTER_LIMIT_PER_MIN` and the ranked/store
 settings; see its README. It runs on Cloud Run at
-`https://server-manager.tronzero.dev`.
+`https://server-manager.citron.ad`.
 
 ## Server — Linux (prod target)
 
@@ -89,13 +89,13 @@ sudo apt update && sudo apt install -y build-essential
 Then build the server targeting Linux, from WSL:
 
 ```
-cd /mnt/c/dev/citronad-rust
+cd /mnt/c/dev/citronad
 cargo build --profile dist -p citronad-server
 ```
 
 Output: `target/x86_64-unknown-linux-gnu/dist/citronad-server` (or `target/dist/...` if the host triple already matches). Copy to the server.
 
-Caveat: building from `/mnt/c/...` reads source over the 9P bridge. For a one-shot release build that's fine; for repeated prod builds, copy the repo into the WSL filesystem first (`cp -r /mnt/c/dev/citronad-rust ~/citronad-rust && cd ~/citronad-rust`).
+Caveat: building from `/mnt/c/...` reads source over the 9P bridge. For a one-shot release build that's fine; for repeated prod builds, copy the repo into the WSL filesystem first (`cp -r /mnt/c/dev/citronad ~/citronad && cd ~/citronad`).
 
 ### Option B — `cross` (hermetic, Docker)
 

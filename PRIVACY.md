@@ -20,7 +20,7 @@ and the code ever disagree, the code is wrong.
   collector (`OTEL_EXPORTER_OTLP_ENDPOINT`). The browser version on a local
   page (`localhost`) sends nothing either.
 
-Release builds send to `https://telemetry.tronzero.dev` (an OpenTelemetry
+Release builds send to `https://telemetry.citron.ad` (an OpenTelemetry
 collector we run). If it cannot be reached, the game retries less and less
 often (at most once every 15 minutes), never shows an error, and does not
 try to send on quit or crash while it is failing.

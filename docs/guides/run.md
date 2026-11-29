@@ -9,9 +9,9 @@ points are `just` tasks (`justfile` at the root; `just` lists them).
 | Piece | Local | Production |
 |-------|-------|------------|
 | Game server | `cargo run -p citronad-server` (UDP 5000 desktop, UDP 5001 browser) | GCE VM `citronad-eu`, stopped by default (`deploy/gce/README.md`) |
-| Lobby (server-manager) | `just lobby` (:3001) | `https://server-manager.tronzero.dev` (Cloud Run) |
+| Lobby (server-manager) | `just lobby` (:3001) | `https://server-manager.citron.ad` (Cloud Run) |
 | Desktop client | `cargo run -p citronad-client` | Windows zip on each `client-v*` GitHub Release |
-| Web client | `just web`, then any static server on `web/dist` | `https://play.tronzero.dev` (GitHub Pages) |
+| Web client | `just web`, then any static server on `web/dist` | `https://play.citron.ad` (GitHub Pages) |
 
 Two rules explain most surprises:
 
@@ -118,7 +118,7 @@ joinable without copying the hash, because the server announces it.
 
 Only you can join it (it advertises `127.0.0.1`), but the room is visible to
 everyone on the public list. Useful to test the prod lobby with local code:
-the desktop client and `https://play.tronzero.dev` on this PC both list it
+the desktop client and `https://play.citron.ad` on this PC both list it
 and can join it.
 
 ```
@@ -127,7 +127,7 @@ just dev-cloud            # room "JH dev" (crates/server/config/dev-cloud.toml);
 
 To let **friends** join a server on your PC instead: forward UDP 5000 and
 5001 on your router to this PC, then start the server with
-`MANAGER_URL=https://server-manager.tronzero.dev`,
+`MANAGER_URL=https://server-manager.citron.ad`,
 `ADVERTISED_HOST=<your public IP>` and `SERVER_CONFIG=<a config file with your
 room name>` (no `ALLOW_LOOPBACK_ANNOUNCE`). More in `docs/guides/release.md`.
 
@@ -139,7 +139,7 @@ gcloud compute instances stop  citronad-eu --zone europe-west1-b --project citro
 ```
 
 It registers with the prod lobby about 30 s after boot; join from
-`https://play.tronzero.dev` or the released desktop client. Stop it when done
+`https://play.citron.ad` or the released desktop client. Stop it when done
 (about $0.02/h running). Deploying new server code (Cloud Build, then VM
 update): `deploy/gce/README.md`.
 

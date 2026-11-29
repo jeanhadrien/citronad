@@ -17,7 +17,7 @@ jobs:
     name: Build Windows client and attach to Release
     runs-on: windows-latest
     env:
-      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
+      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,7 +66,7 @@ jobs:
 
   # The game server rides the same release as the client: a protocol change
   # (PROTOCOL_ID) must reach both together. Auth is keyless (Workload Identity);
-  # one-time IAM setup is deploy/gce/grant-ci.sh. Rolling out stops and starts
+  # one-time IAM setup is deploy/gce/bootstrap.sh. Rolling out stops and starts
   # the VM, which drops live games and changes its ephemeral IP (the server
   # re-registers by itself).
   server:
@@ -83,7 +83,7 @@ jobs:
       PROJECT: citronad-game
       ZONE: europe-west1-b
       VM: citronad-eu
-      MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
+      MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
       IMAGE_REPO: europe-west1-docker.pkg.dev/citronad-game/citronad/citronad-server
     steps:
       - name: Checkout
@@ -103,7 +103,7 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: projects/335435262909/locations/global/workloadIdentityPools/github/providers/github-provider
+          workload_identity_provider: projects/923917941396/locations/global/workloadIdentityPools/github/providers/github-provider
           service_account: github-deploy@citronad-game.iam.gserviceaccount.com
 
       - name: Set up gcloud
@@ -154,7 +154,7 @@ jobs:
           exit 1
 
   client-web:
-    name: Build web client and deploy to GitHub Pages (play.tronzero.dev)
+    name: Build web client and deploy to GitHub Pages (play.citron.ad)
     runs-on: ubuntu-latest
     # Fat-LTO wasm build is slow (tens of minutes); cap it so a hung runner
     # cannot hold the `pages` concurrency group for GitHub's 6 h default.
@@ -168,9 +168,9 @@ jobs:
       cancel-in-progress: false
     environment:
       name: github-pages
-      url: https://play.tronzero.dev
+      url: https://play.citron.ad
     env:
-      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
+      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
