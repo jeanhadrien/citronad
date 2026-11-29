@@ -14,7 +14,7 @@ use crate::play::LocalKind;
 
 /// A step file to play instead of the shipped one (authoring and tests;
 /// desktop only, the browser always plays the shipped steps).
-pub const TUTORIAL_FILE_ENV: &str = "TRON_TUTORIAL";
+pub const TUTORIAL_FILE_ENV: &str = "CITRONAD_TUTORIAL";
 
 /// What the menu shows of the last start: why it failed, if it did.
 #[derive(Resource, Default)]
@@ -67,7 +67,7 @@ impl TutorialView<'_> {
     }
 }
 
-/// The steps to play: `TRON_TUTORIAL` if set (desktop), else the shipped ones.
+/// The steps to play: `CITRONAD_TUTORIAL` if set (desktop), else the shipped ones.
 /// Either way `game::tutorial::load` parses and checks them.
 fn steps() -> Result<Vec<game::tutorial::Step>, String> {
     #[cfg(not(target_family = "wasm"))]

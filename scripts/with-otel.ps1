@@ -2,7 +2,7 @@
 # SigNoz when it is there (docs/guides/dev.md, Telemetry). Used by `just play`
 # (server and client) and `just dev-cloud`.
 #
-#   scripts\with-otel.ps1 cargo run -p tron-zero-server
+#   scripts\with-otel.ps1 cargo run -p citronad-server
 #
 # 1. OTEL_EXPORTER_OTLP_ENDPOINT already set: used as is.
 # 2. A collector already answers on localhost:4318 or 14318 (an earlier
@@ -11,9 +11,9 @@
 #    to localhost:4318 (14318 when something else holds 4318) for the life of
 #    the command, then stopped.
 # 4. Otherwise the command runs with telemetry off (one line says so), and
-#    TRON_TELEMETRY=off keeps a release client off the public endpoint.
+#    CITRONAD_TELEMETRY=off keeps a release client off the public endpoint.
 #
-# TRON_OTEL_REUSE=1 (the client of `just play`): never forward; wait up to
+# CITRONAD_OTEL_REUSE=1 (the client of `just play`): never forward; wait up to
 # $ReuseWaitSecs for step 2 instead (the server's wrapper starts the forward).
 # No param block: every argument, dashes included, is the command (`$args`).
 $Command = @($args)
@@ -45,7 +45,7 @@ function Find-Collector {
     $Ports | Where-Object { Test-Collector $_ } | Select-Object -First 1
 }
 
-$reuseOnly = $env:TRON_OTEL_REUSE -eq '1'
+$reuseOnly = $env:CITRONAD_OTEL_REUSE -eq '1'
 $forward = $null
 if (-not $env:OTEL_EXPORTER_OTLP_ENDPOINT) {
     $found = Find-Collector
@@ -70,7 +70,7 @@ if (-not $env:OTEL_EXPORTER_OTLP_ENDPOINT) {
         $port = $Ports | Where-Object { -not (Test-Listening $_) } | Select-Object -First 1
         if ($reachable -and $port) {
             # Same console as the command: closing the window ends it too.
-            $log = Join-Path ([System.IO.Path]::GetTempPath()) 'tron-otel-forward.log'
+            $log = Join-Path ([System.IO.Path]::GetTempPath()) 'citronad-otel-forward.log'
             $forward = Start-Process kubectl -NoNewWindow -PassThru `
                 -ArgumentList '-n', $Namespace, 'port-forward', $Service, "${port}:4318" `
                 -RedirectStandardOutput $log -RedirectStandardError "$log.err"
@@ -82,7 +82,7 @@ if (-not $env:OTEL_EXPORTER_OTLP_ENDPOINT) {
 if ($env:OTEL_EXPORTER_OTLP_ENDPOINT) {
     Write-Host "Telemetry: exporting to $env:OTEL_EXPORTER_OTLP_ENDPOINT"
 } else {
-    $env:TRON_TELEMETRY = 'off'
+    $env:CITRONAD_TELEMETRY = 'off'
     Write-Host 'Telemetry: off (no OTEL_EXPORTER_OTLP_ENDPOINT, no local SigNoz)'
 }
 

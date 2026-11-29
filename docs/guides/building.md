@@ -8,7 +8,7 @@ builds live in `docs/guides/dev.md`; releases and hosting for friends in `docs/g
 The game server listens on **UDP** (raw, unauthenticated, unencrypted for now;
 see `NETWORK.md`) bound to `0.0.0.0`. The lobby manager speaks HTTP.
 
-Server (`tron-zero-server`). Game settings come from a TOML config file;
+Server (`citronad-server`). Game settings come from a TOML config file;
 deployment settings from env vars.
 
 **Config file** (`SERVER_CONFIG=path`; unset: the official config built into
@@ -24,7 +24,7 @@ parse error (an unknown key, a wrong type) or a failed rule check stops the serv
 | `physics.*` | Optional `[physics]` table, every key optional: the match physics (`shared::SimParams` field names: `base_speed`, `max_speed_mult`, `grind_range`, `base_rubber`, `trail_max_length`, `spawn_clearance`, ...); the default of each is its `constants.rs` number. Replicated to clients with the arena. Not range checked: a value applies as written, nonsense included. |
 | `arena.*` | Optional `[arena]` table: `arena.width`, `arena.height` (default 1500 x 1100, any size). Unchecked. The bots' grids follow the arena (`bots::space::Grid`, any size, non-square). |
 | `net.*` | Optional `[net]` table: the turn timing in ticks (`late_window_ticks`, `max_lead_ticks`, `queue_cap`, `batch_max`, `resend_ticks`; defaults the `TURN_*` constants). Replicated to clients with the arena; the server's turn queue and the client's outbox read it from there. Unchecked. |
-| `session.tick_hz` | Optional: ticks per second of the session (120); `TRON_TICK_HZ` overrides it. Clients must run the same rate. |
+| `session.tick_hz` | Optional: ticks per second of the session (120); `CITRONAD_TICK_HZ` overrides it. Clients must run the same rate. |
 | `session.seed` | Optional integer: seeds every draw the server makes alone (bot brains, bot and human spawn spots, round-start spots; `crates/server/src/seed.rs`), from the seed, what is drawn, the round or life, and the bot's seat or the human's admission order. The same config and seed replay a match's bot decisions and spawns (when humans act still varies). Absent: random draws, as in production. |
 | `bots.roster` | `builtin` (`crates/bots/rosters/default.toml`) or a roster file path, relative to the config file. One bot per build. |
 
@@ -51,18 +51,18 @@ The official config plays five 90-second last-standing rounds. Other files there
 | `BOT_VALVE` | `on` | `off`: the load valve never caps the bots' detail level (benchmarks: the bots' work then does not follow the machine's speed). Any value other than `on`/`off` stops the server (exit 2). With the valve on, `BotValve::capped_ticks` counts the looking ticks planned under a cap. |
 | `BENCH_MATCHES` | unset | Benchmark mode (`crates/perf`): play this many matches of the config, write the main loop's timings as BMF to `BENCH_BMF`, exit. Never announces. A value that is not a positive number, or no `BENCH_BMF`, stops the server (exit 2). |
 | `BENCH_BMF` | unset | With `BENCH_MATCHES`: where the BMF goes. |
-| `TRON_BOT_DEBUG` | unset | Truthy: replicate bot decision snapshots for the client debug overlay (extra bandwidth; not for public servers). |
+| `CITRONAD_BOT_DEBUG` | unset | Truthy: replicate bot decision snapshots for the client debug overlay (extra bandwidth; not for public servers). |
 | `RUST_LOG` | `info` | Standard Bevy/tracing filter. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL for metrics and WARN/ERROR logs (production: `https://telemetry.tronzero.dev`, once deployed). Unset: telemetry fully off. See `docs/guides/dev.md` § Telemetry. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | unset | Headers for the collector, e.g. `authorization=Bearer <token>`. A secret: env only, never logged. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports. |
 | `OTEL_RESOURCE_ATTRIBUTES` | unset | Extra resource attributes, e.g. `cloud.region=europe-west1`. |
-| `GIT_SHA` (build time) | `git rev-parse` | Commit reported as `tron.git_sha`; container builds have no `.git` and pass it as a build arg (`Dockerfile.server`). |
+| `GIT_SHA` (build time) | `git rev-parse` | Commit reported as `citronad.git_sha`; container builds have no `.git` and pass it as a build arg (`Dockerfile.server`). |
 
-Client (`tron-zero-client`): `MANAGER_URL` (runtime) / `TRONZERO_MANAGER_URL`
+Client (`citronad-client`): `MANAGER_URL` (runtime) / `CITRONAD_MANAGER_URL`
 (build time; the release workflow bakes in the production lobby),
-`TRON_CONFIG_FILE`, `TRON_TICK_HZ` (ticks per second of the session; must equal the server's, 120 by default), `TRON_TUTORIAL`, `TRON_AUTOCONNECT=host:port`, `TRON_SIM_LATENCY_MS`,
-`TRON_SIM_JITTER_MS`, `TRON_SIM_LOSS_PCT`, `TRON_BOT_DEBUG`, `TRON_TELEMETRY=off`
+`CITRONAD_CONFIG_FILE`, `CITRONAD_TICK_HZ` (ticks per second of the session; must equal the server's, 120 by default), `CITRONAD_TUTORIAL`, `CITRONAD_AUTOCONNECT=host:port`, `CITRONAD_SIM_LATENCY_MS`,
+`CITRONAD_SIM_JITTER_MS`, `CITRONAD_SIM_LOSS_PCT`, `CITRONAD_BOT_DEBUG`, `CITRONAD_TELEMETRY=off`
 (no telemetry for this launch) and `OTEL_EXPORTER_OTLP_ENDPOINT` (where the
 client exports; unset, release builds use `https://telemetry.tronzero.dev`
 and debug builds export nothing; in the browser both are query parameters on
@@ -89,13 +89,13 @@ sudo apt update && sudo apt install -y build-essential
 Then build the server targeting Linux, from WSL:
 
 ```
-cd /mnt/c/dev/tron-zero-rust
-cargo build --profile dist -p tron-zero-server
+cd /mnt/c/dev/citronad-rust
+cargo build --profile dist -p citronad-server
 ```
 
-Output: `target/x86_64-unknown-linux-gnu/dist/tron-zero-server` (or `target/dist/...` if the host triple already matches). Copy to the server.
+Output: `target/x86_64-unknown-linux-gnu/dist/citronad-server` (or `target/dist/...` if the host triple already matches). Copy to the server.
 
-Caveat: building from `/mnt/c/...` reads source over the 9P bridge. For a one-shot release build that's fine; for repeated prod builds, copy the repo into the WSL filesystem first (`cp -r /mnt/c/dev/tron-zero-rust ~/tron-zero-rust && cd ~/tron-zero-rust`).
+Caveat: building from `/mnt/c/...` reads source over the 9P bridge. For a one-shot release build that's fine; for repeated prod builds, copy the repo into the WSL filesystem first (`cp -r /mnt/c/dev/citronad-rust ~/citronad-rust && cd ~/citronad-rust`).
 
 ### Option B — `cross` (hermetic, Docker)
 
@@ -103,7 +103,7 @@ No WSL toolchain touches needed; runs the build in a container:
 
 ```
 cargo install cross --git https://github.com/cross-rs/cross
-cross build --profile dist -p tron-zero-server --target x86_64-unknown-linux-gnu
+cross build --profile dist -p citronad-server --target x86_64-unknown-linux-gnu
 ```
 
 Requires Docker Desktop with WSL2 backend. Slower than Option A per build, but reproducible across machines.
@@ -115,8 +115,8 @@ dependency caching, non-root user, `ca-certificates` for the HTTPS announcer,
 `EXPOSE 5000/udp 5001/udp`. The server is PID 1 and exits on SIGTERM (`ctrlc`).
 
 ```
-docker build -f Dockerfile.server -t tron-zero-server .
-docker run --rm -p 5000:5000/udp -p 5001:5001/udp -e MANAGER_URL=... -e ADVERTISED_HOST=... tron-zero-server
+docker build -f Dockerfile.server -t citronad-server .
+docker run --rm -p 5000:5000/udp -p 5001:5001/udp -e MANAGER_URL=... -e ADVERTISED_HOST=... citronad-server
 ```
 
 `cloudbuild.server.yaml` builds and pushes it to Artifact Registry
@@ -127,10 +127,10 @@ The server crate depends on Bevy with default features off (`bevy_log`,
 ## Client — Windows (native)
 
 ```
-cargo build --profile dist -p tron-zero-client
+cargo build --profile dist -p citronad-client
 ```
 
-Output: `target/dist/tron-zero-client.exe` (`--release` for a quicker local build: `target/release/`). Distribute the `.exe` with the `crates/client/assets` folder next to it as `assets/` (the sounds; the release zip does this). Bevy reads `assets/` from the exe's folder, or from `crates/client/assets` under `cargo run`; to run `target/release/*.exe` in place, set `BEVY_ASSET_ROOT=crates/client`. No runtime DLLs are expected for a static release build; verify with a clean-machine test.
+Output: `target/dist/citronad-client.exe` (`--release` for a quicker local build: `target/release/`). Distribute the `.exe` with the `crates/client/assets` folder next to it as `assets/` (the sounds; the release zip does this). Bevy reads `assets/` from the exe's folder, or from `crates/client/assets` under `cargo run`; to run `target/release/*.exe` in place, set `BEVY_ASSET_ROOT=crates/client`. No runtime DLLs are expected for a static release build; verify with a clean-machine test.
 
 ## Client - WASM (web)
 
@@ -152,7 +152,7 @@ variables: `platform::env_var` reads URL query parameters of the same name
 (`?MANAGER_URL=...`) **only when the page is served from a local dev host**
 (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`); on the production origin
 they are ignored, so a crafted link cannot repoint the lobby or auto-join a
-foreign server. There, settings come from the build-time `TRONZERO_MANAGER_URL`
+foreign server. There, settings come from the build-time `CITRONAD_MANAGER_URL`
 and saved preferences (`localStorage`). The Quit button is hidden.
 
 Bevy features: the workspace dependency has `default-features = false` and each
@@ -162,7 +162,7 @@ gizmos), `bevy_winit`, no bevy text or default font; `bevy_egui` runs with
 support is compiled in. Sound is `bevy_seedling` (cpal; on Linux it needs
 `libasound2-dev` and `pkg-config`); sounds are files in `assets/audio/`, not embedded.
 
-Size of `tron-zero-client_bg.wasm` (`wasm-release`; rows 1-4 2026-11-02, rows 5-6 2026-11-26, in MiB):
+Size of `citronad-client_bg.wasm` (`wasm-release`; rows 1-4 2026-11-02, rows 5-6 2026-11-26, in MiB):
 
 | Build | raw | gzip -9 | brotli -q 11 |
 |-------|-----|---------|--------------|

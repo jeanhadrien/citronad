@@ -2628,6 +2628,191 @@ dependencies = [
 ]
 
 [[package]]
+name = "citronad-bots"
+version = "0.0.0"
+dependencies = [
+ "bevy_ecs",
+ "citronad-shared",
+ "glam 0.32.1",
+ "serde",
+ "toml",
+ "tracy-client",
+ "tracy-client-sys",
+]
+
+[[package]]
+name = "citronad-client"
+version = "1.0.0"
+dependencies = [
+ "ab_glyph",
+ "base64 0.22.1",
+ "bevy",
+ "bevy_egui",
+ "bevy_seedling",
+ "citronad-game",
+ "citronad-server",
+ "citronad-shared",
+ "citronad-telemetry",
+ "dirs",
+ "ehttp",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "lightyear",
+ "lightyear_transport",
+ "metrics",
+ "rand 0.10.2",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tachyonfx",
+ "toml",
+ "toml_edit 0.25.12+spec-1.1.0",
+ "web-sys",
+ "webbrowser",
+]
+
+[[package]]
+name = "citronad-game"
+version = "0.0.0"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_math",
+ "bevy_platform",
+ "citronad-bots",
+ "citronad-scene",
+ "citronad-shared",
+ "glam 0.32.1",
+ "tracing",
+]
+
+[[package]]
+name = "citronad-lab"
+version = "0.0.0"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "citronad-bots",
+ "citronad-game",
+ "citronad-scene",
+ "citronad-shared",
+ "clap",
+ "glam 0.32.1",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tiny-skia",
+ "toml",
+ "tracy-client",
+]
+
+[[package]]
+name = "citronad-nettest"
+version = "0.0.14"
+dependencies = [
+ "bevy",
+ "citronad-bots",
+ "citronad-client",
+ "citronad-game",
+ "citronad-server",
+ "citronad-shared",
+ "clap",
+ "glam 0.32.1",
+ "lightyear",
+ "lightyear_transport",
+ "serde_json",
+]
+
+[[package]]
+name = "citronad-perf"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "citronad-scene"
+version = "0.0.0"
+dependencies = [
+ "citronad-bots",
+ "citronad-shared",
+ "glam 0.32.1",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "citronad-server"
+version = "1.0.0"
+dependencies = [
+ "aeronet_io",
+ "aeronet_webtransport",
+ "base64 0.22.1",
+ "bevy",
+ "bevy_replicon",
+ "citronad-bots",
+ "citronad-game",
+ "citronad-scene",
+ "citronad-shared",
+ "citronad-telemetry",
+ "ctrlc",
+ "ed25519-dalek",
+ "lightyear",
+ "lightyear_aeronet",
+ "lightyear_transport",
+ "metrics",
+ "rand 0.10.2",
+ "rayon",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "toml",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "citronad-shared"
+version = "1.0.0"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_reflect",
+ "glam 0.32.1",
+ "lightyear",
+ "postcard",
+ "proptest",
+ "serde",
+]
+
+[[package]]
+name = "citronad-telemetry"
+version = "1.0.0"
+dependencies = [
+ "ehttp",
+ "getrandom 0.4.3",
+ "js-sys",
+ "metrics",
+ "metrics-opentelemetry",
+ "opentelemetry",
+ "opentelemetry-appender-tracing",
+ "opentelemetry-otlp",
+ "opentelemetry-proto",
+ "opentelemetry_sdk",
+ "rand 0.10.2",
+ "reqwest",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9405,191 +9590,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ebd806b3ef7a896384cf1e718e7c010e49a80394df74f94a67f6a3037a5749c"
 dependencies = [
  "crossbeam-utils",
-]
-
-[[package]]
-name = "tron-zero-bots"
-version = "0.0.0"
-dependencies = [
- "bevy_ecs",
- "glam 0.32.1",
- "serde",
- "toml",
- "tracy-client",
- "tracy-client-sys",
- "tron-zero-shared",
-]
-
-[[package]]
-name = "tron-zero-client"
-version = "1.0.0"
-dependencies = [
- "ab_glyph",
- "base64 0.22.1",
- "bevy",
- "bevy_egui",
- "bevy_seedling",
- "dirs",
- "ehttp",
- "getrandom 0.3.4",
- "getrandom 0.4.3",
- "lightyear",
- "lightyear_transport",
- "metrics",
- "rand 0.10.2",
- "ratatui",
- "serde",
- "serde_json",
- "tachyonfx",
- "toml",
- "toml_edit 0.25.12+spec-1.1.0",
- "tron-zero-game",
- "tron-zero-server",
- "tron-zero-shared",
- "tron-zero-telemetry",
- "web-sys",
- "webbrowser",
-]
-
-[[package]]
-name = "tron-zero-game"
-version = "0.0.0"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "bevy_math",
- "bevy_platform",
- "glam 0.32.1",
- "tracing",
- "tron-zero-bots",
- "tron-zero-scene",
- "tron-zero-shared",
-]
-
-[[package]]
-name = "tron-zero-lab"
-version = "0.0.0"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "clap",
- "glam 0.32.1",
- "rayon",
- "serde",
- "serde_json",
- "tiny-skia",
- "toml",
- "tracy-client",
- "tron-zero-bots",
- "tron-zero-game",
- "tron-zero-scene",
- "tron-zero-shared",
-]
-
-[[package]]
-name = "tron-zero-nettest"
-version = "0.0.14"
-dependencies = [
- "bevy",
- "clap",
- "glam 0.32.1",
- "lightyear",
- "lightyear_transport",
- "serde_json",
- "tron-zero-bots",
- "tron-zero-client",
- "tron-zero-game",
- "tron-zero-server",
- "tron-zero-shared",
-]
-
-[[package]]
-name = "tron-zero-perf"
-version = "0.0.0"
-dependencies = [
- "clap",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
-name = "tron-zero-scene"
-version = "0.0.0"
-dependencies = [
- "glam 0.32.1",
- "serde",
- "toml",
- "tron-zero-bots",
- "tron-zero-shared",
-]
-
-[[package]]
-name = "tron-zero-server"
-version = "1.0.0"
-dependencies = [
- "aeronet_io",
- "aeronet_webtransport",
- "base64 0.22.1",
- "bevy",
- "bevy_replicon",
- "ctrlc",
- "ed25519-dalek",
- "lightyear",
- "lightyear_aeronet",
- "lightyear_transport",
- "metrics",
- "rand 0.10.2",
- "rayon",
- "serde",
- "serde_json",
- "time",
- "tokio",
- "toml",
- "tracing",
- "tron-zero-bots",
- "tron-zero-game",
- "tron-zero-scene",
- "tron-zero-shared",
- "tron-zero-telemetry",
- "ureq",
-]
-
-[[package]]
-name = "tron-zero-shared"
-version = "1.0.0"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "bevy_reflect",
- "glam 0.32.1",
- "lightyear",
- "postcard",
- "proptest",
- "serde",
-]
-
-[[package]]
-name = "tron-zero-telemetry"
-version = "1.0.0"
-dependencies = [
- "ehttp",
- "getrandom 0.4.3",
- "js-sys",
- "metrics",
- "metrics-opentelemetry",
- "opentelemetry",
- "opentelemetry-appender-tracing",
- "opentelemetry-otlp",
- "opentelemetry-proto",
- "opentelemetry_sdk",
- "rand 0.10.2",
- "reqwest",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

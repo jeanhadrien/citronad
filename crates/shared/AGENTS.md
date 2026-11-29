@@ -54,5 +54,5 @@ it, and what goes on the wire.
 
 ## Test
 
-`cargo nextest run -p tron-zero-shared` (unit, property, rollback; fast).
+`cargo nextest run -p citronad-shared` (unit, property, rollback; fast).
 A sim change usually changes lab goldens: see `../lab/AGENTS.md`.

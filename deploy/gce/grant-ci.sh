@@ -5,24 +5,24 @@
 #   deploy/gce/grant-ci.sh
 #
 # It changes who may act as `github-deploy` in the project, so read it first. Idempotent.
-# The `github` Workload Identity pool and `github-deploy` already exist (the JS project's
-# CI); this adds the Rust repository to them. `github-deploy` already holds
-# artifactregistry.writer (image push) and serviceAccountUser.
+# It expects the `github` Workload Identity pool (provider `github-provider`) and
+# `github-deploy` to exist, `github-deploy` holding artifactregistry.writer (image push)
+# and serviceAccountUser; this adds the repository to them.
 set -euo pipefail
 
-PROJECT="${PROJECT:-tron-zero-js}"
+PROJECT="${PROJECT:-citronad-game}"
 ZONE="${ZONE:-europe-west1-b}"
-VM="${VM:-tron-zero-eu}"
+VM="${VM:-citronad-eu}"
 OWNER="${OWNER:-jeanhadrien}"
-REPO="${REPO:-tron-zero-rust}"
+REPO="${REPO:-citronad-rust}"
 DEPLOY_SA="github-deploy@${PROJECT}.iam.gserviceaccount.com"
 NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
 POOL="projects/${NUMBER}/locations/global/workloadIdentityPools/github"
 
-# 1. The pool provider only accepts tokens from the JS repository: allow this one too.
+# 1. The pool provider accepts tokens from this repository only.
 gcloud iam workload-identity-pools providers update-oidc github-provider \
   --project "$PROJECT" --location global --workload-identity-pool github \
-  --attribute-condition "assertion.repository_owner=='${OWNER}' && (assertion.repository=='${OWNER}/tron-zero-js' || assertion.repository=='${OWNER}/${REPO}')"
+  --attribute-condition "assertion.repository_owner=='${OWNER}' && assertion.repository=='${OWNER}/${REPO}'"
 
 # 2. This repository may act as the deploy service account.
 gcloud iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --project "$PROJECT" \

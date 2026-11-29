@@ -23,7 +23,7 @@ end-to-end test of the netcode. Also the simulated humans of the benchmarks.
 
 ## Rules
 
-- `cargo nextest run -p tron-zero-nettest` takes about two minutes and binds
+- `cargo nextest run -p citronad-nettest` takes about two minutes and binds
   real UDP ports. Run it once, alone, at the end of a change a client can
   observe (server, client, protocol).
 - Never run two copies at once, including from parallel agents or worktrees:

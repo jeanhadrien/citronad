@@ -143,7 +143,7 @@ impl PacketHeaderManager {
         }
     }
 
-    // TRON PATCH: read-only accessor for `Transport::packet_loss`.
+    // CITRONAD PATCH: read-only accessor for `Transport::packet_loss`.
     pub(crate) fn packet_loss(&self) -> f32 {
         self.stats_manager.packet_loss()
     }

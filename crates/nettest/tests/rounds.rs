@@ -14,9 +14,9 @@
 use std::time::Duration;
 
 use bevy::input::keyboard::KeyCode;
+use citronad_nettest::{Net, serial};
 use shared::protocol::RespawnOutcome;
 use shared::{EndRules, MatchPhase, MatchRules, Respawn};
-use tron_zero_nettest::{Net, serial};
 
 const WAIT: Duration = Duration::from_secs(20);
 

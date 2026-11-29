@@ -32,4 +32,4 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Clippy (client with the workbench feature)
-        run: cargo clippy -p tron-zero-client --features workbench --all-targets --locked -- -D warnings
+        run: cargo clippy -p citronad-client --features workbench --all-targets --locked -- -D warnings

@@ -12,16 +12,16 @@ Day-to-day development on Windows. Builds run natively on Windows for fast itera
 
 ## Repo location
 
-`C:\dev\tron-zero-rust` — the Windows filesystem. Editable from WSL at `/mnt/c/dev/tron-zero-rust`, but **run all cargo commands from Windows**. WSL's 9P bridge can write inconsistent mtimes that force cargo to recompile everything; staying on the Windows side for builds avoids that.
+`C:\dev\citronad-rust` — the Windows filesystem. Editable from WSL at `/mnt/c/dev/citronad-rust`, but **run all cargo commands from Windows**. WSL's 9P bridge can write inconsistent mtimes that force cargo to recompile everything; staying on the Windows side for builds avoids that.
 
 ## The dev loop
 
-From PowerShell / Windows Terminal, in `C:\dev\tron-zero-rust`:
+From PowerShell / Windows Terminal, in `C:\dev\citronad-rust`:
 
 ```
-cargo run -p tron-zero-client --features dev   # builds + runs the client (opens a window)
-cargo run -p tron-zero-server     # builds + runs the headless server
-cargo check -p tron-zero-client   # type-check only, no codegen — fastest feedback
+cargo run -p citronad-client --features dev   # builds + runs the client (opens a window)
+cargo run -p citronad-server     # builds + runs the headless server
+cargo check -p citronad-client   # type-check only, no codegen — fastest feedback
 cargo clippy --workspace --all-targets -- -D warnings   # the lint gate
 cargo fmt -- --check
 cargo nextest run --workspace    # tests (config: .config/nextest.toml)
@@ -48,14 +48,14 @@ binaries fails.
 
 ```
 bacon                 # clippy over the workspace (the lint gate), the default
-bacon test            # cargo nextest run -p tron-zero-shared
+bacon test            # cargo nextest run -p citronad-shared
 bacon server          # restart the server on each change
 bacon client          # restart the client (dev feature) on each change
 ```
 
 Inside bacon, `?` lists the keys (`c` clippy, `t` test, `q` quit);
-`bacon test -- -p tron-zero-lab` targets another package. Set
-`TRON_BOT_DEBUG=1` first for the bot overlay. Split panes in Windows Terminal
+`bacon test -- -p citronad-lab` targets another package. Set
+`CITRONAD_BOT_DEBUG=1` first for the bot overlay. Split panes in Windows Terminal
 with `Alt+Shift+D` / `Alt+Shift+-`.
 
 Typical setup: one pane on `bacon` (a clean pane means CI's lint gate passes),
@@ -75,16 +75,16 @@ If a build mysteriously rebuilds from scratch, you probably touched the repo fro
 
 ## Targets
 
-- `tron-zero-shared` — lib, the simulation core (no transport, no rendering).
-- `tron-zero-bots` — lib, the bot brain.
-- `tron-zero-scene` — lib, scenes, tutorial steps and a room config's game tables.
-- `tron-zero-game` — lib, the game as ECS systems shared by the server, the client's local play and the lab.
-- `tron-zero-server` — lib + bin, headless server.
-- `tron-zero-client` — lib + bin, rendering and UI; the lib holds the logic so tests can drive it without a window.
-- `tron-zero-lab` — lib + bin, headless deterministic scenario runner (see below).
-- `tron-zero-nettest` — lib + tests, real server and clients over loopback UDP (see below).
-- `tron-zero-telemetry` — lib, OTLP export (see § Telemetry).
-- `tron-zero-perf` — bin, benchmarks and profiling (see § Benchmarks).
+- `citronad-shared` — lib, the simulation core (no transport, no rendering).
+- `citronad-bots` — lib, the bot brain.
+- `citronad-scene` — lib, scenes, tutorial steps and a room config's game tables.
+- `citronad-game` — lib, the game as ECS systems shared by the server, the client's local play and the lab.
+- `citronad-server` — lib + bin, headless server.
+- `citronad-client` — lib + bin, rendering and UI; the lib holds the logic so tests can drive it without a window.
+- `citronad-lab` — lib + bin, headless deterministic scenario runner (see below).
+- `citronad-nettest` — lib + tests, real server and clients over loopback UDP (see below).
+- `citronad-telemetry` — lib, OTLP export (see § Telemetry).
+- `citronad-perf` — bin, benchmarks and profiling (see § Benchmarks).
 - `server-manager/` — Bun/TypeScript lobby service (see its README).
 
 The browser client (`wasm32-unknown-unknown`) is built with `web/build.ps1` / `web/build.sh`; see `web/README.md` and `docs/guides/building.md`.
@@ -104,17 +104,17 @@ ping**. The dev profile already builds dependencies at `opt-level = 3` and our
 crates at 1 (see `Cargo.toml`), so it is playable and shares `target/` with
 `bacon`; use `release` only if the frame rate disappoints.
 
-Environment variables (all opt-in, read by the client; `TRON_BOT_DEBUG=1` is read by both server and client and enables the bot overlay):
+Environment variables (all opt-in, read by the client; `CITRONAD_BOT_DEBUG=1` is read by both server and client and enables the bot overlay):
 
 | Variable | Effect |
 |----------|--------|
-| `TRON_SIM_LATENCY_MS` | Simulated **round-trip** latency. `just play` reads it at startup and defaults it to 20; `0` disables. Unset disables only a bare `cargo run`. |
-| `TRON_TICK_HZ` | Tick rate of the session, read by the server and the client (`just play` passes it to both; they must agree, a mismatch is refused with the server's rate). Default 120. The tutorial (a local game of the client) and the lab run at 120 only. The workbench Session tab restarts the hosted room at another rate. |
-| `TRON_SIM_JITTER_MS` | Uniform ± jitter applied to each direction. |
-| `TRON_SIM_LOSS_PCT` | Packet loss percentage applied to each direction. |
-| `TRON_AUTOCONNECT` | `host:port` to join at startup; retries every 1.5 s until the server is up. Any menu action by hand (Cancel, Disconnect, Quit) turns it off, as does reaching play once. |
-| `TRON_CONFIG_FILE` | Use this settings file instead of the platform one. |
-| `TRON_TUTORIAL` | Play this step file instead of the shipped tutorial (desktop client only; `docs/guides/run.md` § 1c). |
+| `CITRONAD_SIM_LATENCY_MS` | Simulated **round-trip** latency. `just play` reads it at startup and defaults it to 20; `0` disables. Unset disables only a bare `cargo run`. |
+| `CITRONAD_TICK_HZ` | Tick rate of the session, read by the server and the client (`just play` passes it to both; they must agree, a mismatch is refused with the server's rate). Default 120. The tutorial (a local game of the client) and the lab run at 120 only. The workbench Session tab restarts the hosted room at another rate. |
+| `CITRONAD_SIM_JITTER_MS` | Uniform ± jitter applied to each direction. |
+| `CITRONAD_SIM_LOSS_PCT` | Packet loss percentage applied to each direction. |
+| `CITRONAD_AUTOCONNECT` | `host:port` to join at startup; retries every 1.5 s until the server is up. Any menu action by hand (Cancel, Disconnect, Quit) turns it off, as does reaching play once. |
+| `CITRONAD_CONFIG_FILE` | Use this settings file instead of the platform one. |
+| `CITRONAD_TUTORIAL` | Play this step file instead of the shipped tutorial (desktop client only; `docs/guides/run.md` § 1c). |
 | `MANAGER_URL` | Lobby base URL for the server browser (see Settings file for precedence). |
 
 Any of these can live in a `.env` at the repo root instead of your shell: `just`
@@ -122,7 +122,7 @@ loads it (`set dotenv-load` in the justfile) into every recipe and the processes
 it starts, so one file covers cmd, PowerShell and bash, with no `set VAR=x` /
 `$env:VAR = 'x'` difference between them. Copy `.env.example` to `.env` and
 uncomment what you need (`.env` is gitignored). A variable set in your shell wins
-over the file, so `TRON_TICK_HZ=60 just play` still overrides it; a bare
+over the file, so `CITRONAD_TICK_HZ=60 just play` still overrides it; a bare
 `cargo run` outside `just` reads neither.
 
 Server game settings (room name and capacity, match rules, bot roster) come
@@ -152,7 +152,7 @@ measured `ping`.
 
 `just play` and `just client` build the client with the cargo feature
 `workbench` (desktop only; the web build never enables it, and a plain
-`cargo run -p tron-zero-client` does not have it: add `--features workbench`,
+`cargo run -p citronad-client` does not have it: add `--features workbench`,
 with `--release` too). **F10** opens the panel (not while a key is being
 rebound, the chat box is open or a panel field has the keyboard; nothing else
 is bound to F10). It is egui, over the game; a click or a key the panel takes
@@ -237,16 +237,16 @@ the endpoint:
    holds local port 4318 (on Rancher Desktop a `wslrelay` listener can sit
    there without answering), it forwards `14318:4318` instead.
 4. Otherwise the command runs with telemetry off; one line says so, and
-   `TRON_TELEMETRY=off` keeps a release client off the public endpoint.
+   `CITRONAD_TELEMETRY=off` keeps a release client off the public endpoint.
 
-The client of `just play` runs the wrapper with `TRON_OTEL_REUSE=1`: it never
+The client of `just play` runs the wrapper with `CITRONAD_OTEL_REUSE=1`: it never
 forwards itself, it waits up to 15 s for step 2 (the server's forward), so
 both export to the same collector.
 
 The local backend is SigNoz in the Rancher Desktop cluster (context
 `rancher-desktop`). Its UI: `kubectl -n signoz port-forward svc/signoz
 8080:8080`, then <http://localhost:8080> (Metrics explorer, Logs; filter on
-`service.name = tron-zero-server` or `tron-zero-client`). A bare `cargo run`
+`service.name = citronad-server` or `citronad-client`). A bare `cargo run`
 of the server or a debug client exports only when you set the variable
 yourself.
 
@@ -259,8 +259,8 @@ yourself.
 
 What is sent: resource attributes `service.name`, `service.version`,
 `service.instance.id` (random per launch, never saved), `os.type`,
-`tron.protocol_id`, `tron.git_sha`, `tron.target`, `tron.ranked`,
-`tron.official`; the `server.*` metrics of `stats::metric` and Lightyear's
+`citronad.protocol_id`, `citronad.git_sha`, `citronad.target`, `citronad.ranked`,
+`citronad.official`; the `server.*` metrics of `stats::metric` and Lightyear's
 `transport/*`, `channel/*`, `packets/*`; WARN/ERROR events of our own crates,
 scrubbed (`telemetry::scrub`: addresses, home paths, user and host names; a
 record whose fields hold one is dropped). Never a player name, account,
@@ -277,7 +277,7 @@ publish systems, metric names) and `crates/telemetry/src/pull.rs`.
 
 Whether a launch exports (`telemetry::decide`, first match wins):
 
-| Build | `TRON_TELEMETRY=off` | `OTEL_EXPORTER_OTLP_ENDPOINT` | Result |
+| Build | `CITRONAD_TELEMETRY=off` | `OTEL_EXPORTER_OTLP_ENDPOINT` | Result |
 |-------|----------------------|-------------------------------|--------|
 | any | set | any | off |
 | any | unset | set | that endpoint |
@@ -298,7 +298,7 @@ Check the client path headless (no window), end to end:
 
 ```
 kubectl -n signoz port-forward svc/signoz-otel-collector 14318:4318
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318 cargo run -p tron-zero-client --example export_smoke
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318 cargo run -p citronad-client --example export_smoke
 ```
 
 It records made-up figures, a scrubbed warning and a caught panic, exports
@@ -313,12 +313,12 @@ clickhouse -- clickhouse-client -q ...`) look in
 The client persists the player name, turn key bindings, rider look (color,
 shape), theme, effects toggle, performance overlay level (F3), audio volumes and mute (F8), telemetry toggle, saved accounts
 and an optional `manager_url`
-to `client.json` in the platform config dir under `tron-zero\`
-(`%APPDATA%\tron-zero\client.json` on Windows; `TRON_CONFIG_FILE` overrides).
+to `client.json` in the platform config dir under `citronad\`
+(`%APPDATA%\citronad\client.json` on Windows; `CITRONAD_CONFIG_FILE` overrides).
 Preferences are written debounced and atomically after a change. Reading or writing can fail without
 consequence: a missing, corrupt or illegal file falls back to defaults and a
 failed save is only logged. Manager URL precedence: `MANAGER_URL` env, file,
-build-time `TRONZERO_MANAGER_URL`, `http://localhost:3001`.
+build-time `CITRONAD_MANAGER_URL`, `http://localhost:3001`.
 
 ## Lobby (server-manager)
 
@@ -347,12 +347,12 @@ when done) and a client pointed at the same manager.
 
 `crates/nettest` runs the real server app and real client app(s) in one
 process over loopback UDP, with Lightyear's link conditioner (latency, jitter,
-loss) and the client's own `TRON_SIM_*` uplink queue. Tests script key presses
+loss) and the client's own `CITRONAD_SIM_*` uplink queue. Tests script key presses
 and assert on the client/server traces.
 
 ```
-cargo nextest run -p tron-zero-nettest                                    # serialized, wall-clock
-cargo test -p tron-zero-nettest --test measure -- --ignored --nocapture   # arrival-margin table
+cargo nextest run -p citronad-nettest                                    # serialized, wall-clock
+cargo test -p citronad-nettest --test measure -- --ignored --nocapture   # arrival-margin table
 ```
 
 It uses wall-clock timing and an unseeded conditioner, so a failure should be
@@ -383,9 +383,9 @@ script = ["120 left", "200 right", "260 respawn"]
 ```
 
 ```
-cargo run -p tron-zero-lab -- crates/lab/scenarios/grind.toml --sample 60 --png grind.png
-cargo run -p tron-zero-lab -- my.toml --until 150 --view 1190,0,60 --png zoom.png
-cargo run -p tron-zero-lab -- my.toml --frames frames --every 30
+cargo run -p citronad-lab -- crates/lab/scenarios/grind.toml --sample 60 --png grind.png
+cargo run -p citronad-lab -- my.toml --until 150 --view 1190,0,60 --png zoom.png
+cargo run -p citronad-lab -- my.toml --frames frames --every 30
 ```
 
 Output is a JSONL trace (`turn`, `enter/leave_rubber_zone`, `slide_start/end`,
@@ -401,8 +401,8 @@ gets a seeded safe spawn. `respawn_after = 240` is the server's bot
 respawn delay. `scenarios/bot_duel.toml` is a weak bot against a strong one (the weak one dies and respawns):
 
 ```
-cargo run -p tron-zero-lab -- crates/lab/scenarios/bot_duel.toml --seed 7
-cargo run -p tron-zero-lab -- crates/lab/scenarios/bot_duel.toml --seed 7 --until 900 --png arena.png
+cargo run -p citronad-lab -- crates/lab/scenarios/bot_duel.toml --seed 7
+cargo run -p citronad-lab -- crates/lab/scenarios/bot_duel.toml --seed 7 --until 900 --png arena.png
 ```
 
 Each brain seeds its misjudgments (`noise`: it reads a wall as farther or a pocket
@@ -472,7 +472,7 @@ run stops when the match is over, `until` stays the hard cap (set it to at
 least `rounds * time_limit`).
 
 ```
-cargo run -p tron-zero-lab -- crates/lab/scenarios/rounds.toml --seed 7
+cargo run -p citronad-lab -- crates/lab/scenarios/rounds.toml --seed 7
 ```
 
 ### Tournaments (comparing bot builds)
@@ -489,10 +489,10 @@ says otherwise (tournament, tune and ladder alike); the report is identical
 whatever the thread count.
 
 ```
-cargo run --release -p tron-zero-lab -- tournament crates/lab/suites/rounds4.toml --quick
-cargo run --release -p tron-zero-lab -- tournament crates/lab/suites/ffa4.toml
-cargo run --release -p tron-zero-lab -- tournament crates/lab/suites/rounds4.toml --json rounds4.json
-cargo run --release -p tron-zero-lab -- tournament crates/lab/suites/ffa4.toml --no-noise --threads 4
+cargo run --release -p citronad-lab -- tournament crates/lab/suites/rounds4.toml --quick
+cargo run --release -p citronad-lab -- tournament crates/lab/suites/ffa4.toml
+cargo run --release -p citronad-lab -- tournament crates/lab/suites/rounds4.toml --json rounds4.json
+cargo run --release -p citronad-lab -- tournament crates/lab/suites/ffa4.toml --no-noise --threads 4
 ```
 
 `--quick` cuts the seed count to the suite's `quick_seeds` (default: an eighth of
@@ -615,8 +615,8 @@ penalties being negative weights. The candidate always plays; its seat rotates
 and the other seats take a window of the pool that moves with the seed.
 
 ```
-cargo run --release -p tron-zero-lab -- tune crates/lab/tuning/rounds4.tune.toml
-cargo run --release -p tron-zero-lab -- tune crates/lab/tuning/rounds4.tune.toml --out best.toml --json sweep.json
+cargo run --release -p citronad-lab -- tune crates/lab/tuning/rounds4.tune.toml
+cargo run --release -p citronad-lab -- tune crates/lab/tuning/rounds4.tune.toml --out best.toml --json sweep.json
 ```
 
 - Each parameter moves over its range (`[sweep] steps` values), the others at
@@ -646,7 +646,7 @@ wins more rounds than each lower one. The report says whether the ladder is
 monotonic; the roster is written either way.
 
 ```
-cargo run --release -p tron-zero-lab -- ladder crates/lab/tuning/duel.ladder.toml --out ladder.toml
+cargo run --release -p citronad-lab -- ladder crates/lab/tuning/duel.ladder.toml --out ladder.toml
 ```
 
 `strength = "duels"` (what the game's ladder uses) needs no pool: every
@@ -688,17 +688,17 @@ The lab measures builds from roster files (`roster = "builtin"` is this one);
 scenarios, puzzles and suites for a budget curve, and as the weakest end
 (`degrade_to`) of a ladder. No bot is defined twice.
 
-Tests: `cargo nextest run -p tron-zero-shared` (unit, property and rollback tests) and
-`cargo nextest run -p tron-zero-lab` (mechanics assertions + golden traces for every
+Tests: `cargo nextest run -p citronad-shared` (unit, property and rollback tests) and
+`cargo nextest run -p citronad-lab` (mechanics assertions + golden traces for every
 scenario; a scenario without a golden fails). After an intended behaviour change, regenerate goldens with
-`LAB_BLESS=1 cargo nextest run -p tron-zero-lab` and review the diff.
+`LAB_BLESS=1 cargo nextest run -p citronad-lab` and review the diff.
 
 ## Benchmarks (perf)
 
 `crates/perf` (binary `perf`, `crates/perf/AGENTS.md`) answers "did it get
 slower?": it plays a fixed workload the same way every time, folds the
-repeats and uploads the numbers to [Bencher](https://bencher.dev/perf/tron-zero-rust)
-(public project `tron-zero-rust`, testbed `jh-desktop`), so a regression shows
+repeats and uploads the numbers to [Bencher](https://bencher.dev/perf/citronad-rust)
+(public project `citronad-rust`, testbed `jh-desktop`), so a regression shows
 on a plot per commit. `just perf` and `just profile` only call it.
 
 A workload is a bench file (`crates/perf/benches/*.toml`, format in
@@ -792,7 +792,7 @@ profiler-cli load target\perf\<run>\lab\1.json.gz --with-samply
 profiler-cli thread list                          # threads by CPU: read every busy one
 profiler-cli thread select t-N
 profiler-cli thread samples                       # hot functions, self and total time
-profiler-cli thread functions --search tron_zero --limit 30
+profiler-cli thread functions --search citronad --limit 30
 profiler-cli thread samples-top-down --max-lines 60
 profiler-cli stop --all                           # always: the daemon locks the folder
 ```
@@ -838,7 +838,7 @@ used.
 ### Menu and localhost connection
 
 The client starts disconnected, with a menu over an empty grid (unless
-`TRON_AUTOCONNECT` is set, see above). Type a **Name** (16 characters max,
+`CITRONAD_AUTOCONNECT` is set, see above). Type a **Name** (16 characters max,
 saved), start the server separately, then open **Server browser** and click
 **Connect** on the localhost row (always listed first). It appears once a
 server answers a probe on `127.0.0.1` ports 5000-5003; the menu re-probes
@@ -848,7 +848,7 @@ too. A second
 local server needs its own `PORT` and `WEB_PORT` (e.g.
 `PORT=5002 WEB_PORT=5012`); 5001 is the default WebTransport port and never
 answers. The browser build cannot probe UDP, so it lists localhost
-only on a local dev host with `?TRON_CERT_DIGEST=` (see `docs/guides/run.md`). Full rooms show
+only on a local dev host with `?CITRONAD_CERT_DIGEST=` (see `docs/guides/run.md`). Full rooms show
 a disabled **Full** button. **Quit game** leaves the server first (so the rider
 is removed at once) and then exits; the window close button does the same.
 

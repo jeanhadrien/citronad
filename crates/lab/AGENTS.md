@@ -27,7 +27,7 @@ PNG. It also measures bots.
 
 ## Commands
 
-`cargo run --release -p tron-zero-lab -- <command>`; every command has `--help`.
+`cargo run --release -p citronad-lab -- <command>`; every command has `--help`.
 
 - `<scenario.toml>` — one scenario: JSONL trace, PNG, summary.
 - `tournament <suite.toml> --quick` — builds against each other, metric tables per build. `--quick` is the normal way to measure; full seed counts are for a rare final check.
@@ -50,7 +50,7 @@ PNG. It also measures bots.
 
 ## Tests
 
-- `cargo nextest run -p tron-zero-lab` (about 20 s): mechanics, golden traces, bot gates (`tests/gates.rs`, `tests/roster.rs`) with loose thresholds.
+- `cargo nextest run -p citronad-lab` (about 20 s): mechanics, golden traces, bot gates (`tests/gates.rs`, `tests/roster.rs`) with loose thresholds.
 - `tests/decisions.rs` checks every bot decision against `tests/decisions.expected`.
 - An intended change of behaviour re-blesses goldens: `LAB_BLESS=1` or `just bless`
   (add `LAB_BLESS_NO_BUMP=1` when the protocol version did not change; a

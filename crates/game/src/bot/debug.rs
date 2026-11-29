@@ -1,4 +1,4 @@
-//! `TRON_BOT_DEBUG` gate + [`shared::BotDebug`] snapshot builder.
+//! `CITRONAD_BOT_DEBUG` gate + [`shared::BotDebug`] snapshot builder.
 //!
 //! The runner reads the env var once at startup into [`BotDebugConfig`]
 //! ([`BotDebugConfig::from_map`]; this crate reads no env). When disabled (the default)
@@ -16,7 +16,7 @@ use bots::planner::Report;
 use bots::world::{RiderSnapshot, WorldSnapshot};
 
 /// Env var gating the bot debug overlay, server writer included.
-pub const BOT_DEBUG_ENV: &str = "TRON_BOT_DEBUG";
+pub const BOT_DEBUG_ENV: &str = "CITRONAD_BOT_DEBUG";
 
 /// Writer gate, read once at startup by the runner.
 #[derive(Resource, Clone, Copy, Debug, Default)]

@@ -1,8 +1,8 @@
-//! Tron Zero — headless game server.
+//! Citronad — headless game server.
 //!
 //! Runs the authoritative simulation, replicates state to clients and executes
 //! their turn commands. The library holds all gameplay wiring so integration
-//! tests (`tron-zero-nettest`) run the same app as `main.rs`.
+//! tests (`citronad-nettest`) run the same app as `main.rs`.
 
 pub mod admission;
 pub mod announce;

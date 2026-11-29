@@ -34,17 +34,17 @@ use crate::stats::{FrameStats, NetStats};
 /// otherwise. Public and unauthenticated: the collector trusts nothing a
 /// client sends (allowlists, size and rate limits).
 pub const PUBLIC_ENDPOINT: &str = "https://telemetry.tronzero.dev";
-/// `TRON_TELEMETRY=off` (or `0`, `false`, `no`) turns telemetry off for this
+/// `CITRONAD_TELEMETRY=off` (or `0`, `false`, `no`) turns telemetry off for this
 /// launch, whatever the build and the toggle say.
-pub const SWITCH_ENV: &str = "TRON_TELEMETRY";
+pub const SWITCH_ENV: &str = "CITRONAD_TELEMETRY";
 /// What is sent and what never is, linked from Settings.
-pub const PRIVACY_URL: &str = "https://github.com/jeanhadrien/tron-zero-rust/blob/main/PRIVACY.md";
+pub const PRIVACY_URL: &str = "https://github.com/jeanhadrien/citronad-rust/blob/main/PRIVACY.md";
 /// Every exported metric name starts with this; nothing else in the process
 /// (a hosted server's `server.*`, Lightyear's `transport/*`) is recorded.
 pub const METRIC_PREFIX: &str = "client.";
 /// Crates whose WARN/ERROR events are exported. Not the hosted server (its
 /// own telemetry), not libraries (network crates log peer addresses).
-const LOG_TARGETS: &[&str] = &["tron_zero_client", "tron_zero_shared"];
+const LOG_TARGETS: &[&str] = &["citronad_client", "citronad_shared"];
 /// Seconds between two samples of the slow figures (network, screen).
 const SAMPLE_SECS: f64 = 1.0;
 
@@ -186,7 +186,7 @@ pub fn session_ended(reason: DisconnectReason, length: Duration) {
 /// Why this launch exports nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OffReason {
-    /// `TRON_TELEMETRY=off`.
+    /// `CITRONAD_TELEMETRY=off`.
     Switch,
     /// A debug build without `OTEL_EXPORTER_OTLP_ENDPOINT`.
     DevBuild,
@@ -201,7 +201,7 @@ impl OffReason {
     /// The Settings note under the disabled toggle.
     pub fn note(self) -> &'static str {
         match self {
-            Self::Switch => "Off for this launch (TRON_TELEMETRY=off).",
+            Self::Switch => "Off for this launch (CITRONAD_TELEMETRY=off).",
             Self::DevBuild => "Off in development builds (no OTEL_EXPORTER_OTLP_ENDPOINT).",
             Self::LocalPage => "Off on a local page (no OTEL_EXPORTER_OTLP_ENDPOINT parameter).",
             Self::Failed => "Unavailable in this launch.",
@@ -216,7 +216,7 @@ pub struct Inputs<'a> {
     pub release: bool,
     /// A browser build on a local dev host (`platform::served_locally`).
     pub local_page: bool,
-    /// `TRON_TELEMETRY`.
+    /// `CITRONAD_TELEMETRY`.
     pub switch: Option<&'a str>,
     /// `OTEL_EXPORTER_OTLP_ENDPOINT`.
     pub endpoint: Option<&'a str>,
@@ -224,7 +224,7 @@ pub struct Inputs<'a> {
 
 /// Whether and where this launch exports. First match wins:
 ///
-/// | `TRON_TELEMETRY` | endpoint var | build / page       | result            |
+/// | `CITRONAD_TELEMETRY` | endpoint var | build / page       | result            |
 /// |------------------|--------------|--------------------|-------------------|
 /// | `off`            | any          | any                | off               |
 /// | unset / other    | set          | any                | that endpoint     |

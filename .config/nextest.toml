@@ -6,7 +6,7 @@
 nettest = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = "package(tron-zero-nettest)"
+filter = "package(citronad-nettest)"
 test-group = "nettest"
 # Wall-clock and unseeded loss: retry once; a pass on retry shows as FLAKY.
 retries = 1

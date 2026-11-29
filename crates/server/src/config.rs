@@ -6,7 +6,7 @@
 //!
 //! ```toml
 //! [server]
-//! name = "Tron Zero"
+//! name = "Citronad"
 //! max_players = 10            # humans; bots do not count
 //!
 //! # [match], [round], [bots], [physics], [arena]: the game's tables, read by
@@ -32,7 +32,7 @@
 //! [session]                   # optional table
 //! tick_hz = 120               # optional, ticks per second (120 by default). A
 //!                             # property of the session: clients must run the
-//!                             # same rate (`TRON_TICK_HZ`); the env var of the
+//!                             # same rate (`CITRONAD_TICK_HZ`); the env var of the
 //!                             # same name overrides this key. Not a number a
 //!                             # timestep can be made of (0, negative, NaN):
 //!                             # the default is kept, with a warning.

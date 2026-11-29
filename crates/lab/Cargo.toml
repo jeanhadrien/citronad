@@ -1,15 +1,15 @@
 [package]
-name = "tron-zero-lab"
+name = "citronad-lab"
 version = "0.0.0"
 edition = "2024"
 publish = false
 description = "Headless, deterministic scenario runner for the shared sim (traces + PNG)."
 
 [dependencies]
-shared = { path = "../shared", package = "tron-zero-shared" }
-bots = { path = "../bots", package = "tron-zero-bots" }
-scene = { path = "../scene", package = "tron-zero-scene" }
-game = { path = "../game", package = "tron-zero-game" }
+shared = { path = "../shared", package = "citronad-shared" }
+bots = { path = "../bots", package = "citronad-bots" }
+scene = { path = "../scene", package = "citronad-scene" }
+game = { path = "../game", package = "citronad-game" }
 bevy_app.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true

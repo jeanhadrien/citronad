@@ -2,8 +2,8 @@
 //! windowed, vsync off, joining by itself and idling (then spectating). It
 //! records every frame from launch, tagged by view (menu, connecting,
 //! riding...), up to `secs` in all: a bench file sets `secs` to cover a whole
-//! match. It writes its frame times (`TRON_BENCH_BMF`) when the server's BMF
-//! appears (`TRON_BENCH_STOP`) or the session ends. The bench client never
+//! match. It writes its frame times (`CITRONAD_BENCH_BMF`) when the server's BMF
+//! appears (`CITRONAD_BENCH_STOP`) or the session ends. The bench client never
 //! opens the menu itself, so `menu` holds at most the frames before the
 //! autoconnect closes it.
 //!
@@ -37,15 +37,18 @@ pub fn command(
     let log = dir.join(format!("{n}.log"));
     let mut cmd = crate::run::command(exe, &log)?;
     let [width, height] = settings.resolution;
-    cmd.env("TRON_AUTOCONNECT", format!("127.0.0.1:{port}"))
-        .env("TRON_BENCH_BMF", arg(bmf))
-        .env("TRON_BENCH_STOP", arg(stop))
-        .env("TRON_BENCH_SECS", settings.secs.to_string())
-        .env("TRON_BENCH_RESOLUTION", format!("{width}x{height}"))
+    cmd.env("CITRONAD_AUTOCONNECT", format!("127.0.0.1:{port}"))
+        .env("CITRONAD_BENCH_BMF", arg(bmf))
+        .env("CITRONAD_BENCH_STOP", arg(stop))
+        .env("CITRONAD_BENCH_SECS", settings.secs.to_string())
+        .env("CITRONAD_BENCH_RESOLUTION", format!("{width}x{height}"))
         // The sounds: the built exe has no `assets/` beside it.
         .env("BEVY_ASSET_ROOT", arg(&crate::root().join("crates/client")));
     if ctx.bench.humans.rtt_ms > 0 {
-        cmd.env("TRON_SIM_LATENCY_MS", ctx.bench.humans.rtt_ms.to_string());
+        cmd.env(
+            "CITRONAD_SIM_LATENCY_MS",
+            ctx.bench.humans.rtt_ms.to_string(),
+        );
     }
     Ok(cmd)
 }

@@ -23,7 +23,7 @@ same code. It also plays the tutorial and a practice match as a local game
 
 ## Map
 
-- `connection` — session lifecycle, readiness, autoconnect, quit. `sim` — latency simulator (`TRON_SIM_*`).
+- `connection` — session lifecycle, readiness, autoconnect, quit. `sim` — latency simulator (`CITRONAD_SIM_*`).
 - `input/` — key queue, `TurnOutbox` (redundant turn delivery). `look` — rider color and shape.
 - `play` — what the in-game UI reads whatever feeds the game: `LocalRider`, `PlayMode`, `OnScreen` (a game is on screen), `LocalKind`, `GameView`.
 - `local/` — the local game (tutorial and practice): start, the human's input and respawns, kill feed, pause, `stop`.
@@ -36,7 +36,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `stats` — `FrameStats`, `NetStats`, `GraphHistory`, `RemoteServerStats`.
 - `telemetry` — client export; `decide` documents whether and where it sends.
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank` and previews a voice through `VoicePreview`). Each tab's Save writes into the file its defaults come from, through `source` (const literals, `toml_edit` for TOML): the workbench's only write paths into the repository. The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
-- `bench` — benchmark mode (`TRON_BENCH_*`; `crates/perf`'s `client-frame`).
+- `bench` — benchmark mode (`CITRONAD_BENCH_*`; `crates/perf`'s `client-frame`).
 - `theme` — design tokens; new UI uses them.
 - `audio/` — `bevy_seedling` graph (buses = pools; the music bus is two, stems through the music filter and stingers beside it), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table). Spec: `docs/specs/audio.md`.
 
@@ -116,7 +116,7 @@ same code. It also plays the tutorial and a practice match as a local game
 
 ## Test
 
-- `cargo check -p tron-zero-client` and clippy are the fast loop. Unit tests cover UI state, not pixels.
+- `cargo check -p citronad-client` and clippy are the fast loop. Unit tests cover UI state, not pixels.
 - `tests/local_tutorial.rs` plays every shipped step's `solution` through real
   key presses, and a short practice match. What an online client observes is
   tested through `nettest`.

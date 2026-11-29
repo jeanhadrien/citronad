@@ -130,7 +130,7 @@ fn refuse_rate(hz: f64) -> Result<(), String> {
     if (hz - shared::TICK_HZ).abs() > f64::EPSILON {
         return Err(format!(
             "The tutorial runs at {} Hz and this client at {hz} Hz: restart the client \
-             without TRON_TICK_HZ (or Restart room at {} Hz) to play it.",
+             without CITRONAD_TICK_HZ (or Restart room at {} Hz) to play it.",
             shared::TICK_HZ,
             shared::TICK_HZ
         ));

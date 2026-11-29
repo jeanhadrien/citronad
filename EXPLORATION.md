@@ -1,6 +1,6 @@
 # Armagetron Advanced exploration
 
-Source-grounded ideas for Tron Zero, investigated on **2026-09-30**.
+Source-grounded ideas for Citronad, investigated on **2026-09-30**.
 
 Upstream: [ArmagetronAd/armagetronad](https://github.com/ArmagetronAd/armagetronad).
 Snapshot: [`2186c8c145593800e1c030b379baffc781bd2ff8`](https://github.com/ArmagetronAd/armagetronad/tree/2186c8c145593800e1c030b379baffc781bd2ff8),
@@ -10,15 +10,15 @@ to that snapshot.
 This is a source investigation, not a playtest or a commitment to implement
 everything. Implementation code, configuration, schemas, and example maps were
 examined; neither game was built or run. "Could implement" suggestions are our
-design proposals, not claims about features already working in Tron Zero.
+design proposals, not claims about features already working in Citronad.
 
 ## Starting point and important differences
 
 The Rust worktree was inspected, including its current uncommitted changes.
 The original rewrite plan (since removed) was not treated as proof of implementation. The original JS game's
-implementation in `..\tron-zero-js` was also consulted.
+implementation in `..\citronad-game` was also consulted.
 
-| Area | Current Tron Zero baseline | What upstream adds |
+| Area | Current Citronad baseline | What upstream adds |
 |---|---|---|
 | Movement | Continuous movement, four headings, one turn per tick; left/right input only | Brake reservoir, configurable turn delay and speed cost, more driving axes |
 | Speed | Side proximity gives a slide boost; speed decays in open space | Distance-sensitive acceleration, wall ownership modifiers, tunnel/slingshot and breakaway boosts |
@@ -43,7 +43,7 @@ evidence of existing brake physics. Restore useful JS behavior before replacing
 it with an upstream-inspired version.
 
 **Do not overwrite the current feel by accident.** Upstream's rubber, speed
-units, acceleration curves, and trail lifecycle differ from Tron Zero's. Keep
+units, acceleration curves, and trail lifecycle differ from Citronad's. Keep
 the existing rules as a default profile; introduce physics changes as explicit
 presets. In particular, upstream rubber tracks usage, whereas our `Rubber`
 tracks remaining capacity, so the meter conventions are opposite.

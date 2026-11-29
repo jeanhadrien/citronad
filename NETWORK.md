@@ -3,8 +3,8 @@
 This file
 lists only what is **open**. What is implemented, how it works and the measured
 numbers are in `docs/specs/netcode-design.md`; the headless harness is
-`crates/nettest` (`cargo nextest run -p tron-zero-nettest`; arrival measurements with
-`cargo test -p tron-zero-nettest --test measure -- --ignored --nocapture`).
+`crates/nettest` (`cargo nextest run -p citronad-nettest`; arrival measurements with
+`cargo test -p citronad-nettest --test measure -- --ignored --nocapture`).
 
 ## Needs a decision from JH
 

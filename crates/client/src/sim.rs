@@ -2,9 +2,9 @@
 //!
 //! Driven by environment variables so it can never be on by accident:
 //!
-//! - `TRON_SIM_LATENCY_MS`: target **round-trip** time added to the link.
-//! - `TRON_SIM_JITTER_MS`: uniform +/- jitter applied to each direction.
-//! - `TRON_SIM_LOSS_PCT`: packet loss percentage applied to each direction.
+//! - `CITRONAD_SIM_LATENCY_MS`: target **round-trip** time added to the link.
+//! - `CITRONAD_SIM_JITTER_MS`: uniform +/- jitter applied to each direction.
+//! - `CITRONAD_SIM_LOSS_PCT`: packet loss percentage applied to each direction.
 //!
 //! Lightyear's link conditioner only delays what a peer *receives*, so on its
 //! own it would shape one direction. To make a client-only simulation
@@ -36,7 +36,7 @@ pub struct NetSim {
 }
 
 impl NetSim {
-    /// Read the `TRON_SIM_*` variables; `None` when nothing is requested.
+    /// Read the `CITRONAD_SIM_*` variables; `None` when nothing is requested.
     pub fn from_env() -> Option<Self> {
         Self::from_lookup(&crate::platform::env_var)
     }
@@ -56,9 +56,9 @@ impl NetSim {
             }
         };
         let sim = Self {
-            rtt_ms: number("TRON_SIM_LATENCY_MS").round() as u64,
-            jitter_ms: number("TRON_SIM_JITTER_MS").round() as u64,
-            loss: (number("TRON_SIM_LOSS_PCT") as f32 / 100.0).min(1.0),
+            rtt_ms: number("CITRONAD_SIM_LATENCY_MS").round() as u64,
+            jitter_ms: number("CITRONAD_SIM_JITTER_MS").round() as u64,
+            loss: (number("CITRONAD_SIM_LOSS_PCT") as f32 / 100.0).min(1.0),
         };
         (sim.rtt_ms > 0 || sim.jitter_ms > 0 || sim.loss > 0.0).then_some(sim)
     }
@@ -180,7 +180,7 @@ mod tests {
     fn nothing_requested_means_no_simulation() {
         assert_eq!(NetSim::from_lookup(&lookup(&[])), None);
         assert_eq!(
-            NetSim::from_lookup(&lookup(&[("TRON_SIM_LATENCY_MS", "0")])),
+            NetSim::from_lookup(&lookup(&[("CITRONAD_SIM_LATENCY_MS", "0")])),
             None
         );
     }
@@ -188,9 +188,9 @@ mod tests {
     #[test]
     fn parses_latency_jitter_and_loss() {
         let sim = NetSim::from_lookup(&lookup(&[
-            ("TRON_SIM_LATENCY_MS", "80"),
-            ("TRON_SIM_JITTER_MS", "10"),
-            ("TRON_SIM_LOSS_PCT", "2"),
+            ("CITRONAD_SIM_LATENCY_MS", "80"),
+            ("CITRONAD_SIM_JITTER_MS", "10"),
+            ("CITRONAD_SIM_LOSS_PCT", "2"),
         ]))
         .unwrap();
         assert_eq!((sim.rtt_ms, sim.jitter_ms), (80, 10));
@@ -202,9 +202,9 @@ mod tests {
     #[test]
     fn garbage_values_are_ignored() {
         let sim = NetSim::from_lookup(&lookup(&[
-            ("TRON_SIM_LATENCY_MS", "20"),
-            ("TRON_SIM_JITTER_MS", "lots"),
-            ("TRON_SIM_LOSS_PCT", "-5"),
+            ("CITRONAD_SIM_LATENCY_MS", "20"),
+            ("CITRONAD_SIM_JITTER_MS", "lots"),
+            ("CITRONAD_SIM_LOSS_PCT", "-5"),
         ]))
         .unwrap();
         assert_eq!((sim.rtt_ms, sim.jitter_ms, sim.loss), (20, 0, 0.0));

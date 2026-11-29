@@ -1,12 +1,12 @@
 [package]
-name = "tron-zero-client"
+name = "citronad-client"
 version = "1.0.0"
 edition = "2024"
 
 [dependencies]
-shared = { path = "../shared", package = "tron-zero-shared" }
+shared = { path = "../shared", package = "citronad-shared" }
 # The game as ECS systems: a local game (tutorial, practice) runs in the client's own world.
-game = { path = "../game", package = "tron-zero-game" }
+game = { path = "../game", package = "citronad-game" }
 # Rendering: a 3D world (Camera3d, bevy_pbr, gizmos); the UI is the ratatui
 # grid (`tui/`) and bevy_egui. Spelled out instead of the "2d" / "default_app"
 # bundles to leave out what they add:
@@ -45,7 +45,7 @@ bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_c
 # Opens PRIVACY.md from Settings ("What is sent").
 webbrowser = "1"
 # The client export (`telemetry.rs`), native and wasm alike.
-telemetry = { path = "../telemetry", package = "tron-zero-telemetry", features = ["pull"] }
+telemetry = { path = "../telemetry", package = "citronad-telemetry", features = ["pull"] }
 # The facade the figures are published to (same version as Lightyear's).
 metrics = "0.24"
 # Terminal-style UI (`tui/`): ratatui buffers drawn by a GPU glyph-atlas grid.
@@ -77,7 +77,7 @@ tachyonfx = { version = "0.25", default-features = false, features = ["std", "wa
 # Native: raw UDP and a config file in the platform config dir.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Only `embedded`: the "Host a server" button (`host.rs`).
-server = { path = "../server", package = "tron-zero-server" }
+server = { path = "../server", package = "citronad-server" }
 lightyear = { workspace = true, features = ["udp"] }
 bevy = { workspace = true, features = ["multi_threaded", "x11", "wayland"] }
 dirs = "6"

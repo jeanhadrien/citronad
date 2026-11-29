@@ -164,7 +164,7 @@ fn arena_vec(size: ArenaSize, look: &ArenaLookParams) -> Vec4 {
 
 impl Material2d for FogMaterial {
     fn fragment_shader() -> ShaderRef {
-        "embedded://tron_zero_client/render/fog.wgsl".into()
+        "embedded://citronad_client/render/fog.wgsl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {

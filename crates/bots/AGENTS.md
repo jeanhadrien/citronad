@@ -74,7 +74,7 @@ serves every bot, whoever runs it.
 
 ## Test and measure
 
-- `cargo nextest run -p tron-zero-bots` for unit logic.
+- `cargo nextest run -p citronad-bots` for unit logic.
 - Behaviour is measured in the lab, not asserted here: `lab tournament <suite> --quick`
   and the gates in `crates/lab/tests/gates.rs`. See `../lab/AGENTS.md`.
 - Change a weight or constant for a measured reason, check the figure it should

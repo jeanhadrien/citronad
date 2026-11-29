@@ -3,7 +3,7 @@
 //! manager URL, ranked accounts).
 //!
 //! A small JSON file in the platform config dir (override with
-//! `TRON_CONFIG_FILE`). Reading or writing it can fail for ordinary reasons
+//! `CITRONAD_CONFIG_FILE`). Reading or writing it can fail for ordinary reasons
 //! (first run, read-only disk, hand-edit typos): every failure is logged and
 //! the game carries on with defaults / unsaved settings.
 
@@ -25,8 +25,8 @@ use crate::theme::{Theme, ThemeId};
 use crate::tui::grid::InterfaceScale;
 
 #[cfg(not(target_family = "wasm"))]
-const CONFIG_FILE_ENV: &str = "TRON_CONFIG_FILE";
-const APP_DIR: &str = "tron-zero";
+const CONFIG_FILE_ENV: &str = "CITRONAD_CONFIG_FILE";
+const APP_DIR: &str = "citronad";
 const FILE_NAME: &str = "client.json";
 
 /// On-disk shape. Every field is optional so older or hand-trimmed files
@@ -352,7 +352,7 @@ mod tests {
 
     fn temp_file(label: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("tron-zero-config-{}-{label}", std::process::id()));
+            std::env::temp_dir().join(format!("citronad-config-{}-{label}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("nested").join(FILE_NAME)
     }

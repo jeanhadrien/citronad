@@ -179,7 +179,7 @@ impl JoinRejection {
             Self::VersionMismatch { server } => {
                 match (rate_of_session_id(*server), rate_of_session_id(own)) {
                     (Some(hz), Some(_)) => format!(
-                        "Tick rate mismatch: the server runs at {hz} Hz, your client at another rate. Restart the client with TRON_TICK_HZ={hz} or pick another server."
+                        "Tick rate mismatch: the server runs at {hz} Hz, your client at another rate. Restart the client with CITRONAD_TICK_HZ={hz} or pick another server."
                     ),
                     _ => self.to_string(),
                 }

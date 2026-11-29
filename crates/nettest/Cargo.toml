@@ -1,18 +1,18 @@
 [package]
-name = "tron-zero-nettest"
+name = "citronad-nettest"
 version = "0.0.14"
 edition = "2024"
 publish = false
 description = "Headless server + client(s) over real UDP loopback with a link conditioner, for netcode tests."
 
 [dependencies]
-shared = { path = "../shared", package = "tron-zero-shared" }
+shared = { path = "../shared", package = "citronad-shared" }
 # Bot brains at the keys of the simulated humans (`humans`, benchmarks only).
-bots = { path = "../bots", package = "tron-zero-bots" }
+bots = { path = "../bots", package = "citronad-bots" }
 # `Human`, the marker the test server's riders carry.
-game = { path = "../game", package = "tron-zero-game" }
-tron-zero-server = { path = "../server" }
-tron-zero-client = { path = "../client" }
+game = { path = "../game", package = "citronad-game" }
+citronad-server = { path = "../server" }
+citronad-client = { path = "../client" }
 bevy.workspace = true
 glam.workspace = true
 lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "webtransport"] }

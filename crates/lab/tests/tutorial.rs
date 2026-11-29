@@ -5,9 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use citronad_lab::tutorial::{play, scenario};
+use citronad_lab::{EventKind, Lab};
 use scene::step::{BUILTIN, Fail, parse};
-use tron_zero_lab::tutorial::{play, scenario};
-use tron_zero_lab::{EventKind, Lab};
 
 const RIDERS: &str = include_str!("../../scene/fixtures/riders.toml");
 

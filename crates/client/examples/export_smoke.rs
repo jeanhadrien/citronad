@@ -5,20 +5,20 @@
 //!
 //! ```text
 //! OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318 \
-//!   cargo run -p tron-zero-client --example export_smoke
+//!   cargo run -p citronad-client --example export_smoke
 //! ```
 //!
-//! Then look for `service.name = tron-zero-client` and the printed session
+//! Then look for `service.name = citronad-client` and the printed session
 //! id in the backend (`docs/guides/dev.md`, Telemetry).
 
 use std::time::Duration;
 
 use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
-use tron_zero_client::connection::Session;
-use tron_zero_client::settings::PlayerName;
-use tron_zero_client::stats::{FrameStats, NetStats};
-use tron_zero_client::telemetry::{self, ConnectResult, DisconnectReason, TelemetryChoice};
+use citronad_client::connection::Session;
+use citronad_client::settings::PlayerName;
+use citronad_client::stats::{FrameStats, NetStats};
+use citronad_client::telemetry::{self, ConnectResult, DisconnectReason, TelemetryChoice};
 
 /// Long enough for the first periodic export (`telemetry::pull::FIRST_EXPORT_SECS`).
 const RUN_SECS: f64 = 12.0;
@@ -77,12 +77,12 @@ fn main() {
     telemetry::session_ended(DisconnectReason::Left, Duration::from_secs(95));
     // Exported, with the player's name and the address scrubbed.
     warn!(
-        target: "tron_zero_client",
+        target: "citronad_client",
         "Smoke test warning: Flynn lost contact with 10.1.2.3:5000"
     );
     // Not exported: neither a client target nor WARN.
-    warn!(target: "tron_zero_server", "Smoke test: server target, never exported");
-    info!(target: "tron_zero_client", "Smoke test: info, never exported");
+    warn!(target: "citronad_server", "Smoke test: server target, never exported");
+    info!(target: "citronad_client", "Smoke test: info, never exported");
 
     let start = std::time::Instant::now();
     while start.elapsed().as_secs_f64() < RUN_SECS {

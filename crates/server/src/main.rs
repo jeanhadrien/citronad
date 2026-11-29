@@ -1,20 +1,20 @@
-//! Tron Zero — headless game server entry point.
+//! Citronad — headless game server entry point.
 
 use bevy::prelude::*;
-use std::sync::Arc;
-use telemetry::{KeyValue, Telemetry};
-use tron_zero_server::{
+use citronad_server::{
     add_game, add_web, announce, bench, bot, config, new_app, ranked, stats, web,
 };
+use std::sync::Arc;
+use telemetry::{KeyValue, Telemetry};
 
 /// Crates whose WARN/ERROR events are exported as logs. Libraries are left
 /// out: the exporter's own HTTP stack would feed itself, and network crates
 /// log peer addresses.
 const LOG_TARGETS: &[&str] = &[
-    "tron_zero_server",
-    "tron_zero_shared",
-    "tron_zero_bots",
-    "tron_zero_scene",
+    "citronad_server",
+    "citronad_shared",
+    "citronad_bots",
+    "citronad_scene",
 ];
 
 /// Env vars whose presence makes the server ranked (read properly, with
@@ -155,12 +155,12 @@ fn main() {
     });
     // The bot debug gate is read once from the environment.
     let debug = bot::debug_from_env();
-    // `TRON_TICK_HZ` (dev loops) overrides the config's `[session] tick_hz`.
+    // `CITRONAD_TICK_HZ` (dev loops) overrides the config's `[session] tick_hz`.
     match shared::TickRate::from_env() {
         Ok(Some(hz)) => {
             let (rate, taken) = config.tick_rate().or_keep(hz);
             if !taken {
-                tracing::warn!(hz, "TRON_TICK_HZ is not a rate; keeping {}", rate.hz());
+                tracing::warn!(hz, "CITRONAD_TICK_HZ is not a rate; keeping {}", rate.hz());
             }
             app.insert_resource(rate);
         }

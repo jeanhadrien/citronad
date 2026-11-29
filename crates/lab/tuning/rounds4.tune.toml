@@ -4,8 +4,8 @@
 # up seeds and sweep.steps for real work. A parameter whose metrics never move
 # is flagged DEAD.
 #
-#   cargo run --release -p tron-zero-lab -- tune crates/lab/tuning/rounds4.tune.toml
-#   cargo run --release -p tron-zero-lab -- tune crates/lab/tuning/rounds4.tune.toml --out best.toml --json sweep.json
+#   cargo run --release -p citronad-lab -- tune crates/lab/tuning/rounds4.tune.toml
+#   cargo run --release -p citronad-lab -- tune crates/lab/tuning/rounds4.tune.toml --out best.toml --json sweep.json
 seeds = 2               # seeds 1..=2 (first_seed to start elsewhere)
 roster = "builtin"       # opponents: the roster the server seats
 

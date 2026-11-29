@@ -47,9 +47,9 @@ the release profile, no logging below `info` on web.
 - **Lightyear `RawClient` + WebTransport** needs a placeholder
   `LocalAddr(0.0.0.0:0)` at spawn, or it never becomes `Connected`.
 - **No UDP socket, no env vars, no filesystem.** Transport is WebTransport;
-  configuration comes from the build-time `TRONZERO_MANAGER_URL` and saved
+  configuration comes from the build-time `CITRONAD_MANAGER_URL` and saved
   preferences; preferences live in `localStorage`. URL query parameters
-  (`MANAGER_URL`, `TRON_AUTOCONNECT`, `TRON_CERT_DIGEST`, `TRON_SIM_*`, debug
+  (`MANAGER_URL`, `CITRONAD_AUTOCONNECT`, `CITRONAD_CERT_DIGEST`, `CITRONAD_SIM_*`, debug
   flags) stand in for env vars **only on a local dev host** (`localhost`,
   `*.localhost`, `127.0.0.1`, `[::1]`); on the production origin they are
   ignored, because otherwise a crafted link could point the page at an
@@ -60,7 +60,7 @@ the release profile, no logging below `info` on web.
   drops the session and the server's lease/idle timeout cleans up.
 - **Tutorial.** It runs in the browser, with no server: the `game` crate
   (wasm-safe) plays it in the client's own world, at the
-  compiled 120 Hz, with the shipped steps only (no `TRON_TUTORIAL` file). Escape
+  compiled 120 Hz, with the shipped steps only (no `CITRONAD_TUTORIAL` file). Escape
   pauses it (the fixed clock stops while the menu is open).
 - **Practice.** A match against the roster's bots, also with no server
   (`crates/scene/rooms/practice.toml`, `game::practice`). The bots run on the

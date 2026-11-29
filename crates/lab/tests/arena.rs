@@ -7,9 +7,9 @@
 use std::collections::BTreeMap;
 
 use bots::config::BotBuild;
+use citronad_lab::{Lab, Scenario};
 use scene::{Rider, Scene};
 use shared::{EndRules, MatchRules, Respawn, RoundEnd, SimParams};
-use tron_zero_lab::{Lab, Scenario};
 
 const TIME_LIMIT: u32 = 1800;
 const ROUNDS: u32 = 2;

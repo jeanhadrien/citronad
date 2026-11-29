@@ -11,11 +11,11 @@
 
 use std::time::Duration;
 
+use citronad_nettest::analysis::{Delivery, Fate, deliveries, server_turns};
+use citronad_nettest::client::turns_of;
+use citronad_nettest::{Impairment, LEFT, Net, RIGHT, TestClient, serial, staircase};
 use shared::PlayerInput;
 use shared::protocol::{TURN_LATE_WINDOW_TICKS, TurnRejectReason};
-use tron_zero_nettest::analysis::{Delivery, Fate, deliveries, server_turns};
-use tron_zero_nettest::client::turns_of;
-use tron_zero_nettest::{Impairment, LEFT, Net, RIGHT, TestClient, serial, staircase};
 
 const SPACING: u32 = 12;
 
@@ -454,7 +454,7 @@ fn respawn_and_reconnect_never_leak_turns() {
     // Reconnect: a fresh session, fresh life, fresh queue.
     net.clients[0].disconnect();
     let offline = net.run_until(Duration::from_secs(10), |net| {
-        net.clients[0].phase() == tron_zero_client::connection::ConnectionPhase::Offline
+        net.clients[0].phase() == citronad_client::connection::ConnectionPhase::Offline
     });
     assert!(offline, "client finished disconnecting");
     let dropped = net.run_until(Duration::from_secs(5), |net| {
@@ -633,12 +633,7 @@ fn resent_copies_of_one_command_are_free_but_a_message_flood_is_not() {
         .turn_log()
         .0
         .iter()
-        .filter(|e| {
-            matches!(
-                e.kind,
-                tron_zero_server::turns::TurnEventKind::Queued { .. }
-            )
-        })
+        .filter(|e| matches!(e.kind, citronad_server::turns::TurnEventKind::Queued { .. }))
         .count();
     assert_eq!(queued, 1, "one decision for twenty copies");
     // ...while thousands of messages per second are not tolerated.

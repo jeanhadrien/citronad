@@ -26,10 +26,10 @@ use bots::drive::{Seat, drive};
 use bots::plan::Action;
 use bots::schedule::SchedulerConfig;
 use bots::world::WorldSnapshotBuilder;
+use citronad_client::connection::ConnectionPhase;
 use lightyear::prelude::*;
 use serde_json::{Map, Value, json};
 use shared::{IsAlive, MatchPhase, Player};
-use tron_zero_client::connection::ConnectionPhase;
 
 use crate::Impairment;
 use crate::client::{LEFT, RIGHT, TestClient};

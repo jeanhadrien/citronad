@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::Entity;
+use citronad_server as ts;
 use shared::PlayerInput;
 use shared::protocol::TurnRejectReason;
-use tron_zero_server as ts;
 use ts::turns::{TurnEvent, TurnEventKind};
 
 use crate::server::TestServer;

@@ -12,10 +12,10 @@
 )]
 
 use bevy_ecs::prelude::*;
+use citronad_shared::spawn::{SpawnRules, find_safe_spawn, spawn_is_safe};
+use citronad_shared::*;
 use glam::{DVec2, Vec2};
 use proptest::prelude::*;
-use tron_zero_shared::spawn::{SpawnRules, find_safe_spawn, spawn_is_safe};
-use tron_zero_shared::*;
 
 const TICKS: usize = 240;
 const CARDINALS: [Vec2; 4] = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];

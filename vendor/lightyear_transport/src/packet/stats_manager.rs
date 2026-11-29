@@ -85,7 +85,7 @@ pub(crate) mod packet {
             self.compute_stats();
         }
 
-        // TRON PATCH: read-only accessor for `Transport::packet_loss`.
+        // CITRONAD PATCH: read-only accessor for `Transport::packet_loss`.
         pub(crate) fn packet_loss(&self) -> f32 {
             self.final_stats.packet_loss
         }

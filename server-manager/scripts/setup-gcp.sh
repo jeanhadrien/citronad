@@ -3,14 +3,14 @@
 # composite index, IAM for the service account, and the ticket signing key in
 # Secret Manager. Safe to re-run: every step skips what already exists.
 #
-#   PROJECT=tron-zero-js REGION=europe-west1 bash scripts/setup-gcp.sh
+#   PROJECT=citronad-game REGION=europe-west1 bash scripts/setup-gcp.sh
 #
 # It changes the project (enables APIs, creates a database and a secret, grants
 # a role), so read it before running. It does not deploy: the last lines print
 # the `gcloud run deploy` flags that switch the service to Firestore.
 set -euo pipefail
 
-PROJECT="${PROJECT:-tron-zero-js}"
+PROJECT="${PROJECT:-citronad-game}"
 REGION="${REGION:-europe-west1}"
 SERVICE="${SERVICE:-server-manager}"
 SECRET="${SECRET:-ticket-signing-key}"

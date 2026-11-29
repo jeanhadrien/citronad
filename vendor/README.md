@@ -3,7 +3,7 @@
 Patched copies of crates.io dependencies, wired in through `[patch.crates-io]`
 in the root `Cargo.toml`. The first commit touching each directory is the
 pristine upstream release; later commits are our edits (`git log -- vendor/<crate>`),
-and every edit is marked `// TRON PATCH:`.
+and every edit is marked `// CITRONAD PATCH:`.
 
 | Crate | Upstream | Why | Drop when |
 |-------|----------|-----|-----------|

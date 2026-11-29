@@ -8,9 +8,9 @@ points are `just` tasks (`justfile` at the root; `just` lists them).
 
 | Piece | Local | Production |
 |-------|-------|------------|
-| Game server | `cargo run -p tron-zero-server` (UDP 5000 desktop, UDP 5001 browser) | GCE VM `tron-zero-eu`, stopped by default (`deploy/gce/README.md`) |
+| Game server | `cargo run -p citronad-server` (UDP 5000 desktop, UDP 5001 browser) | GCE VM `citronad-eu`, stopped by default (`deploy/gce/README.md`) |
 | Lobby (server-manager) | `just lobby` (:3001) | `https://server-manager.tronzero.dev` (Cloud Run) |
-| Desktop client | `cargo run -p tron-zero-client` | Windows zip on each `client-v*` GitHub Release |
+| Desktop client | `cargo run -p citronad-client` | Windows zip on each `client-v*` GitHub Release |
 | Web client | `just web`, then any static server on `web/dist` | `https://play.tronzero.dev` (GitHub Pages) |
 
 Two rules explain most surprises:
@@ -42,10 +42,10 @@ the built-in roster (`Moth (Medium)`, four hard bots of different
 personalities, and the artist `Escher (Artist)`; the old difficulty ladder is
 `crates/bots/rosters/ladder.toml`); `bots.roster` in a config file seats the
 builds of another roster file instead (`docs/guides/dev.md` § Ladder). A bare
-`cargo run -p tron-zero-server` runs the official config. If a last-standing round is already running when you join, you wait for the
+`cargo run -p citronad-server` runs the official config. If a last-standing round is already running when you join, you wait for the
 next one. Hold Tab for the scoreboard. No lobby involved. `just` reads
-`TRON_SIM_LATENCY_MS` when it starts (`0` removes the simulated ping): set
-`$env:TRON_SIM_LATENCY_MS = 0` in PowerShell, or `TRON_SIM_LATENCY_MS=0` in
+`CITRONAD_SIM_LATENCY_MS` when it starts (`0` removes the simulated ping): set
+`$env:CITRONAD_SIM_LATENCY_MS = 0` in PowerShell, or `CITRONAD_SIM_LATENCY_MS=0` in
 bash, before `just play`. Restart on save instead: `bacon server` and
 `bacon client` (see `docs/guides/dev.md`).
 
@@ -69,11 +69,11 @@ it. The next start begins at step 1. It needs the compiled tick rate (120 Hz).
 
 Steps come from `crates/scene/tutorials/basics.toml` (format in
 `crates/scene/src/step.rs`, times in seconds). To try another file without a
-rebuild, set `TRON_TUTORIAL=path` before starting the desktop client (the
+rebuild, set `CITRONAD_TUTORIAL=path` before starting the desktop client (the
 browser always plays the shipped steps); a bad file shows
 "Tutorial failed: ..." in the menu. Check that every step's `solution` passes
 and its `must_fail` scripts do not:
-`cargo nextest run -p tron-zero-lab --test tutorial`.
+`cargo nextest run -p citronad-lab --test tutorial`.
 
 ### 1d. Practice (desktop and browser)
 
@@ -91,23 +91,23 @@ bot valve (it lowers their detail level when a tick runs long).
 
 ```
 web\build.ps1 -CargoProfile release          # once per client change, a few minutes
-cargo run --release -p tron-zero-server      # copy cert_hash from the "WebTransport listener starting" line
+cargo run --release -p citronad-server      # copy cert_hash from the "WebTransport listener starting" line
 python -m http.server 8080 --directory web/dist
 ```
 
 Open in Chrome/Edge:
-`http://localhost:8080/?TRON_AUTOCONNECT=127.0.0.1:5001&TRON_CERT_DIGEST=<cert_hash>`
+`http://localhost:8080/?CITRONAD_AUTOCONNECT=127.0.0.1:5001&CITRONAD_CERT_DIGEST=<cert_hash>`
 
 The hash changes on every server restart. Desktop clients (scenario 1's
-`cargo run -p tron-zero-client`) can join the same server at the same time.
+`cargo run -p citronad-client`) can join the same server at the same time.
 Build options and URL parameters: `web/README.md`.
 
 ### 3. Full local stack, lobby included
 
 ```
 cd server-manager && bun run dev             # terminal 1
-cargo run -p tron-zero-server                # terminal 2, announces to localhost:3001 by default
-cargo run -p tron-zero-client                # terminal 3, Server browser lists the room
+cargo run -p citronad-server                # terminal 2, announces to localhost:3001 by default
+cargo run -p citronad-client                # terminal 3, Server browser lists the room
 ```
 
 For the web client, serve `web/dist` as in scenario 2 and open
@@ -134,8 +134,8 @@ room name>` (no `ALLOW_LOOPBACK_ANNOUNCE`). More in `docs/guides/release.md`.
 ### 5. The production server on GCP
 
 ```
-gcloud compute instances start tron-zero-eu --zone europe-west1-b --project tron-zero-js
-gcloud compute instances stop  tron-zero-eu --zone europe-west1-b --project tron-zero-js
+gcloud compute instances start citronad-eu --zone europe-west1-b --project citronad-game
+gcloud compute instances stop  citronad-eu --zone europe-west1-b --project citronad-game
 ```
 
 It registers with the prod lobby about 30 s after boot; join from
@@ -152,5 +152,5 @@ zip on the Release, web build to Pages. Rebuild without a new version:
 
 ### 7. Without any window
 
-- Mechanics, bots: `cargo nextest run -p tron-zero-lab`, scenarios in `crates/lab/scenarios/` (`docs/guides/dev.md` § Lab).
-- Netcode over real UDP/WebTransport: `cargo nextest run -p tron-zero-nettest`.
+- Mechanics, bots: `cargo nextest run -p citronad-lab`, scenarios in `crates/lab/scenarios/` (`docs/guides/dev.md` § Lab).
+- Netcode over real UDP/WebTransport: `cargo nextest run -p citronad-nettest`.

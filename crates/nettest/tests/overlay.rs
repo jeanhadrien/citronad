@@ -13,8 +13,8 @@
 
 use std::time::{Duration, Instant};
 
-use tron_zero_client::render::OverlayLevel;
-use tron_zero_nettest::{Impairment, Net, serial};
+use citronad_client::render::OverlayLevel;
+use citronad_nettest::{Impairment, Net, serial};
 
 const WAIT: Duration = Duration::from_secs(15);
 /// Long enough to count a few one-second periods.

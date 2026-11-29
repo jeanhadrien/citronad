@@ -77,7 +77,7 @@ pub struct TrailExt {
 
 impl MaterialExtension for TrailExt {
     fn fragment_shader() -> ShaderRef {
-        "embedded://tron_zero_client/render/trail.wgsl".into()
+        "embedded://citronad_client/render/trail.wgsl".into()
     }
 
     // shortcut: a blended trail writes depth so trails occlude each other by

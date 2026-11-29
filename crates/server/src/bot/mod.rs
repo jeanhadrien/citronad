@@ -15,7 +15,7 @@ use shared::Player;
 use game::bot::{BotBrain, BotDebugConfig, BotTickCost, bot_brain_input};
 pub use load::BotThreads;
 
-/// The bot debug gate from the process environment (`TRON_BOT_DEBUG`), read
+/// The bot debug gate from the process environment (`CITRONAD_BOT_DEBUG`), read
 /// once at startup.
 pub fn debug_from_env() -> BotDebugConfig {
     BotDebugConfig::from_map(&|key| std::env::var(key).ok())

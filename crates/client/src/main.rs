@@ -1,4 +1,4 @@
-//! Tron Zero — client entry point.
+//! Citronad — client entry point.
 //!
 //! Connects to a lightyear server via UDP / raw connection, sends keyboard
 //! inputs, predicts the local lightcycle, and renders the arena + players.
@@ -8,7 +8,7 @@ use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
 use bevy::window::WindowCloseRequested;
 use bevy_egui::{EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass};
-use tron_zero_client::{
+use citronad_client::{
     account, add_input_and_prediction, add_network, audio, browser, chat, config, connection, host,
     input, local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial,
 };
@@ -33,7 +33,7 @@ fn main() {
 
     // Benchmark mode (`crates/perf`'s `client-frame`): no vsync, a set size.
     #[cfg(not(target_family = "wasm"))]
-    let bench = tron_zero_client::bench::Bench::from_env();
+    let bench = citronad_client::bench::Bench::from_env();
     let window = primary_window();
     #[cfg(not(target_family = "wasm"))]
     let window = match &bench {
@@ -165,12 +165,12 @@ fn main() {
         (render::debug_panel_ui, render::perf_overlay_ui).chain(),
     );
     #[cfg(feature = "workbench")]
-    tron_zero_client::workbench::add_workbench(&mut app);
+    citronad_client::workbench::add_workbench(&mut app);
 
     // Input: buffer key presses every frame, consume per fixed tick.
     add_input_and_prediction(&mut app);
     // A local game (tutorial, practice): `game` in this world, off until started.
-    tron_zero_client::local::add_local(&mut app);
+    citronad_client::local::add_local(&mut app);
 
     app.insert_resource(render::DebugOverlay::from_env());
     render::camera::add_camera(&mut app);
@@ -200,7 +200,7 @@ fn main() {
 
     #[cfg(not(target_family = "wasm"))]
     if let Some(bench) = bench {
-        tron_zero_client::bench::add(&mut app, bench);
+        citronad_client::bench::add(&mut app, bench);
     }
 
     app.run();

@@ -6,9 +6,9 @@
 use std::collections::BTreeMap;
 
 use bots::config::BotBuild;
+use citronad_lab::{Lab, Scenario};
 use scene::{Rider, Scene};
 use shared::{MatchRules, Respawn};
-use tron_zero_lab::{Lab, Scenario};
 
 /// `n` bots (the builtin roster, cycled) free for all with respawns.
 fn scenario(n: usize, budget: Option<u32>) -> Scenario {
@@ -91,7 +91,7 @@ fn a_work_budget_defers_looks_deterministically() {
 
 /// The server's `bot_plan` figure at 8 and 32 bots, on this machine: the whole
 /// `drive_with` call of a tick that has looks (snapshot, atlas, looks), looks in
-/// order and on 2 and 4 threads. Not a test: `cargo nextest run -p tron-zero-lab
+/// order and on 2 and 4 threads. Not a test: `cargo nextest run -p citronad-lab
 /// --release --run-ignored only server_path_timing --no-capture`.
 #[test]
 #[ignore = "timing, prints a table"]

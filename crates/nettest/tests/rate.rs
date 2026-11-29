@@ -11,8 +11,8 @@
 
 use std::time::Duration;
 
-use tron_zero_client::connection::ConnectionPhase;
-use tron_zero_nettest::{Net, serial, staircase};
+use citronad_client::connection::ConnectionPhase;
+use citronad_nettest::{Net, serial, staircase};
 
 const WAIT: Duration = Duration::from_secs(20);
 const SIXTY: f64 = 60.0;
@@ -29,7 +29,7 @@ fn a_60_hz_session_plays_without_corrections() {
     let id = ids[0].clone();
     // Settling took 3 s here (180 ticks): ride from the start again.
     net.server
-        .place_rider(&id, tron_zero_nettest::lane_start(0), glam::Vec2::X);
+        .place_rider(&id, citronad_nettest::lane_start(0), glam::Vec2::X);
     net.run_server_ticks(30);
     let from_tick = net.clients[0].tick();
     let rollbacks = net.clients[0].rollbacks();
@@ -88,7 +88,7 @@ fn a_client_switched_to_60_hz_before_connecting_joins_a_60_hz_room() {
     let mut net = Net::at_rate(SIXTY);
     // Built at the compiled rate, then switched as "Restart room" does.
     let client = net.add_client_with("Player", |client| {
-        let rate = tron_zero_client::set_tick_rate(client.app.world_mut(), SIXTY);
+        let rate = citronad_client::set_tick_rate(client.app.world_mut(), SIXTY);
         assert_eq!(rate.hz(), SIXTY);
     });
     let ids = net.join_and_settle();

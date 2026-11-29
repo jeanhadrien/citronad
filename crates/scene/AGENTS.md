@@ -48,10 +48,10 @@ plays the same file.
 
 ## Test
 
-`cargo nextest run -p tron-zero-scene` (parsing, limits, the judge, room
+`cargo nextest run -p citronad-scene` (parsing, limits, the judge, room
 tables). Every shipped server config loads in both runners
 (`crates/server/src/config.rs`, `crates/lab/tests/server_config.rs`). Every
 shipped step's `solution` passes, and idling and its `must_fail` near misses
-fail, in `cargo nextest run -p tron-zero-lab --test tutorial`. A new step: sweep
+fail, in `cargo nextest run -p citronad-lab --test tutorial`. A new step: sweep
 the turn time in the lab to find the pass window, put `solution` mid-window and
 a `must_fail` just before it.

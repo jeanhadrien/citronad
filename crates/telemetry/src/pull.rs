@@ -739,7 +739,7 @@ mod tests {
             extra: vec![KeyValue::new("host.name", "jh-desktop")],
             histograms: &[("client.frame.time", &[1.0, 10.0])],
             metric_prefix: "client.",
-            log_targets: &["tron_zero_client"],
+            log_targets: &["citronad_client"],
         })
         .unwrap();
         assert_eq!(export.0.metrics_url, "http://127.0.0.1:9/v1/metrics");
@@ -754,11 +754,11 @@ mod tests {
         assert!(json.contains("client.frame.time"), "{json}");
         assert!(!json.contains("server.turns"), "{json}");
         assert!(!json.contains("transport/"), "{json}");
-        assert!(json.contains("tron-zero-client"), "{json}");
+        assert!(json.contains("citronad-client"), "{json}");
         assert!(!json.contains("jh-desktop"), "{json}");
 
         export.set_secrets(vec!["Flynn".to_owned()]);
-        let logger = export.0.logger.logger("tron_zero_client");
+        let logger = export.0.logger.logger("citronad_client");
         let mut kept = logger.create_log_record();
         kept.set_body("Flynn lost 10.0.0.1:5000".into());
         logger.emit(kept);

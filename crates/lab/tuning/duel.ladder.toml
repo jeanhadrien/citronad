@@ -3,7 +3,7 @@
 # pair of rungs plays head to head. Small on purpose (a few minutes on 4
 # threads). Regenerate the committed roster with:
 #
-#   cargo run --release -p tron-zero-lab -- ladder crates/lab/tuning/duel.ladder.toml --threads 4 --out ladder.toml
+#   cargo run --release -p citronad-lab -- ladder crates/lab/tuning/duel.ladder.toml --threads 4 --out ladder.toml
 #
 # and copy the five rungs into `crates/bots/rosters/ladder.toml` (see there).
 seeds = 4               # round-robin duels: seeds 1..=4 (both seats, 4 rounds each)

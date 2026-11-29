@@ -17,7 +17,7 @@ jobs:
     name: Build Windows client and attach to Release
     runs-on: windows-latest
     env:
-      TRONZERO_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
+      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,7 +42,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release client
-        run: cargo build --profile dist -p tron-zero-client --locked
+        run: cargo build --profile dist -p citronad-client --locked
 
       - name: Package client
         id: zip
@@ -50,9 +50,9 @@ jobs:
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          $zip = "tron-zero-$env:TAG-windows-x86_64.zip"
+          $zip = "citronad-$env:TAG-windows-x86_64.zip"
           # `assets/` next to the exe is where Bevy looks for the sounds.
-          Compress-Archive -Path target/dist/tron-zero-client.exe, crates/client/assets -DestinationPath $zip
+          Compress-Archive -Path target/dist/citronad-client.exe, crates/client/assets -DestinationPath $zip
           "zip=$zip" >> $env:GITHUB_OUTPUT
 
       # `gh release upload` answers "release not found" on this release even
@@ -80,11 +80,11 @@ jobs:
       group: server-deploy
       cancel-in-progress: false
     env:
-      PROJECT: tron-zero-js
+      PROJECT: citronad-game
       ZONE: europe-west1-b
-      VM: tron-zero-eu
+      VM: citronad-eu
       MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
-      IMAGE_REPO: europe-west1-docker.pkg.dev/tron-zero-js/tron/tron-zero-server
+      IMAGE_REPO: europe-west1-docker.pkg.dev/citronad-game/citronad/citronad-server
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -104,7 +104,7 @@ jobs:
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: projects/335435262909/locations/global/workloadIdentityPools/github/providers/github-provider
-          service_account: github-deploy@tron-zero-js.iam.gserviceaccount.com
+          service_account: github-deploy@citronad-game.iam.gserviceaccount.com
 
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v2
@@ -126,11 +126,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # The unit pulls whatever `tron-image` says at every start.
+      # The unit pulls whatever `citronad-image` says at every start.
       - name: Point the VM at the new image and restart it
         run: |
           gcloud compute instances add-metadata "$VM" --zone "$ZONE" --project "$PROJECT" \
-            --metadata "tron-image=$IMAGE_REPO:${{ steps.ref.outputs.sha }}"
+            --metadata "citronad-image=$IMAGE_REPO:${{ steps.ref.outputs.sha }}"
           gcloud compute instances stop "$VM" --zone "$ZONE" --project "$PROJECT"
           gcloud compute instances start "$VM" --zone "$ZONE" --project "$PROJECT"
 
@@ -167,7 +167,7 @@ jobs:
       name: github-pages
       url: https://play.tronzero.dev
     env:
-      TRONZERO_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
+      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.tronzero.dev' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

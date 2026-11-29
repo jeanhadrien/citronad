@@ -1,6 +1,6 @@
-# Tron Zero (Rust)
+# Citronad
 
-**Tron Zero** is a multiplayer lightcycle (Tron-style) arena game. Riders move
+**Citronad** is a multiplayer lightcycle arena game. Riders move
 continuously on a 2D arena and leave collidable trails behind them. They boost
 by grinding close to trails and survive on a "rubber" buffer that drains while
 they face an obstacle and regenerates in open space. Death clears the trail;
@@ -81,7 +81,7 @@ feeds every recipe). Add a recipe rather than a script. Details:
 `docs/guides/dev.md`.
 
 - `just lint` (fmt check + clippy) is the CI gate: run it before committing.
-- Run the narrowest test first (`cargo nextest run -p tron-zero-shared polyline`),
+- Run the narrowest test first (`cargo nextest run -p citronad-shared polyline`),
   the broad suites once at the end. nextest skips doctests: `cargo test --doc`.
 - Goldens: `just test-lab`; bless an intended change with `just bless`.
 - `just test-net` takes about two minutes and binds real ports: once, alone, at

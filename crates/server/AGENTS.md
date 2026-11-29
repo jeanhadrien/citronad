@@ -28,7 +28,7 @@ match, seat bots, announce to the lobby, report ranked results.
 - `systems` — connect/disconnect, arena, the respawn queue. `game` — match counters only.
 - `config` — the server config file: game tables through `scene::room::GameConfig`, the server's own tables (`[server]`, `[session]`, `[net]`, `[fog]`) from the rest. `config/official.toml` is embedded; `local.toml` (`just play`) and `dev-cloud.toml` (`just dev-cloud`) are local.
 - `tuning` — live tuning of a room (physics, arena, net, rules, fog), applied at a break. `roster` — roster swap at a break, `roster_changes`.
-- `bot/` — what the server adds to `game::bot`: cost recording, `BotThreads` (`BOT_THREADS`), `BOT_VALVE`, `TRON_BOT_DEBUG`.
+- `bot/` — what the server adds to `game::bot`: cost recording, `BotThreads` (`BOT_THREADS`), `BOT_VALVE`, `CITRONAD_BOT_DEBUG`.
 - `seed` — seeded server matches (`[session] seed`), the `seed::replay` test.
 - `stats` (`ServerStats`, once per second), `figures` (overlay figures for subscribed links), `bench` (`BENCH_MATCHES`, `BENCH_BMF`; `crates/perf`).
 - `embedded` (`HostHandle`), `look`, `chat` (chat and kill feed), `probe`, `web` (WebTransport, cert rotation), `announce` (manager HTTP), `ranked`, `elimination`.
@@ -51,7 +51,7 @@ match, seat bots, announce to the lobby, report ranked results.
 
 ## Test
 
-- `cargo nextest run -p tron-zero-server` for unit tests (state machines, respawn, budgets, seeded replay).
-- Anything a client can observe: `cargo nextest run -p tron-zero-nettest`, once, alone, at the end.
+- `cargo nextest run -p citronad-server` for unit tests (state machines, respawn, budgets, seeded replay).
+- Anything a client can observe: `cargo nextest run -p citronad-nettest`, once, alone, at the end.
 - Smoke: run the release server alone for 20 s and read its log; a copy of
   `config/local.toml` with a short `round.secs` exercises a full match.

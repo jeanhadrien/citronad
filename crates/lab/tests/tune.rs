@@ -6,9 +6,9 @@
 use std::path::Path;
 
 use bots::spec::BuildSpec;
-use tron_zero_lab::builds;
-use tron_zero_lab::ladder::Ladder;
-use tron_zero_lab::tune::Tune;
+use citronad_lab::builds;
+use citronad_lab::ladder::Ladder;
+use citronad_lab::tune::Tune;
 
 const SETUP: &str = r#"
 [[pool]]

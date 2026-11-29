@@ -5,7 +5,7 @@
 //! dev host only, from URL query parameters.
 
 /// A runtime setting: the process environment natively, the page's URL query
-/// parameter of the same name in the browser (`?TRON_AUTOCONNECT=host:port`).
+/// parameter of the same name in the browser (`?CITRONAD_AUTOCONNECT=host:port`).
 ///
 /// Query parameters are honored only when the page itself is served from a
 /// local dev host ([`is_local_dev_host`]). On the production origin a crafted

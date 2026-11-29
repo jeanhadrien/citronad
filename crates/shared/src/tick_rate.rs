@@ -2,7 +2,7 @@
 //!
 //! The compiled default is [`TICK_HZ`] (120). A session may run at another
 //! rate (`[session] tick_hz` of a server config, the workbench's Session tab,
-//! `TRON_TICK_HZ`): every duration written in seconds is turned into ticks at
+//! `CITRONAD_TICK_HZ`): every duration written in seconds is turned into ticks at
 //! that rate where it is read, and every tick count stays a count. A rate is a
 //! property of a session, never changed within one: histories, stamps,
 //! cooldowns and the match clock are all counted in ticks of one length.
@@ -23,7 +23,7 @@ pub struct TickRate(f64);
 /// The env var that sets the rate of a process: the server's (over its
 /// config's `[session] tick_hz`) and the client's (which must match the server
 /// it joins). Unset or empty: the config, else the compiled rate.
-pub const TICK_HZ_ENV: &str = "TRON_TICK_HZ";
+pub const TICK_HZ_ENV: &str = "CITRONAD_TICK_HZ";
 
 impl TickRate {
     /// The compiled rate, 120 Hz.

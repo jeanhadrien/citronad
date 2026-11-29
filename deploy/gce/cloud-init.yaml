@@ -1,5 +1,5 @@
 #cloud-config
-# Container-Optimized OS boot config for a Tron Zero game server VM.
+# Container-Optimized OS boot config for a Citronad game server VM.
 # Pulls the server image from Artifact Registry and runs it under systemd.
 # Instance metadata (set by create-vm.sh) provides the image and the manager;
 # the room and game settings are the official config built into the image
@@ -8,31 +8,31 @@
 # so a VM restart picks up changes to this file.
 
 write_files:
-  - path: /etc/systemd/system/tron-zero.service
+  - path: /etc/systemd/system/citronad.service
     permissions: "0644"
     content: |
       [Unit]
-      Description=Tron Zero game server
+      Description=Citronad game server
       Wants=network-online.target
       After=network-online.target docker.service
 
       [Service]
-      Environment=HOME=/home/tron
+      Environment=HOME=/home/citronad
       # COS's host firewall drops inbound traffic by default; host networking
       # gets no Docker NAT rules, so open the game ports explicitly.
       ExecStartPre=/bin/bash -c 'iptables -w -C INPUT -p udp -m multiport --dports 5000,5001 -j ACCEPT 2>/dev/null || iptables -w -A INPUT -p udp -m multiport --dports 5000,5001 -j ACCEPT'
       ExecStartPre=/usr/bin/docker-credential-gcr configure-docker --registries europe-west1-docker.pkg.dev
-      ExecStartPre=-/usr/bin/docker rm -f tron-zero
-      ExecStartPre=/bin/bash -c '/usr/bin/docker pull "$(curl -sf -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/attributes/tron-image)"'
+      ExecStartPre=-/usr/bin/docker rm -f citronad
+      ExecStartPre=/bin/bash -c '/usr/bin/docker pull "$(curl -sf -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/attributes/citronad-image)"'
       # A missing metadata value would make the server run unlisted (loopback
       # host or default manager), so fail instead and let systemd retry.
       ExecStart=/bin/bash -c '\
         md() { curl -sf -H Metadata-Flavor:Google "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }; \
         ip="$(md network-interfaces/0/access-configs/0/external-ip)"; \
-        manager="$(md attributes/tron-manager-url)"; \
-        image="$(md attributes/tron-image)"; \
+        manager="$(md attributes/citronad-manager-url)"; \
+        image="$(md attributes/citronad-image)"; \
         if [ -z "$ip" ] || [ -z "$manager" ] || [ -z "$image" ]; then echo "missing instance metadata" >&2; exit 1; fi; \
-        exec /usr/bin/docker run --rm --name tron-zero --network host \
+        exec /usr/bin/docker run --rm --name citronad --network host \
           --memory 1536m --memory-swap 1536m \
           -e ADVERTISED_HOST="$ip" \
           -e MANAGER_URL="$manager" \
@@ -40,7 +40,7 @@ write_files:
           -e RUST_LOG=info \
           "$image"'
       # The server unregisters on SIGTERM (HTTP timeout 5 s); give it room.
-      ExecStop=/usr/bin/docker stop -t 15 tron-zero
+      ExecStop=/usr/bin/docker stop -t 15 citronad
       TimeoutStopSec=25
       Restart=always
       RestartSec=5
@@ -49,6 +49,6 @@ write_files:
       WantedBy=multi-user.target
 
 runcmd:
-  - mkdir -p /home/tron
+  - mkdir -p /home/citronad
   - systemctl daemon-reload
-  - systemctl enable --now tron-zero.service
+  - systemctl enable --now citronad.service

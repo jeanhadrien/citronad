@@ -20,7 +20,7 @@ use tracing::trace;
 #[cfg(feature = "trace")]
 use tracing::{Level, instrument};
 
-// TRON PATCH: 1024 (was 1200), keep in sync with `packet.rs`.
+// CITRONAD PATCH: 1024 (was 1200), keep in sync with `packet.rs`.
 pub const MAX_PACKET_SIZE: usize = 1024;
 pub const MAX_UNFRAGMENTED_PAYLOAD_SIZE: usize = FRAGMENT_SIZE;
 

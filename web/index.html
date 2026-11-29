@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tron Zero</title>
+  <title>Citronad</title>
   <style>
     html, body { margin: 0; height: 100%; background: #05070d; overflow: hidden; }
     #stage { position: fixed; inset: 0; }
@@ -17,9 +17,9 @@
 </head>
 <body>
   <div id="stage"><canvas id="bevy" tabindex="0"></canvas></div>
-  <div id="loading">Loading Tron Zero…</div>
+  <div id="loading">Loading Citronad…</div>
   <!-- What the game's anonymous telemetry sends (Settings has the toggle). -->
-  <a id="privacy" href="https://github.com/jeanhadrien/tron-zero-rust/blob/main/PRIVACY.md"
+  <a id="privacy" href="https://github.com/jeanhadrien/citronad-rust/blob/main/PRIVACY.md"
      target="_blank" rel="noopener">Privacy</a>
   <!-- Browsers keep a page's AudioContext suspended until a gesture: remember
        every context the game creates and resume it on every gesture (the
@@ -48,7 +48,7 @@
     })();
   </script>
   <script type="module">
-    import init from "./tron-zero-client.js";
+    import init from "./citronad-client.js";
 
     const loading = document.getElementById("loading");
     try {

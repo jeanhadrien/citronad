@@ -2,7 +2,7 @@
 #   gcloud builds submit --config cloudbuild.server.yaml --substitutions=_TAG=v1 .
 substitutions:
   _TAG: latest
-  _IMAGE: europe-west1-docker.pkg.dev/tron-zero-js/tron/tron-zero-server
+  _IMAGE: europe-west1-docker.pkg.dev/citronad-game/citronad/citronad-server
 steps:
   - name: gcr.io/cloud-builders/docker
     args:
@@ -11,7 +11,7 @@ steps:
       - Dockerfile.server
       - -t
       - ${_IMAGE}:${_TAG}
-      # Telemetry's `tron.git_sha` (the docs pass the short sha as _TAG).
+      # Telemetry's `citronad.git_sha` (the docs pass the short sha as _TAG).
       - --build-arg
       - GIT_SHA=${_TAG}
       - .

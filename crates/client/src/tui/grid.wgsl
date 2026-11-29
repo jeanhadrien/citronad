@@ -2,7 +2,7 @@
 // from the atlas, and the alpha rule (`raster.rs` header) applied here.
 // Colours are sRGB-encoded bytes: the maths runs on them as the CPU did, then
 // the result is made linear, as every Bevy material outputs.
-#define_import_path tron_zero::grid
+#define_import_path citronad::grid
 
 struct Grid {
     // Columns, rows, cell width and height in pixels.

@@ -61,7 +61,7 @@ impl xwt_core::endpoint::connect::Connecting for Connecting {
         let datagram_read_buffer_size = 65536; // 65k buffers as per spec recommendation
 
         let datagrams = transport.datagrams();
-        // TRON PATCH: Firefox's datagram stream is not a byte stream, so a BYOB
+        // CITRONAD PATCH: Firefox's datagram stream is not a byte stream, so a BYOB
         // reader is refused; fall back to a default reader there.
         let datagram_readable_stream_reader = DatagramsReader::open(datagrams.readable());
         let datagram_writable_stream_writer =
@@ -81,7 +81,7 @@ impl xwt_core::endpoint::connect::Connecting for Connecting {
     }
 }
 
-/// TRON PATCH: the reader of incoming datagrams. Chromium offers a byte stream
+/// CITRONAD PATCH: the reader of incoming datagrams. Chromium offers a byte stream
 /// (BYOB reads into our buffer); Firefox (before 160, and without the
 /// `datagramsReadableType: "bytes"` option) a default stream.
 #[derive(Debug)]
@@ -477,7 +477,7 @@ impl Session {
             .unwrap_or_else(|| js_sys::ArrayBuffer::new(self.datagram_read_buffer_size));
         let view = js_sys::Uint8Array::new(&buffer);
 
-        // TRON PATCH: a default-reader chunk is exactly one datagram and arrives in
+        // CITRONAD PATCH: a default-reader chunk is exactly one datagram and arrives in
         // its own array, so the pre-allocated buffer is only used by BYOB.
         let mut view = match &self.datagram_readable_stream_reader {
             DatagramsReader::Byob(reader) => {

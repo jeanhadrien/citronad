@@ -13,10 +13,10 @@
 use std::time::Duration;
 
 use bevy::prelude::*;
+use citronad_client::connection::{Session, send_leave, unlink_session};
+use citronad_client::sim::NetSim;
+use citronad_nettest::{Impairment, Net, serial};
 use lightyear::prelude::LinkSystems;
-use tron_zero_client::connection::{Session, send_leave, unlink_session};
-use tron_zero_client::sim::NetSim;
-use tron_zero_nettest::{Impairment, Net, serial};
 
 const WAIT: Duration = Duration::from_secs(15);
 /// Longest a delivered Leave may take to free the server slot; far below the
@@ -106,7 +106,7 @@ fn mismatched_protocol_is_rejected_with_a_reason_and_no_rider() {
     // The client tears the session down cleanly, ready to try another server,
     // and the server drops the link.
     assert!(net.run_until(WAIT, |net| net.clients[stale].phase()
-        == tron_zero_client::connection::ConnectionPhase::Offline
+        == citronad_client::connection::ConnectionPhase::Offline
         && net.server.link_count() == 0));
     assert!(
         net.clients[stale].session().status.contains("Incompatible"),
@@ -149,7 +149,7 @@ fn leaving_and_rejoining_repeatedly_cleans_up_and_renames() {
         net.clients[a].disconnect();
         // Well inside the 5 s heartbeat timeout: only a delivered Leave passes.
         let gone = net.run_until(LEAVE_WAIT, |net| {
-            net.clients[a].phase() == tron_zero_client::connection::ConnectionPhase::Offline
+            net.clients[a].phase() == citronad_client::connection::ConnectionPhase::Offline
                 && net.server.human_names() == strings(&["Beta"])
                 && net.server.link_count() == 1
                 && net.clients[b].rider_names() == strings(&["Beta"])
@@ -316,7 +316,7 @@ fn nothing_is_replicated_to_a_link_before_its_hello() {
 fn unadmitted_links_are_capped() {
     let _guard = serial();
     let mut net = Net::new(Impairment::NONE);
-    let cap = tron_zero_server::admission::MAX_UNADMITTED_LINKS;
+    let cap = citronad_server::admission::MAX_UNADMITTED_LINKS;
     let _spoofed = spoofed_peers(&net, cap + 12);
     net.run_until(Duration::from_secs(3), |_| false);
     let links = net.server.link_count();
@@ -344,7 +344,7 @@ fn rejection_survives_packet_loss() {
     let all_told = net.run_until(WAIT, |net| {
         stale.iter().all(|&i| {
             net.clients[i].session().status.contains("Incompatible")
-                && net.clients[i].phase() == tron_zero_client::connection::ConnectionPhase::Offline
+                && net.clients[i].phase() == citronad_client::connection::ConnectionPhase::Offline
         })
     });
     let statuses: Vec<String> = stale

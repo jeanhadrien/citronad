@@ -11,9 +11,9 @@
 
 use std::time::Duration;
 
+use citronad_nettest::analysis::{Fate, deliveries};
+use citronad_nettest::{Impairment, Net, lane_start, serial, staircase};
 use glam::Vec2;
-use tron_zero_nettest::analysis::{Fate, deliveries};
-use tron_zero_nettest::{Impairment, Net, lane_start, serial, staircase};
 
 const WAIT: Duration = Duration::from_secs(15);
 
@@ -85,7 +85,7 @@ fn udp_and_webtransport_clients_share_one_game() {
 #[test]
 fn webtransport_client_survives_repeated_death_and_respawn() {
     use bevy::input::keyboard::KeyCode;
-    use tron_zero_nettest::client::LEFT;
+    use citronad_nettest::client::LEFT;
 
     let _guard = serial();
     let mut net = Net::new_with_web(Impairment::NONE);

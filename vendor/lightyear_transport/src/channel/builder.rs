@@ -116,7 +116,7 @@ impl Transport {
         self.compression = compression;
     }
 
-    // TRON PATCH: expose the packet loss the transport already computes.
+    // CITRONAD PATCH: expose the packet loss the transport already computes.
     /// Fraction (0..=1) of the packets this side sent that were never acked,
     /// over the transport's rolling stats window (5 s).
     pub fn packet_loss(&self) -> f32 {

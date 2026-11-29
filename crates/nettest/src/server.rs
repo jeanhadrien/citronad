@@ -1,9 +1,10 @@
 //! Headless server for network tests: the production server wiring
-//! (`tron_zero_server::add_core`), no bots, plus tracing.
+//! (`citronad_server::add_core`), no bots, plus tracing.
 
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use citronad_server as ts;
 use game::rider::Human;
 use glam::Vec2;
 use lightyear::prelude::input::native::NativeBuffer;
@@ -12,7 +13,6 @@ use shared::{
     ActionState, DeathCause, DeathLog, DeathRecord, Direction, IsAlive, PlayerId, PlayerInput,
     Position, Trail,
 };
-use tron_zero_server as ts;
 use ts::turns::TurnLog;
 
 use crate::{Impairment, install_conditioner};

@@ -12,13 +12,13 @@
 #   cargo install wasm-bindgen-cli --version <version from Cargo.lock> --locked
 #   (optional) binaryen, for WASM_OPT=1
 #
-# Set TRONZERO_MANAGER_URL to bake the lobby URL into the build.
+# Set CITRONAD_MANAGER_URL to bake the lobby URL into the build.
 # CARGO_PROFILE=<name> picks another profile for quick iteration (default wasm-release).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dist="$root/web/dist"
-name=tron-zero-client
+name=citronad-client
 profile="${CARGO_PROFILE:-wasm-release}"
 cd "$root"
 
@@ -30,7 +30,7 @@ if [ "$cli_version" != "$lock_version" ]; then
   exit 1
 fi
 
-cargo build --profile "$profile" --target wasm32-unknown-unknown -p tron-zero-client --locked
+cargo build --profile "$profile" --target wasm32-unknown-unknown -p citronad-client --locked
 
 rm -rf "$dist"
 mkdir -p "$dist"

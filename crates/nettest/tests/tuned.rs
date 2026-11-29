@@ -13,13 +13,13 @@
 
 use std::time::Duration;
 
+use citronad_nettest::analysis::{Fate, deliveries};
+use citronad_nettest::server::TestServer;
+use citronad_nettest::{LEFT, Net, RIGHT, serial, staircase};
+use citronad_server::tuning::{MatchRulesDraft, MatchTuning};
 use glam::Vec2;
 use shared::protocol::TurnRejectReason;
 use shared::{ArenaSize, NetParams, SimParams};
-use tron_zero_nettest::analysis::{Fate, deliveries};
-use tron_zero_nettest::server::TestServer;
-use tron_zero_nettest::{LEFT, Net, RIGHT, serial, staircase};
-use tron_zero_server::tuning::{MatchRulesDraft, MatchTuning};
 
 const WAIT: Duration = Duration::from_secs(20);
 /// Ticks between two scripted turns: 160 units at the tuned speed.

@@ -1,13 +1,13 @@
 [package]
-name = "tron-zero-server"
+name = "citronad-server"
 version = "1.0.0"
 edition = "2024"
 
 [dependencies]
-shared = { path = "../shared", package = "tron-zero-shared" }
-bots = { path = "../bots", package = "tron-zero-bots" }
-scene = { path = "../scene", package = "tron-zero-scene" }
-game = { path = "../game", package = "tron-zero-game" }
+shared = { path = "../shared", package = "citronad-shared" }
+bots = { path = "../bots", package = "citronad-bots" }
+scene = { path = "../scene", package = "citronad-scene" }
+game = { path = "../game", package = "citronad-game" }
 bevy = { workspace = true, features = ["bevy_log", "bevy_state"] }
 # Direct dep only to refresh a late-admitted link's `ClientVisibility` (`admission.rs`); version matches lightyear_replication.
 bevy_replicon = "0.41"
@@ -17,7 +17,7 @@ lightyear = { workspace = true, features = ["udp", "raw_connection", "input_nati
 # The facade the figures are written to (`stats.rs`); the version Lightyear uses.
 metrics = "0.24"
 # OTLP export, installed by `main.rs` only (never by the hosted server).
-telemetry = { path = "../telemetry", package = "tron-zero-telemetry", features = ["otlp"] }
+telemetry = { path = "../telemetry", package = "citronad-telemetry", features = ["otlp"] }
 # Direct deps only for the WebTransport listener (`web.rs`); versions match lightyear_webtransport.
 aeronet_io = "0.21"
 aeronet_webtransport = { version = "0.21", features = ["server"] }

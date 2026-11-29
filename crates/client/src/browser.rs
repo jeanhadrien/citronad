@@ -93,11 +93,12 @@ impl BrowserRow {
 // Rows for servers on this machine. Native builds list what `local_scan`
 // found. The browser cannot probe, so it offers the dev server on the local
 // WebTransport port only when the page is served from a local dev host with the
-// server's certificate digest in `?TRON_CERT_DIGEST=` (the server logs it at
+// server's certificate digest in `?CITRONAD_CERT_DIGEST=` (the server logs it at
 // startup); `env_var` yields nothing elsewhere.
 pub fn local_rows(servers: &LocalServers) -> Vec<BrowserRow> {
     if WEB {
-        let digest = crate::platform::env_var("TRON_CERT_DIGEST").filter(|d| !d.trim().is_empty());
+        let digest =
+            crate::platform::env_var("CITRONAD_CERT_DIGEST").filter(|d| !d.trim().is_empty());
         return digest.into_iter().map(web_local_row).collect();
     }
     servers.found().iter().map(native_local_row).collect()
@@ -304,7 +305,7 @@ impl ManagerConfig {
     }
 
     // Runtime env wins (dev), then the saved config file, then the URL baked
-    // in at release-build time by CI (`TRONZERO_MANAGER_URL`), then localhost
+    // in at release-build time by CI (`CITRONAD_MANAGER_URL`), then localhost
     // for bare dev builds.
     pub fn from_env_and_saved(saved: Option<String>) -> Self {
         Self::new(default_base_url(
@@ -324,7 +325,7 @@ impl ManagerConfig {
 fn default_base_url(env: Option<String>, saved: Option<String>) -> String {
     env.or(saved)
         .filter(|url| !url.trim().is_empty())
-        .or_else(|| option_env!("TRONZERO_MANAGER_URL").map(str::to_string))
+        .or_else(|| option_env!("CITRONAD_MANAGER_URL").map(str::to_string))
         .unwrap_or_else(|| "http://localhost:3001".into())
 }
 
@@ -668,7 +669,7 @@ mod tests {
         // Without one, the release bake-in (if compiled in) or localhost.
         assert_eq!(
             default_base_url(None, None),
-            option_env!("TRONZERO_MANAGER_URL").unwrap_or("http://localhost:3001")
+            option_env!("CITRONAD_MANAGER_URL").unwrap_or("http://localhost:3001")
         );
     }
 

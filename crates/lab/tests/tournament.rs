@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use tron_zero_lab::tournament::{self, Suite};
+use citronad_lab::tournament::{self, Suite};
 
 const SUITE: &str = r#"
 seeds = 1

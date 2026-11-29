@@ -25,7 +25,7 @@ pub use opentelemetry::KeyValue;
 
 /// Name of the meter every `metrics` instrument is created on.
 #[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
-const METER: &str = "tron-zero";
+const METER: &str = "citronad";
 
 /// Why export could not start.
 #[cfg(any(feature = "pull", all(feature = "otlp", not(target_arch = "wasm32"))))]
@@ -57,12 +57,12 @@ pub const ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
 /// The commit this build was made from (`build.rs`): `GIT_SHA` at build time,
 /// else `git rev-parse`, else `unknown`.
-pub const GIT_SHA: &str = env!("TRON_GIT_SHA");
+pub const GIT_SHA: &str = env!("CITRONAD_GIT_SHA");
 
 /// `service.name` of each process that reports.
 pub mod service {
-    pub const SERVER: &str = "tron-zero-server";
-    pub const CLIENT: &str = "tron-zero-client";
+    pub const SERVER: &str = "citronad-server";
+    pub const CLIENT: &str = "citronad-client";
 }
 
 /// Resource attribute keys. A process sends these and nothing else (see
@@ -74,14 +74,14 @@ pub mod attr {
     pub const SERVICE_INSTANCE_ID: &str = "service.instance.id";
     pub const OS_TYPE: &str = "os.type";
     /// `PROTOCOL_ID` as 8 hex digits, as the version-mismatch message shows it.
-    pub const PROTOCOL_ID: &str = "tron.protocol_id";
-    pub const GIT_SHA: &str = "tron.git_sha";
+    pub const PROTOCOL_ID: &str = "citronad.protocol_id";
+    pub const GIT_SHA: &str = "citronad.git_sha";
     /// `native` or `wasm`.
-    pub const TARGET: &str = "tron.target";
+    pub const TARGET: &str = "citronad.target";
     /// Server: requires join tickets and reports results.
-    pub const RANKED: &str = "tron.ranked";
+    pub const RANKED: &str = "citronad.ranked";
     /// Server: runs the official config embedded in the binary.
-    pub const OFFICIAL: &str = "tron.official";
+    pub const OFFICIAL: &str = "citronad.official";
 
     /// Every key [`super::attributes`] lets through.
     pub const ALLOWED: &[&str] = &[
@@ -205,7 +205,7 @@ mod tests {
         );
         assert_eq!(
             value(&attrs, attr::SERVICE_NAME).as_deref(),
-            Some("tron-zero-server")
+            Some("citronad-server")
         );
         assert_eq!(
             value(&attrs, attr::PROTOCOL_ID).as_deref(),

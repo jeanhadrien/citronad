@@ -9,7 +9,7 @@ differ from the implementation described first, the implementation wins.
 The client starts disconnected and connects on request: to a server detected on localhost
 (`127.0.0.1:5000-5003`, see below), to a room from the server browser (rooms come from the
 `server-manager` lobby; connecting uses the same entry point), or on startup
-with `TRON_AUTOCONNECT`. Menu visibility is separate from the connection
+with `CITRONAD_AUTOCONNECT`. Menu visibility is separate from the connection
 lifecycle: opening the overlay captures fresh gameplay input but does not stop
 simulation or networking.
 `crates\client\src\connection.rs` owns connect, readiness, timeout, and teardown;
@@ -429,7 +429,7 @@ clean links deliver 100% of turns early. Previously the stamp was taken at
 press time in PreUpdate (about one tick earlier than the pop tick, and wrong
 for every press after the first in a same-frame burst).
 
-Verified by the harness (`cargo nextest run -p tron-zero-nettest`, about 80 s): exact
+Verified by the harness (`cargo nextest run -p citronad-nettest`, about 80 s): exact
 execution tick and zero rollbacks on a clean link, with client-predicted and
 server poses identical at every tick; exactly-once, in-order, never-early
 execution and explicit fates under 3% loss and jitter; no rejection at 150 ms /
@@ -490,7 +490,7 @@ See `NETWORK.md` for what remains open.
 Client and server share a fixed-tick simulation. Cross-platform determinism and
 impaired-network behavior still require verification.
 
-- **Fixed Timestep:** Both client and server simulate at the session's tick rate, 120 Hz by default (approximately 8.33 ms per tick). The rate is a property of a session (`shared::TickRate`: the server's `[session] tick_hz` or `TRON_TICK_HZ`, the client's `TRON_TICK_HZ` or the workbench's "Restart room"). The hello's id mixes the rate, so a client at another rate is refused with "server runs at N Hz". Lightyear's `SetTickDuration` retimes only `Time<Fixed>`; the `TickDuration` resource every timeline reads is overwritten by hand (`client::set_tick_rate`), verified by `nettest/tests/rate.rs` (60 Hz client and server, rollback-free). Late window and resend follow the rate in seconds (0.1 s, 0.4 s).
+- **Fixed Timestep:** Both client and server simulate at the session's tick rate, 120 Hz by default (approximately 8.33 ms per tick). The rate is a property of a session (`shared::TickRate`: the server's `[session] tick_hz` or `CITRONAD_TICK_HZ`, the client's `CITRONAD_TICK_HZ` or the workbench's "Restart room"). The hello's id mixes the rate, so a client at another rate is refused with "server runs at N Hz". Lightyear's `SetTickDuration` retimes only `Time<Fixed>`; the `TickDuration` resource every timeline reads is overwritten by hand (`client::set_tick_rate`), verified by `nettest/tests/rate.rs` (60 Hz client and server, rollback-free). Late window and resend follow the rate in seconds (0.1 s, 0.4 s).
 - **Accumulator Pattern:** The game loop translates variable render frames into fixed simulation ticks using an accumulator with rollover and remainder
 - **ECS Integration:** Gameplay runs in Bevy `FixedUpdate`, not variable-rate `Update`. Fixed stepping alone does not guarantee identical outcomes when available inputs or collision geometry differ.
 

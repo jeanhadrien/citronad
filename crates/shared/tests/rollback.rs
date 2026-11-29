@@ -12,8 +12,8 @@
 )]
 
 use bevy_ecs::prelude::*;
+use citronad_shared::*;
 use glam::Vec2;
-use tron_zero_shared::*;
 
 /// Mirrors the `.predict()` registrations in `protocol.rs`. Keep in sync.
 type Predicted = (

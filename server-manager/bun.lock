@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "tron-zero-server-manager",
+      "name": "citronad-server-manager",
       "dependencies": {
         "@google-cloud/firestore": "^9.4.0",
         "cors": "^2.8.6",

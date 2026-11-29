@@ -1,6 +1,6 @@
 # Rating validation arena: one rider per distinct bot build, so the pool is
 # measured against a known difficulty order (the order of this file). Run in batch mode, for example:
-#   cargo run --release -p tron-zero-lab -- crates/lab/validation/ratings.toml \
+#   cargo run --release -p citronad-lab -- crates/lab/validation/ratings.toml \
 #     --seeds 200 --eliminations ratings.jsonl
 # then replay it through the rating core (server-manager/src/rating/replay.ts).
 until = 7200

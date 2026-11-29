@@ -179,7 +179,7 @@ fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Start a server on a thread named `tron-host`.
+/// Start a server on a thread named `citronad-host`.
 pub fn spawn(config: HostConfig) -> HostHandle {
     let status = Arc::new(Mutex::new(HostStatus::Starting));
     let stop = Arc::new(AtomicBool::new(false));
@@ -187,7 +187,7 @@ pub fn spawn(config: HostConfig) -> HostHandle {
     let spawned = {
         let (status, stop, tuning) = (Arc::clone(&status), Arc::clone(&stop), Arc::clone(&tuning));
         std::thread::Builder::new()
-            .name("tron-host".into())
+            .name("citronad-host".into())
             .spawn(move || run(config, status, stop, tuning))
     };
     let thread = spawned

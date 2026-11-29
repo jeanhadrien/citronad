@@ -14,14 +14,14 @@
     cargo install wasm-bindgen-cli --version <version from Cargo.lock> --locked
     npm i -g binaryen            # only for -WasmOpt (or: cargo install wasm-opt)
 
-  Set TRONZERO_MANAGER_URL to bake the lobby URL into the build.
+  Set CITRONAD_MANAGER_URL to bake the lobby URL into the build.
 #>
 param([switch]$WasmOpt, [string]$CargoProfile = 'wasm-release')
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $dist = Join-Path $PSScriptRoot 'dist'
-$name = 'tron-zero-client'
+$name = 'citronad-client'
 Set-Location $root
 
 $lockVersion = (Select-String -Path Cargo.lock -Pattern '^name = "wasm-bindgen"$' -Context 0, 1 |
@@ -31,7 +31,7 @@ if ($cliVersion -ne $lockVersion) {
     throw "wasm-bindgen CLI is $cliVersion but Cargo.lock has $lockVersion. Run: cargo install wasm-bindgen-cli --version $lockVersion --locked"
 }
 
-cargo build --profile $CargoProfile --target wasm32-unknown-unknown -p tron-zero-client
+cargo build --profile $CargoProfile --target wasm32-unknown-unknown -p citronad-client
 if ($LASTEXITCODE) { throw 'cargo build failed' }
 
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }

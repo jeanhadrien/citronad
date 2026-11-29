@@ -17,7 +17,7 @@ pub fn crates_dir() -> PathBuf {
 }
 
 /// The client source file of a module, from a type path:
-/// `tron_zero_client::render::trail::TrailParams` is `render/trail.rs`.
+/// `citronad_client::render::trail::TrailParams` is `render/trail.rs`.
 pub fn module_file(type_path: &str) -> String {
     let parts: Vec<&str> = type_path.split("::").collect();
     let module = parts
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn a_module_file_comes_from_the_type_path() {
         assert_eq!(
-            module_file("tron_zero_client::render::trail::TrailParams"),
+            module_file("citronad_client::render::trail::TrailParams"),
             "render/trail.rs"
         );
     }

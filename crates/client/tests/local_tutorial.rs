@@ -14,16 +14,16 @@ use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
+use citronad_client as tc;
+use citronad_client::connection::Session;
+use citronad_client::input::{PendingInput, RespawnUi};
+use citronad_client::local::{self, LocalGame};
+use citronad_client::menu::MenuState;
+use citronad_client::play::{LocalKind, LocalRider, PlayMode};
+use citronad_client::settings::{RebindState, TurnBindings};
 use game::bot::{BotMemory, BotValve, DriveTick};
 use game::tutorial::{Action, Phase, TutorialStatus};
 use shared::{Arena, IsAlive, Player, SimulationRole};
-use tron_zero_client as tc;
-use tron_zero_client::connection::Session;
-use tron_zero_client::input::{PendingInput, RespawnUi};
-use tron_zero_client::local::{self, LocalGame};
-use tron_zero_client::menu::MenuState;
-use tron_zero_client::play::{LocalKind, LocalRider, PlayMode};
-use tron_zero_client::settings::{RebindState, TurnBindings};
 
 /// Fixed ticks run so far.
 #[derive(Resource, Default)]
@@ -112,8 +112,8 @@ const LAZY: &[&str] = &[
     // Bevy's state machinery inserts these at a state's first transition
     // (Idle to Local, Nothing to Game) and keeps them for good; no warm-up in
     // `Idle` can create them.
-    "bevy_state::state::resources::PreviousState<tron_zero_client::play::PlayMode>",
-    "bevy_state::state::resources::PreviousState<tron_zero_client::play::OnScreen>",
+    "bevy_state::state::resources::PreviousState<citronad_client::play::PlayMode>",
+    "bevy_state::state::resources::PreviousState<citronad_client::play::OnScreen>",
 ];
 
 fn snapshot(app: &mut App) -> Snapshot {
@@ -376,7 +376,7 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
 }
 
 /// Measurement, not a check: what one local practice tick costs on one thread
-/// with the full roster (`cargo test --release -p tron-zero-client --test
+/// with the full roster (`cargo test --release -p citronad-client --test
 /// local_tutorial -- --ignored --nocapture`). Prints the mean and worst whole
 /// tick and the bots' share of it, over the first 30 seconds of a match.
 #[test]

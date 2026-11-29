@@ -1,5 +1,5 @@
 [package]
-name = "tron-zero-game"
+name = "citronad-game"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -9,9 +9,9 @@ description = "The game as ECS systems for any runner: seats, riders, draws, bot
 name = "game"
 
 [dependencies]
-shared = { path = "../shared", package = "tron-zero-shared" }
-bots = { path = "../bots", package = "tron-zero-bots" }
-scene = { path = "../scene", package = "tron-zero-scene" }
+shared = { path = "../shared", package = "citronad-shared" }
+bots = { path = "../bots", package = "citronad-bots" }
+scene = { path = "../scene", package = "citronad-scene" }
 bevy_app.workspace = true
 bevy_ecs.workspace = true
 # `Rect` of the tutorial's goal area (the type `bevy` re-exports).

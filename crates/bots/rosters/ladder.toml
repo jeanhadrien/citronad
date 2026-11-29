@@ -3,7 +3,7 @@
 # `bots.roster` in a server config (path relative to that file);
 # `crates/lab/tests/roster.rs` keeps it monotonic. Five difficulty rungs, weakest
 # first, each named with its label. Generated with
-#   cargo run --release -p tron-zero-lab -- ladder crates/lab/tuning/duel.ladder.toml --threads 4 --out ladder.toml
+#   cargo run --release -p citronad-lab -- ladder crates/lab/tuning/duel.ladder.toml --threads 4 --out ladder.toml
 # (a round robin of 1v1 rounds, then a head-to-head check of every pair on
 # held-out seeds), renamed by hand. Since the retuned physics (200 u/s, flat
 # grind) the generated pick (steps 10, 9, 6, 3, 0 of 11) was not monotonic

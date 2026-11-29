@@ -14,7 +14,7 @@ the image named in the instance metadata and runs it with host networking.
 From the repo root (about 7-8 min on `E2_HIGHCPU_8`, a few cents per build):
 
 ```
-gcloud builds submit --project tron-zero-js --region europe-west1 \
+gcloud builds submit --project citronad-game --region europe-west1 \
   --config cloudbuild.server.yaml --substitutions=_TAG=$(git rev-parse --short HEAD) .
 ```
 
@@ -28,10 +28,10 @@ The room name, capacity, match rules (five last-standing rounds) and bots are th
 the image (`crates/server/config/official.toml`); change them there and ship a
 new image.
 
-Idempotent: creates the Artifact Registry repo `tron` and the `tron-zero-game`
-firewall rule (udp:5000,5001 to the `tron-zero-game` tag) if missing, then
-creates the VM (`tron-zero-eu`, `e2-small`, `europe-west1-b`) or updates its
-metadata. After a metadata update, `sudo systemctl restart tron-zero` on the
+Idempotent: creates the Artifact Registry repo `citronad` and the `citronad-game`
+firewall rule (udp:5000,5001 to the `citronad-game` tag) if missing, then
+creates the VM (`citronad-eu`, `e2-small`, `europe-west1-b`) or updates its
+metadata. After a metadata update, `sudo systemctl restart citronad` on the
 VM picks up a new image; changes to `cloud-init.yaml` need a VM restart.
 
 The advertised host is the VM's ephemeral external IP, read at every service
@@ -42,7 +42,7 @@ stopped and started; the server re-registers with the new one.
 
 The `server` job in `.github/workflows/deploy.yml` runs on every release (with the client
 builds): it builds `Dockerfile.server` on the runner (layers cached in the Actions cache),
-pushes `tron-zero-server:<sha of the client-v* tag>`, sets the VM's `tron-image` metadata,
+pushes `citronad-server:<sha of the client-v* tag>`, sets the VM's `citronad-image` metadata,
 stops and starts the VM (live games are dropped, the ephemeral IP changes), then waits for
 the room to reappear as `ranked` and `official` in the manager, failing the job otherwise.
 Auth is keyless: GitHub's OIDC token is exchanged through the `github` Workload Identity
@@ -54,25 +54,25 @@ latest `client-v*` tag.
 ## Official ranked status (no secret)
 
 The unit starts the server with `RANKED_IDENTITY=gcp`: at every registration it asks
-the metadata server for an ID token of the VM's service account (`tron-zero-game`,
+the metadata server for an ID token of the VM's service account (`citronad-game`,
 created by `create-vm.sh`) and the manager checks it against its allowlist. Nothing is
 stored in GitHub, Secret Manager or instance metadata. One-time setup:
 
 1. Manager: set `IDENTITY_AUDIENCE=https://server-manager.tronzero.dev` (must equal the
-   VM's `tron-manager-url`) and redeploy it.
+   VM's `citronad-manager-url`) and redeploy it.
 2. Trust the account:
-   `STORE=firestore bun scripts/add-identity.ts tron-zero-game@tron-zero-js.iam.gserviceaccount.com official`
+   `STORE=firestore bun scripts/add-identity.ts citronad-game@citronad-game.iam.gserviceaccount.com official`
    (in `server-manager/`).
 3. An existing VM must switch service account while stopped; `create-vm.sh` prints the
-   exact commands when it finds a mismatch. Then `sudo systemctl restart tron-zero`
+   exact commands when it finds a mismatch. Then `sudo systemctl restart citronad`
    (or restart the VM, as `cloud-init.yaml` changed).
 
 Check `curl https://server-manager.tronzero.dev/api/rooms`: the room should say
 `"ranked":true,"official":true`. The server logs `Registered as a ranked server` and
 warns if the manager only trusts it as a community server.
 
-Done for `tron-zero-eu` on 2026-11-05 and verified live. The service account holds one
-role, `roles/artifactregistry.reader` on the `tron` repository (`create-vm.sh` grants
+The service account holds one
+role, `roles/artifactregistry.reader` on the `citronad` repository (`create-vm.sh` grants
 it); without it the image pull is denied and the unit crash-loops. Set
 `IDENTITY_AUDIENCE` once with `gcloud run services update server-manager --update-env-vars`;
 later manager deploys keep it.
@@ -80,11 +80,11 @@ later manager deploys keep it.
 ## Run and stop
 
 ```
-gcloud compute instances start tron-zero-eu --zone europe-west1-b --project tron-zero-js
-gcloud compute instances stop  tron-zero-eu --zone europe-west1-b --project tron-zero-js
+gcloud compute instances start citronad-eu --zone europe-west1-b --project citronad-game
+gcloud compute instances stop  citronad-eu --zone europe-west1-b --project citronad-game
 ```
 
-Logs: `gcloud compute ssh tron-zero-eu --zone europe-west1-b --project tron-zero-js --command "sudo journalctl -u tron-zero -f"`.
+Logs: `gcloud compute ssh citronad-eu --zone europe-west1-b --project citronad-game --command "sudo journalctl -u citronad -f"`.
 
 ## Cost
 
@@ -104,5 +104,3 @@ Logs: `gcloud compute ssh tron-zero-eu --zone europe-west1-b --project tron-zero
 - Self-signed WebTransport certificates live at most 14 days; the server
   exits after 12 days at the first moment no human is connected (hard limit
   24 h later) and systemd restarts it with a fresh certificate and hash.
-- The old `tron-zero-server` VM (europe-west2-a, from the JS project) is
-  unrelated and stopped.

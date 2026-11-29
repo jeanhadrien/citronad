@@ -1,4 +1,4 @@
-//! The server a client can host on its own thread (`tron_zero_server::embedded`):
+//! The server a client can host on its own thread (`citronad_server::embedded`):
 //! it starts, a client plays on it, it stops cleanly and frees its port, and a
 //! busy port is skipped or reported.
 
@@ -13,8 +13,8 @@
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
 
-use tron_zero_nettest::{Impairment, TestClient, free_port, serial};
-use tron_zero_server::embedded::{HostConfig, HostHandle, HostMode, HostStatus, Transport, spawn};
+use citronad_nettest::{Impairment, TestClient, free_port, serial};
+use citronad_server::embedded::{HostConfig, HostHandle, HostMode, HostStatus, Transport, spawn};
 
 const WAIT: Duration = Duration::from_secs(15);
 

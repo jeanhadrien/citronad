@@ -24,7 +24,7 @@
     },
     {
       "type": "linked-versions",
-      "groupName": "tron-zero",
+      "groupName": "citronad",
       "components": ["shared", "server", "client"]
     }
   ]

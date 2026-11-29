@@ -1,4 +1,4 @@
-//! Bakes the git commit into `TRON_GIT_SHA`: `GIT_SHA` from the environment
+//! Bakes the git commit into `CITRONAD_GIT_SHA`: `GIT_SHA` from the environment
 //! (container builds, which have no `.git`), else `git rev-parse`, else
 //! `unknown`.
 #![allow(clippy::print_stdout)] // cargo reads build directives from stdout
@@ -40,5 +40,5 @@ fn main() {
             || "unknown".to_owned(),
             |s| s.chars().take(SHA_LEN).collect(),
         );
-    println!("cargo:rustc-env=TRON_GIT_SHA={sha}");
+    println!("cargo:rustc-env=CITRONAD_GIT_SHA={sha}");
 }

@@ -3,7 +3,7 @@
 //!
 //! | target | processes | BMF from |
 //! |---|---|---|
-//! | `lab` | `tron-zero-lab match` | the lab |
+//! | `lab` | `citronad-lab match` | the lab |
 //! | `server` | the server binary in bench mode + the simulated humans | the server |
 //! | `client-net` | the same session | the humans |
 //! | `client-frame` | the same session, one human being the real client | the client |
@@ -101,13 +101,13 @@ const CLEARED_ENV: [&str; 17] = [
     "ADVERTISED_HOST",
     "ALLOW_LOOPBACK_ANNOUNCE",
     "SERVER_CONFIG",
-    "TRON_AUTOCONNECT",
-    "TRON_SIM_LATENCY_MS",
-    "TRON_SIM_JITTER_MS",
-    "TRON_SIM_LOSS_PCT",
-    "TRON_TICK_HZ",
+    "CITRONAD_AUTOCONNECT",
+    "CITRONAD_SIM_LATENCY_MS",
+    "CITRONAD_SIM_JITTER_MS",
+    "CITRONAD_SIM_LOSS_PCT",
+    "CITRONAD_TICK_HZ",
     "LAB_SERVER_PATH",
-    "TRON_BOT_DEBUG",
+    "CITRONAD_BOT_DEBUG",
 ];
 
 /// Seconds a run waits for its humans or a capture after the measured program.
@@ -144,7 +144,7 @@ pub fn builds(targets: &[Target], instruments: &[Instrument]) -> Vec<(&'static s
     };
     let mut out = Vec::new();
     if targets.contains(&Target::Lab) {
-        let mut lab = instrumented(Build::release("tron-zero-lab", "tron-zero-lab"));
+        let mut lab = instrumented(Build::release("citronad-lab", "citronad-lab"));
         if instruments.contains(&Instrument::Timing) {
             lab.features.push("timing".into());
         }
@@ -154,7 +154,7 @@ pub fn builds(targets: &[Target], instruments: &[Instrument]) -> Vec<(&'static s
         .iter()
         .any(|t| matches!(t, Target::Server | Target::ClientNet | Target::ClientFrame));
     if session {
-        let server = Build::release("tron-zero-server", "tron-zero-server");
+        let server = Build::release("citronad-server", "citronad-server");
         // The server is instrumented when it is what is measured.
         let server = if targets.contains(&Target::Server) {
             instrumented(server)
@@ -162,12 +162,12 @@ pub fn builds(targets: &[Target], instruments: &[Instrument]) -> Vec<(&'static s
             server
         };
         out.push(("server", server));
-        out.push(("humans", Build::release("tron-zero-nettest", "humans")));
+        out.push(("humans", Build::release("citronad-nettest", "humans")));
     }
     if targets.contains(&Target::ClientFrame) {
         out.push((
             "client",
-            instrumented(Build::release("tron-zero-client", "tron-zero-client")),
+            instrumented(Build::release("citronad-client", "citronad-client")),
         ));
     }
     out
@@ -215,7 +215,7 @@ pub(crate) fn command(program: &Path, log: &Path) -> Result<Command, String> {
     for var in CLEARED_ENV {
         cmd.env_remove(var);
     }
-    cmd.env("TRON_TELEMETRY", "off")
+    cmd.env("CITRONAD_TELEMETRY", "off")
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(file)

@@ -1,5 +1,5 @@
 //! Headless client for network tests: the production network, connection,
-//! input and prediction systems (`tron_zero_client`), with scripted
+//! input and prediction systems (`citronad_client`), with scripted
 //! `KeyboardInput` events instead of a window.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -8,6 +8,7 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput, NativeKey};
 use bevy::prelude::*;
+use citronad_client as tc;
 use glam::Vec2;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::*;
@@ -19,7 +20,6 @@ use shared::{
 use tc::connection::{ConnectionPhase, Session};
 use tc::input::{PendingInput, TurnAckState};
 use tc::menu::MenuState;
-use tron_zero_client as tc;
 
 use crate::{Impairment, install_conditioner};
 
@@ -153,7 +153,7 @@ impl TestClient {
     }
 
     /// Like [`TestClient::new`], plus the client-side network simulation the
-    /// real client enables with `TRON_SIM_LATENCY_MS` (on top of `impairment`).
+    /// real client enables with `CITRONAD_SIM_LATENCY_MS` (on top of `impairment`).
     pub fn with_sim(impairment: Impairment, sim: tc::sim::NetSim) -> Self {
         let mut client = Self::new(impairment);
         sim.install(&mut client.app);

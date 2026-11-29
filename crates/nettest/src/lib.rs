@@ -1,7 +1,7 @@
 //! Headless network test harness.
 //!
 //! A real server app and N headless client apps (the production wiring from
-//! `tron-zero-server` / `tron-zero-client`, no window) exchange real UDP over
+//! `citronad-server` / `citronad-client`, no window) exchange real UDP over
 //! loopback, optionally through Lightyear's receive-side link conditioner for
 //! latency, jitter and loss. Scripted key presses go through the real keyboard
 //! system; traces on both sides record what each simulation executed per tick.
@@ -186,7 +186,7 @@ impl Net {
     /// Like [`Net::with_rules`], in a room tuned by `tuning`.
     pub fn with_tuning(
         rules: shared::MatchRules,
-        tuning: tron_zero_server::tuning::MatchTuning,
+        tuning: citronad_server::tuning::MatchTuning,
     ) -> Self {
         let port = free_port();
         Self {
@@ -205,7 +205,7 @@ impl Net {
     pub fn new_with_web(impairment: Impairment) -> Self {
         let port = free_port();
         let web_port = free_port();
-        let endpoint = tron_zero_server::web::WebEndpoint::self_signed(web_port)
+        let endpoint = citronad_server::web::WebEndpoint::self_signed(web_port)
             .expect("self-signed certificate");
         let cert_hash = endpoint.cert_hash.clone().expect("self-signed digest");
         Self {
@@ -251,8 +251,8 @@ impl Net {
         self.clients.len() - 1
     }
 
-    /// Spawn a client behind the client-side simulation (`TRON_SIM_*`).
-    pub fn add_simulated_client(&mut self, sim: tron_zero_client::sim::NetSim) -> usize {
+    /// Spawn a client behind the client-side simulation (`CITRONAD_SIM_*`).
+    pub fn add_simulated_client(&mut self, sim: citronad_client::sim::NetSim) -> usize {
         let mut client = TestClient::with_sim(self.impairment, sim);
         client.connect(self.port);
         self.clients.push(client);

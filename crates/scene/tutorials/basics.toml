@@ -1,6 +1,6 @@
 # The tutorial the desktop client ships. Format: `crates/scene/src/step.rs`.
 # Times are in seconds. Every step's `solution` must pass in the lab
-# (`cargo nextest run -p tron-zero-lab tutorial`).
+# (`cargo nextest run -p citronad-lab tutorial`).
 
 [[step]]
 prompt = "Reach the marked square. Turn with your left and right keys."

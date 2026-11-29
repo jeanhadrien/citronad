@@ -1,6 +1,6 @@
 //! Server discovery probe: one raw UDP datagram out, one back.
 //!
-//! The client asks "is a Tron Zero server listening here?" without opening a
+//! The client asks "is a Citronad server listening here?" without opening a
 //! session. The server answers from its link layer and drops the throwaway
 //! link at once (see `server::probe`). The first byte is `0xFF` so it can never
 //! be mistaken for a Lightyear packet header; the request is padded to at least

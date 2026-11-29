@@ -2,7 +2,7 @@
 //! every file in `scenarios/` to catch unintended behaviour drift.
 //!
 //! Regenerate goldens after an intended change with `LAB_BLESS=1 cargo test
-//! -p tron-zero-lab`, then review the diff like code.
+//! -p citronad-lab`, then review the diff like code.
 
 // Test crate: unwraps and prints are fine here.
 #![allow(
@@ -14,7 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
-use tron_zero_lab::{EventKind, Lab, Scenario, trace};
+use citronad_lab::{EventKind, Lab, Scenario, trace};
 
 const SAMPLE: u32 = 60;
 
@@ -87,7 +87,7 @@ fn golden_traces_match() {
         .collect();
     assert!(
         stale.is_empty(),
-        "traces changed for {stale:?}; inspect with `cargo run -p tron-zero-lab -- \
+        "traces changed for {stale:?}; inspect with `cargo run -p citronad-lab -- \
          <scenario> --sample {SAMPLE}` and bless with LAB_BLESS=1 if intended"
     );
 }
@@ -298,7 +298,7 @@ fn bot_arenas_replay_per_seed_and_vary_across_seeds() {
     let run = |seed| {
         let mut lab = Lab::with_seed(&scenario, seed);
         lab.run(600, SAMPLE);
-        tron_zero_lab::to_jsonl(lab.events())
+        citronad_lab::to_jsonl(lab.events())
     };
     assert_eq!(run(3), run(3));
     assert_ne!(run(3), run(4));
@@ -463,7 +463,7 @@ fn a_pinned_tier_overrides_the_riders_alive_count() {
         scenario.tier = Some(tier);
         trace(&scenario, 0)
     };
-    use tron_zero_lab::scenario::TierPin;
+    use citronad_lab::scenario::TierPin;
     assert_ne!(pinned(TierPin::Full), pinned(TierPin::T2));
 }
 

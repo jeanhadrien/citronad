@@ -1,4 +1,4 @@
-//! Tron Zero — shared simulation core.
+//! Citronad — shared simulation core.
 //!
 //! Pure bevy_ecs components + systems. No networking, no rendering.
 //! Both client and server depend on this crate so the simulation stays

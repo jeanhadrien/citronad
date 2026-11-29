@@ -361,13 +361,15 @@ const PRESETS: [u32; 9] = [
     0xFF2D2D, 0xFF8A1F, 0xFFE81F, 0x3CFF3C, 0x00FFCC, 0x2D8CFF, 0xB04BFF, 0xFF4BC8, 0xFFFFFF,
 ];
 
-const GLYPHS: [(char, [&str; 5]); 6] = [
+const GLYPHS: [(char, [&str; 5]); 8] = [
+    ('C', [" ████", "█    ", "█    ", "█    ", " ████"]),
+    ('I', ["█████", "  █  ", "  █  ", "  █  ", "█████"]),
     ('T', ["█████", "  █  ", "  █  ", "  █  ", "  █  "]),
     ('R', ["████ ", "█   █", "████ ", "█  █ ", "█   █"]),
     ('O', [" ███ ", "█   █", "█   █", "█   █", " ███ "]),
     ('N', ["█   █", "██  █", "█ █ █", "█  ██", "█   █"]),
-    ('Z', ["█████", "   █ ", "  █  ", " █   ", "█████"]),
-    ('E', ["█████", "█    ", "████ ", "█    ", "█████"]),
+    ('A', [" ███ ", "█   █", "█████", "█   █", "█   █"]),
+    ('D', ["████ ", "█   █", "█   █", "█   █", "████ "]),
 ];
 
 /// Block-letter banner (a placeholder until there is a real logo): the five
@@ -477,7 +479,7 @@ fn build(screen: MenuScreen, v: &View) -> (Screen, Vec<Cmd>) {
 
 fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
     let t = v.theme;
-    let mut head: Vec<Line<'static>> = logo("TRON ZERO")
+    let mut head: Vec<Line<'static>> = logo("CITRONAD")
         .into_iter()
         .map(|l| centered(l, t.accent))
         .collect();
@@ -1160,7 +1162,7 @@ pub fn menu_frame(
         if action.is_none() {
             continue;
         }
-        // Whatever the player does by hand takes over from TRON_AUTOCONNECT.
+        // Whatever the player does by hand takes over from CITRONAD_AUTOCONNECT.
         if let Some(auto) = auto.as_mut() {
             auto.disarm();
         }
@@ -2116,7 +2118,7 @@ mod tests {
 
     #[test]
     fn the_logo_is_five_lines_of_one_width() {
-        let lines = logo("TRON ZERO");
+        let lines = logo("CITRONAD");
         assert_eq!(lines.len(), 5);
         assert!(
             lines

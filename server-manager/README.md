@@ -1,6 +1,6 @@
 # server-manager
 
-Lobby service for Tron Zero: game servers register themselves, the client's
+Lobby service for Citronad: game servers register themselves, the client's
 server browser lists them. Rooms are in memory (they vanish on restart; servers
 re-register when a heartbeat returns 404). Accounts, ratings, ranked keys and
 join tickets live in memory by default or in Firestore (`STORE=firestore`, see
@@ -82,11 +82,11 @@ Behaviour:
 ## How the Rust side uses it
 
 - Server (`crates/server/src/announce.rs`): `MANAGER_URL` (default `http://localhost:3001`) selects the manager. A detached thread registers (retrying every 5s), stores the returned `token`, then heartbeats every 2s with `playerCount` (humans only) and `botCount`, sending `Authorization: Bearer <token>`. On a heartbeat 404 it re-registers; on 401 it logs an error, waits 5s and re-registers; a register `409`/`429` is logged and retried. On SIGINT/SIGTERM it sends a best-effort `DELETE`, and a shutdown that lands during re-registration unregisters the new room too. It sends `ADVERTISED_HOST`, `ADVERTISED_PORT`, the config file's `server.name` and `server.max_players`, and `secure: true` only when `ADVERTISED_SECURE=true`. With the WebTransport listener it adds `webPort`/`certHash`, but only while the listener is actually open: if it fails to bind (or closes later) the server re-registers without them, so browsers never see a room they cannot join. If `ADVERTISED_HOST` is loopback (the default `127.0.0.1`) while `MANAGER_URL` is not local, it **refuses to announce** and logs an error: nobody else could reach that address, and servers sharing the default endpoint would collide. The game itself still runs. Dev-only escape hatch: `ALLOW_LOOPBACK_ANNOUNCE=1` (`1` or `true`) downgrades the refusal to a warning and announces anyway (`just dev-cloud` sets it).
-- Client (`crates/client/src/browser.rs`): `GET {MANAGER_URL}/api/rooms` (env at runtime on desktop, or the `MANAGER_URL` query parameter in the browser on a local dev host only; else the saved preference, else the URL baked in via `TRONZERO_MANAGER_URL` at build time). It reads `id, host, port, displayName, playerCount, maxPlayers, lastHeartbeat` and optional `botCount`, `webPort` and `certHash` (the browser lists only rooms with a `webPort`), and ignores `secure`. A row is Full when `playerCount >= maxPlayers` (humans only, matching server admission); bots are shown as `(+N bots)`.
+- Client (`crates/client/src/browser.rs`): `GET {MANAGER_URL}/api/rooms` (env at runtime on desktop, or the `MANAGER_URL` query parameter in the browser on a local dev host only; else the saved preference, else the URL baked in via `CITRONAD_MANAGER_URL` at build time). It reads `id, host, port, displayName, playerCount, maxPlayers, lastHeartbeat` and optional `botCount`, `webPort` and `certHash` (the browser lists only rooms with a `webPort`), and ignores `secure`. A row is Full when `playerCount >= maxPlayers` (humans only, matching server admission); bots are shown as `(+N bots)`.
 
 ## Docker / Cloud Run
 
-Deployed as the Cloud Run service `server-manager` (project `tron-zero-js`, `europe-west1`),
+Deployed as the Cloud Run service `server-manager` (project `citronad-game`, `europe-west1`),
 mapped to `https://server-manager.tronzero.dev`. Rooms live in memory, so the service must
 keep **max instances = 1** (two instances would split the room list); min instances is 0
 (a live server's 2 s heartbeats keep the instance warm, and an empty list after a cold
@@ -103,10 +103,10 @@ Deploy a new version (from this folder; about 30 s of Cloud Build):
 
 ```
 TAG=rust-$(git rev-parse --short HEAD)
-gcloud builds submit . --project tron-zero-js --region europe-west1 \
-  --tag europe-west1-docker.pkg.dev/tron-zero-js/tron/server-manager:$TAG
-gcloud run deploy server-manager --project tron-zero-js --region europe-west1 \
-  --image europe-west1-docker.pkg.dev/tron-zero-js/tron/server-manager:$TAG \
+gcloud builds submit . --project citronad-game --region europe-west1 \
+  --tag europe-west1-docker.pkg.dev/citronad-game/citronad/server-manager:$TAG
+gcloud run deploy server-manager --project citronad-game --region europe-west1 \
+  --image europe-west1-docker.pkg.dev/citronad-game/citronad/server-manager:$TAG \
   --min-instances 0 --max-instances 1 --memory 256Mi --cpu 1
 ```
 

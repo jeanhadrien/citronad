@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Headless Tron Zero game server. Build context = repo root:
-#   docker build -f Dockerfile.server -t tron-zero-server .
+# Headless Citronad game server. Build context = repo root:
+#   docker build -f Dockerfile.server -t citronad-server .
 # Speaks raw UDP (5000), plus 5001/udp for WebTransport (browser players).
 
 ARG RUST_VERSION=1.96
@@ -17,21 +17,21 @@ WORKDIR /app
 COPY --from=planner /app/recipe.json recipe.json
 # [patch.crates-io] path deps: cargo must find them before the dependency build.
 COPY vendor vendor
-RUN cargo chef cook --profile dist -p tron-zero-server --bin tron-zero-server --recipe-path recipe.json
+RUN cargo chef cook --profile dist -p citronad-server --bin citronad-server --recipe-path recipe.json
 COPY . .
-# The context has no .git: the commit reported as `tron.git_sha` comes from here.
+# The context has no .git: the commit reported as `citronad.git_sha` comes from here.
 ARG GIT_SHA=unknown
-RUN cargo build --profile dist -p tron-zero-server --bin tron-zero-server
+RUN cargo build --profile dist -p citronad-server --bin citronad-server
 
 # --- runtime ------------------------------------------------------------------
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin tron
-COPY --from=builder /app/target/dist/tron-zero-server /usr/local/bin/tron-zero-server
+    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin citronad
+COPY --from=builder /app/target/dist/citronad-server /usr/local/bin/citronad-server
 USER 10001:10001
 ENV PORT=5000 RUST_LOG=info
 EXPOSE 5000/udp 5001/udp
 # Exec form: the server is PID 1 and handles SIGTERM itself (ctrlc "termination").
-ENTRYPOINT ["/usr/local/bin/tron-zero-server"]
+ENTRYPOINT ["/usr/local/bin/citronad-server"]

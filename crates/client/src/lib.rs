@@ -1,12 +1,12 @@
-//! Tron Zero — client library.
+//! Citronad — client library.
 //!
 //! Everything the native client is made of, so integration tests can drive the
 //! real connection, input and prediction systems without a window
-//! (`tron-zero-nettest`). `main.rs` only adds windowing, menus and rendering.
+//! (`citronad-nettest`). `main.rs` only adds windowing, menus and rendering.
 
 pub mod account;
 pub mod audio;
-// Benchmark mode (`TRON_BENCH_BMF`): desktop only, it writes a file.
+// Benchmark mode (`CITRONAD_BENCH_BMF`): desktop only, it writes a file.
 #[cfg(not(target_family = "wasm"))]
 pub mod bench;
 pub mod browser;
@@ -45,7 +45,7 @@ use lightyear::prelude::*;
 /// registration that must match the server's.
 ///
 /// The rate is the [`shared::TickRate`] already on the app (a test or the
-/// workbench set it), else `TRON_TICK_HZ`, else the compiled 120 Hz. It must
+/// workbench set it), else `CITRONAD_TICK_HZ`, else the compiled 120 Hz. It must
 /// equal the server's: the hello carries it and a server at another rate
 /// refuses the join (see `shared::protocol::session_protocol_id`).
 pub fn add_network(app: &mut App) {
@@ -60,7 +60,7 @@ pub fn add_network(app: &mut App) {
     shared::protocol::register_protocol(app);
 }
 
-/// The rate `TRON_TICK_HZ` asks for, the compiled one without it. A value that
+/// The rate `CITRONAD_TICK_HZ` asks for, the compiled one without it. A value that
 /// is not a number or not a rate keeps the compiled rate, with a warning.
 fn rate_from_env() -> shared::TickRate {
     let default = shared::TickRate::DEFAULT;
@@ -69,7 +69,11 @@ fn rate_from_env() -> shared::TickRate {
         Ok(Some(hz)) => {
             let (rate, taken) = default.or_keep(hz);
             if !taken {
-                warn!(hz, "TRON_TICK_HZ is not a rate; keeping {}", default.hz());
+                warn!(
+                    hz,
+                    "CITRONAD_TICK_HZ is not a rate; keeping {}",
+                    default.hz()
+                );
             }
             rate
         }

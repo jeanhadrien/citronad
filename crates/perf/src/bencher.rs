@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 /// The Bencher project and testbed unless `BENCHER_PROJECT` /
 /// `BENCHER_TESTBED` say otherwise.
-pub const PROJECT: &str = "tron-zero-rust";
+pub const PROJECT: &str = "citronad-rust";
 pub const TESTBED: &str = "jh-desktop";
 
 /// The alert rule set on every upload: a Student's t-test on the latency

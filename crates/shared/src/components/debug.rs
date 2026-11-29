@@ -2,7 +2,7 @@
 //!
 //! Written by the runner that drives the bots (one update per bot planning
 //! round) and drawn by the client's `draw_bot_debug`. Gated end to end by
-//! `TRON_BOT_DEBUG=1`: when the env var is off no entity ever carries this
+//! `CITRONAD_BOT_DEBUG=1`: when the env var is off no entity ever carries this
 //! component, so replication bandwidth and client cost are both zero.
 
 use bevy_ecs::prelude::*;

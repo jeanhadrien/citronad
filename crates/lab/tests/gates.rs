@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use bots::config::{BotBuild, Personality};
 use bots::spec::BuildSpec;
-use tron_zero_lab::tournament::{self, Suite};
-use tron_zero_lab::{Lab, Scenario, trace};
+use citronad_lab::tournament::{self, Suite};
+use citronad_lab::{Lab, Scenario, trace};
 
 /// A plain build of `personality` at the `difficulty` preset.
 fn build(name: &str, personality: Personality, difficulty: u32) -> BotBuild {

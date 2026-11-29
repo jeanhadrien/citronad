@@ -1,4 +1,4 @@
-//! Simulated humans for benchmarks (`tron_zero_nettest::humans`): `humans
+//! Simulated humans for benchmarks (`citronad_nettest::humans`): `humans
 //! --port P --count Z [--roster R] [--rtt-ms MS] [--stop-when FILE] [--bmf
 //! PATH]`. With a roster, human i is driven by its build i (cycling); without,
 //! the humans idle. Runs until FILE exists, the server is gone, or --secs.
@@ -8,8 +8,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use bevy::prelude::*;
+use citronad_nettest::humans;
 use clap::Parser;
-use tron_zero_nettest::humans;
 
 #[derive(Parser)]
 #[command(

@@ -58,7 +58,7 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 - AGENT: Measure the cost of embedding the server: client binary size, client build time, frame time with the server and bots running. Check that the client's `multi_threaded` and the server's `webtransport` features don't leak into each other.
 - AGENT: Server lifetime independent of the client session (it keeps running when the client leaves its game). Today it stops when the client exits.
 - AGENT: Tag the hosted server's row "yours" in the local server list.
-- AGENT: `TRON_HOST=1` autostart in `just play`, to replace the server window.
+- AGENT: `CITRONAD_HOST=1` autostart in `just play`, to replace the server window.
 - AGENT: Web: sidecar on the client's own thread (feature split `net`, in-memory IO, one `update()` per frame). Measure bot cost first. Web Worker only if frame time suffers.
 - AGENT: Game mode presets in the host menu.
 - AGENT: Tutorial / play-vs-bots on top of the hosted server (scripted scenarios may reuse the lab's `Scenario`).

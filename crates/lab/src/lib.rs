@@ -1,4 +1,4 @@
-//! Tron Zero lab: deterministic, headless scenario runs of the shared sim.
+//! Citronad lab: deterministic, headless scenario runs of the shared sim.
 //!
 //! A scenario (TOML) places riders and scripts their turns per tick, or hands
 //! them to the server's bot brain; the lab

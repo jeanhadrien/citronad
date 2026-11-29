@@ -15,8 +15,8 @@ use std::time::Duration;
 use glam::Vec2;
 use shared::Contact;
 
-use tron_zero_nettest::client::RiderRole;
-use tron_zero_nettest::{Impairment, Net, serial};
+use citronad_nettest::client::RiderRole;
+use citronad_nettest::{Impairment, Net, serial};
 
 const WAIT: Duration = Duration::from_secs(15);
 

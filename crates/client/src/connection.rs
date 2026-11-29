@@ -985,7 +985,7 @@ pub fn unlink_session(mut session: ResMut<Session>, mut commands: Commands) {
     session.state = State::Draining { entity, refusal };
 }
 
-/// Dev convenience (`TRON_AUTOCONNECT=host:port`): keep trying to join a
+/// Dev convenience (`CITRONAD_AUTOCONNECT=host:port`): keep trying to join a
 /// server from startup until it works or the player takes over.
 #[derive(Resource, Debug)]
 pub struct AutoConnect {
@@ -995,14 +995,14 @@ pub struct AutoConnect {
 }
 
 impl AutoConnect {
-    /// Read `TRON_AUTOCONNECT`; an unparsable value is logged and ignored.
+    /// Read `CITRONAD_AUTOCONNECT`; an unparsable value is logged and ignored.
     pub fn from_env() -> Option<Self> {
-        let raw = crate::platform::env_var("TRON_AUTOCONNECT")?;
+        let raw = crate::platform::env_var("CITRONAD_AUTOCONNECT")?;
         match raw.trim().parse::<SocketAddr>() {
             Ok(addr) => {
-                info!(%addr, "TRON_AUTOCONNECT set: joining automatically");
+                info!(%addr, "CITRONAD_AUTOCONNECT set: joining automatically");
                 // Browsers pin the dev server's certificate by digest.
-                let cert_digest = crate::platform::env_var("TRON_CERT_DIGEST")
+                let cert_digest = crate::platform::env_var("CITRONAD_CERT_DIGEST")
                     .map(|digest| digest.trim().to_ascii_lowercase())
                     .filter(|digest| !digest.is_empty());
                 Some(Self {
@@ -1012,7 +1012,7 @@ impl AutoConnect {
                 })
             }
             Err(err) => {
-                warn!(%raw, %err, "Ignoring invalid TRON_AUTOCONNECT (expected host:port)");
+                warn!(%raw, %err, "Ignoring invalid CITRONAD_AUTOCONNECT (expected host:port)");
                 None
             }
         }

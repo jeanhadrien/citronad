@@ -1,14 +1,14 @@
-//! Benchmark mode of the desktop client (`TRON_BENCH_BMF`, read by `main.rs`
+//! Benchmark mode of the desktop client (`CITRONAD_BENCH_BMF`, read by `main.rs`
 //! only): the `perf` tool's `client-frame` target. The
-//! client joins by itself (`TRON_AUTOCONNECT`), never presses a key (it
+//! client joins by itself (`CITRONAD_AUTOCONNECT`), never presses a key (it
 //! idles, then spectates), renders without vsync and records the time of
-//! every frame from the first to the exit, up to `TRON_BENCH_SECS` of them in
+//! every frame from the first to the exit, up to `CITRONAD_BENCH_SECS` of them in
 //! all. Each frame is tagged by what is on screen ([`View`]: menu, connecting,
 //! match over, between rounds, riding, spectating), and the output has one
 //! series for `all` and one per view that got frames. A hitch is a frame over
 //! the overlay's threshold (`PerfParams::hitch_ms`). It stays in the match (it
 //! may be the only human: leaving would end it) until the server is done (the
-//! file `TRON_BENCH_STOP` exists, or the session ends after it played), then
+//! file `CITRONAD_BENCH_STOP` exists, or the session ends after it played), then
 //! writes the frame times as Bencher Metric Format and exits.
 //!
 //! Wall-clock timing here measures the client, never feeds the simulation.
@@ -27,13 +27,13 @@ use crate::play::{GameView, LocalRider};
 use crate::render::perf::PerfParams;
 
 /// Env var: where the BMF goes (sets benchmark mode).
-pub const BMF_ENV: &str = "TRON_BENCH_BMF";
+pub const BMF_ENV: &str = "CITRONAD_BENCH_BMF";
 /// Env var: stop once this file exists.
-pub const STOP_ENV: &str = "TRON_BENCH_STOP";
+pub const STOP_ENV: &str = "CITRONAD_BENCH_STOP";
 /// Env var: record this many seconds of frames at most.
-pub const SECS_ENV: &str = "TRON_BENCH_SECS";
+pub const SECS_ENV: &str = "CITRONAD_BENCH_SECS";
 /// Env var: the window's size, `WIDTHxHEIGHT`.
-pub const RESOLUTION_ENV: &str = "TRON_BENCH_RESOLUTION";
+pub const RESOLUTION_ENV: &str = "CITRONAD_BENCH_RESOLUTION";
 
 /// The bench settings, from the environment.
 #[derive(Resource, Debug, Clone)]
@@ -45,7 +45,7 @@ pub struct Bench {
 }
 
 impl Bench {
-    /// `None` unless `TRON_BENCH_BMF` is set; bad optional values are ignored
+    /// `None` unless `CITRONAD_BENCH_BMF` is set; bad optional values are ignored
     /// with a warning.
     pub fn from_env() -> Option<Self> {
         let get = |key: &str| crate::platform::env_var(key).filter(|v| !v.trim().is_empty());

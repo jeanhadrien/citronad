@@ -1,13 +1,13 @@
 [package]
-name = "tron-zero-scene"
+name = "citronad-scene"
 version = "0.0.0"
 edition = "2024"
 publish = false
 description = "Scenes: walls and riders (poses, trails, scripts, bots) set up on the arena, read from TOML."
 
 [dependencies]
-shared = { path = "../shared", package = "tron-zero-shared" }
-bots = { path = "../bots", package = "tron-zero-bots" }
+shared = { path = "../shared", package = "citronad-shared" }
+bots = { path = "../bots", package = "citronad-bots" }
 glam.workspace = true
 serde.workspace = true
 toml = "0.9"

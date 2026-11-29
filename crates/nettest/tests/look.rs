@@ -14,8 +14,8 @@
 use std::time::Duration;
 
 use bevy::input::keyboard::KeyCode;
+use citronad_nettest::{Impairment, Net, serial};
 use shared::RiderShape;
-use tron_zero_nettest::{Impairment, Net, serial};
 
 const WAIT: Duration = Duration::from_secs(15);
 

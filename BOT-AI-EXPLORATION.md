@@ -1,4 +1,4 @@
-# Tron Zero — Bot AI Exploration
+# Citronad — Bot AI Exploration
 
 Research compiled **2026-10-03** for improving bot intelligence, pathing,
 competitiveness, and difficulty. This is a survey, not a commitment to
@@ -24,7 +24,7 @@ random `TurnLeft`/`TurnRight` every 15–30 ticks into `ActionState<PlayerInput>
 `bot_spawner` auto-cycles every 30 s and respawns 2 s after death; `random_spawn`
 places bots. There was **no sensing, no pathing, no strategy, no memory**.
 
-**JS stack (unported, inventoried from `..\tron-zero-js`).** A layered,
+**JS stack (unported, inventoried from `..\citronad-game`).** A layered,
 heuristic-only engine — no A*, no minimax, no learning:
 - `BotRaycastSensing` — 7-ray fan (front/left/right + 4 diagonals) over a spatial grid.
 - `CorridorFreedom.measureFreedom` — capped 4-neighbour BFS reachable-area + cardinal exits.
@@ -85,7 +85,7 @@ Sources: [D* Lite (Koenig & Likhachev 2002)](http://idm-lab.org/bib/abstracts/pa
 
 **Space-filling / Hamiltonian (Snake).** A precomputed Hamiltonian cycle plus
 shortcuts gives guaranteed non-self-collision (John Tapsell's Nokia Snake AI).
-Directly **unsuitable** for live Tron: two riders mutate the graph continuously
+Directly **unsuitable** for a live lightcycle game: two riders mutate the graph continuously
 and longest-path is NP-hard. Useful only as inspiration for "safe ordering"
 reasoning. Sources: [Tapsell](https://johnflux.com/2015/05/02/nokia-6110-part-3-algorithms/),
 [longest path NP-hard](https://en.wikipedia.org/wiki/Longest_path_problem).
@@ -144,8 +144,8 @@ Sources: [MCTS for simultaneous-move Tron (Winands et al., BNAIC 2013)](https://
 ## 5. Reactive local avoidance (lower priority)
 
 - **Potential fields** (Khatib 1986) — attract to goal, repel obstacles; cheap but local minima/oscillation.
-- **Dynamic Window Approach** (Fox/Burgard/Thrun 1997) — sample feasible `(v,ω)` under dynamics; **mismatch** because Tron has fixed speed + discrete turns.
-- **Velocity Obstacles / ORCA** (Fiorini & Shiller 1998; van den Berg 2011) — reciprocal collision avoidance, fast and smooth, but assumes continuous velocity choice. For Tron it mostly reduces to anticipatory pairwise avoidance, projected onto 3 discrete actions, and handles the static trail only as obstacles.
+- **Dynamic Window Approach** (Fox/Burgard/Thrun 1997) — sample feasible `(v,ω)` under dynamics; **mismatch** because riders have fixed speed + discrete turns.
+- **Velocity Obstacles / ORCA** (Fiorini & Shiller 1998; van den Berg 2011) — reciprocal collision avoidance, fast and smooth, but assumes continuous velocity choice. Here it mostly reduces to anticipatory pairwise avoidance, projected onto 3 discrete actions, and handles the static trail only as obstacles.
 - **Rust:** [`dodgy_2d`](https://crates.io/crates/dodgy_2d).
 
 Sources: [ORCA project](https://gamma.cs.unc.edu/ORCA/),
@@ -154,7 +154,7 @@ Sources: [ORCA project](https://gamma.cs.unc.edu/ORCA/),
 
 ## 6. Learning approaches (optional, offline)
 
-- **RL** (Q-learning, PPO) on grid Tron works but needs millions of steps and a fast sim; Tron is non-stationary (same action → different outcome) which hurts vanilla RL.
+- **RL** (Q-learning, PPO) on grid Tron works but needs millions of steps and a fast sim; the game is non-stationary (same action → different outcome) which hurts vanilla RL.
 - **Modular RL** splits non-stationary (interaction) vs stationary (isolated survival) phases; beats the a1k0n baseline on small grids and is faster than tree search.
   [Modular RL for Tron](https://exa.ai/library/publication/gx457hmpstf).
 - **Self-play + league + curriculum** is the proven route for 2-player zero-sum (AlphaStar, OpenAI Five, TiZero). Data-expensive; ships via ONNX/`tract`.
@@ -173,7 +173,7 @@ Sources: [AlphaStar (Nature 2019)](https://doi.org/10.1038/s41586-019-1724-z),
 - **Behavior Trees** ([Isla, Halo 2](https://www.gdcvault.com/), `bonsai-bt`, `beet_flow`) — authored, hierarchical; good for readable personality structure.
 - **Utility AI** ([IAUS, Dave Mark](https://www.gameaipro.com/GameAIPro/GameAIPro_Chapter06_The_Behavior_Tree_Starter_Kit.pdf), `big-brain`) — score candidate actions, pick max; fluid, designer-tunable curves.
 - **GOAP / HTN** — runtime A* over actions; powerful emergent sequences but expensive and harder to debug; usually a module inside a BT, not the supervisor.
-- **Hybrids dominate in production.** For Tron: keep the JS candidate-scoring loop (already utility-like), optionally add a BT/`big-brain` layer for strategy selection, and **stagger** the expensive parts.
+- **Hybrids dominate in production.** Here: keep the JS candidate-scoring loop (already utility-like), optionally add a BT/`big-brain` layer for strategy selection, and **stagger** the expensive parts.
 
 Sources: [Beyond State Machines (Socratopia)](https://www.socratopia.app/library/game-code-anatomy-en/chapter-12),
 [Choosing BT vs GOAP (Davide Aversa)](https://www.davideaversa.it/blog/choosing-behavior-tree-goap-planning/),
@@ -186,7 +186,7 @@ Sources: [Beyond State Machines (Socratopia)](https://www.socratopia.app/library
 - **Perception of AI** ([Game AI Pro 3 Ch1/Ch4](https://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter04_Player_Perception_of_AI_Opponents.pdf)) and **deliberate reaction time** ([Game AI Pro 2 Ch5](https://www.gameaipro.com/GameAIPro2/GameAIPro2_Chapter05_Agent_Reaction_Time_How_Fast_Should_An_AI_React.pdf)); L4D AI Director for pacing.
 - **Personalities** — map `CUT_OFF/BOX_IN/SPEED_DEMON/TRAPPER` to legible styles with graded skill.
 - **Rubber-banding** already exists mechanically (rubber + slide boost); prefer it to hidden bot buffs.
-- Tron is lethal and >2-player zero-sum: one weak bot gets farmed. Grade difficulty across bots, and let the player survive longer rather than handing them free kills.
+- The game is lethal and >2-player zero-sum: one weak bot gets farmed. Grade difficulty across bots, and let the player survive longer rather than handing them free kills.
 
 ## 9. Time-budget and anytime engineering (critical)
 
@@ -249,7 +249,7 @@ solid, cheap, tunable bot before any search or learning.
 - a1k0n's coefficients and Tron grid research assume **discrete turn-based grids**;
   this game is continuous at fixed speed with cardinal turns. Port the *idea*, re-fit
   constants, re-validate.
-- MCTS/CFR/self-play research is mostly turn-based; simultaneous continuous Tron
+- MCTS/CFR/self-play research is mostly turn-based; simultaneous continuous lightcycle play
   invalidates some assumptions (non-stationarity, infinite state space).
 - No technique here requires touching player-visible physics; keep bots
   server-only and input-emitting.

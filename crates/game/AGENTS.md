@@ -53,8 +53,8 @@ metrics, entropy.
 
 ## Test
 
-`cargo nextest run -p tron-zero-game` (valve, debug writer, draws, the match,
+`cargo nextest run -p citronad-game` (valve, debug writer, draws, the match,
 bot respawns, the tutorial director with the `riders.toml` fixtures). The
 seeded-replay guard is `server::seed::replay`. Browser check:
-`cargo check -p tron-zero-game -p tron-zero-client --target wasm32-unknown-unknown`
+`cargo check -p citronad-game -p citronad-client --target wasm32-unknown-unknown`
 (not alone: `getrandom` needs the client's `wasm_js` feature).

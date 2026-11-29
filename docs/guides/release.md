@@ -14,13 +14,13 @@ GitHub Pages and rolls the game server image out to the GCE VM).
 2. Merge the `release-please` PR it opens (one PR bumps shared/server/client
    together — linked versions).
 3. Wait for the `deploy` workflow on that merge (~10–20 min, Bevy release
-   build). It attaches `tron-zero-client-vX.Y.Z-windows-x86_64.zip` (the exe and
+   build). It attaches `citronad-client-vX.Y.Z-windows-x86_64.zip` (the exe and
    its `assets/` folder, which must stay next to it) to the `client-vX.Y.Z` Release.
 4. Share this link (always points at the newest Release):
-   `https://github.com/jeanhadrien/tron-zero-rust/releases/latest`
+   `https://github.com/jeanhadrien/citronad-rust/releases/latest`
 
 Released clients point at `https://server-manager.tronzero.dev` by default
-(baked in at build time via `TRONZERO_MANAGER_URL`; override with a repo
+(baked in at build time via `CITRONAD_MANAGER_URL`; override with a repo
 `MANAGER_URL` Actions variable, no code change). A `MANAGER_URL` env var at
 runtime still wins, so dev builds keep pointing at localhost.
 
@@ -31,7 +31,7 @@ WebTransport on UDP 5001 (browser players) — friends connect to *your*
 machine, so it must be reachable from the internet:
 
 1. Windows Firewall: allow inbound UDP on ports 5000 and 5001
-   (`tron-zero-server`, private+public or scoped to taste). Skip 5001 if you set
+   (`citronad-server`, private+public or scoped to taste). Skip 5001 if you set
    `WEB_PORT=0` (desktop players only).
 2. Router: forward external UDP 5000 and 5001 → your PC's LAN IP (DHCP reservation
    recommended so the target doesn't drift).
@@ -40,7 +40,7 @@ machine, so it must be reachable from the internet:
    set MANAGER_URL=https://server-manager.tronzero.dev
    set ADVERTISED_HOST=<your-public-ip>
    set SERVER_CONFIG=crates\server\config\dev-cloud.toml
-   cargo run --release -p tron-zero-server
+   cargo run --release -p citronad-server
    ```
    The room name and capacity are in the config file (copy one to rename the
    room). The full variable and key list (`PORT`, `ADVERTISED_PORT`,

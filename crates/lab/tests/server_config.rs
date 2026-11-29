@@ -6,9 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
+use citronad_lab::{Lab, Scenario};
 use scene::room::GameConfig;
 use shared::MatchRules;
-use tron_zero_lab::{Lab, Scenario};
 
 /// The configs the server ships (`crates/server/config`), read as files: the
 /// lab never links the server.

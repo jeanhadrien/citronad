@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn a_broken_reload_keeps_the_last_good_bank() {
         use bevy::asset::LoadState;
-        let dir = std::env::temp_dir().join(format!("tron-zero-bank-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("citronad-bank-{}", std::process::id()));
         let file = dir.join(BANK_PATH);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "[mix]\nmusic_db = -3.0\n").unwrap();

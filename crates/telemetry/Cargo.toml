@@ -1,5 +1,5 @@
 [package]
-name = "tron-zero-telemetry"
+name = "citronad-telemetry"
 version = "1.0.0"
 edition = "2024"
 description = "Telemetry plumbing shared by the server and the client: resource attributes, privacy scrub, OTLP export."

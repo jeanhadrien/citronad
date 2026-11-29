@@ -5,7 +5,7 @@
 //! `bots::PLANNER_VERSION`, then re-blesses it:
 //!
 //! ```text
-//! LAB_BLESS=1 cargo nextest run -p tron-zero-lab --test decisions
+//! LAB_BLESS=1 cargo nextest run -p citronad-lab --test decisions
 //! ```
 //!
 //! (`just bless` re-blesses the goldens and this file together.) The matches
@@ -19,7 +19,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use tron_zero_lab::tournament::{self, Suite};
+use citronad_lab::tournament::{self, Suite};
 
 const SUITE: &str = r#"
 seeds = 1

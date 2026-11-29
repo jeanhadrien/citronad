@@ -10,10 +10,10 @@ env.CARGO_TERM_COLOR = "always"
 command = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
 need_stdout = false
 
-# Fast sim-core tests; `bacon test -- -p tron-zero-lab` for another package.
+# Fast sim-core tests; `bacon test -- -p citronad-lab` for another package.
 [jobs.test]
 command = [
-    "cargo", "nextest", "run", "-p", "tron-zero-shared",
+    "cargo", "nextest", "run", "-p", "citronad-shared",
     "--hide-progress-bar", "--failure-output", "final",
 ]
 need_stdout = true
@@ -21,7 +21,7 @@ analyzer = "nextest"
 
 # Restart the server on each change.
 [jobs.server]
-command = ["cargo", "run", "-p", "tron-zero-server"]
+command = ["cargo", "run", "-p", "citronad-server"]
 need_stdout = true
 allow_warnings = true
 background = false
@@ -30,7 +30,7 @@ scroll_anchor = "auto"
 
 # Restart the client (Bevy as a DLL) on each change.
 [jobs.client]
-command = ["cargo", "run", "-p", "tron-zero-client", "--features", "dev"]
+command = ["cargo", "run", "-p", "citronad-client", "--features", "dev"]
 need_stdout = true
 allow_warnings = true
 background = false

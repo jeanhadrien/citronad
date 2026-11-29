@@ -1,7 +1,7 @@
 //! The `lab` command: run a scenario headless, or play suites, sweeps and
 //! ladders of bot builds. `lab --help` and `lab <command> --help` are the
 //! usage; the formats are in `docs/guides/dev.md` and the modules of
-//! `tron_zero_lab`.
+//! `citronad_lab`.
 //!
 //! The trace and a `#`-prefixed summary go to stdout as program output; this
 //! binary does not log.
@@ -10,12 +10,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use citronad_lab::ladder::Ladder;
+use citronad_lab::tournament::{self, Suite};
+use citronad_lab::tune::Tune;
+use citronad_lab::{Lab, PALETTE, Scenario, View, render};
 use clap::{Args, Parser, Subcommand};
 use glam::Vec2;
-use tron_zero_lab::ladder::Ladder;
-use tron_zero_lab::tournament::{self, Suite};
-use tron_zero_lab::tune::Tune;
-use tron_zero_lab::{Lab, PALETTE, Scenario, View, render};
 
 #[derive(Parser)]
 #[command(
@@ -134,7 +134,7 @@ struct LadderArgs {
     out: Option<PathBuf>,
 }
 
-/// `lab match`: the `perf` tool's lab target (`tron_zero_lab::matches`).
+/// `lab match`: the `perf` tool's lab target (`citronad_lab::matches`).
 #[derive(Args)]
 struct MatchArgs {
     /// Server config file (TOML): its game tables (`[match]`, `[round]`,
@@ -193,7 +193,7 @@ fn run_batch(args: &RunArgs, scenario: &Scenario, count: u64) -> Result<(), Stri
     for seed in first..first + count {
         let mut lab = Lab::with_seed(scenario, seed);
         lab.run(until, 0);
-        out.push_str(&tron_zero_lab::eliminations_jsonl(lab.eliminations()));
+        out.push_str(&citronad_lab::eliminations_jsonl(lab.eliminations()));
     }
     match &args.eliminations {
         Some(path) => std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display())),
@@ -230,7 +230,7 @@ fn run(args: RunArgs) -> Result<(), String> {
         lab.step();
     }
 
-    let trace = tron_zero_lab::to_jsonl(lab.events());
+    let trace = citronad_lab::to_jsonl(lab.events());
     let mut out = io::stdout().lock();
     let io_err = |e: io::Error| e.to_string();
     match &args.events {
@@ -256,7 +256,7 @@ fn run(args: RunArgs) -> Result<(), String> {
             rider.name,
             rider.position.x,
             rider.position.y,
-            tron_zero_lab::scenario::Heading::label(rider.direction),
+            citronad_lab::scenario::Heading::label(rider.direction),
             rider.speed,
             rider.target,
             rider.rubber,
@@ -349,7 +349,7 @@ fn run_ladder(args: LadderArgs) -> Result<(), String> {
 }
 
 fn run_match(args: MatchArgs) -> Result<(), String> {
-    use tron_zero_lab::matches::{self, Stand};
+    use citronad_lab::matches::{self, Stand};
     let (config, _) = scene::room::GameConfig::load(&args.config)?;
     let bots = config.roster()?;
     let mut humans: Vec<Stand> = match &args.humans {

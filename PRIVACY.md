@@ -1,6 +1,6 @@
 # Privacy: what the game sends
 
-Tron Zero can send anonymous performance and reliability figures, so we can
+Citronad can send anonymous performance and reliability figures, so we can
 see how the game runs for real players (frame rate, ping, connection failures,
 crashes) and fix what breaks. It sends nothing until you turn it on. This page
 lists every field sent, from the code
@@ -14,7 +14,7 @@ and the code ever disagree, the code is wrong.
   dropped. The choice is saved with your other settings. If you turn it on
   again in the same launch, three running totals (hitches, rollbacks, turn
   verdicts) resume from the game's own counts, which kept running meanwhile.
-- `TRON_TELEMETRY=off` in the environment turns it off for one launch,
+- `CITRONAD_TELEMETRY=off` in the environment turns it off for one launch,
   whatever the setting says.
 - Development builds send nothing unless a developer points them at a
   collector (`OTEL_EXPORTER_OTLP_ENDPOINT`). The browser version on a local
@@ -39,13 +39,13 @@ try to send on quit or crash while it is failing.
 
 | Field | Value |
 |-------|-------|
-| `service.name` | `tron-zero-client` |
+| `service.name` | `citronad-client` |
 | `service.version` | the game's version, e.g. `1.0.0` |
 | `service.instance.id` | the random per-launch id above |
 | `os.type` | `windows`, `linux`, `darwin`, ... (`unknown` in a browser) |
-| `tron.target` | `native` or `wasm` (browser) |
-| `tron.protocol_id` | the network protocol version, 8 hex digits |
-| `tron.git_sha` | the commit the game was built from |
+| `citronad.target` | `native` or `wasm` (browser) |
+| `citronad.protocol_id` | the network protocol version, 8 hex digits |
+| `citronad.git_sha` | the commit the game was built from |
 
 Nothing else can be attached: the list is enforced in code
 (`telemetry::attr::ALLOWED`), and environment variables such as
@@ -76,13 +76,13 @@ the code; no label ever holds a player, an address or free text.
 | `client.display` | gauge (1) | `backend`: `vulkan`, `dx12`, `metal`, `gl`, `webgpu`, `noop`, `unknown`; `resolution`: `below_720p`, `720p`, `1080p`, `1440p`, `2160p_and_up`, `unknown` | graphics API and window height bucket |
 
 Each data point also carries its start and end times. The meter is named
-`tron-zero`.
+`citronad`.
 
 ## Log records
 
 - **Warnings and errors of the game itself** (not of the libraries it uses,
   not of a server you host): time, severity (`WARN`/`ERROR`), the module it
-  comes from (e.g. `tron_zero_client::connection`) and the message. The
+  comes from (e.g. `citronad_client::connection`) and the message. The
   message is **scrubbed** first: IP addresses, e-mail addresses, the user-name
   part of home folders (`C:\Users\<user>`), this computer's user and host
   names, your player name and the lobby's host name are replaced by

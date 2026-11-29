@@ -24,7 +24,7 @@
 //! prediction applies the turn at (`LocalTimeline` + input delay, the formula
 //! Lightyear's own input buffering uses), on the timeline that runs ahead of
 //! the server. The server executes the command on that tick when it arrives in
-//! time (see `tron_zero_server::turns`), so a delivered turn matches the
+//! time (see `citronad_server::turns`), so a delivered turn matches the
 //! prediction and causes no correction. Rollback never pops the queue or
 //! creates a command.
 //!

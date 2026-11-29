@@ -19,9 +19,9 @@ Then (the scripts do the same thing; both refuse a mismatched CLI version):
 ./web/build.sh      # Linux / macOS / Git Bash; this is what CI runs
 ```
 
-Output is `web/dist` (`index.html`, `tron-zero-client.js`,
-`tron-zero-client_bg.wasm`, `assets/audio/`). The page resumes the browser's
-audio context on the first click or key press (the script in `index.html`). Set `TRONZERO_MANAGER_URL` to bake the lobby URL
+Output is `web/dist` (`index.html`, `citronad-client.js`,
+`citronad-client_bg.wasm`, `assets/audio/`). The page resumes the browser's
+audio context on the first click or key press (the script in `index.html`). Set `CITRONAD_MANAGER_URL` to bake the lobby URL
 into the build; without it the page falls back to `http://localhost:3001`
 (override with `?MANAGER_URL=...` on a local dev host only).
 
@@ -49,10 +49,10 @@ cannot repoint the lobby or auto-join a foreign server:
 | Parameter | Meaning |
 |-----------|---------|
 | `MANAGER_URL` | Lobby base URL |
-| `TRON_CERT_DIGEST` | Certificate hash of a local dev server, enables the pinned "Localhost" row (the server logs it at startup) |
-| `TRON_AUTOCONNECT=ip:webport` | Join straight away (with `TRON_CERT_DIGEST`) |
+| `CITRONAD_CERT_DIGEST` | Certificate hash of a local dev server, enables the pinned "Localhost" row (the server logs it at startup) |
+| `CITRONAD_AUTOCONNECT=ip:webport` | Join straight away (with `CITRONAD_CERT_DIGEST`) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Telemetry collector base URL. Without it a local page exports nothing; the deployed page exports to `https://telemetry.tronzero.dev`. The collector must allow the page's origin (CORS). |
-| `TRON_TELEMETRY=off` | No telemetry for this load |
+| `CITRONAD_TELEMETRY=off` | No telemetry for this load |
 
 The room list shows only rooms that announce a `webPort`. A room is joinable
 from a browser when it also announces a `certHash` and an IP host.
@@ -68,7 +68,7 @@ Verified in Chromium (Claude desktop browser pane): a room announcing
 `127.0.0.1` with a self-signed `certHash` joins fine, so `ADVERTISED_HOST=127.0.0.1`
 works for local testing. The server certificate is ECDSA P-256, <= 14 days, which
 is what `serverCertificateHashes` requires. Session/browse/turn flow: join via the
-room list, or `?TRON_AUTOCONNECT=127.0.0.1:5001&TRON_CERT_DIGEST=<hash>`.
+room list, or `?CITRONAD_AUTOCONNECT=127.0.0.1:5001&CITRONAD_CERT_DIGEST=<hash>`.
 Keyboard: arrows turn, Space respawns, hold Tab for the scoreboard, Enter opens the chat box (Enter sends, Esc cancels).
 The canvas prevents the browser's default key handling, so Tab never moves the page focus.
 

@@ -1,5 +1,5 @@
 //! Measurements behind the turn scheduling policy. Run with
-//! `cargo test -p tron-zero-nettest --test measure -- --ignored --nocapture`.
+//! `cargo test -p citronad-nettest --test measure -- --ignored --nocapture`.
 
 // Test crate: unwraps and prints are fine here.
 #![allow(
@@ -9,8 +9,8 @@
     clippy::print_stderr
 )]
 
-use tron_zero_nettest::analysis::{Distribution, Fate, deliveries};
-use tron_zero_nettest::{Impairment, Net, serial, staircase};
+use citronad_nettest::analysis::{Distribution, Fate, deliveries};
+use citronad_nettest::{Impairment, Net, serial, staircase};
 
 /// Presses per profile: the staircase must stay inside the arena (a dead rider
 /// sends nothing useful), which 40 steps of 16 ticks do from the lower left.

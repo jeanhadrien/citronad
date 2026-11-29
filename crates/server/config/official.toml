@@ -7,7 +7,7 @@
 # the next round; the scores reset with each new match.
 
 [server]
-name = "Tron Zero EU"
+name = "Citronad EU"
 max_players = 10
 
 [match]

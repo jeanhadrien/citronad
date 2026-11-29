@@ -63,7 +63,7 @@ pub struct GridMaterial2d {
 
 impl Material2d for GridMaterial2d {
     fn fragment_shader() -> ShaderRef {
-        "embedded://tron_zero_client/tui/grid_2d.wgsl".into()
+        "embedded://citronad_client/tui/grid_2d.wgsl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -85,7 +85,7 @@ pub struct GridMaterial {
 
 impl Material for GridMaterial {
     fn fragment_shader() -> ShaderRef {
-        "embedded://tron_zero_client/tui/grid_3d.wgsl".into()
+        "embedded://citronad_client/tui/grid_3d.wgsl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode {

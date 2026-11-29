@@ -1,4 +1,4 @@
-//! Bot debug overlay: gizmos + egui panel, gated by `TRON_BOT_DEBUG`.
+//! Bot debug overlay: gizmos + egui panel, gated by `CITRONAD_BOT_DEBUG`.
 //!
 //! Zero cost when disabled: both systems early-return before touching any
 //! query beyond the resource check. The server only replicates [`BotDebug`]
@@ -21,7 +21,7 @@ use super::hud::room_physics;
 use super::smooth::Rendered;
 
 /// Env var gating the overlay (mirrors the server writer).
-pub const BOT_DEBUG_ENV: &str = "TRON_BOT_DEBUG";
+pub const BOT_DEBUG_ENV: &str = "CITRONAD_BOT_DEBUG";
 /// Sensor ray draw cap.
 pub const RAY_CAP: f32 = 240.0;
 /// Duel-range ring radius (matches the server's `DUEL_RANGE`).

@@ -4,7 +4,7 @@
 //   bun src/rating/replay.ts ratings.jsonl [--checkpoints N]
 //
 // Produce the log with the lab's batch mode:
-//   cargo run --release -p tron-zero-lab -- crates/lab/validation/ratings.toml \
+//   cargo run --release -p citronad-lab -- crates/lab/validation/ratings.toml \
 //     --seeds 200 --eliminations ratings.jsonl
 
 import { readFileSync } from 'node:fs';

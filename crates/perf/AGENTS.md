@@ -46,7 +46,7 @@ uploads them. `just perf <bench>` and `just profile <bench>` only call it.
 - `run.rs` — targets (`lab`, `server`, `client-net`, `client-frame`),
   instruments (`timing`, `tracy`, `samply`), the builds they need, the child
   processes (env cleared of telemetry, lobby, ranked and dev-loop variables
-  and cargo's `CARGO_MANIFEST_DIR`, `TRON_TELEMETRY=off`), samply and
+  and cargo's `CARGO_MANIFEST_DIR`, `CITRONAD_TELEMETRY=off`), samply and
   `tracy-capture` wrappers, timeouts. A server outlives the client by
   `GRACE_SECS` at most: it would wait for a human that left. A failed session
   ends the run, keeps the finished repeats and blocks the upload.
@@ -62,7 +62,7 @@ uploads them. `just perf <bench>` and `just profile <bench>` only call it.
 
 ## Tests
 
-- `cargo nextest run -p tron-zero-perf` — bench parsing, `--set`, labels,
+- `cargo nextest run -p citronad-perf` — bench parsing, `--set`, labels,
   build lookup, the fold, dates.
 - End to end: `just perf ffa --only lab --no-upload` (seconds), `--only
   server,client-net --set server.repeat=1` (one match in real time).

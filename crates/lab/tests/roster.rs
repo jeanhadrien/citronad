@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
+use citronad_lab::bench::Bench;
+use citronad_lab::tournament::SetupSpec;
 use serde::Deserialize;
-use tron_zero_lab::bench::Bench;
-use tron_zero_lab::tournament::SetupSpec;
 
 #[derive(Deserialize)]
 struct Setups {
