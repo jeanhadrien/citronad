@@ -21,6 +21,8 @@ sim_latency := env("CITRONAD_SIM_LATENCY_MS", "20")
 local_config := env("SERVER_CONFIG", "crates/server/config/local.toml")
 # Tick rate of the session, the server and the client alike (they must agree); `CITRONAD_TICK_HZ=60 just play`.
 tick_hz := env("CITRONAD_TICK_HZ", "120")
+# The client's saved settings; same lookup as `crates/client/src/config.rs`.
+client_settings := env("CITRONAD_CONFIG_FILE", config_directory() / "citronad" / "client.json")
 # `audio-placeholders`: ffmpeg flags (deterministic output), output formats, target folder.
 audio := "crates/client/assets/audio"
 ff := "ffmpeg -y -v error -nostdin"
@@ -115,6 +117,18 @@ server *args:
 [group('play')]
 client *args:
     cargo run -p citronad-client --features dev,workbench {{ args }}
+
+# Forget the client's saved settings (next launch is a new player); keeps one .bak copy
+[group('play')]
+[windows]
+reset-settings:
+    @if (Test-Path '{{ client_settings }}') { Move-Item -Force '{{ client_settings }}' '{{ client_settings }}.bak'; Write-Host 'Settings moved to {{ client_settings }}.bak' } else { Write-Host 'No saved settings at {{ client_settings }}' }
+
+# Forget the client's saved settings (next launch is a new player); keeps one .bak copy
+[group('play')]
+[unix]
+reset-settings:
+    @if [ -f '{{ client_settings }}' ]; then mv -f '{{ client_settings }}' '{{ client_settings }}.bak'; echo 'Settings moved to {{ client_settings }}.bak'; else echo 'No saved settings at {{ client_settings }}'; fi
 
 # Lobby service on :3001
 [group('play')]

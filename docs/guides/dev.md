@@ -315,6 +315,8 @@ shape), theme, effects toggle, performance overlay level (F3), audio volumes and
 and an optional `manager_url`
 to `client.json` in the platform config dir under `citronad\`
 (`%APPDATA%\citronad\client.json` on Windows; `CITRONAD_CONFIG_FILE` overrides).
+`just reset-settings` moves it to `client.json.bak`, so the next launch plays
+as a new player; rename it back to restore.
 Preferences are written debounced and atomically after a change. Reading or writing can fail without
 consequence: a missing, corrupt or illegal file falls back to defaults and a
 failed save is only logged. Manager URL precedence: `MANAGER_URL` env, file,
