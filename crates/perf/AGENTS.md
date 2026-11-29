@@ -45,12 +45,16 @@ uploads them. `just perf <bench>` and `just profile <bench>` only call it.
   `Human k`, for `behaviour = "bot:<build>"`).
 - `run.rs` — targets (`lab`, `server`, `client-net`, `client-frame`),
   instruments (`timing`, `tracy`, `samply`), the builds they need, the child
-  processes (env cleared of telemetry, lobby, ranked and dev-loop variables,
-  `TRON_TELEMETRY=off`), samply and `tracy-capture` wrappers, timeouts.
+  processes (env cleared of telemetry, lobby, ranked and dev-loop variables
+  and cargo's `CARGO_MANIFEST_DIR`, `TRON_TELEMETRY=off`), samply and
+  `tracy-capture` wrappers, timeouts. A server outlives the client by
+  `GRACE_SECS` at most: it would wait for a human that left. A failed session
+  ends the run, keeps the finished repeats and blocks the upload.
   The server targets share one session per repeat: the server in bench mode
   (`BOT_VALVE=off`, `BOT_THREADS`, `WEB_PORT=0`, a free port) and the
   `humans` process, which stops when the server's BMF appears.
-- `frame.rs` — the `client-frame` target (the real client as one human).
+- `frame.rs` — the `client-frame` target (the real client as one human, its
+  assets from `crates/client` through `BEVY_ASSET_ROOT`).
 - `cargo.rs` — builds, executable path from `--message-format=json`.
 - `bencher.rs` — the fold (median, min and max as bounds), name prefixes,
   `bencher run --adapter json --file` with a t-test threshold on `latency`.

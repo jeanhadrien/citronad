@@ -41,7 +41,9 @@ pub fn command(
         .env("TRON_BENCH_BMF", arg(bmf))
         .env("TRON_BENCH_STOP", arg(stop))
         .env("TRON_BENCH_SECS", settings.secs.to_string())
-        .env("TRON_BENCH_RESOLUTION", format!("{width}x{height}"));
+        .env("TRON_BENCH_RESOLUTION", format!("{width}x{height}"))
+        // The sounds: the built exe has no `assets/` beside it.
+        .env("BEVY_ASSET_ROOT", arg(&crate::root().join("crates/client")));
     if ctx.bench.humans.rtt_ms > 0 {
         cmd.env("TRON_SIM_LATENCY_MS", ctx.bench.humans.rtt_ms.to_string());
     }

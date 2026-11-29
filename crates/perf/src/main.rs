@@ -239,6 +239,8 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
     }
     let wants = |t: Target| targets.contains(&t);
     let mut sessions: Vec<Repeat> = Vec::new();
+    // A failed session ends the run but keeps the finished ones on file.
+    let mut failure = None;
     if wants(Target::Server) || wants(Target::ClientNet) || wants(Target::ClientFrame) {
         let frame = wants(Target::ClientFrame);
         let repeat = if frame {
@@ -248,7 +250,13 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
         };
         for n in 1..=repeat {
             say(&format!("session {n}/{repeat}"));
-            sessions.push(run::session(&ctx, n, frame)?);
+            match run::session(&ctx, n, frame) {
+                Ok(repeat) => sessions.push(repeat),
+                Err(e) => {
+                    failure = Some(format!("session {n}/{repeat}: {e}"));
+                    break;
+                }
+            }
         }
     }
 
@@ -314,6 +322,8 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
     let mut upload = json!({ "uploaded": false });
     if profile {
         upload["reason"] = "profile".into();
+    } else if failure.is_some() {
+        upload["reason"] = "a session failed".into();
     } else if args.no_upload {
         upload["reason"] = "--no-upload".into();
     } else if dirty && !args.allow_dirty {
@@ -368,6 +378,7 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
         "lab": lab_summary,
         "upload": upload,
         "warnings": warnings,
+        "failure": failure,
     });
     std::fs::write(
         dir.join("manifest.json"),
@@ -389,7 +400,7 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
             manifest["upload"]["reason"].as_str().unwrap_or("?")
         )),
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 /// The `kernel/*` entries of a lab BMF.

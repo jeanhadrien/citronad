@@ -89,7 +89,9 @@ impl Instrument {
 
 /// Env vars a child must not inherit: a run never exports telemetry, never
 /// announces, and reads only the settings given here.
-const CLEARED_ENV: [&str; 16] = [
+const CLEARED_ENV: [&str; 17] = [
+    // Set by `cargo run` on perf; Bevy would read the client's assets there.
+    "CARGO_MANIFEST_DIR",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
     "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
@@ -258,20 +260,35 @@ fn start_capture(out: &Path, log: &Path) -> Result<Child, String> {
     })
 }
 
-/// Wait for `child` up to `limit`; kill it after that.
-fn wait(child: &mut Child, limit: Duration, what: &str) -> Result<ExitStatus, String> {
+/// Wait for `child` up to `limit`; kill it after that. Once `client` has
+/// exited, `child` gets only `GRACE_SECS` more: it would wait for a player
+/// that left (a closed window) until `limit`.
+fn wait(
+    child: &mut Child,
+    limit: Duration,
+    what: &str,
+    mut client: Option<&mut Child>,
+) -> Result<ExitStatus, String> {
     let started = Instant::now();
+    let mut deadline = limit;
     loop {
         if let Some(status) = child.try_wait().map_err(|e| format!("{what}: {e}"))? {
             return Ok(status);
         }
-        if started.elapsed() >= limit {
+        if let Some(c) = client.as_mut()
+            && c.try_wait().map_err(|e| format!("client: {e}"))?.is_some()
+        {
+            deadline = deadline.min(started.elapsed() + Duration::from_secs(GRACE_SECS));
+            client = None;
+        }
+        if started.elapsed() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!(
-                "{what}: still running after {} s, killed",
-                limit.as_secs()
-            ));
+            return Err(if deadline < limit {
+                format!("{what}: still running {GRACE_SECS} s after the client exited, killed")
+            } else {
+                format!("{what}: still running after {} s, killed", limit.as_secs())
+            });
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -348,12 +365,18 @@ pub fn lab(ctx: &Ctx<'_>, n: u32) -> Result<(Value, Value), String> {
         })
         .transpose()?;
     let mut child = run_measured(ctx, cmd, &dir, &n.to_string(), &log)?;
-    let status = wait(&mut child, Duration::from_secs(UNLIMITED_RUN_SECS), "lab")?;
+    let status = wait(
+        &mut child,
+        Duration::from_secs(UNLIMITED_RUN_SECS),
+        "lab",
+        None,
+    )?;
     if let Some(mut capture) = capture {
         let _ = wait(
             &mut capture,
             Duration::from_secs(GRACE_SECS),
             "tracy-capture",
+            None,
         );
     }
     if !status.success() {
@@ -466,17 +489,19 @@ pub fn session(ctx: &Ctx<'_>, n: u32, frame: bool) -> Result<Repeat, String> {
         });
     }
 
-    let status = wait(&mut server, limit, "server");
+    let status = wait(&mut server, limit, "server", client.as_mut());
+    // Without the server's BMF the humans would ride on until `--secs`.
+    let grace = Duration::from_secs(if status.is_ok() { GRACE_SECS } else { 0 });
     let mut problems = Vec::new();
     if let Some(mut people) = people {
-        match wait(&mut people, Duration::from_secs(GRACE_SECS), "humans") {
+        match wait(&mut people, grace, "humans", None) {
             Ok(s) if s.success() => {}
             Ok(s) => problems.push(format!("humans failed ({s}), see {}", humans_log.display())),
             Err(e) => problems.push(e),
         }
     }
     if let Some(mut client) = client
-        && let Err(e) = wait(&mut client, Duration::from_secs(GRACE_SECS), "client")
+        && let Err(e) = wait(&mut client, Duration::from_secs(GRACE_SECS), "client", None)
     {
         problems.push(e);
     }
@@ -485,6 +510,7 @@ pub fn session(ctx: &Ctx<'_>, n: u32, frame: bool) -> Result<Repeat, String> {
             &mut capture,
             Duration::from_secs(GRACE_SECS),
             "tracy-capture",
+            None,
         );
     }
     match status {

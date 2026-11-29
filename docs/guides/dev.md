@@ -288,8 +288,8 @@ Whether a launch exports (`telemetry::decide`, first match wins):
 In the browser both variables are URL query parameters, read only on a local
 dev host (`?OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318`; the
 collector must then allow the page's origin, CORS). On top, the Settings
-toggle "Send anonymous performance data" (saved in `client.json`, on by
-default) turns recording and sending off at once. Failures are silent
+toggle "Send helpful stats to devs" (saved in `client.json`, off by
+default) turns recording and sending on or off at once. Failures are silent
 (`debug!` only) with a backoff doubling up to 15 minutes. The F3 overlay
 (`net`, `full`) shows the short session id: the first 8 hex digits of
 `service.instance.id`.
@@ -712,7 +712,7 @@ simulated humans (`[humans]`: `count`, `behaviour = "idle"` or
 | `lab` | `lab match`: the match offline, the humans played by stand-ins of their build, the bots on the server's path, one thread | `bots/tick/*` (the whole `drive_with` of a tick), `sim/tick/*` (`simulate_players`); the decision hash goes to the manifest |
 | `server` | the release server in bench mode (`BENCH_MATCHES`, `BENCH_BMF`, `BOT_VALVE=off`, `BOT_THREADS`) and the `humans` process (`crates/nettest`) | `update/*` (a main-loop iteration that ran a tick: receive, ticks, bots, replication, send), `tick/*`, `bots/tick/*`, `busy` (% of the wall time spent in iterations), `rounds` |
 | `client-net` | the same session's headless humans | `frame/*` (each client's `app.update()`), `rollbacks`, `replayed_ticks` |
-| `client-frame` | the real client as one of the humans, windowed, vsync off | `frame/<view>/*` and `hitches/<view>`: every frame from launch to exit (the whole match, joining included), for `all` and per view (`menu`, `connecting`, `match_over`, `between`, `riding`, `spectating`; a view with no frames is absent). A hitch is a frame over the overlay's threshold (25 ms) |
+| `client-frame` | the real client as one of the humans, windowed, vsync off, with its sounds | `frame/<view>/*` and `hitches/<view>`: every frame from launch to exit (the whole match, joining included), for `all` and per view (`menu`, `connecting`, `match_over`, `between`, `riding`, `spectating`; a view with no frames is absent). A hitch is a frame over the overlay's threshold (25 ms) |
 
 Latencies are nanoseconds (`*/mean`, `/p99`, `/p999`, `/max`), measured
 only while a round is played. Benchmark names are `<label>/<target>/<name>`,
@@ -745,6 +745,9 @@ match in real time) is how many times each target plays.
   never for `just profile`; `--branch` sets the Bencher branch (default: the
   git branch). Each upload sets a t-test threshold on `latency` (upper
   boundary 0.99): an alert marks the plot, a run never fails on it.
+- A failed session (a program failed, or the client's window was closed)
+  ends the run: the finished repeats are still folded into `bencher.bmf`,
+  nothing is uploaded and `perf` exits with an error.
 - Decisions: the lab's decision hash is compared with the last run of the
   same label; a change is a warning (the bots decide differently, so the
   times are not comparable).
