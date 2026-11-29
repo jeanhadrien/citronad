@@ -93,7 +93,7 @@ struct Admitted {
 /// A verified ticket and its base64 form (kept as proof of admission).
 type Verified = (TicketClaims, String);
 
-/// Check a join ticket on a ranked server: signature and server binding via
+/// Check a join ticket on a ranked server: signature and room binding via
 /// [`verify_ticket`], single use via `nonces`, and one live session per account.
 fn check_ticket(
     ranked: &RankedState,
@@ -104,9 +104,9 @@ fn check_ticket(
 ) -> Result<Verified, JoinRejection> {
     let ticket = ticket.ok_or(JoinRejection::TicketRequired)?;
     // Not registered yet: no key to verify with. The client may simply retry.
-    let (server_key_id, keys) = ranked.verification().ok_or(JoinRejection::InvalidTicket)?;
-    let claims = verify_ticket(&ticket.ticket, &keys, &server_key_id, now)
-        .map_err(|_| JoinRejection::InvalidTicket)?;
+    let check = ranked.verification().ok_or(JoinRejection::InvalidTicket)?;
+    let claims =
+        verify_ticket(&ticket.ticket, &check, now).map_err(|_| JoinRejection::InvalidTicket)?;
     // Forget nonces of tickets that can no longer verify anyway.
     nonces.retain(|_, expires| *expires + 60_000 >= now);
     if nonces.contains_key(&claims.nonce) {
@@ -365,17 +365,16 @@ mod tests {
 
     /// A ranked state that has registered and learned the test key.
     fn ranked_state() -> RankedState {
-        use crate::ranked::testing::{SERVER, keys};
         let state = RankedState::new();
-        state.configure(SERVER.into(), keys());
+        state.configure(crate::ranked::testing::check());
         state
     }
 
     fn join(account: &str, nonce: &str) -> Option<SessionTicket> {
-        use crate::ranked::testing::{SERVER, ticket_for};
+        use crate::ranked::testing::{ROOM, SERVER, ticket_for};
         let now = now_ms();
         Some(SessionTicket {
-            ticket: ticket_for(account, nonce, SERVER, now, now + 60_000),
+            ticket: ticket_for(account, nonce, (SERVER, ROOM), now, now + 60_000),
         })
     }
 

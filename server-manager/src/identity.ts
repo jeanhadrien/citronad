@@ -65,8 +65,8 @@ export async function checkIdentityToken(token: string, options: IdentityOptions
   const trusted = await store.trustedIdentity(email);
   if (!trusted || trusted.revoked) return { ok: false, reason: `Identity ${email} is not trusted` };
 
-  // Ticket binding and the result cursor are per key id. Servers sharing one service
-  // account must not share them, so a VM is identified by its instance.
+  // Ranked state is per key id. VMs sharing one service account must not share
+  // it, so a VM is identified by its instance (its rooms share it).
   const vm = claims.google?.compute_engine;
   const keyId = vm?.project_id && vm.instance_id ? `gce:${vm.project_id}:${vm.instance_id}` : `sa:${email}`;
   return { ok: true, keyId, official: trusted.official };

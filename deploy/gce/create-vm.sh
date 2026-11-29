@@ -3,8 +3,8 @@
 #
 #   deploy/gce/create-vm.sh <image-tag>
 #
-# The VM runs Container-Optimized OS; cloud-init.yaml starts the server image
-# under systemd. Room name, capacity and match rules come from the official config
+# The VM runs Container-Optimized OS; cloud-init.yaml starts one container of the
+# server image per room (ROOMS, default 3) under systemd. Room name, capacity and match rules come from the official config
 # built into the image (crates/server/config/official.toml). Stop the VM when nobody plays (it is billed while running):
 #   gcloud compute instances stop citronad-eu --zone europe-west1-b
 set -euo pipefail
@@ -16,6 +16,8 @@ VM="${VM:-citronad-eu}"
 MACHINE="${MACHINE:-e2-small}"
 IMAGE="europe-west1-docker.pkg.dev/${PROJECT}/citronad/citronad-server:${TAG}"
 MANAGER_URL="${MANAGER_URL:-https://server-manager.tronzero.dev}"
+# Rooms on the VM, always running (1 to 10, see cloud-init.yaml).
+ROOMS="${ROOMS:-3}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 # The identity the server proves to the manager (RANKED_IDENTITY=gcp). Trust it there with
@@ -23,7 +25,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SA_NAME="${SA_NAME:-citronad-game}"
 SA_EMAIL="${SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
 
-METADATA="citronad-image=${IMAGE},citronad-manager-url=${MANAGER_URL}"
+METADATA="citronad-image=${IMAGE},citronad-manager-url=${MANAGER_URL},citronad-rooms=${ROOMS}"
 
 # Image registry (Docker, europe-west1); Cloud Build pushes the server image here.
 if ! gcloud artifacts repositories describe citronad --location europe-west1 --project "$PROJECT" >/dev/null 2>&1; then
@@ -38,11 +40,14 @@ fi
 gcloud artifacts repositories add-iam-policy-binding citronad --location europe-west1 --project "$PROJECT" \
   --member "serviceAccount:$SA_EMAIL" --role roles/artifactregistry.reader >/dev/null
 
-# Game ports: raw UDP for desktop clients, WebTransport (QUIC, UDP) for browsers.
-if ! gcloud compute firewall-rules describe citronad-game --project "$PROJECT" >/dev/null 2>&1; then
+# Game ports: raw UDP for desktop clients, WebTransport (QUIC, UDP) for browsers;
+# two per room, for up to 10 rooms. An existing rule is widened to the range.
+if gcloud compute firewall-rules describe citronad-game --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud compute firewall-rules update citronad-game --project "$PROJECT" --rules udp:5000-5019
+else
   gcloud compute firewall-rules create citronad-game --project "$PROJECT" \
     --network default --direction INGRESS --action ALLOW \
-    --rules udp:5000,udp:5001 --target-tags citronad-game --source-ranges 0.0.0.0/0
+    --rules udp:5000-5019 --target-tags citronad-game --source-ranges 0.0.0.0/0
 fi
 
 if gcloud compute instances describe "$VM" --zone "$ZONE" --project "$PROJECT" >/dev/null 2>&1; then
@@ -55,7 +60,7 @@ if gcloud compute instances describe "$VM" --zone "$ZONE" --project "$PROJECT" >
     echo "  gcloud compute instances set-service-account $VM --zone $ZONE --project $PROJECT --service-account $SA_EMAIL --scopes https://www.googleapis.com/auth/devstorage.read_only,https://www.googleapis.com/auth/logging.write"
     echo "  gcloud compute instances start $VM --zone $ZONE --project $PROJECT"
   fi
-  echo "Metadata updated. New image: sudo systemctl restart citronad (on the VM). Unit changes: restart the VM."
+  echo "Metadata updated. New image: sudo systemctl restart 'citronad@*' (on the VM). Unit or room count changes: restart the VM."
 else
   gcloud compute instances create "$VM" --zone "$ZONE" --project "$PROJECT" \
     --machine-type "$MACHINE" \

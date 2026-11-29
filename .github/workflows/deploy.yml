@@ -134,20 +134,23 @@ jobs:
           gcloud compute instances stop "$VM" --zone "$ZONE" --project "$PROJECT"
           gcloud compute instances start "$VM" --zone "$ZONE" --project "$PROJECT"
 
-      # The room must come back as an official ranked one on the VM's new IP.
-      - name: Wait for the server to register as official
+      # Every room (`citronad-rooms`) must come back as an official ranked one on the VM's new IP.
+      - name: Wait for the rooms to register as official
         run: |
-          ip="$(gcloud compute instances describe "$VM" --zone "$ZONE" --project "$PROJECT" \
-            --format='value(networkInterfaces[0].accessConfigs[0].natIP)')"
+          vm="$(gcloud compute instances describe "$VM" --zone "$ZONE" --project "$PROJECT" --format=json)"
+          ip="$(jq -r '.networkInterfaces[0].accessConfigs[0].natIP' <<<"$vm")"
+          rooms="$(jq -r '.metadata.items[] | select(.key == "citronad-rooms") | .value' <<<"$vm")"
+          if [ -z "$rooms" ]; then echo "The VM has no citronad-rooms metadata: run deploy/gce/create-vm.sh" >&2; exit 1; fi
           for _ in $(seq 1 60); do
-            if curl -fsS "$MANAGER_URL/api/rooms" | jq -e --arg ip "$ip" \
-              'any(.[]; .host == $ip and .ranked == true and .official == true)' >/dev/null; then
-              echo "Registered as official at $ip"
+            up="$(curl -fsS "$MANAGER_URL/api/rooms" | jq --arg ip "$ip" \
+              '[.[] | select(.host == $ip and .ranked == true and .official == true)] | length')" || up=0
+            if [ "$up" -ge "$rooms" ]; then
+              echo "$up official rooms registered at $ip"
               exit 0
             fi
             sleep 5
           done
-          echo "The server did not register as an official ranked room at $ip within 5 minutes" >&2
+          echo "Only ${up:-0} of $rooms rooms registered as official ranked rooms at $ip within 5 minutes" >&2
           exit 1
 
   client-web:

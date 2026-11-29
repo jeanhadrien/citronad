@@ -122,12 +122,15 @@ inflates a friend. To decide.
 
 Passive and instant: there is no queue. When a player asks to play, the
 matchmaker picks a server immediately. Only **official ranked servers** are
-candidates; community servers are reached only by browsing.
+candidates; community servers are reached only by browsing, and the server
+browser does not list official servers. A join ticket names its room: one
+machine may run several official rooms under one key.
 
 For each candidate with a free slot:
 
-1. Take its **roster**: humans and bots currently on it, plus **reservations**
-   (players placed there who have not connected yet, counted at their rating).
+1. Take its **roster**: humans currently on it, plus **reservations** (players
+   placed there who have not connected yet, counted at their rating). Bots
+   never count in placement: they only liven up a server.
 2. Compute the **unfairness** for this player:
    `u = mean over roster of | E(player, rider) - 0.5 |`.
    It is 0 when everyone is an even match and approaches 0.5 against much
@@ -135,8 +138,7 @@ For each candidate with a free slot:
    mean rating, a 1500 player facing a 1000 and a 2000 scores badly where two
    1500s would score perfectly.
 3. Add a small **population term** that prefers servers closer to a target
-   number of riders, so players concentrate instead of scattering over empty
-   servers.
+   number of humans.
 4. Pick the lowest total.
 
 Rules around it:
@@ -144,6 +146,9 @@ Rules around it:
 - **Always place someone.** The best available server is used even when it is a
   poor match; a thin population is handled by concentrating players, not by
   refusing or waiting.
+- **Fill before splitting.** An empty server is a candidate only once every
+  occupied server holds 80% of its human capacity (to tune), reservations
+  included. Until then players concentrate, whatever their ratings.
 - **Reservations.** A placed player counts in the chosen server's roster at
   once and until they connect or a short time passes. This stops simultaneous
   requests from piling onto the same server.

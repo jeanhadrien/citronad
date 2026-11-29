@@ -1,18 +1,22 @@
 #cloud-config
 # Container-Optimized OS boot config for a Citronad game server VM.
-# Pulls the server image from Artifact Registry and runs it under systemd.
-# Instance metadata (set by create-vm.sh) provides the image and the manager;
-# the room and game settings are the official config built into the image
+# Pulls the server image from Artifact Registry and runs one container per
+# room under systemd (`citronad@<i>`). Instance metadata (set by create-vm.sh)
+# provides the image, the manager and the room count; the room and game
+# settings are the official config built into the image
 # (crates/server/config/official.toml). The advertised host is the VM's current external IP, read at every start, so
 # no reserved (billed) static IP is needed. COS runs cloud-init on every boot,
 # so a VM restart picks up changes to this file.
+#
+# Room i listens on UDP 5000+2i (desktop) and 5001+2i (WebTransport). The
+# opened range 5000-5019 fits 10 rooms; the firewall rule in create-vm.sh matches it.
 
 write_files:
-  - path: /etc/systemd/system/citronad.service
+  - path: /etc/systemd/system/citronad@.service
     permissions: "0644"
     content: |
       [Unit]
-      Description=Citronad game server
+      Description=Citronad game room %i
       Wants=network-online.target
       After=network-online.target docker.service
 
@@ -20,9 +24,9 @@ write_files:
       Environment=HOME=/home/citronad
       # COS's host firewall drops inbound traffic by default; host networking
       # gets no Docker NAT rules, so open the game ports explicitly.
-      ExecStartPre=/bin/bash -c 'iptables -w -C INPUT -p udp -m multiport --dports 5000,5001 -j ACCEPT 2>/dev/null || iptables -w -A INPUT -p udp -m multiport --dports 5000,5001 -j ACCEPT'
+      ExecStartPre=/bin/bash -c 'iptables -w -C INPUT -p udp --dport 5000:5019 -j ACCEPT 2>/dev/null || iptables -w -A INPUT -p udp --dport 5000:5019 -j ACCEPT'
       ExecStartPre=/usr/bin/docker-credential-gcr configure-docker --registries europe-west1-docker.pkg.dev
-      ExecStartPre=-/usr/bin/docker rm -f citronad
+      ExecStartPre=-/usr/bin/docker rm -f citronad-%i
       ExecStartPre=/bin/bash -c '/usr/bin/docker pull "$(curl -sf -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/attributes/citronad-image)"'
       # A missing metadata value would make the server run unlisted (loopback
       # host or default manager), so fail instead and let systemd retry.
@@ -32,23 +36,30 @@ write_files:
         manager="$(md attributes/citronad-manager-url)"; \
         image="$(md attributes/citronad-image)"; \
         if [ -z "$ip" ] || [ -z "$manager" ] || [ -z "$image" ]; then echo "missing instance metadata" >&2; exit 1; fi; \
-        exec /usr/bin/docker run --rm --name citronad --network host \
-          --memory 1536m --memory-swap 1536m \
+        port=$((5000 + 2 * %i)); \
+        exec /usr/bin/docker run --rm --name citronad-%i --network host \
+          --memory 512m --memory-swap 512m \
+          -e PORT="$port" \
+          -e WEB_PORT="$((port + 1))" \
           -e ADVERTISED_HOST="$ip" \
           -e MANAGER_URL="$manager" \
           -e RANKED_IDENTITY=gcp \
           -e RUST_LOG=info \
           "$image"'
       # The server unregisters on SIGTERM (HTTP timeout 5 s); give it room.
-      ExecStop=/usr/bin/docker stop -t 15 citronad
+      ExecStop=/usr/bin/docker stop -t 15 citronad-%i
       TimeoutStopSec=25
       Restart=always
       RestartSec=5
 
-      [Install]
-      WantedBy=multi-user.target
-
 runcmd:
   - mkdir -p /home/citronad
   - systemctl daemon-reload
-  - systemctl enable --now citronad.service
+  # One unit per room, 0..citronad-rooms-1. A missing or out-of-range count
+  # starts nothing, so the deploy check fails instead of running a wrong fleet.
+  - |
+    rooms="$(curl -sf -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/attributes/citronad-rooms)"
+    case "$rooms" in
+      [1-9]|10) for i in $(seq 0 $((rooms - 1))); do systemctl start "citronad@$i.service"; done ;;
+      *) echo "citronad-rooms must be 1 to 10, got '$rooms'" >&2 ;;
+    esac

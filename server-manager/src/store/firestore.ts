@@ -10,7 +10,7 @@ const LEADERBOARD_CACHE_MS = 30_000;
  * - `accountSecrets/{id}`  secret hash, kept apart so reads of the above never load it
  * - `ratings/{id}`         humans and bots alike; the leaderboard queries it
  * - `rankedKeys/{id}`      operator-issued keys (see `scripts/add-key.ts`)
- * - `cursors/{keyId}`      last accepted result batch of a key
+ * - `cursors/{keyId}:{session}`  last accepted result batch of a server session
  *
  * The leaderboard query needs the composite index in `firestore.indexes.json`.
  * REST is preferred over gRPC, which is unreliable under Bun. Setting
@@ -39,8 +39,8 @@ export class FirestoreStore implements Store {
         const tx: Tx = {
           rating: async (id) => ratingWrites.get(id) ?? ((await t.get(this.ref('ratings', id))).data() as RatingDoc | undefined),
           putRating: (doc) => void ratingWrites.set(doc.id, { ...doc }),
-          cursor: async (keyId) => cursorWrites.get(keyId) ?? ((await t.get(this.ref('cursors', keyId))).data() as BatchCursor | undefined),
-          putCursor: (keyId, cursor) => void cursorWrites.set(keyId, { ...cursor }),
+          cursor: async (id) => cursorWrites.get(id) ?? ((await t.get(this.ref('cursors', id))).data() as BatchCursor | undefined),
+          putCursor: (id, cursor) => void cursorWrites.set(id, { ...cursor }),
         };
         const result = await fn(tx);
         // Every read is done; writes go last, as Firestore requires.

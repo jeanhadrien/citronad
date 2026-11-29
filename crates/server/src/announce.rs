@@ -16,7 +16,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::config::Room;
-use crate::ranked::{RankedState, TicketKey};
+use crate::ranked::{RankedState, TicketCheck, TicketKey};
 
 /// How often to POST player counts while registered.
 pub const HEARTBEAT_PERIOD: Duration = Duration::from_secs(2);
@@ -735,7 +735,11 @@ pub fn spawn_announcer(
                             .iter()
                             .filter_map(|k| TicketKey::from_hex(&k.kid, &k.public_key))
                             .collect();
-                        ranked.configure(key_id.clone(), keys);
+                        ranked.configure(TicketCheck {
+                            key_id: key_id.clone(),
+                            room_id: reg.id.clone(),
+                            keys,
+                        });
                         tracing::info!(%key_id, official = reg.official, "Registered as a ranked server");
                         // The identity path is meant for the official fleet: say so
                         // loudly when the manager only trusts it as a community server.

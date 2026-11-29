@@ -118,6 +118,9 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
 - [ ] Deployment recipes exist (`docs/guides/release.md`, `deploy/gce/`), but
   diagnostics collection and operational limits are not documented for public
   hosting.
+- [ ] **Official capacity is fixed.** One VM runs a fixed number of rooms
+  (`citronad-rooms`); nothing adds rooms or VMs when they fill. The rooms of a
+  VM export telemetry as one service, so their metrics blend.
 
 ## Candidate tooling (not adopted)
 

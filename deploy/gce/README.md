@@ -2,12 +2,20 @@
 
 Status: updated 2026-11-02. Verified end to end: image built on Cloud Build,
 VM registers with `https://server-manager.tronzero.dev`, a browser joined over
-the internet (WebTransport), SIGTERM unregisters cleanly.
+the internet (WebTransport), SIGTERM unregisters cleanly. Several rooms per VM
+(2026-11-29) are not verified on a VM yet.
 
-The game server needs inbound UDP (5000 raw UDP for desktop, 5001 WebTransport
-for browsers), so it runs on a Compute Engine VM, not Cloud Run. The VM runs
-Container-Optimized OS; `cloud-init.yaml` installs a systemd unit that pulls
-the image named in the instance metadata and runs it with host networking.
+The game server needs inbound UDP, so it runs on a Compute Engine VM, not
+Cloud Run. The VM runs Container-Optimized OS; `cloud-init.yaml` installs a
+systemd template unit, `citronad@<i>`, and starts one container per room
+(instance metadata `citronad-rooms`, set from `ROOMS`, default 3). Each pulls
+the image named in the instance metadata and runs with host networking.
+
+Room `i` listens on UDP `5000+2i` (raw UDP, desktop) and `5001+2i`
+(WebTransport, browsers). The firewall and the VM open `5000-5019`: 10 rooms
+at most. Every room is always running: placement fills one room to 80% before
+it sends anyone to an empty one (`docs/specs/matchmaking-elo.md`), and an
+empty room costs little.
 
 ## Build the image
 
@@ -28,11 +36,12 @@ The room name, capacity, match rules (five last-standing rounds) and bots are th
 the image (`crates/server/config/official.toml`); change them there and ship a
 new image.
 
-Idempotent: creates the Artifact Registry repo `citronad` and the `citronad-game`
-firewall rule (udp:5000,5001 to the `citronad-game` tag) if missing, then
-creates the VM (`citronad-eu`, `e2-small`, `europe-west1-b`) or updates its
-metadata. After a metadata update, `sudo systemctl restart citronad` on the
-VM picks up a new image; changes to `cloud-init.yaml` need a VM restart.
+Idempotent: creates the Artifact Registry repo `citronad` if missing, creates
+or widens the `citronad-game` firewall rule (udp:5000-5019 to the
+`citronad-game` tag), then creates the VM (`citronad-eu`, `e2-small`,
+`europe-west1-b`) or updates its metadata. After a metadata update,
+`sudo systemctl restart 'citronad@*'` on the VM picks up a new image; changes
+to `cloud-init.yaml` or to `ROOMS` need a VM restart.
 
 The advertised host is the VM's ephemeral external IP, read at every service
 start, so no reserved static IP is billed. The IP changes when the VM is
@@ -44,7 +53,8 @@ The `server` job in `.github/workflows/deploy.yml` runs on every release (with t
 builds): it builds `Dockerfile.server` on the runner (layers cached in the Actions cache),
 pushes `citronad-server:<sha of the client-v* tag>`, sets the VM's `citronad-image` metadata,
 stops and starts the VM (live games are dropped, the ephemeral IP changes), then waits for
-the room to reappear as `ranked` and `official` in the manager, failing the job otherwise.
+every room (`citronad-rooms`) to reappear as `ranked` and `official` in the manager, failing
+the job otherwise. A VM created before rooms existed needs one `create-vm.sh` run first.
 Auth is keyless: GitHub's OIDC token is exchanged through the `github` Workload Identity
 pool for `github-deploy`. One-time setup: `deploy/gce/grant-ci.sh` (allows this repository
 on the pool, and gives `github-deploy` `compute.instanceAdmin.v1` on the VM only). The manual
@@ -64,11 +74,12 @@ stored in GitHub, Secret Manager or instance metadata. One-time setup:
    `STORE=firestore bun scripts/add-identity.ts citronad-game@citronad-game.iam.gserviceaccount.com official`
    (in `server-manager/`).
 3. An existing VM must switch service account while stopped; `create-vm.sh` prints the
-   exact commands when it finds a mismatch. Then `sudo systemctl restart citronad`
+   exact commands when it finds a mismatch. Then `sudo systemctl restart 'citronad@*'`
    (or restart the VM, as `cloud-init.yaml` changed).
 
-Check `curl https://server-manager.tronzero.dev/api/rooms`: the room should say
-`"ranked":true,"official":true`. The server logs `Registered as a ranked server` and
+Check `curl https://server-manager.tronzero.dev/api/rooms`: every room of the VM should say
+`"ranked":true,"official":true`. The rooms share the VM's key id; a join ticket names its
+room, so it works on that room only. The server logs `Registered as a ranked server` and
 warns if the manager only trusts it as a community server.
 
 The service account holds one
@@ -84,7 +95,7 @@ gcloud compute instances start citronad-eu --zone europe-west1-b --project citro
 gcloud compute instances stop  citronad-eu --zone europe-west1-b --project citronad-game
 ```
 
-Logs: `gcloud compute ssh citronad-eu --zone europe-west1-b --project citronad-game --command "sudo journalctl -u citronad -f"`.
+Logs: `gcloud compute ssh citronad-eu --zone europe-west1-b --project citronad-game --command "sudo journalctl -u 'citronad@*' -f"` (one room: `-u citronad@0`).
 
 ## Cost
 
@@ -100,7 +111,9 @@ Logs: `gcloud compute ssh citronad-eu --zone europe-west1-b --project citronad-g
 ## Notes
 
 - COS drops inbound traffic at the host firewall by default; the unit opens
-  UDP 5000/5001 with `iptables` before starting the container.
+  UDP 5000-5019 with `iptables` before starting a container.
+- Each container is capped at 512 MB; three of them fit the 2 GB of an
+  `e2-small`. More rooms may need a bigger `MACHINE`.
 - Self-signed WebTransport certificates live at most 14 days; the server
   exits after 12 days at the first moment no human is connected (hard limit
   24 h later) and systemd restarts it with a fresh certificate and hash.

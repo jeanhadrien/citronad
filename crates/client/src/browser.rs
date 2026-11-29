@@ -61,6 +61,9 @@ pub struct RoomInfo {
     // Ranked rooms need a manager-signed join ticket; absent on older managers.
     #[serde(default)]
     pub ranked: bool,
+    // Official rooms are reached through "Play now" only, never listed.
+    #[serde(default)]
+    pub official: bool,
 }
 
 impl RoomInfo {
@@ -117,6 +120,7 @@ fn local_room(port: u16, web_port: Option<u16>, cert_hash: Option<String>) -> Ro
         bot_count: 0,
         last_heartbeat: 0,
         ranked: false,
+        official: false,
     }
 }
 
@@ -274,12 +278,12 @@ fn web_endpoint(room: &RoomInfo) -> (Option<Endpoint>, Option<String>) {
     )
 }
 
-// Manager rooms as rows, busiest first. The browser lists only rooms that
-// announce a `webPort`.
+// Manager rooms as rows, busiest first, official rooms left out. The browser
+// lists only rooms that announce a `webPort`.
 fn build_rows(rooms: Vec<RoomInfo>) -> Vec<BrowserRow> {
     sort_manager_rows(rooms)
         .into_iter()
-        .filter(|room| !(WEB && room.web_port.is_none()))
+        .filter(|room| !(room.official || WEB && room.web_port.is_none()))
         .map(|room| {
             let (endpoint, problem) = resolve_room(&room);
             BrowserRow {
@@ -462,7 +466,19 @@ mod tests {
             bot_count: 0,
             last_heartbeat: heartbeat,
             ranked: false,
+            official: false,
         }
+    }
+
+    #[test]
+    fn official_rooms_are_not_listed() {
+        let official = RoomInfo {
+            official: true,
+            ..room("official", 3, 0)
+        };
+        let rows = build_rows(vec![official, room("community", 1, 0)]);
+        let ids: Vec<&str> = rows.iter().map(|r| r.room.id.as_str()).collect();
+        assert_eq!(ids, ["community"]);
     }
 
     #[test]

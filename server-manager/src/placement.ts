@@ -6,8 +6,10 @@ import type { RoomEntry } from './room';
 
 /** Tuning of `/api/play` (spec: "Placement"). */
 export const PLACEMENT = {
-  /** Riders (humans and bots) a server is happiest at. */
-  targetRiders: 6,
+  /** Humans a server is happiest at. Bots never count in placement. */
+  targetHumans: 6,
+  /** Share of human capacity every occupied server reaches before an empty one is used. */
+  fillBeforeSplit: 0.8,
   /** Weight of the population term next to unfairness (which lies in 0..0.5). */
   populationWeight: 0.1,
   /** Unfairness assumed for a server with nobody to compare against. */
@@ -61,16 +63,20 @@ export interface Candidate {
   entry: RoomEntry;
   /** Ratings of the humans we can see (present or reserved). */
   humanRatings: number[];
-  /** Everybody counted against capacity and population: humans, bots, reservations. */
-  riders: number;
+  /** Humans counted against capacity and population: connected plus reserved. */
+  humans: number;
 }
 
 /** Lower is better: unfairness plus distance from the target population. */
 export function score(player: number, candidate: Candidate): number {
   const u = unfairness(player, candidate.humanRatings) ?? PLACEMENT.neutralUnfairness;
-  const crowd = Math.abs(candidate.riders + 1 - PLACEMENT.targetRiders) / PLACEMENT.targetRiders;
+  const crowd = Math.abs(candidate.humans + 1 - PLACEMENT.targetHumans) / PLACEMENT.targetHumans;
   return u + PLACEMENT.populationWeight * crowd;
 }
+
+/** Whether a server holds enough humans that an empty one may be opened next to it. */
+const filled = (c: Candidate): boolean =>
+  c.entry.maxPlayers > 0 && c.humans >= PLACEMENT.fillBeforeSplit * c.entry.maxPlayers;
 
 /** The best candidate for `player`; ties go to the fuller server so players concentrate. */
 export function pickRoom(player: number, candidates: Candidate[]): Candidate | undefined {
@@ -78,7 +84,7 @@ export function pickRoom(player: number, candidates: Candidate[]): Candidate | u
   let bestScore = Infinity;
   for (const candidate of candidates) {
     const s = score(player, candidate);
-    if (s < bestScore - 1e-9 || (Math.abs(s - bestScore) <= 1e-9 && best && candidate.riders > best.riders)) {
+    if (s < bestScore - 1e-9 || (Math.abs(s - bestScore) <= 1e-9 && best && candidate.humans > best.humans)) {
       best = candidate;
       bestScore = s;
     }
@@ -88,7 +94,8 @@ export function pickRoom(player: number, candidates: Candidate[]): Candidate | u
 
 /**
  * Official ranked rooms with a free slot, with the humans we can see on them.
- * Bots are not on the manager's roster, so they count toward population only.
+ * Empty rooms are left out while an occupied one is below `fillBeforeSplit`.
+ * Bots never count: they only liven up a room.
  */
 export async function candidatesFor(
   rooms: RoomEntry[],
@@ -107,7 +114,8 @@ export async function candidatesFor(
       ...docs.map((doc) => doc?.rating ?? RATING_CONFIG.startRating),
       ...held.map((r) => r.rating),
     ];
-    out.push({ entry, humanRatings, riders: entry.playerCount + (entry.botCount ?? 0) + held.length });
+    out.push({ entry, humanRatings, humans: entry.playerCount + held.length });
   }
-  return out;
+  const occupied = out.filter((c) => c.humans > 0);
+  return occupied.every(filled) ? out : occupied;
 }

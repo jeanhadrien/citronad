@@ -74,6 +74,7 @@ pub struct TicketClaims {
     pub account_id: String,
     pub display_name: String,
     server_key_id: String,
+    room_id: String,
     iat: u64,
     exp: u64,
     pub nonce: String,
@@ -95,13 +96,21 @@ pub enum TicketError {
     Expired,
 }
 
+/// What a ticket is checked against: this room as the manager registered it.
+#[derive(Clone, Debug)]
+pub struct TicketCheck {
+    /// This server's ranked-key id, shared by the rooms of one machine.
+    pub key_id: String,
+    /// This room's registration id: a ticket for a sibling room is refused.
+    pub room_id: String,
+    pub keys: Vec<TicketKey>,
+}
+
 /// Check a ticket: `payload JSON || 64-byte Ed25519 signature`, signed over the
-/// exact payload bytes. `server_key_id` is this server's own ranked-key id, so
-/// a ticket issued for another server is refused.
+/// exact payload bytes. A ticket issued for another server or room is refused.
 pub fn verify_ticket(
     ticket: &[u8],
-    keys: &[TicketKey],
-    server_key_id: &str,
+    check: &TicketCheck,
     now_ms: u64,
 ) -> Result<TicketClaims, TicketError> {
     if ticket.len() <= SIGNATURE_LEN {
@@ -111,7 +120,8 @@ pub fn verify_ticket(
     // The kid is read before the signature is checked only to pick the key;
     // nothing else in the claims is trusted until the signature holds.
     let claims: TicketClaims = serde_json::from_slice(body).map_err(|_| TicketError::Malformed)?;
-    let key = keys
+    let key = check
+        .keys
         .iter()
         .find(|k| k.kid == claims.kid)
         .ok_or(TicketError::UnknownKey)?;
@@ -119,7 +129,7 @@ pub fn verify_ticket(
     key.key
         .verify(body, &signature)
         .map_err(|_| TicketError::BadSignature)?;
-    if claims.v != 1 || claims.server_key_id != server_key_id {
+    if claims.v != 1 || claims.server_key_id != check.key_id || claims.room_id != check.room_id {
         return Err(TicketError::WrongServer);
     }
     if now_ms + SKEW_MS < claims.iat || now_ms > claims.exp + SKEW_MS {
@@ -151,8 +161,7 @@ pub struct Batch {
 
 #[derive(Default)]
 struct Inner {
-    key_id: Option<String>,
-    keys: Vec<TicketKey>,
+    check: Option<TicketCheck>,
     roster: Vec<RosterEntry>,
     session: String,
     next_seq: u64,
@@ -192,17 +201,15 @@ impl Default for RankedState {
 }
 
 impl RankedState {
-    /// Store what the manager's register response taught us.
-    pub fn configure(&self, key_id: String, keys: Vec<TicketKey>) {
-        let mut inner = self.lock();
-        inner.key_id = Some(key_id);
-        inner.keys = keys;
+    /// Store what the manager's register response taught us. A re-registration
+    /// gives a new room id: tickets issued for the old one stop working.
+    pub fn configure(&self, check: TicketCheck) {
+        self.lock().check = Some(check);
     }
 
-    /// This server's ranked-key id and the ticket keys, once registered.
-    pub fn verification(&self) -> Option<(String, Vec<TicketKey>)> {
-        let inner = self.lock();
-        Some((inner.key_id.clone()?, inner.keys.clone()))
+    /// What tickets are checked against, once registered.
+    pub fn verification(&self) -> Option<TicketCheck> {
+        self.lock().check.clone()
     }
 
     pub fn set_roster(&self, roster: Vec<RosterEntry>) {
@@ -286,22 +293,35 @@ pub(crate) mod testing {
     use ed25519_dalek::{Signer, SigningKey};
 
     pub const SERVER: &str = "k1";
+    pub const ROOM: &str = "r1";
 
     fn signing_key() -> SigningKey {
         SigningKey::from_bytes(&[7u8; 32])
     }
 
-    pub fn keys() -> Vec<TicketKey> {
-        vec![TicketKey {
-            kid: "abcd".into(),
-            key: signing_key().verifying_key(),
-        }]
+    /// This room (`SERVER`, `ROOM`) with the test key.
+    pub fn check() -> TicketCheck {
+        TicketCheck {
+            key_id: SERVER.into(),
+            room_id: ROOM.into(),
+            keys: vec![TicketKey {
+                kid: "abcd".into(),
+                key: signing_key().verifying_key(),
+            }],
+        }
     }
 
-    /// A ticket for `account` with a fresh `nonce`, valid over `[iat, exp]`.
-    pub fn ticket_for(account: &str, nonce: &str, server: &str, iat: u64, exp: u64) -> Vec<u8> {
+    /// A ticket for `account` in `room` of `server`, with a fresh `nonce`,
+    /// valid over `[iat, exp]`.
+    pub fn ticket_for(
+        account: &str,
+        nonce: &str,
+        (server, room): (&str, &str),
+        iat: u64,
+        exp: u64,
+    ) -> Vec<u8> {
         let body = format!(
-            r#"{{"v":1,"kid":"abcd","accountId":"{account}","displayName":"Neo","serverKeyId":"{server}","roomId":"r","iat":{iat},"exp":{exp},"nonce":"{nonce}"}}"#
+            r#"{{"v":1,"kid":"abcd","accountId":"{account}","displayName":"Neo","serverKeyId":"{server}","roomId":"{room}","iat":{iat},"exp":{exp},"nonce":"{nonce}"}}"#
         );
         let mut bytes = body.clone().into_bytes();
         bytes.extend_from_slice(&signing_key().sign(body.as_bytes()).to_bytes());
@@ -314,37 +334,47 @@ mod tests {
     use super::testing::*;
     use super::*;
 
-    fn ticket(server: &str, iat: u64, exp: u64) -> Vec<u8> {
-        ticket_for("u1", "n1", server, iat, exp)
+    fn ticket(to: (&str, &str), iat: u64, exp: u64) -> Vec<u8> {
+        ticket_for("u1", "n1", to, iat, exp)
     }
 
     #[test]
-    fn a_fresh_ticket_for_this_server_verifies() {
-        let claims = verify_ticket(&ticket(SERVER, 1_000, 61_000), &keys(), SERVER, 2_000).unwrap();
+    fn a_fresh_ticket_for_this_room_verifies() {
+        let claims =
+            verify_ticket(&ticket((SERVER, ROOM), 1_000, 61_000), &check(), 2_000).unwrap();
         assert_eq!(claims.account_id, "u1");
         assert_eq!(claims.display_name, "Neo");
     }
 
     #[test]
-    fn tampering_wrong_server_expiry_and_unknown_keys_are_refused() {
-        let good = ticket(SERVER, 1_000, 61_000);
+    fn tampering_wrong_server_or_room_expiry_and_unknown_keys_are_refused() {
+        let good = ticket((SERVER, ROOM), 1_000, 61_000);
         let mut tampered = good.clone();
         tampered[20] ^= 1;
-        assert!(verify_ticket(&tampered, &keys(), SERVER, 2_000).is_err());
+        assert!(verify_ticket(&tampered, &check(), 2_000).is_err());
         assert_eq!(
-            verify_ticket(&ticket("k2", 1_000, 61_000), &keys(), SERVER, 2_000).unwrap_err(),
+            verify_ticket(&ticket(("k2", ROOM), 1_000, 61_000), &check(), 2_000).unwrap_err(),
+            TicketError::WrongServer
+        );
+        // A sibling room on the same machine shares the key but not the room.
+        assert_eq!(
+            verify_ticket(&ticket((SERVER, "r2"), 1_000, 61_000), &check(), 2_000).unwrap_err(),
             TicketError::WrongServer
         );
         assert_eq!(
-            verify_ticket(&good, &keys(), SERVER, 61_000 + SKEW_MS + 1).unwrap_err(),
+            verify_ticket(&good, &check(), 61_000 + SKEW_MS + 1).unwrap_err(),
             TicketError::Expired
         );
+        let keyless = TicketCheck {
+            keys: Vec::new(),
+            ..check()
+        };
         assert_eq!(
-            verify_ticket(&good, &[], SERVER, 2_000).unwrap_err(),
+            verify_ticket(&good, &keyless, 2_000).unwrap_err(),
             TicketError::UnknownKey
         );
         assert_eq!(
-            verify_ticket(&good[..40], &keys(), SERVER, 2_000).unwrap_err(),
+            verify_ticket(&good[..40], &check(), 2_000).unwrap_err(),
             TicketError::Malformed
         );
     }

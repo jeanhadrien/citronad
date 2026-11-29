@@ -42,10 +42,13 @@ export interface TrustedIdentityDoc {
   revoked: boolean;
 }
 
-/** Last accepted result batch of one ranked key, for idempotent retries. */
+/**
+ * Last accepted result batch of one game-server session (`<keyId>:<session>`),
+ * for idempotent retries. The session is random per process, so a restart
+ * starts a new cursor. shortcut: never deleted, one document per server start;
+ * add a TTL when they pile up.
+ */
 export interface BatchCursor {
-  /** Random per game-server process: a restart resets `seq` without a clash. */
-  session: string;
   seq: number;
 }
 
@@ -53,8 +56,8 @@ export interface BatchCursor {
 export interface Tx {
   rating(id: string): Promise<RatingDoc | undefined>;
   putRating(doc: RatingDoc): void;
-  cursor(keyId: string): Promise<BatchCursor | undefined>;
-  putCursor(keyId: string, cursor: BatchCursor): void;
+  cursor(id: string): Promise<BatchCursor | undefined>;
+  putCursor(id: string, cursor: BatchCursor): void;
 }
 
 export interface Store {

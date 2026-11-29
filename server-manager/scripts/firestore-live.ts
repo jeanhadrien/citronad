@@ -31,7 +31,7 @@ try {
   const out = await store.transaction(async (tx) => {
     const a = await tx.rating(`acct:${ids.a}`);
     tx.putRating({ ...a!, rating: 9_000_005 });
-    tx.putCursor(run, { session: 's', seq: 1 });
+    tx.putCursor(run, { seq: 1 });
     return 'done';
   });
   check('transaction commits rating and cursor', out === 'done' && (await store.rating(`acct:${ids.a}`))?.rating === 9_000_005);

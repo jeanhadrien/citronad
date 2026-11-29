@@ -28,11 +28,13 @@ const MAX_ALIVE = 64;
 const MAX_ID_LEN = 100;
 
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= MAX_ID_LEN;
+// Part of a store document id: no `/`.
+const isSession = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v);
 
 /** Shape-check a request body; returns an error message for a malformed one. */
 export function parseResults(raw: unknown): ResultsBody | string {
   const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  if (!isId(b.session)) return 'Invalid session';
+  if (!isSession(b.session)) return 'Invalid session';
   if (typeof b.seq !== 'number' || !Number.isInteger(b.seq) || b.seq < 0) return 'Invalid seq';
   if (!Array.isArray(b.events) || b.events.length > MAX_EVENTS_PER_BATCH) return 'Invalid events';
   const events: WireEvent[] = [];
@@ -70,8 +72,10 @@ export async function applyResults(
   now = Date.now(),
 ): Promise<ApplyOutcome> {
   return store.transaction(async (tx) => {
-    const cursor = await tx.cursor(room.keyId);
-    if (cursor && cursor.session === body.session && body.seq <= cursor.seq) {
+    // Per session, not per key: the rooms of one VM share a key, each with its own seq.
+    const cursorId = `${room.keyId}:${body.session}`;
+    const cursor = await tx.cursor(cursorId);
+    if (cursor && body.seq <= cursor.seq) {
       return { duplicate: true, applied: 0, skipped: 0 };
     }
 
@@ -105,7 +109,7 @@ export async function applyResults(
       commit(changes, known, tx);
       applied++;
     }
-    tx.putCursor(room.keyId, { session: body.session, seq: body.seq });
+    tx.putCursor(cursorId, { seq: body.seq });
     return { duplicate: false, applied, skipped };
   });
 }

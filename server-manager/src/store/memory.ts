@@ -23,8 +23,8 @@ export class MemoryStore implements Store {
       const tx: Tx = {
         rating: async (id) => ratingWrites.get(id) ?? this.ratings.get(id),
         putRating: (doc) => void ratingWrites.set(doc.id, { ...doc }),
-        cursor: async (keyId) => cursorWrites.get(keyId) ?? this.cursors.get(keyId),
-        putCursor: (keyId, cursor) => void cursorWrites.set(keyId, { ...cursor }),
+        cursor: async (id) => cursorWrites.get(id) ?? this.cursors.get(id),
+        putCursor: (id, cursor) => void cursorWrites.set(id, { ...cursor }),
       };
       const result = await fn(tx);
       // Commit only after fn succeeded: a throw leaves no partial update.
