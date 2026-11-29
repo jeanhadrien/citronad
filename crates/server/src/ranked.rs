@@ -247,8 +247,20 @@ impl RankedState {
     }
 }
 
-/// Copy the connected, ticketed humans into the heartbeat roster.
-pub fn publish_roster(ranked: Res<RankedMode>, humans: Query<&AccountId, With<Human>>) {
+/// Copy the connected, ticketed humans into the heartbeat roster, only when
+/// an account joined or left: this runs every frame, the announcer reads it
+/// every heartbeat.
+pub fn publish_roster(
+    ranked: Res<RankedMode>,
+    humans: Query<&AccountId, With<Human>>,
+    joined: Query<(), (Added<AccountId>, With<Human>)>,
+    mut left: RemovedComponents<AccountId>,
+) {
+    // Drain the removals every frame, or they would trigger a later one.
+    let left = left.read().count() > 0;
+    if joined.is_empty() && !left {
+        return;
+    }
     ranked.0.set_roster(
         humans
             .iter()

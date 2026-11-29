@@ -524,6 +524,9 @@ fn do_report(
 /// yet reported under this registration (`sent` remembers them).
 fn roster_payload(ranked: &RankedState, sent: &mut HashSet<String>) -> RosterPayload {
     let roster = ranked.roster();
+    // Tickets are single use: one that left the roster never comes back, so
+    // `sent` keeps only the current players' and stays bounded.
+    sent.retain(|ticket| roster.iter().any(|entry| entry.ticket == *ticket));
     let tickets = roster
         .iter()
         .filter(|entry| !sent.contains(&entry.ticket))
