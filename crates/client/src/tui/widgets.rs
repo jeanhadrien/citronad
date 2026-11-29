@@ -2,7 +2,7 @@
 //! so tests read cells, not pixels.
 
 use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Constraint, Margin, Rect};
+use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Widget};
@@ -131,10 +131,26 @@ pub fn draw_screen(
     let rows = &screen.rows;
     let note_h = u16::from(rows.iter().any(|r| r.note.is_some()));
     let fixed = screen.head.len() as u16 + screen.hole + screen.foot.len() as u16 + note_h;
-    let rect = area.centered(
-        Constraint::Length(screen.width.min(area.width)),
-        Constraint::Length((fixed + rows.len() as u16 + 2).min(area.height)),
-    );
+    let panel_h = (fixed + rows.len() as u16 + 2).min(area.height);
+    // The title and a blank line above the panel, the whole block centred,
+    // only when it all fits: the panel never shrinks for the title.
+    let title_w = screen.title.iter().map(Line::width).max().unwrap_or(0) as u16;
+    let title_h = screen.title.len() as u16;
+    let lift = if title_h > 0 && title_w <= area.width && title_h + 1 + panel_h <= area.height {
+        title_h + 1
+    } else {
+        0
+    };
+    let top = area.y + (area.height - panel_h - lift) / 2;
+    focus.title = (lift > 0).then(|| {
+        let at = Rect::new(area.x + (area.width - title_w) / 2, top, title_w, title_h);
+        for (y, line) in (at.y..).zip(&screen.title) {
+            line.render(Rect::new(at.x, y, at.width, 1), buf);
+        }
+        at
+    });
+    let w = screen.width.min(area.width);
+    let rect = Rect::new(area.x + (area.width - w) / 2, top + lift, w, panel_h);
     let inner = panel(buf, rect, theme).inner(Margin::new(1, 0));
     focus.hole = None;
     focus.hits = vec![Rect::ZERO; rows.len()];
@@ -336,6 +352,7 @@ mod tests {
 
     fn list(n: usize) -> Screen {
         Screen {
+            title: vec![],
             width: 20,
             head: vec![Line::from("TITLE")],
             hole: 0,

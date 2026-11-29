@@ -361,31 +361,27 @@ const PRESETS: [u32; 9] = [
     0xFF2D2D, 0xFF8A1F, 0xFFE81F, 0x3CFF3C, 0x00FFCC, 0x2D8CFF, 0xB04BFF, 0xFF4BC8, 0xFFFFFF,
 ];
 
-const GLYPHS: [(char, [&str; 5]); 8] = [
-    ('C', [" ████", "█    ", "█    ", "█    ", " ████"]),
-    ('I', ["█████", "  █  ", "  █  ", "  █  ", "█████"]),
-    ('T', ["█████", "  █  ", "  █  ", "  █  ", "  █  "]),
-    ('R', ["████ ", "█   █", "████ ", "█  █ ", "█   █"]),
-    ('O', [" ███ ", "█   █", "█   █", "█   █", " ███ "]),
-    ('N', ["█   █", "██  █", "█ █ █", "█  ██", "█   █"]),
-    ('A', [" ███ ", "█   █", "█████", "█   █", "█   █"]),
-    ('D', ["████ ", "█   █", "█   █", "█   █", "████ "]),
-];
+/// The main screen's title art, drawn cell for cell.
+const LOGO: &str = include_str!("../assets/ui/logo.txt");
+/// The art's shadow cells, drawn in the `shade` colour.
+const LOGO_SHADE: char = '░';
 
-/// Block-letter banner (a placeholder until there is a real logo): the five
-/// lines of `word`, letters from [`GLYPHS`], anything else a gap.
-fn logo(word: &str) -> Vec<String> {
-    (0..5)
+/// [`LOGO`] as centred lines padded to one width (so they stay aligned): the
+/// letters in `solid`, the shadow in `shade`.
+fn logo(solid: Rgb, shade: Rgb) -> Vec<Line<'static>> {
+    let rows: Vec<&str> = LOGO.trim_end().lines().map(str::trim_end).collect();
+    let width = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
+    rows.iter()
         .map(|row| {
-            word.chars()
-                .map(|c| {
-                    GLYPHS
-                        .iter()
-                        .find(|(g, _)| *g == c)
-                        .map_or("   ", |(_, lines)| lines[row])
+            let cells: Vec<char> = format!("{row:<width$}").chars().collect();
+            let runs = cells.chunk_by(|a, b| (*a == LOGO_SHADE) == (*b == LOGO_SHADE));
+            let spans: Vec<_> = runs
+                .map(|run| {
+                    let color = if run[0] == LOGO_SHADE { shade } else { solid };
+                    text(run.iter().collect::<String>(), color)
                 })
-                .collect::<Vec<_>>()
-                .join(" ")
+                .collect();
+            Line::from(spans).centered()
         })
         .collect()
 }
@@ -451,6 +447,7 @@ impl Rows {
         start: usize,
     ) -> (Screen, Vec<Cmd>) {
         let screen = Screen {
+            title: Vec::new(),
             width,
             head,
             hole,
@@ -479,12 +476,7 @@ fn build(screen: MenuScreen, v: &View) -> (Screen, Vec<Cmd>) {
 
 fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
     let t = v.theme;
-    let mut head: Vec<Line<'static>> = logo("CITRONAD")
-        .into_iter()
-        .map(|l| centered(l, t.accent))
-        .collect();
-    head.push(Line::default());
-    head.push(centered(v.status, t.body));
+    let mut head = vec![centered(v.status, t.body)];
     if crate::platform::CAN_HOST
         && let Some(line) = &v.host.line
     {
@@ -537,7 +529,10 @@ fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
         (false, true) => play,
         (false, false) => leave,
     };
-    b.done(v.params.narrow, head, 0, vec![], start)
+    let (mut screen, cmds) = b.done(v.params.narrow, head, 0, vec![], start);
+    // Over the dimmed world: the shade is halfway to the world's background.
+    screen.title = logo(t.accent, dimmed(t.accent, t.background));
+    (screen, cmds)
 }
 
 fn keys_row(side: TurnSide, title: &str, v: &View) -> Row {
@@ -996,6 +991,8 @@ pub struct Memory {
     hsv: Option<Hsva>,
     /// A rebind capture was on last frame, so this frame's keys were its own.
     capturing: bool,
+    /// Where the title effect runs; it restarts when the title moves.
+    title: Option<ratatui::layout::Rect>,
 }
 
 impl Ctx<'_> {
@@ -1071,6 +1068,9 @@ pub fn menu_frame(
     focus.hole = None;
     focus.params = *ctx.params;
     if !menu.open {
+        if memory.title.take().is_some() {
+            fx.stop(Slot::Title);
+        }
         memory.screen = None;
         memory.capturing = false;
         focus.editing = false;
@@ -1086,6 +1086,7 @@ pub fn menu_frame(
         screen: seen,
         hsv,
         capturing,
+        title,
     } = &mut *memory;
     let (screen, cmds) = ctx.build(menu.screen, hsv, now);
     if *seen != Some(menu.screen) {
@@ -1190,6 +1191,13 @@ pub fn menu_frame(
     focus.settle(&screen.rows);
     let blink = ((now * 4.0) as u64).is_multiple_of(2);
     draw_screen(&mut tui.buf, &ctx.theme, &screen, &mut focus, blink);
+    if focus.title != *title {
+        *title = focus.title;
+        match *title {
+            Some(at) => fx.start(Slot::Title, at),
+            None => fx.stop(Slot::Title),
+        }
+    }
 }
 
 fn apply(
@@ -2117,13 +2125,9 @@ mod tests {
     }
 
     #[test]
-    fn the_logo_is_five_lines_of_one_width() {
-        let lines = logo("CITRONAD");
-        assert_eq!(lines.len(), 5);
-        assert!(
-            lines
-                .iter()
-                .all(|l| l.chars().count() == lines[0].chars().count())
-        );
+    fn the_logo_lines_share_one_width() {
+        let lines = logo(Rgb(255, 255, 255), Rgb(0, 0, 0));
+        assert!(!lines.is_empty() && lines[0].width() > 0);
+        assert!(lines.iter().all(|l| l.width() == lines[0].width()));
     }
 }

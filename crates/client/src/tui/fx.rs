@@ -28,6 +28,8 @@ pub enum Slot {
     Rubber,
     Banner,
     Chat,
+    /// The menu logo sweeps in.
+    Title,
 }
 
 /// Menu screen appears cell by cell: duration.
@@ -54,6 +56,10 @@ pub const BANNER_SWEEP_RANDOMNESS: u16 = 0;
 pub const BANNER_SWEEP_MS: u32 = 300;
 /// A new chat line fades in over this long.
 pub const CHAT_FADE_MS: u32 = 250;
+/// Menu logo: the sweep it appears with.
+pub const TITLE_SWEEP_MS: u32 = 600;
+/// Menu logo: width of the sweep's soft edge, in cells.
+pub const TITLE_SWEEP_WIDTH: u16 = 20;
 
 /// The numbers behind [`effect`]; a resource so the workbench can edit them.
 /// A change shows from the next effect started.
@@ -83,6 +89,10 @@ pub struct FxParams {
     pub banner_sweep_ms: u32,
     #[reflect(@0.0..=1500.0)]
     pub chat_fade_ms: u32,
+    #[reflect(@0.0..=3000.0)]
+    pub title_sweep_ms: u32,
+    #[reflect(@1.0..=80.0)]
+    pub title_sweep_width: u16,
 }
 
 impl Default for FxParams {
@@ -100,6 +110,8 @@ impl Default for FxParams {
             banner_sweep_randomness: BANNER_SWEEP_RANDOMNESS,
             banner_sweep_ms: BANNER_SWEEP_MS,
             chat_fade_ms: CHAT_FADE_MS,
+            title_sweep_ms: TITLE_SWEEP_MS,
+            title_sweep_width: TITLE_SWEEP_WIDTH,
         }
     }
 }
@@ -140,6 +152,11 @@ impl Effects {
         let effect = effect(kind, &self.2).with_area(area);
         self.0.get().add_unique_effect(kind, effect);
     }
+
+    /// End the running effect for `kind`, if any.
+    pub fn stop(&mut self, kind: Slot) {
+        self.0.get().cancel_unique_effect(kind);
+    }
 }
 
 fn sync_params(params: Res<FxParams>, mut effects: ResMut<Effects>) {
@@ -174,6 +191,13 @@ fn effect(kind: Slot, p: &FxParams) -> Effect {
             (p.banner_sweep_ms, Interpolation::QuadOut),
         ),
         Slot::Chat => fx::fade_from_fg(BLACK, (p.chat_fade_ms, Interpolation::Linear)),
+        Slot::Title => fx::sweep_in(
+            Motion::LeftToRight,
+            p.title_sweep_width,
+            0,
+            BLACK,
+            (p.title_sweep_ms, Interpolation::QuadOut),
+        ),
     }
 }
 
@@ -244,6 +268,7 @@ mod tests {
             Slot::Rubber,
             Slot::Banner,
             Slot::Chat,
+            Slot::Title,
         ] {
             let mut fx = Effects::default();
             fx.start(kind, Rect::new(0, 0, 10, 2));

@@ -100,9 +100,12 @@ impl Row {
     }
 }
 
-/// A whole screen: pinned lines on top, an optional empty window (for drawing
-/// that is not text), the rows (they scroll) and pinned lines at the bottom.
+/// A whole screen: art above the panel, then in the panel pinned lines on
+/// top, an optional empty window (for drawing that is not text), the rows
+/// (they scroll) and pinned lines at the bottom.
 pub struct Screen {
+    /// Drawn above the panel, on the backdrop; left out when it does not fit.
+    pub title: Vec<Line<'static>>,
     pub width: u16,
     pub head: Vec<Line<'static>>,
     /// Height of the empty window under `head`.
@@ -192,6 +195,8 @@ pub struct Focus {
     pub hits: Vec<Rect>,
     /// The empty window of the screen, if it has one.
     pub hole: Option<Rect>,
+    /// Where the screen's title went, if it has one and it fit.
+    pub title: Option<Rect>,
     /// Pointer position last frame, to tell a moving mouse from a resting one.
     pub cursor: Option<Vec2>,
     /// The menu layout numbers, copied from the [`MenuParams`] resource by the
