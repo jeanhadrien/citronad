@@ -48,9 +48,6 @@ impl Default for RasterParams {
     }
 }
 
-/// Native cell (pixels) of the font at scale 1; a test checks the font agrees.
-pub const NATIVE_CELL: (u32, u32) = (8, 16);
-
 /// Bytes of one cell in the image.
 const TEXEL: usize = 16;
 
@@ -165,7 +162,7 @@ impl Cells {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::atlas::Atlases;
+    use crate::tui::atlas::{Atlases, ladder};
 
     struct Rig {
         images: Assets<Image>,
@@ -177,7 +174,7 @@ mod tests {
     fn rig(cols: u16, rows: u16) -> Rig {
         let mut images = Assets::<Image>::default();
         let mut atlases = Atlases::default();
-        atlases.image(1, &mut images);
+        atlases.image(ladder()[0], &mut images);
         Rig {
             cells: Cells::new(cols, rows, &mut images),
             buf: Buffer::empty(ratatui::layout::Rect::new(0, 0, cols, rows)),
@@ -188,7 +185,7 @@ mod tests {
 
     impl Rig {
         fn update(&mut self, params: &RasterParams) -> bool {
-            let atlas = self.atlases.get_mut(1).unwrap();
+            let atlas = self.atlases.get_mut(ladder()[0]).unwrap();
             self.cells
                 .update(&self.buf, atlas, params, &mut self.images)
         }
@@ -201,7 +198,7 @@ mod tests {
         }
 
         fn slot_of(&mut self, c: char) -> u32 {
-            u32::from(self.atlases.get_mut(1).unwrap().slot(c))
+            u32::from(self.atlases.get_mut(ladder()[0]).unwrap().slot(c))
         }
     }
 

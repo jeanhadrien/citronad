@@ -51,6 +51,9 @@ same code. It also plays the tutorial and a practice match as a local game
 - **View centre:** the point the camera looks at is `CameraFocus`, never the
   camera transform (the camera sits behind and above it).
 - **Draw order:** draw systems that paint the same cells must be ordered.
+- **Sharp grid:** grid text stays pixel-sharp: glyphs come from the font's
+  bitmap strikes, enlarged by whole multiples (`atlas::ladder`). Never draw
+  outlines or resample. Cells need not be 1:2: read `Grid::cell`.
 - **Menu input:** the selection moves on hover only when the cursor moved. The
   key that ends a rebind capture belongs to the capture. Never use
   `Modifier::REVERSED` for a selection: invert with explicit colours. Cell

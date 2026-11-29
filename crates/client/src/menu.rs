@@ -44,6 +44,7 @@ use crate::telemetry::{OffReason, PRIVACY_URL, TelemetryChoice, TelemetryExport}
 use crate::theme::{Rgb, Theme, ThemeId};
 use crate::tui::focus::{Act, Focus, Kind, Nav, Opt, Row, Screen};
 use crate::tui::fx::{Effects, Slot};
+use crate::tui::grid::InterfaceScale;
 use crate::tui::widgets::{dimmed, draw_screen, text};
 use crate::tui::{LOOK_LAYER, Tui, TuiSet, UiCamera};
 use crate::tutorial::TutorialState;
@@ -189,6 +190,7 @@ enum UiAction {
     SetTheme(ThemeId),
     SetEffects(bool),
     SetCameraRotation(bool),
+    SetInterfaceScale(InterfaceScale),
     SetOverlay(OverlayLevel),
     SetTelemetry(bool),
     SetFader(Fader, f32),
@@ -211,9 +213,8 @@ impl UiAction {
             SetFader(..) | SetLookHsv(_) | Resume => Option::None,
             Back | BackToSettings | CancelConnect => Some(UiSound::Back),
             SetLookColor(_) | SetLookShape(_) | SetTheme(_) | SetEffects(_)
-            | SetCameraRotation(_) | SetOverlay(_) | SetTelemetry(_) | SetMute(_) => {
-                Some(UiSound::Toggle)
-            }
+            | SetCameraRotation(_) | SetInterfaceScale(_) | SetOverlay(_) | SetTelemetry(_)
+            | SetMute(_) => Some(UiSound::Toggle),
             _ => Some(UiSound::Confirm),
         }
     }
@@ -228,6 +229,7 @@ enum Cmd {
     Theme,
     Effects,
     CameraRotation,
+    InterfaceScale,
     Overlay,
     Telemetry,
     Fader(Fader),
@@ -346,6 +348,7 @@ struct View<'a> {
     effects: bool,
     /// The camera turns with the followed rider.
     camera_rotation: bool,
+    interface: InterfaceScale,
     overlay: OverlayLevel,
     telemetry: bool,
     audio: AudioSettings,
@@ -547,6 +550,15 @@ fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
             },
         ),
         Cmd::CameraRotation,
+    );
+    let sizes = InterfaceScale::ALL.map(|s| Opt::new(s.label())).into();
+    let cur = InterfaceScale::ALL
+        .iter()
+        .position(|s| *s == v.interface)
+        .unwrap_or(0);
+    b.add(
+        Row::new("Interface size", Kind::Choice { opts: sizes, cur }),
+        Cmd::InterfaceScale,
     );
     let levels = OverlayLevel::ALL.map(|l| Opt::new(l.label())).into();
     let cur = OverlayLevel::ALL
@@ -818,6 +830,9 @@ fn resolve(cmd: &Cmd, act: Act, hsv: Hsva) -> UiAction {
         (Cmd::Theme, Act::Pick(_, k)) => UiAction::SetTheme(ThemeId::ALL[k]),
         (Cmd::Effects, Act::Pick(_, k)) => UiAction::SetEffects(k == 1),
         (Cmd::CameraRotation, Act::Pick(_, k)) => UiAction::SetCameraRotation(k == 1),
+        (Cmd::InterfaceScale, Act::Pick(_, k)) => {
+            UiAction::SetInterfaceScale(InterfaceScale::ALL[k])
+        }
         (Cmd::Overlay, Act::Pick(_, k)) => UiAction::SetOverlay(OverlayLevel::ALL[k]),
         (Cmd::Telemetry, Act::Pick(_, k)) => UiAction::SetTelemetry(k == 1),
         (Cmd::Fader(fader), Act::Slide(_, f)) => UiAction::SetFader(*fader, f),
@@ -896,6 +911,7 @@ pub struct Ctx<'w> {
     theme: ResMut<'w, Theme>,
     fx: ResMut<'w, FxSettings>,
     camera: ResMut<'w, CameraSettings>,
+    interface: ResMut<'w, InterfaceScale>,
     overlay: ResMut<'w, OverlayLevel>,
     telemetry: ResMut<'w, TelemetryChoice>,
     audio: ResMut<'w, AudioSettings>,
@@ -963,6 +979,7 @@ impl Ctx<'_> {
             config: &self.config,
             effects: self.fx.enabled,
             camera_rotation: self.camera.rotate,
+            interface: *self.interface,
             overlay: *self.overlay,
             telemetry: self.telemetry.0,
             audio: *self.audio,
@@ -1289,6 +1306,9 @@ fn apply(
             }
         }
         // A re-pick of the active value must not rewrite the config.
+        UiAction::SetInterfaceScale(scale) => {
+            ctx.interface.set_if_neq(scale);
+        }
         UiAction::SetOverlay(level) => {
             ctx.overlay.set_if_neq(level);
         }
@@ -1714,6 +1734,7 @@ mod tests {
             config: &config,
             effects: true,
             camera_rotation: false,
+            interface: InterfaceScale::default(),
             overlay: OverlayLevel::Off,
             telemetry: true,
             audio: AudioSettings::default(),
@@ -1843,12 +1864,18 @@ mod tests {
             ),
             _ => panic!("a chip row"),
         };
-        let (left, keys) = texts(&settings.rows[6]);
+        let row = |side| {
+            let at = cmds
+                .iter()
+                .position(|c| matches!(c, Cmd::Keys(s) if *s == side))
+                .unwrap();
+            texts(&settings.rows[at])
+        };
+        let (left, keys) = row(TurnSide::Left);
         assert_eq!((left.len(), keys), (5, 4), "four keys and the +");
         assert_eq!(left.last().unwrap(), "+");
-        let (right, _) = texts(&settings.rows[7]);
+        let (right, _) = row(TurnSide::Right);
         assert_eq!(right[1], "press key...");
-        assert!(matches!(cmds[6], Cmd::Keys(TurnSide::Left)));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use bevy::shader::load_shader_library;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 
 use super::atlas::{GUTTER, slot_cols};
-use super::raster::{NATIVE_CELL, RasterParams};
+use super::raster::RasterParams;
 
 /// What `grid.wgsl` reads: three rows of four (WebGL2 wants 16-byte rows).
 #[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
@@ -30,21 +30,16 @@ pub struct GridUniform {
 }
 
 impl GridUniform {
-    /// A `cols x rows` grid of font scale `k`, at `margin` window pixels.
+    /// A `cols x rows` grid of `cell` pixels, at `margin` window pixels.
     pub fn new(
         (cols, rows): (u16, u16),
-        k: u32,
+        cell: (u32, u32),
         margin: (u32, u32),
         params: &RasterParams,
     ) -> GridUniform {
         GridUniform {
-            grid: UVec4::new(
-                u32::from(cols),
-                u32::from(rows),
-                NATIVE_CELL.0 * k,
-                NATIVE_CELL.1 * k,
-            ),
-            atlas: UVec4::new(slot_cols(k), GUTTER, margin.0, margin.1),
+            grid: UVec4::new(u32::from(cols), u32::from(rows), cell.0, cell.1),
+            atlas: UVec4::new(slot_cols(cell.0), GUTTER, margin.0, margin.1),
             look: Vec4::new(params.backing_alpha / 255.0, 0.0, 0.0, 0.0),
         }
     }

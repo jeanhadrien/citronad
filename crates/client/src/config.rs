@@ -1,6 +1,6 @@
 //! Persisted client preferences (name, key bindings, rider look, theme,
-//! effects, performance overlay level, telemetry toggle, manager URL, ranked
-//! accounts).
+//! effects, interface size, performance overlay level, telemetry toggle,
+//! manager URL, ranked accounts).
 //!
 //! A small JSON file in the platform config dir (override with
 //! `TRON_CONFIG_FILE`). Reading or writing it can fail for ordinary reasons
@@ -22,6 +22,7 @@ use crate::render::{CameraSettings, FxSettings, OverlayLevel};
 use crate::settings::{Binding, PlayerName, TurnBindings};
 use crate::telemetry::TelemetryChoice;
 use crate::theme::{Theme, ThemeId};
+use crate::tui::grid::InterfaceScale;
 
 #[cfg(not(target_family = "wasm"))]
 const CONFIG_FILE_ENV: &str = "TRON_CONFIG_FILE";
@@ -45,6 +46,10 @@ pub struct SavedConfig {
     pub effects: Option<bool>,
     /// The camera turns with the followed rider; `None` means no.
     pub camera_rotation: Option<bool>,
+    /// Interface size in eighths; `None` (or a size Settings doesn't offer)
+    /// means 100%.
+    #[serde(deserialize_with = "lenient")]
+    pub interface_scale: Option<InterfaceScale>,
     /// Performance overlay level (F3); `None` (or a level this build does
     /// not know) means off.
     #[serde(deserialize_with = "lenient")]
@@ -89,6 +94,13 @@ impl SavedConfig {
         CameraSettings {
             rotate: self.camera_rotation.unwrap_or(false),
         }
+    }
+
+    /// The interface size to start with (the file is a trust boundary).
+    pub fn interface_scale(&self) -> InterfaceScale {
+        self.interface_scale
+            .filter(|s| InterfaceScale::ALL.contains(s))
+            .unwrap_or_default()
     }
 
     /// Performance overlay level to start with.
@@ -274,6 +286,7 @@ pub fn persist_preferences(
     theme: Res<Theme>,
     fx: Res<FxSettings>,
     camera: Res<CameraSettings>,
+    interface: Res<InterfaceScale>,
     overlay: Res<OverlayLevel>,
     telemetry: Res<TelemetryChoice>,
     audio: Res<AudioSettings>,
@@ -292,6 +305,7 @@ pub fn persist_preferences(
         || theme.is_changed()
         || fx.is_changed()
         || camera.is_changed()
+        || interface.is_changed()
         || overlay.is_changed()
         || telemetry.is_changed()
         || audio.is_changed()
@@ -318,6 +332,7 @@ pub fn persist_preferences(
         theme: Some(theme.id),
         effects: Some(fx.enabled),
         camera_rotation: Some(camera.rotate),
+        interface_scale: Some(*interface),
         overlay: Some(*overlay),
         telemetry: Some(telemetry.0),
         audio: Some(*audio),
@@ -354,6 +369,7 @@ mod tests {
             theme: Some(ThemeId::Grid82),
             effects: Some(false),
             camera_rotation: Some(true),
+            interface_scale: Some(InterfaceScale(12)),
             overlay: Some(OverlayLevel::Net),
             telemetry: Some(false),
             audio: Some(AudioSettings {
@@ -377,6 +393,7 @@ mod tests {
         assert_eq!(loaded.name().0, "Neo");
         assert_eq!(loaded.bindings(), bindings);
         assert_eq!(loaded.overlay(), OverlayLevel::Net);
+        assert_eq!(loaded.interface_scale(), InterfaceScale(12));
         assert_eq!(loaded.telemetry(), TelemetryChoice(false));
         assert_eq!(loaded.audio(), config.audio.unwrap());
         assert_eq!(SavedConfig::default().telemetry(), TelemetryChoice(true));
@@ -507,6 +524,17 @@ mod tests {
     }
 
     #[test]
+    fn an_interface_size_settings_does_not_offer_reads_as_the_default() {
+        for raw in [
+            r#"{ "interface_scale": 5 }"#,
+            r#"{ "interface_scale": "big" }"#,
+        ] {
+            let config: SavedConfig = serde_json::from_str(raw).unwrap();
+            assert_eq!(config.interface_scale(), InterfaceScale::default());
+        }
+    }
+
+    #[test]
     fn changing_the_volume_saves_it() {
         let path = temp_file("audio-change");
         let mut world = persist_world(path.clone());
@@ -551,6 +579,7 @@ mod tests {
         world.init_resource::<Theme>();
         world.init_resource::<FxSettings>();
         world.init_resource::<CameraSettings>();
+        world.init_resource::<InterfaceScale>();
         world.init_resource::<OverlayLevel>();
         world.init_resource::<TelemetryChoice>();
         world.init_resource::<AudioSettings>();
@@ -618,6 +647,7 @@ mod tests {
             theme: None,
             effects: None,
             camera_rotation: None,
+            interface_scale: None,
             overlay: None,
             telemetry: None,
             audio: None,

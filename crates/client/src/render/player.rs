@@ -14,9 +14,9 @@ use super::trail::{self, TrailMaterial, TrailParams};
 use super::wall;
 use crate::theme::{Rgb, Theme};
 use crate::tui::UiCamera;
-use crate::tui::atlas::Atlases;
+use crate::tui::atlas::{Atlases, face_at_most};
 use crate::tui::material::GridMaterial;
-use crate::tui::panel::{PANEL_K, Panel};
+use crate::tui::panel::{Panel, TAG_CELL_H};
 use crate::tui::raster::RasterParams;
 
 /// Radius of a lightcycle, in world units.
@@ -29,14 +29,14 @@ pub const TRAIL_HEIGHT: f32 = 10.0;
 pub const TRAIL_THICKNESS: f32 = 0.35;
 /// How far a name label floats above the rider's head, in world units.
 const NAME_Y_OFFSET: f32 = 27.0;
-/// World height of a name tag's cell (twice its width); small relative to the
-/// 9-unit rider radius.
+/// World height of a name tag's cell (its width follows the face); small
+/// relative to the 9-unit rider radius.
 const NAME_CELL_H: f32 = 13.0;
 /// Fallback label when `DisplayName` is missing or empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
 
 /// How a rider and its name tag look, as a resource so the workbench can edit
-/// it. A new `panel_k` rebuilds the tags' images.
+/// it. A new `tag_cell_h` rebuilds the tags' images.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct RiderLookParams {
     #[reflect(@4.0..=60.0)]
@@ -53,9 +53,9 @@ pub struct RiderLookParams {
     pub name_y_offset: f32,
     #[reflect(@8.0..=60.0)]
     pub name_cell_h: f32,
-    /// Font scale of a name tag's image (`tui::panel::PANEL_K`).
-    #[reflect(@1.0..=4.0)]
-    pub panel_k: u32,
+    /// Cell height of a name tag's image, in pixels (`tui::panel::TAG_CELL_H`).
+    #[reflect(@12.0..=128.0)]
+    pub tag_cell_h: u32,
 }
 
 impl Default for RiderLookParams {
@@ -67,7 +67,7 @@ impl Default for RiderLookParams {
             trail_thickness: TRAIL_THICKNESS,
             name_y_offset: NAME_Y_OFFSET,
             name_cell_h: NAME_CELL_H,
-            panel_k: PANEL_K,
+            tag_cell_h: TAG_CELL_H,
         }
     }
 }
@@ -282,6 +282,7 @@ pub fn sync_name_labels(
     }
     // Parallel to the screen: upright on it, whatever the camera's roll.
     let facing = camera.single().map_or(Quat::IDENTITY, |at| at.rotation);
+    let face = face_at_most(look.tag_cell_h);
 
     for (rider, name, rendered, color, alive) in &riders {
         let text = name.map_or(FALLBACK_NAME, |name| {
@@ -308,7 +309,7 @@ pub fn sync_name_labels(
             Visibility::Hidden
         };
         let cols = Line::from(text).width().max(1) as u16;
-        let size = tag_size(cols, look.name_cell_h).extend(1.0);
+        let size = tag_size(cols, look.name_cell_h, face.cell()).extend(1.0);
 
         if let Some(label_entity) = by_rider.remove(&rider) {
             let Ok((_, _, mut transform, mut panel, material, mut vis)) =
@@ -316,8 +317,8 @@ pub fn sync_name_labels(
             else {
                 continue;
             };
-            if panel.cols() != cols || panel.k() != look.panel_k.max(1) {
-                *panel = Panel::new(cols, 1, look.panel_k, &mut images, &mut atlases);
+            if panel.cols() != cols || panel.face() != face {
+                *panel = Panel::new(cols, 1, face, &mut images, &mut atlases);
                 if let Some(mut m) = materials.get_mut(&material.0) {
                     *m = panel.material(&raster);
                 }
@@ -331,7 +332,7 @@ pub fn sync_name_labels(
             };
             *vis = visibility;
         } else {
-            let mut panel = Panel::new(cols, 1, look.panel_k, &mut images, &mut atlases);
+            let mut panel = Panel::new(cols, 1, face, &mut images, &mut atlases);
             draw_name(&mut panel.buf, text, tint);
             panel.flush(&mut images, &mut atlases, &raster);
             commands.spawn((
@@ -356,8 +357,8 @@ pub fn sync_name_labels(
 }
 
 /// World size of a tag `cols` cells wide.
-fn tag_size(cols: u16, cell_h: f32) -> Vec2 {
-    Vec2::new(f32::from(cols) * cell_h / 2.0, cell_h)
+fn tag_size(cols: u16, cell_h: f32, (w, h): (u32, u32)) -> Vec2 {
+    Vec2::new(f32::from(cols) * cell_h * w as f32 / h as f32, cell_h)
 }
 
 /// The name in the tag's single row.

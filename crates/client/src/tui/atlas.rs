@@ -1,13 +1,15 @@
-//! Glyph masks for the grid shader (`grid.wgsl`): one `R8` atlas per font scale
-//! `k`, filled on demand from the embedded font.
+//! Glyph masks for the grid shader (`grid.wgsl`): one `R8` atlas per [`Face`],
+//! filled on demand from the embedded font's bitmap strikes.
 //!
-//! A slot is one glyph of `8k x 16k` px, plus a 1 px gutter right and below
-//! (the name tags sample the atlas filtered). Slot 0 is blank, slot 1 is `?`:
-//! a glyph the font lacks, or one that no longer fits, shows as `?`. The image
-//! never changes size, so the bind groups that hold it stay valid; the glyphs
-//! drawn since the last [`Atlases::flush`] are written in one go.
+//! Every mask is 0 or 255: glyphs come from the font's hand-drawn 1-bit
+//! strikes, enlarged by whole multiples only, so text is pixel-sharp at every
+//! size. A slot is one cell plus a 1 px gutter right and below (the name tags
+//! sample the atlas filtered). Slot 0 is blank, slot 1 is `?`: a glyph the
+//! font lacks, or one that no longer fits, shows as `?`. The image never
+//! changes size, so the bind groups that hold it stay valid; the glyphs drawn
+//! since the last [`Atlases::flush`] are written in one go.
 
-use ab_glyph::{Font as _, FontRef, PxScale, ScaleFont as _, point};
+use ab_glyph::{Font as _, FontRef, GlyphImageFormat};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::platform::collections::HashMap;
@@ -15,10 +17,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use std::sync::LazyLock;
 
-use super::raster::NATIVE_CELL;
-
-/// Terminus TTF (SIL OFL 1.1, licence next to it). Its outlines are traced
-/// from the bitmaps, so sizes that are multiples of 16 px stay sharp.
+/// Terminus TTF (SIL OFL 1.1, licence next to it). Its outlines are not used:
+/// they don't sit on the pixel grid. Its embedded bitmap strikes are.
 static FONT_BYTES: &[u8] = include_bytes!("../../assets/fonts/TerminusTTF.ttf");
 static FONT: LazyLock<FontRef<'static>> = LazyLock::new(|| {
     // The bytes are embedded and checked by the tests.
@@ -28,40 +28,118 @@ static FONT: LazyLock<FontRef<'static>> = LazyLock::new(|| {
 
 /// Side of an atlas image, in pixels: what WebGL2 guarantees at least.
 const ATLAS_PX: u32 = 2048;
+/// Tallest cell of the ladder: an atlas keeps at least 8 rows of slots.
+const MAX_CELL_H: u32 = ATLAS_PX / 8;
 /// Empty pixels right of and below each slot.
 pub const GUTTER: u32 = 1;
 /// The blank slot and the `?` slot.
 const BLANK: u16 = 0;
 const QUESTION: u16 = 1;
+/// The glyph that measures a strike: it fills its cell.
+const FULL_BLOCK: char = '\u{2588}';
 
-/// Slots per atlas row at font scale `k`.
-pub fn slot_cols(k: u32) -> u32 {
-    ATLAS_PX / (NATIVE_CELL.0 * k + GUTTER)
+/// One bitmap strike of the font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Strike {
+    ppem: u16,
+    /// Cell size in pixels.
+    cell: (u32, u32),
+    /// Rows from the cell's top to the baseline.
+    ascent: i32,
 }
 
-/// Slots in an atlas at font scale `k` (the ones past `u16` are never used).
-fn capacity(k: u32) -> u32 {
-    let rows = ATLAS_PX / (NATIVE_CELL.1 * k + GUTTER);
-    (slot_cols(k) * rows).min(u32::from(u16::MAX))
+/// A font size: a strike, each of its pixels drawn `mult` x `mult`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Face {
+    strike: Strike,
+    mult: u32,
 }
 
-/// One font scale's glyph slots.
+impl Face {
+    /// Cell size in pixels.
+    pub fn cell(&self) -> (u32, u32) {
+        (
+            self.strike.cell.0 * self.mult,
+            self.strike.cell.1 * self.mult,
+        )
+    }
+}
+
+/// The font's strikes, measured on the full block, by ascending size.
+static STRIKES: LazyLock<Vec<Strike>> = LazyLock::new(|| {
+    let block = FONT.glyph_id(FULL_BLOCK);
+    let mut strikes: Vec<Strike> = (1..=u16::from(u8::MAX))
+        .filter_map(|ppem| FONT.glyph_raster_image2(block, ppem))
+        .map(|img| Strike {
+            ppem: img.pixels_per_em,
+            cell: (u32::from(img.width), u32::from(img.height)),
+            ascent: img.origin.y as i32 + i32::from(img.height),
+        })
+        .collect();
+    strikes.sort_by_key(|s| (s.cell.1, s.cell.0, s.ppem));
+    strikes.dedup();
+    strikes
+});
+
+/// Every face, by ascending cell height. At an equal height the larger strike
+/// (the finer drawing) wins over a multiple of a smaller one.
+static LADDER: LazyLock<Vec<Face>> = LazyLock::new(|| {
+    let mut faces: Vec<Face> = STRIKES
+        .iter()
+        .flat_map(|&strike| {
+            (1..)
+                .map(move |mult| Face { strike, mult })
+                .take_while(|f| f.cell().1 <= MAX_CELL_H)
+        })
+        .collect();
+    faces.sort_by_key(|f| (f.cell().1, f.mult));
+    faces.dedup_by_key(|f| f.cell().1);
+    faces
+});
+
+/// The faces the grid can use, by ascending cell height. Never empty.
+pub fn ladder() -> &'static [Face] {
+    &LADDER
+}
+
+/// The tallest face at most `h` pixels tall, else the smallest.
+pub fn face_at_most(h: u32) -> Face {
+    let ladder = ladder();
+    ladder
+        .iter()
+        .rfind(|f| f.cell().1 <= h)
+        .copied()
+        .unwrap_or(ladder[0])
+}
+
+/// Slots per atlas row for cells `cell_w` wide.
+pub fn slot_cols(cell_w: u32) -> u32 {
+    ATLAS_PX / (cell_w + GUTTER)
+}
+
+/// Slots in an atlas of `cell` (the ones past `u16` are never used).
+fn capacity(cell: (u32, u32)) -> u32 {
+    let rows = ATLAS_PX / (cell.1 + GUTTER);
+    (slot_cols(cell.0) * rows).min(u32::from(u16::MAX))
+}
+
+/// One face's glyph slots.
 pub struct Atlas {
     pub image: Handle<Image>,
-    k: u32,
+    face: Face,
     slots: HashMap<char, u16>,
     next: u16,
     cap: u32,
-    /// Glyphs given a slot, not yet in the image: (slot, `8k x 16k` coverage).
+    /// Glyphs given a slot, not yet in the image: (slot, one cell of coverage).
     pending: Vec<(u16, Vec<u8>)>,
     full: bool,
 }
 
 impl Atlas {
-    fn new(k: u32, image: Handle<Image>, cap: u32) -> Atlas {
+    fn new(face: Face, image: Handle<Image>, cap: u32) -> Atlas {
         let mut atlas = Atlas {
             image,
-            k,
+            face,
             slots: HashMap::default(),
             next: QUESTION + 1,
             cap,
@@ -88,12 +166,13 @@ impl Atlas {
         if u32::from(self.next) >= self.cap {
             if !self.full {
                 self.full = true;
-                warn!("glyph atlas (k={}) is full: new glyphs show as ?", self.k);
+                let (w, h) = self.face.cell();
+                warn!("glyph atlas ({w}x{h}) is full: new glyphs show as ?");
             }
             return QUESTION;
         }
         let mask = self.render(c);
-        // A glyph without outline (a no-break space) stays blank.
+        // A glyph without pixels (a no-break space) stays blank.
         let slot = if mask.iter().any(|&v| v > 0) {
             self.pending.push((self.next, mask));
             self.next += 1;
@@ -105,31 +184,53 @@ impl Atlas {
         slot
     }
 
-    /// Coverage of `c` in an `8k x 16k` cell, baseline at the ascent.
+    /// Coverage of `c` in one cell, baseline at the strike's ascent: the
+    /// strike's bitmap, each pixel `mult` x `mult`. Blank if this strike has
+    /// no bitmap for it.
     fn render(&self, c: char) -> Vec<u8> {
-        let (cw, ch) = (NATIVE_CELL.0 * self.k, NATIVE_CELL.1 * self.k);
-        let scale = PxScale::from((NATIVE_CELL.1 * self.k) as f32);
-        let ascent = FONT.as_scaled(scale).ascent();
-        let glyph = FONT
-            .glyph_id(c)
-            .with_scale_and_position(scale, point(0.0, ascent));
+        let Face { strike, mult } = self.face;
+        let (cw, ch) = self.face.cell();
         let mut mask = vec![0; (cw * ch) as usize];
-        if let Some(outline) = FONT.outline_glyph(glyph) {
-            let at = outline.px_bounds().min;
-            outline.draw(|x, y, v| {
-                let (x, y) = (x as i32 + at.x as i32, y as i32 + at.y as i32);
-                if (0..cw as i32).contains(&x) && (0..ch as i32).contains(&y) {
-                    mask[(y as u32 * cw + x as u32) as usize] = (v * 255.0) as u8;
+        let Some(img) = FONT
+            .glyph_raster_image2(FONT.glyph_id(c), strike.ppem)
+            .filter(|img| img.pixels_per_em == strike.ppem)
+        else {
+            return mask;
+        };
+        let (w, h) = (u32::from(img.width), u32::from(img.height));
+        // Bits per bitmap row: rows start on a byte, unless packed.
+        let stride = match img.format {
+            GlyphImageFormat::BitmapMono => w.div_ceil(8) * 8,
+            GlyphImageFormat::BitmapMonoPacked => w,
+            _ => return mask,
+        };
+        let top = strike.ascent - (img.origin.y as i32 + h as i32);
+        let left = img.origin.x as i32;
+        for y in 0..h {
+            for x in 0..w {
+                let bit = y * stride + x;
+                if img.data[(bit / 8) as usize] >> (7 - bit % 8) & 1 == 0 {
+                    continue;
                 }
-            });
+                let (px, py) = (left + x as i32, top + y as i32);
+                let inside = (0..strike.cell.0 as i32).contains(&px)
+                    && (0..strike.cell.1 as i32).contains(&py);
+                if !inside {
+                    continue;
+                }
+                for dy in 0..mult {
+                    let at = ((py as u32 * mult + dy) * cw + px as u32 * mult) as usize;
+                    mask[at..at + mult as usize].fill(255);
+                }
+            }
         }
         mask
     }
 
     /// Copy the pending glyphs into `data`, the atlas image's bytes.
     fn write(&mut self, data: &mut [u8]) {
-        let (cw, ch) = (NATIVE_CELL.0 * self.k, NATIVE_CELL.1 * self.k);
-        let cols = slot_cols(self.k);
+        let (cw, ch) = self.face.cell();
+        let cols = slot_cols(cw);
         for (slot, mask) in self.pending.drain(..) {
             let (x0, y0) = (
                 u32::from(slot) % cols * (cw + GUTTER),
@@ -143,15 +244,15 @@ impl Atlas {
     }
 }
 
-/// The atlases, by font scale.
+/// The atlases, by face.
 #[derive(Resource, Default)]
-pub struct Atlases(HashMap<u32, Atlas>);
+pub struct Atlases(HashMap<Face, Atlas>);
 
 impl Atlases {
-    /// The image of the atlas for scale `k`, made on first use.
-    pub fn image(&mut self, k: u32, images: &mut Assets<Image>) -> Handle<Image> {
+    /// The image of the atlas for `face`, made on first use.
+    pub fn image(&mut self, face: Face, images: &mut Assets<Image>) -> Handle<Image> {
         self.0
-            .entry(k)
+            .entry(face)
             .or_insert_with(|| {
                 let mut image = Image::new_fill(
                     Extent3d {
@@ -166,14 +267,19 @@ impl Atlases {
                 );
                 // Filtered: the name tags are drawn smaller than their pixels.
                 image.sampler = ImageSampler::linear();
-                Atlas::new(k, images.add(image), capacity(k))
+                Atlas::new(face, images.add(image), capacity(face.cell()))
             })
             .image
             .clone()
     }
 
-    pub fn get_mut(&mut self, k: u32) -> Option<&mut Atlas> {
-        self.0.get_mut(&k)
+    pub fn get_mut(&mut self, face: Face) -> Option<&mut Atlas> {
+        self.0.get_mut(&face)
+    }
+
+    /// Drop the atlases of the faces `keep` rejects (4 MB each).
+    pub fn retain(&mut self, keep: impl Fn(Face) -> bool) {
+        self.0.retain(|&face, _| keep(face));
     }
 
     /// Write the glyphs drawn since the last call: one image edit at most.
@@ -205,20 +311,36 @@ mod tests {
     use super::*;
 
     fn atlas(cap: u32) -> Atlas {
-        Atlas::new(1, Handle::default(), cap)
+        Atlas::new(ladder()[0], Handle::default(), cap)
     }
 
     #[test]
-    fn the_font_cell_is_eight_by_sixteen_at_every_scale() {
-        for k in 1..=3 {
-            let scale = PxScale::from((NATIVE_CELL.1 * k) as f32);
-            let scaled = FONT.as_scaled(scale);
-            assert_eq!(
-                scaled.h_advance(FONT.glyph_id('A')),
-                (NATIVE_CELL.0 * k) as f32
-            );
-            assert_eq!(scaled.height().round() as u32, NATIVE_CELL.1 * k);
+    fn the_ladder_grows_by_strictly_taller_faces() {
+        assert!(!ladder().is_empty());
+        assert!(ladder().windows(2).all(|w| w[0].cell().1 < w[1].cell().1));
+    }
+
+    #[test]
+    fn every_face_is_pixel_sharp_and_the_full_block_fills_its_cell() {
+        for &face in ladder() {
+            let a = Atlas::new(face, Handle::default(), 100);
+            for c in ['A', 'g', '@', '\u{2500}', '\u{2593}', '?'] {
+                assert!(
+                    a.render(c).iter().all(|&v| v == 0 || v == 255),
+                    "{c} {face:?}"
+                );
+            }
+            assert!(a.render(FULL_BLOCK).iter().all(|&v| v == 255), "{face:?}");
         }
+    }
+
+    #[test]
+    fn a_height_picks_the_tallest_face_under_it() {
+        let ladder = ladder();
+        let mid = ladder[ladder.len() / 2];
+        assert_eq!(face_at_most(mid.cell().1), mid);
+        assert_eq!(face_at_most(mid.cell().1 + 1), mid);
+        assert_eq!(face_at_most(0), ladder[0]);
     }
 
     #[test]
@@ -259,20 +381,21 @@ mod tests {
     #[test]
     fn a_glyph_lands_in_its_slot_of_the_image() {
         let mut a = atlas(100);
-        let slot = a.slot('\u{2588}');
+        let (cw, ch) = a.face.cell();
+        let slot = a.slot(FULL_BLOCK);
         let mut data = vec![0; (ATLAS_PX * ATLAS_PX) as usize];
         a.write(&mut data);
         assert!(a.pending.is_empty());
-        let cols = slot_cols(1);
+        let cols = slot_cols(cw);
         let (x0, y0) = (
-            u32::from(slot) % cols * (NATIVE_CELL.0 + GUTTER),
-            u32::from(slot) / cols * (NATIVE_CELL.1 + GUTTER),
+            u32::from(slot) % cols * (cw + GUTTER),
+            u32::from(slot) / cols * (ch + GUTTER),
         );
         let at = |x: u32, y: u32| data[((y0 + y) * ATLAS_PX + x0 + x) as usize];
         // A full block fills its cell and leaves the gutter empty.
         assert_eq!(at(0, 0), 255);
-        assert_eq!(at(NATIVE_CELL.0 - 1, NATIVE_CELL.1 - 1), 255);
-        assert_eq!(at(NATIVE_CELL.0, 0), 0);
-        assert_eq!(at(0, NATIVE_CELL.1), 0);
+        assert_eq!(at(cw - 1, ch - 1), 255);
+        assert_eq!(at(cw, 0), 0);
+        assert_eq!(at(0, ch), 0);
     }
 }

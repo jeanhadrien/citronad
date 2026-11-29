@@ -114,6 +114,29 @@ pub fn add_tui(app: &mut App) {
     app.add_systems(Startup, spawn_cameras);
     app.add_systems(Update, begin.in_set(TuiSet::Begin));
     app.add_systems(Update, paint.in_set(TuiSet::Raster));
+    if !crate::platform::IS_WEB {
+        app.add_systems(Update, limit_window);
+    }
+}
+
+/// Keep the window big enough for the min grid at the smallest face (desktop:
+/// a browser canvas follows its page). Written only when it differs, so the
+/// window doesn't count as changed every frame.
+fn limit_window(
+    mut window: Query<&mut Window, With<PrimaryWindow>>,
+    params: Res<grid::GridParams>,
+) {
+    let Ok(mut window) = window.single_mut() else {
+        return;
+    };
+    let (w, h) = atlas::ladder()[0].cell();
+    let (cols, rows) = params.min();
+    let min = (Vec2::new((cols * w) as f32, (rows * h) as f32) / window.scale_factor()).ceil();
+    let limits = window.resize_constraints;
+    if (limits.min_width, limits.min_height) != (min.x, min.y) {
+        window.resize_constraints.min_width = min.x;
+        window.resize_constraints.min_height = min.y;
+    }
 }
 
 fn spawn_cameras(
@@ -147,10 +170,11 @@ fn spawn_cameras(
     ));
     // Real images from the start: `begin` swaps them when a grid fits.
     let cells = Cells::new(1, 1, &mut images);
+    let face = atlas::ladder()[0];
     let material = GridMaterial2d {
-        uniform: GridUniform::new((1, 1), 1, (0, 0), &params),
+        uniform: GridUniform::new((1, 1), face.cell(), (0, 0), &params),
         cells: cells.image,
-        atlas: atlases.image(1, &mut images),
+        atlas: atlases.image(face, &mut images),
     };
     commands.spawn((
         GridQuad,
@@ -164,6 +188,7 @@ fn spawn_cameras(
 /// Follow the window: rebuild the grid and its cells when the grid changes,
 /// and place the quad whenever the window size or scale factor does (a 1 px
 /// resize keeps the grid but moves the margin), then clear the frame.
+// Bevy injects each resource as its own parameter; the count is structural.
 fn begin(
     mut tui: ResMut<Tui>,
     window: Query<&Window, With<PrimaryWindow>>,
@@ -175,10 +200,12 @@ fn begin(
         ),
         With<GridQuad>,
     >,
+    panels: Query<&panel::Panel>,
     mut materials: ResMut<Assets<GridMaterial2d>>,
     mut images: ResMut<Assets<Image>>,
     mut atlases: ResMut<Atlases>,
     params: Res<grid::GridParams>,
+    interface: Res<grid::InterfaceScale>,
     raster: Res<raster::RasterParams>,
 ) {
     let Ok(window) = window.single() else {
@@ -186,8 +213,12 @@ fn begin(
     };
     let win = (window.physical_width(), window.physical_height());
     let scale = window.scale_factor();
-    let grid = Grid::fit(win, raster::NATIVE_CELL, params.min());
+    let target = params.ref_cell_h * scale * interface.factor();
+    let grid = Grid::fit(win, target, params.min(), atlas::ladder());
     let rebuilt = grid != tui.grid;
+    if rebuilt && let Some(grid) = grid {
+        atlases.retain(|f| f == grid.face || panels.iter().any(|p| p.face() == f));
+    }
     if rebuilt || (win, scale) != (tui.win, tui.scale) {
         let Ok((material, mut at, mut visibility)) = quad.single_mut() else {
             return;
@@ -211,10 +242,10 @@ fn begin(
         {
             if rebuilt {
                 material.cells = cells.image.clone();
-                material.atlas = atlases.image(grid.k, &mut images);
+                material.atlas = atlases.image(grid.face, &mut images);
             }
             material.uniform =
-                GridUniform::new((grid.cols, grid.rows), grid.k, grid.margin, &raster);
+                GridUniform::new((grid.cols, grid.rows), grid.cell, grid.margin, &raster);
             let (w, h) = grid.size_px();
             // Pixel-exact: the top-left corner lands on a whole window pixel.
             let left = -(win.0 as f32) / 2.0 + grid.margin.0 as f32;
@@ -241,7 +272,7 @@ fn paint(
         buf, cells, grid, ..
     } = &mut *tui;
     if let (Some(cells), Some(grid)) = (cells, grid)
-        && let Some(atlas) = atlases.get_mut(grid.k)
+        && let Some(atlas) = atlases.get_mut(grid.face)
     {
         cells.update(buf, atlas, &params, &mut images);
     }
