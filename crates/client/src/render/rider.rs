@@ -4,6 +4,7 @@
 //! the rider faces, its base is on `z = 0`. A rider's `Transform` scales it, so
 //! a changed radius or height needs no rebuild. Shapes whose outline reads the
 //! same both ways (circle, square, hexagon) get a nose; the diamond is a kite.
+//! Each rider's body carries a brake light, shown while it brakes.
 
 use bevy::math::primitives::{
     Circle, Extrusion, Primitive2d, Rectangle, RegularPolygon, Triangle2d,
@@ -47,13 +48,40 @@ pub fn recolor(
     }
 }
 
+/// The brake light every rider carries: one cube and one unlit material,
+/// shared (`docs/specs/brake.md` BRK-25, BRK-26).
+#[derive(Resource)]
+pub struct BrakeLight {
+    pub mesh: Handle<Mesh>,
+    pub material: Handle<StandardMaterial>,
+}
+
+/// Where the brake light sits on its rider, in the heading frame: centred on
+/// the back edge, at the top, so the trail behind does not hide it.
+pub fn brake_light_at(look: &RiderLookParams) -> Transform {
+    Transform::from_xyz(-1.0, 0.0, 1.0).with_scale(Vec3::splat(look.brake_size))
+}
+
 /// Build the meshes at startup.
-pub fn build_meshes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+pub fn build_meshes(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    look: Res<RiderLookParams>,
+) {
     let by_shape = RiderShape::ALL
         .into_iter()
         .map(|shape| (shape, meshes.add(build(shape))))
         .collect();
     commands.insert_resource(RiderMeshes(by_shape));
+    commands.insert_resource(BrakeLight {
+        mesh: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
+        material: materials.add(StandardMaterial {
+            base_color: look.brake_color(),
+            unlit: true,
+            ..default()
+        }),
+    });
 }
 
 /// A unit-height prism on `z = 0` over a 2D shape.

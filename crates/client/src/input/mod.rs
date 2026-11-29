@@ -2,7 +2,7 @@ pub mod keyboard;
 pub mod outbox;
 
 pub use keyboard::{
-    InputLifecycle, PendingInput, PendingPress, RespawnIntent, RespawnUi, SpectateSteps,
+    BrakeHold, InputLifecycle, PendingInput, PendingPress, RespawnIntent, RespawnUi, SpectateSteps,
     TurnAckState, TurnSeq, TurnTally, buffer_keyboard_input, next_press, read_keyboard,
     receive_respawn_replies, receive_turn_acks, send_respawn_request,
 };

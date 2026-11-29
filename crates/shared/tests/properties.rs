@@ -146,10 +146,14 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
                 target_speed: world.get::<TargetSpeedMult>(entity).unwrap().0,
             });
             // Inputs are one-shot: every tick without a turn must hold.
-            world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = match plan.turns[tick] {
-                1 => PlayerInput::TurnLeft,
-                2 => PlayerInput::TurnRight,
-                _ => PlayerInput::None,
+            world
+                .get_mut::<ActionState<PlayerInput>>(entity)
+                .unwrap()
+                .0
+                .turn = match plan.turns[tick] {
+                1 => Turn::Left,
+                2 => Turn::Right,
+                _ => Turn::None,
             };
         }
 

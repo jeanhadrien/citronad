@@ -1,30 +1,32 @@
-//! A local game's input: the key queue's presses become the rider's turns, and
-//! Space places a dead rider again. The queue is the one online play fills
-//! (`input::buffer_keyboard_input`); only its consumer differs.
+//! A local game's input: the key queue's presses become the rider's turns, the
+//! held brake its brake, and a brake key places a dead rider again. The queue
+//! and the hold are the ones online play fills (`input::buffer_keyboard_input`);
+//! only their consumer differs.
 
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use game::{Draw, Draws, RiderIndex};
 use shared::protocol::RespawnOutcome;
-use shared::{ActionState, LifeGeneration, PlayerInput, TurnCooldown};
+use shared::{ActionState, LifeGeneration, PlayerInput, Turn, TurnCooldown};
 
 use crate::chat::ChatState;
 use crate::input::{
-    InputLifecycle, PendingInput, RespawnIntent, RespawnUi, TurnPlayed, next_press,
+    BrakeHold, InputLifecycle, PendingInput, RespawnIntent, RespawnUi, TurnPlayed, next_press,
 };
 use crate::menu::MenuState;
 use crate::play::{LocalKind, LocalRider};
 
 /// Pop at most one queued press into this tick's `ActionState` of the local
-/// rider, tagged with its life (`TurnLeftFor(gen)`): the rule the online
+/// rider, tagged with its life (`Turn::LeftFor(gen)`): the rule the online
 /// writer follows (`input::next_press`), with no sequence number, outbox or
-/// acknowledgement, since nothing travels. In `GameSet::Input`: the turn is
-/// applied by this tick's simulation.
+/// acknowledgement, since nothing travels; and the held brake, as online. In
+/// `GameSet::Input`: the input is applied by this tick's simulation.
 pub fn write_turns(
     mut pending: ResMut<PendingInput>,
     mut lifecycle: ResMut<InputLifecycle>,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
+    brake: Res<BrakeHold>,
     mut played: MessageWriter<TurnPlayed>,
     mut riders: Query<
         (
@@ -51,9 +53,10 @@ pub fn write_turns(
     if press.is_some() {
         played.write(TurnPlayed);
     }
-    action.0 = press.map_or(PlayerInput::None, |press| {
-        press.direction.to_input(press.generation)
+    action.0.turn = press.map_or(Turn::None, |press| {
+        press.direction.to_turn(press.generation)
     });
+    action.0.brake = brake.held();
 }
 
 /// Place the local humans, as the server's `handle_respawns` does: one

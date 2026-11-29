@@ -4,8 +4,9 @@ use bevy_ecs::prelude::*;
 use glam::{DVec2, Vec2};
 
 use crate::{
-    Arena, ArenaSize, Direction, Grinding, IsAlive, IsColliding, PlayerInput, Position, Rubber,
-    ShouldHandleDeath, SimParams, SpeedMult, TargetSpeedMult, Trail, WallSegments,
+    Arena, ArenaSize, BrakeTank, Braking, Direction, Grinding, IsAlive, IsColliding, PlayerInput,
+    Position, Rubber, ShouldHandleDeath, SimParams, SpeedMult, TargetSpeedMult, Trail,
+    WallSegments,
 };
 
 /// A rider (radius 13) starts well outside rubber/sliding range.
@@ -212,8 +213,8 @@ impl Start {
     }
 }
 
-/// Components of a rider placed at `start`: alive, no pending input, speed,
-/// rubber and trail as `start` says.
+/// Components of a rider placed at `start`: alive, no pending input, a full
+/// brake tank, speed, rubber and trail as `start` says.
 pub fn placed_at(start: &Start) -> impl Bundle + use<> {
     let head = start.spawn.position.as_dvec2();
     let trail = if start.trail.is_empty() {
@@ -232,9 +233,11 @@ pub fn placed_at(start: &Start) -> impl Bundle + use<> {
         ShouldHandleDeath(true),
         Grinding::default(),
         IsColliding(false),
+        BrakeTank::FULL,
+        Braking(false),
         // A new life may turn at once.
         crate::TurnCooldown(0),
-        crate::ActionState(PlayerInput::None),
+        crate::ActionState(PlayerInput::default()),
     )
 }
 

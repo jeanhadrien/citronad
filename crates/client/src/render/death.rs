@@ -13,6 +13,7 @@ use super::spectate::Spectator;
 use crate::input::RespawnUi;
 use crate::menu::MenuState;
 use crate::play::{GameView, LocalRider};
+use crate::settings::{TurnBindings, key_label};
 use crate::theme::{Rgb, Theme};
 use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{backed, stack, text};
@@ -24,19 +25,27 @@ const FALLBACK_NAME: &str = "Player";
 /// Joins the parts of the hint line.
 const HINT_SEPARATOR: &str = "  |  ";
 
-pub fn prompt(alive: bool, respawn: &RespawnUi) -> &'static str {
+/// The respawn prompt. `key` is the label of the player's first brake key, the
+/// one it names (BRK-22); without one it says to bind one.
+pub fn prompt(alive: bool, respawn: &RespawnUi, key: Option<&str>) -> String {
+    let press = key.map_or_else(
+        || "Bind a brake key in Settings".to_owned(),
+        |key| format!("Press {key}"),
+    );
     if alive {
-        ""
+        String::new()
     } else if respawn.pending_generation.is_some() {
-        "Respawn requested — waiting for server..."
+        "Respawn requested — waiting for server...".to_owned()
     } else {
         match respawn.outcome {
-            Some(RespawnOutcome::WaitForNextRound) => WAIT_TEXT,
-            Some(RespawnOutcome::NoSafeSpace) => "No safe spawn space. Press Space to retry.",
-            Some(RespawnOutcome::NotEligible) => {
-                "Server has not confirmed eligibility. Press Space to retry."
+            Some(RespawnOutcome::WaitForNextRound) => WAIT_TEXT.to_owned(),
+            Some(RespawnOutcome::NoSafeSpace) => {
+                format!("No safe spawn space. {press} to retry.")
             }
-            _ => "Press Space to respawn",
+            Some(RespawnOutcome::NotEligible) => {
+                format!("Server has not confirmed eligibility. {press} to retry.")
+            }
+            _ => format!("{press} to respawn"),
         }
     }
 }
@@ -53,21 +62,27 @@ pub fn death_message(
     alive: Option<bool>,
     respawn: &RespawnUi,
     round: Option<&MatchStatus>,
-) -> &'static str {
+    key: Option<&str>,
+) -> String {
     if menu_open || !live {
-        return "";
+        return String::new();
     }
     match (alive, round) {
-        (None | Some(true), _) => "",
+        (None | Some(true), _) => String::new(),
         (Some(false), Some(status)) if !status.respawn_now => {
             if status.phase == MatchPhase::Playing {
-                WAIT_TEXT
+                WAIT_TEXT.to_owned()
             } else {
-                ""
+                String::new()
             }
         }
-        (Some(false), _) => prompt(false, respawn),
+        (Some(false), _) => prompt(false, respawn, key),
     }
+}
+
+/// The label of the first brake key, the one the prompt names.
+fn brake_label(bindings: &TurnBindings) -> Option<&str> {
+    bindings.brake.first().map(key_label)
 }
 
 /// The lines under a dead rider: who is watched (`watching` is `None` with
@@ -112,6 +127,7 @@ pub fn draw_death(
     watched: Query<(Option<&DisplayName>, &PlayerColor), With<Player>>,
     spectator: Res<Spectator>,
     respawn: Res<RespawnUi>,
+    bindings: Res<TurnBindings>,
     round: Option<Single<&MatchStatus>>,
     scoreboard: Res<ScoreboardShown>,
     tutorial: TutorialView,
@@ -127,7 +143,14 @@ pub fn draw_death(
     let dead = players.iter().next().map(|alive| alive.0);
     // Between rounds the prompt is empty and the banner above says what is
     // going on; the lines below still say who is watched.
-    let prompt = death_message(view.live(), menu.open, dead, &respawn, round);
+    let prompt = death_message(
+        view.live(),
+        menu.open,
+        dead,
+        &respawn,
+        round,
+        brake_label(&bindings),
+    );
     let shown = !menu.open && view.live() && dead == Some(false);
     let lines = if shown {
         let watching = spectator
@@ -141,7 +164,7 @@ pub fn draw_death(
             &theme,
             spectator.active(),
             watching,
-            prompt,
+            &prompt,
             spectator.watchable() > 1,
         )
     } else {
@@ -250,16 +273,37 @@ mod tests {
 
     #[test]
     fn prompt_tracks_dead_pending_rejected_and_alive_states() {
+        let key = Some("Space");
         let mut ui = RespawnUi::default();
-        assert!(prompt(false, &ui).contains("Press Space"));
+        assert!(prompt(false, &ui, key).contains("Press Space"));
         ui.pending_generation = Some(1);
-        assert!(prompt(false, &ui).contains("waiting for server"));
-        assert_eq!(prompt(true, &ui), "");
+        assert!(prompt(false, &ui, key).contains("waiting for server"));
+        assert_eq!(prompt(true, &ui, key), "");
         ui.pending_generation = None;
         ui.outcome = Some(RespawnOutcome::NoSafeSpace);
-        assert!(prompt(false, &ui).contains("No safe spawn"));
+        assert!(prompt(false, &ui, key).contains("No safe spawn"));
         ui.outcome = Some(RespawnOutcome::NotEligible);
-        assert!(prompt(false, &ui).contains("eligibility"));
+        assert!(prompt(false, &ui, key).contains("eligibility"));
+    }
+
+    #[test]
+    fn the_prompt_names_the_first_brake_key_or_asks_for_one() {
+        let mut bindings = TurnBindings::default();
+        bindings
+            .add_key(
+                crate::settings::KeyAction::Brake,
+                KeyCode::KeyB,
+                &bevy::input::keyboard::Key::Character("b".into()),
+            )
+            .unwrap();
+        bindings.brake.swap(0, 1);
+        let ui = RespawnUi::default();
+        assert_eq!(
+            prompt(false, &ui, brake_label(&bindings)),
+            "Press B to respawn"
+        );
+        bindings.brake.clear();
+        assert!(prompt(false, &ui, brake_label(&bindings)).contains("Bind a brake key"));
     }
 
     #[test]
@@ -279,18 +323,19 @@ mod tests {
                 Some(false),
                 &respawn,
                 Some(&status(phase, respawn_now)),
+                Some("Space"),
             )
         };
         assert!(text(MatchPhase::Playing, false).contains("next round"));
         assert!(text(MatchPhase::Intermission, false).is_empty());
         assert!(text(MatchPhase::MatchOver, false).is_empty());
-        // Waiting for players is free riding: Space respawns.
+        // Waiting for players is free riding: the brake key respawns.
         assert!(text(MatchPhase::Free, true).contains("Press Space"));
-        // A match with respawns: Space brings the rider back mid-round.
+        // A match with respawns: it brings the rider back mid-round.
         assert!(text(MatchPhase::Playing, true).contains("Press Space"));
         let mut refused = RespawnUi::default();
         refused.outcome = Some(RespawnOutcome::WaitForNextRound);
-        assert!(prompt(false, &refused).contains("next round"));
+        assert!(prompt(false, &refused, Some("Space")).contains("next round"));
     }
 
     // Mirrors draw_death's lookup + visibility without a frame.
@@ -311,9 +356,10 @@ mod tests {
             players.iter().next().map(|alive| alive.0),
             &respawn,
             round.as_deref().copied(),
+            Some("Space"),
         );
         if let Some(mut probe) = probe {
-            probe.0 = text.to_owned();
+            probe.0 = text;
         }
     }
 }

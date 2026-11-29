@@ -371,7 +371,7 @@ mod tests {
         let mut world = key_world();
         press_f3(&mut world);
         assert_eq!(*world.resource::<OverlayLevel>(), OverlayLevel::Fps);
-        world.resource_mut::<RebindState>().capturing = Some((crate::settings::TurnSide::Left, 0));
+        world.resource_mut::<RebindState>().capturing = Some((crate::settings::KeyAction::Left, 0));
         press_f3(&mut world);
         assert_eq!(*world.resource::<OverlayLevel>(), OverlayLevel::Fps);
         world.resource_mut::<RebindState>().capturing = None;

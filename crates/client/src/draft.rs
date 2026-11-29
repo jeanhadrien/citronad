@@ -234,6 +234,27 @@ pub const KEYS: &[Key] = &[
         10000.0,
     ),
     key(
+        "physics.brake_decel_per_sec",
+        "BRAKE_DECEL_PER_SEC",
+        CONSTANTS,
+        0.0,
+        20.0,
+    ),
+    key(
+        "physics.brake_drain_per_sec",
+        "BRAKE_DRAIN_PER_SEC",
+        CONSTANTS,
+        0.0,
+        5.0,
+    ),
+    key(
+        "physics.brake_refill_per_sec",
+        "BRAKE_REFILL_PER_SEC",
+        CONSTANTS,
+        0.0,
+        5.0,
+    ),
+    key(
         "physics.spawn_clearance",
         "SPAWN_CLEARANCE",
         SPAWN,

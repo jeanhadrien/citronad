@@ -15,7 +15,7 @@ use lightyear::prelude::*;
 use shared::protocol::{ChatChannel, ChatSend, TurnBatch, TurnChannel};
 use shared::{
     ActionState, Arena, ArenaSize, Direction, DisplayName, IsAlive, LifeGeneration, NetParams,
-    Player, PlayerColor, PlayerId, PlayerInput, Position, RiderShape, SimParams,
+    Player, PlayerColor, PlayerId, PlayerInput, Position, RiderShape, SimParams, Turn,
 };
 use tc::connection::{ConnectionPhase, Session};
 use tc::input::{PendingInput, TurnAckState};
@@ -434,17 +434,20 @@ impl TestClient {
         self.script.len()
     }
 
-    /// Inject one physical key press right now.
+    /// Inject one physical key tap right now: down, then up in the same frame,
+    /// so a brake key (the respawn key) never stays held.
     pub fn press(&mut self, key: KeyCode) {
         self.injected_at.push(self.tick());
-        self.app.world_mut().write_message(KeyboardInput {
-            key_code: key,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state: ButtonState::Pressed,
-            text: None,
-            repeat: false,
-            window: Entity::PLACEHOLDER,
-        });
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            self.app.world_mut().write_message(KeyboardInput {
+                key_code: key,
+                logical_key: Key::Unidentified(NativeKey::Unidentified),
+                state,
+                text: None,
+                repeat: false,
+                window: Entity::PLACEHOLDER,
+            });
+        }
     }
 
     /// One physical key press of the chat box: `logical_key` plus the text it
@@ -697,7 +700,7 @@ fn record_client_tick(
 pub fn turns_of(inputs: &BTreeMap<u32, PlayerInput>) -> Vec<(u32, PlayerInput)> {
     inputs
         .iter()
-        .filter(|(_, input)| **input != PlayerInput::None)
+        .filter(|(_, input)| input.turn != Turn::None)
         .map(|(tick, input)| (*tick, *input))
         .collect()
 }

@@ -162,7 +162,8 @@ impl Rollout {
                 RiderStep {
                     owner: Some(i as u64),
                     state: rider.state(),
-                    turn: Action::Hold.to_input(),
+                    turn: Action::Hold.to_turn(),
+                    brake: false,
                     trail: rider.trail.clone(),
                 }
             })
@@ -358,7 +359,7 @@ impl Rollout {
             }
         }
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::StepPhysics);
-        self.steps[0].turn = turn.to_input();
+        self.steps[0].turn = turn.to_turn();
         let sensed = &self.sensed;
         step_riders_sensing(
             &self.tick,
@@ -384,6 +385,7 @@ impl Rollout {
                 rubber: outcome.rubber,
                 cooldown: outcome.cooldown,
                 interval: step.state.interval,
+                brake_tank: outcome.brake_tank,
             };
         }
         // A neighbour that died leaves the rollout, highest index first.

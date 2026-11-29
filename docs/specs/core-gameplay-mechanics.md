@@ -39,7 +39,9 @@ The game encourages risky play by rewarding players who ride close to existing t
 
 - **Sliding (Acceleration):** Each side ray looks for an obstacle (trail or wall) nearer than `GRIND_RANGE` (10 units, 0.05 s of base travel). The strength is flat: 1 for anything in range, wherever it is, 0 from the range on. Hovering pays as much as touching; `GRIND_RANGE` is the only proximity knob. The two sides are **summed** (grind `0..=2`): riding a tunnel between two trails doubles the acceleration. Arena boundary walls pay `ARENA_WALL_GRIND` (1.0) of the trail strength at the same distance, so the rim grinds like a trail. A rider's **own trail grinds like anyone's**, except the legs nearer than `OWN_GRIND_MIN_FROM_HEAD` (2) segments to the head: the active leg and the short outbound leg of a fresh U-turn. The approach leg a double-tap U-turn rides back beside is two segments back and pays; a tight serpentine rides on its older legs (an accepted farm, one turn interval wide).
 - **Inertia:** `TargetSpeedMult` is the rider's inertial cruise speed `c`. Each tick `c += GRIND_ACCEL * grind + (1 - c) * rate`, then `c = min(c, MAX_SPEED_MULT)`, where `rate` is `SPEED_DECAY` above base speed (the boost fades exponentially, `SPEED_DECAY_PER_SEC` 0.8/s) and `SPEED_RECOVER` below it (5/s). The terminal speed is `1 + GRIND_ACCEL_PER_SEC / SPEED_DECAY_PER_SEC * grind` (0.9/0.8): one trail in range 2.1x, the rim alone the same 2.1x (walls pay full), a tight tunnel approaches the 3.0x cap. `SpeedMult` is the realized speed of the tick (cruise, reduced by the rubber zone near an obstacle).
-- **Turn penalty:** every executed turn multiplies the cruise speed by `TURN_SPEED_FACTOR` (0.95), floored at `MIN_SPEED_MULT` (0.3) so turn spam cannot stall a rider; below base it recovers at `SPEED_RECOVER`. The penalty applies to the tick's own step.
+- **Turn penalty:** every executed turn multiplies the cruise speed by `TURN_SPEED_FACTOR` (0.95); below base it recovers at `SPEED_RECOVER`. The penalty applies to the tick's own step.
+- **Minimum speed:** no slowdown (turn penalty, brake) takes the cruise speed below `MIN_SPEED_MULT` (0.3), so neither turn spam nor braking can stall a rider. A cruise speed already lower stays as it is.
+- **Brake:** holding the brake lowers the cruise speed at a constant rate, paid from a brake tank. Rules: [brake.md](brake.md).
 - **No crash bleed:** facing an obstacle does not change the cruise speed beyond the normal fade; only the step shrinks (section 5).
 - **Determinism:** the speed update and the rubber approach use only `+ - * /` and comparisons (no `powi`/`powf`/`exp`), so client and server stay bit-identical across platforms. Positions, trail corners and distances are `f64` (speeds, rates and rubber `f32`): the approach below closes in for hours before its step drops under a position's resolution, where `f32` froze a rider within seconds.
 
@@ -77,7 +79,7 @@ like any other: the later rider approaches the meeting point by the same law.
 Death leaves the same owned rider entity disabled with zero speed, velocity,
 target speed and rubber, no sliding/collision/death-cleanup flags, and an empty
 trail. A red crossed-out rider and **YOU DIED** screen prompt make this visible.
-**Space** requests manual respawn (Enter opens the chat box); there is no
+A press of a **brake key** (Space by default, [brake.md](brake.md)) requests manual respawn (Enter opens the chat box); there is no
 client-authoritative or automatic human respawn. Whether a request is accepted
 now depends on the server's match rules (`match-rules.md`): during a round with
 `respawn = "anytime"` and while waiting for players, yes; with

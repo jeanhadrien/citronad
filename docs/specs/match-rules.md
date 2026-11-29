@@ -47,7 +47,7 @@ default.
   and at least two riders when `last_standing` is on (one rider would win at
   once). Until then the phase is `Free`.
 - **`Free` (waiting for players):** humans ride free: initial spawn, manual
-  respawn with Space. Bots do not ride: they are stopped and not respawned, so
+  respawn with a brake key. Bots do not ride: they are stopped and not respawned, so
   bots never play each other on an empty server. A human is not placed on the
   tick the match can start (it would be stopped at once by the countdown).
 - **Phases** (`MatchPhase`): `Free` -> `Starting` (countdown of one
@@ -64,7 +64,7 @@ default.
   at zero): the bots' wish to engage grows with the age of the brain, so a
   round starts calm.
 - **Respawns during a round:** with `anytime`, a dead human respawns when they
-  press Space and a dead bot after its delay (240 ticks); a human who joins
+  press a brake key and a dead bot after its delay (240 ticks); a human who joins
   mid-round is placed at once. With `next_round`, nobody respawns: a request is
   answered `RespawnOutcome::WaitForNextRound`, and a rider that joins is
   admitted dead and placed at the next round start ("waiting for spawn").
@@ -104,7 +104,7 @@ Server-authoritative display state; it does not enter the predicted simulation.
   (whole seconds left on the current clock, round limit or break, once per
   second), `winner` (name of the last round's winner, `None` for a draw) and
   `respawn_now` (whether the server accepts a dead human's respawn request
-  right now: the client shows the Space prompt from it and never re-derives it).
+  right now: the client shows the respawn prompt from it and never re-derives it).
 - `Score` on each rider (`replicate()`), and `RoundTrip` on each human: the
   link's round-trip time in ms, measured by the server, updated once per second.
 - `RespawnOutcome::WaitForNextRound` is the refusal reason of a respawn request.
@@ -118,6 +118,6 @@ Server-authoritative display state; it does not enter the predicted simulation.
   one-round match, the match) winner or no winner, and the countdown.
 - Scoreboard while Tab is held, and on the end screen: name, kills, deaths,
   wins (several rounds only), ping.
-- Death panel: the Space prompt when a respawn is allowed now; otherwise
+- Death panel: the respawn prompt (it names the brake key) when a respawn is allowed now; otherwise
   `OUT OF THE ROUND` and "Waiting for the next round...". Between rounds the
   banner replaces it.

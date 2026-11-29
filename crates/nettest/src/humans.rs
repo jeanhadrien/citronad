@@ -40,7 +40,7 @@ const FRAME_WAIT: Duration = Duration::from_millis(1);
 const REDIAL_SECS: f64 = 2.0;
 /// A dead bot human presses the respawn key this often.
 const RESPAWN_EVERY_SECS: f64 = 1.0;
-/// The respawn key (`input::keyboard`).
+/// The respawn key: the default brake key (`settings::TurnBindings`).
 const RESPAWN: KeyCode = KeyCode::Space;
 
 /// What a simulated human does.

@@ -310,7 +310,7 @@ clickhouse -- clickhouse-client -q ...`) look in
 
 ## Settings file
 
-The client persists the player name, turn key bindings, rider look (color,
+The client persists the player name, turn and brake key bindings, rider look (color,
 shape), theme, effects toggle, performance overlay level (F3), audio volumes and mute (F8), telemetry toggle, saved accounts
 and an optional `manager_url`
 to `client.json` in the platform config dir under `citronad\`
@@ -914,13 +914,14 @@ is consumed only when the network input buffer is ready and never during
 rollback. Local prediction adds no configured input-delay ticks.
 
 - On death, the trail disappears, the stationary rider becomes a red crossed-out
-  circle, and a **YOU DIED** overlay shows **Space** to respawn (Enter opens the
-  chat box and never respawns). Holding the key does not repeat. Humans never auto-respawn.
+  circle, and a **YOU DIED** overlay names the first brake key (default
+  **Space**) to respawn (Enter opens the chat box and never respawns). Holding
+  the key does not repeat. Humans never auto-respawn.
   The client sends a request and waits; only the server resets the existing
   owned rider. Repeated requests while waiting do not allocate another rider.
 - The server checks the connection owner, dead human status and life generation.
   If predicted death precedes authoritative death, the request can be rejected:
-  wait for confirmation and press Space again. A rejected/no-space
+  wait for confirmation and press the brake key again. A rejected/no-space
   request displays a retry prompt; it does not move the rider or restore rubber.
 - Initial human spawn and manual respawn search the actual arena walls, live
   trails and rider positions. Candidates require an 85-unit boundary margin
@@ -952,8 +953,8 @@ rollback. Local prediction adds no configured input-delay ticks.
 
 ### Player HUD
 
-The HUD (`render/hud.rs`, drawn in the terminal grid) shows `RUB` and `SPD`
-gauges with their readouts at bottom left and a status badge at top right
+The HUD (`render/hud.rs`, drawn in the terminal grid) shows `RUB`, `BRK`
+(only in a room with a brake) and `SPD` gauges with their readouts at bottom left and a status badge at top right
 (amber `sim Nms` when the latency simulator is on, `MUTED` when muted; ping
 is in the F3 overlay). There is no
 slide/collision indicator or control hint. The meter color follows the theme and the rubber

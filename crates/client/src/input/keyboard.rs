@@ -36,15 +36,21 @@
 //! entity or its life generation changes, on the menu, and on disconnect. The
 //! generation tag on every press and command keeps anything from a previous
 //! life from ever firing in the next one.
+//!
+//! THE BRAKE IS HELD, NOT QUEUED (`docs/specs/brake.md` BRK-15..17, 21):
+//! [`BrakeHold`] keeps the brake keys that went down while the game had the
+//! keys; the menu, the chat box and a lost keyboard focus empty it. The writers
+//! copy it into every fresh tick's `PlayerInput::brake`; rollback replays the
+//! recorded value. A brake key pressed on a dead rider also asks to respawn.
 
 use std::collections::VecDeque;
 
 use crate::chat::ChatState;
 use crate::menu::MenuState;
 use crate::play::{LocalRider, PlayMode};
-use crate::settings::{RebindState, TurnBindings};
+use crate::settings::{KeyAction, RebindState, TurnBindings};
 use bevy::ecs::message::MessageReader;
-use bevy::input::keyboard::KeyboardInput;
+use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::prelude::*;
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{
@@ -52,11 +58,11 @@ use lightyear::prelude::{
     Rollback, Tick,
 };
 use shared::ActionState;
-use shared::PlayerInput;
 use shared::protocol::{
     RespawnChannel, RespawnOutcome, RespawnReply, RespawnRequest, TurnAck, TurnCommand,
     TurnDirection, TurnOutcome, TurnRejectReason,
 };
+use shared::{PlayerInput, Turn};
 
 use super::TurnPlayed;
 use super::outbox::TurnOutbox;
@@ -207,7 +213,36 @@ pub struct RespawnUi {
 #[derive(Resource, Default)]
 pub struct SpectateSteps(pub i32);
 
-/// Space on a dead local rider: it asks to ride again in `generation`'s next
+/// The brake keys down now that went down while the game had the keys
+/// ("holding the brake"). A key that went down while the menu or the chat had
+/// them is never in it: it brakes only once released and pressed again.
+#[derive(Resource, Default, Debug)]
+pub struct BrakeHold {
+    down: Vec<KeyCode>,
+}
+
+impl BrakeHold {
+    pub fn held(&self) -> bool {
+        !self.down.is_empty()
+    }
+
+    fn press(&mut self, key: KeyCode) {
+        if !self.down.contains(&key) {
+            self.down.push(key);
+        }
+    }
+
+    fn release(&mut self, key: KeyCode) {
+        self.down.retain(|down| *down != key);
+    }
+
+    /// The game lost the keys: the brake stops whatever is down.
+    fn clear(&mut self) {
+        self.down.clear();
+    }
+}
+
+/// A brake key on a dead local rider: it asks to ride again in `generation`'s next
 /// life. Online `send_respawn_request` sends it to the server; a local game's
 /// `local::respawn` places the rider itself.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,6 +282,8 @@ pub fn buffer_keyboard_input(
     players: RiderQuery,
     mode: Option<Res<State<PlayMode>>>,
     mut intents: MessageWriter<RespawnIntent>,
+    mut brake: ResMut<BrakeHold>,
+    mut focus_lost: MessageReader<KeyboardFocusLost>,
 ) {
     let local = mode.is_some_and(|mode| *mode.get() == PlayMode::Local);
     let client = clients.iter().next();
@@ -277,7 +314,7 @@ pub fn buffer_keyboard_input(
         }
     }
     // Rebind capture eats every physical press; nothing reaches the turn queue.
-    if let Some((side, index)) = rebind.capturing {
+    if let Some((action, index)) = rebind.capturing {
         for event in key_events.read() {
             if !event.state.is_pressed() || event.repeat {
                 continue;
@@ -286,7 +323,7 @@ pub fn buffer_keyboard_input(
                 rebind.capturing = None;
                 rebind.error = None;
             } else {
-                match bindings.apply_capture(side, index, event.key_code, &event.logical_key) {
+                match bindings.apply_capture(action, index, event.key_code, &event.logical_key) {
                     Ok(()) => {
                         rebind.capturing = None;
                         rebind.error = None;
@@ -299,28 +336,38 @@ pub fn buffer_keyboard_input(
             break;
         }
         pending.0.clear();
+        brake.clear();
         key_events.clear();
+        focus_lost.clear();
         return;
     }
     if menu.captures_input() || chat.captures_input() {
         pending.0.clear();
+        brake.clear();
         key_events.clear();
+        focus_lost.clear();
         return;
     }
     for event in key_events.read() {
-        if !event.state.is_pressed() || event.repeat {
+        let key = event.key_code;
+        if !event.state.is_pressed() {
+            brake.release(key);
             continue;
+        }
+        if event.repeat {
+            continue;
+        }
+        let action = bindings.action(key);
+        if action == Some(KeyAction::Brake) {
+            brake.press(key);
         }
         let Some((_, alive, life)) = player else {
             continue;
         };
-        let key = event.key_code;
-        let direction = if bindings.is_left(key) {
-            Some(TurnDirection::Left)
-        } else if bindings.is_right(key) {
-            Some(TurnDirection::Right)
-        } else {
-            None
+        let direction = match action {
+            Some(KeyAction::Left) => Some(TurnDirection::Left),
+            Some(KeyAction::Right) => Some(TurnDirection::Right),
+            _ => None,
         };
         if let Some(direction) = direction {
             if !alive.0 {
@@ -336,7 +383,7 @@ pub fn buffer_keyboard_input(
                     generation: life.0,
                 });
             }
-        } else if key == KeyCode::Space
+        } else if action == Some(KeyAction::Brake)
             && !rollback
             && !alive.0
             && respawn.pending_generation.is_none()
@@ -347,6 +394,10 @@ pub fn buffer_keyboard_input(
             respawn.pending_generation = Some(life.0);
             respawn.outcome = None;
         }
+    }
+    // Every press above came before the focus went (none arrive without it).
+    if focus_lost.read().count() > 0 {
+        brake.clear();
     }
 }
 
@@ -465,9 +516,9 @@ pub fn next_press(
         .filter(|press| Some(press.generation) == life.map(|l| l.0))
 }
 
-/// Pop at most one queued press into this tick's `ActionState` (prediction)
-/// and queue the matching `TurnCommand`, stamped with this very tick, for
-/// delivery.
+/// Write this tick's `ActionState` (prediction): the held brake, and at most
+/// one press popped from the queue, whose matching `TurnCommand`, stamped with
+/// this very tick, is queued for delivery.
 ///
 /// Skipped during rollback (the `Without<Rollback>` filter), so replays reuse
 /// Lightyear's recorded input history and never send or consume anything.
@@ -489,6 +540,7 @@ pub fn read_keyboard(
     mut played: MessageWriter<TurnPlayed>,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
+    brake: Res<BrakeHold>,
     mut players: Query<
         (
             Entity,
@@ -509,6 +561,8 @@ pub fn read_keyboard(
     let Some((entity, mut action, life, cooldown)) = players.iter_mut().next() else {
         return;
     };
+    // Held, so written on every tick; Lightyear repeats it to the server.
+    action.0.brake = brake.held();
     // Always set the value for this tick so lightyear can buffer it and
     // apply_turn reads the correct input. None means "no turn this tick",
     // matching lightyear's continuous-input contract.
@@ -521,10 +575,10 @@ pub fn read_keyboard(
         life,
         cooldown,
     ) else {
-        action.0 = PlayerInput::None;
+        action.0.turn = Turn::None;
         return;
     };
-    action.0 = press.direction.to_input(press.generation);
+    action.0.turn = press.direction.to_turn(press.generation);
     played.write(TurnPlayed);
     let seq = turn_seq.0;
     turn_seq.0 += 1;
@@ -566,6 +620,8 @@ mod tests {
         });
         world.init_resource::<TurnBindings>();
         world.init_resource::<RebindState>();
+        world.init_resource::<BrakeHold>();
+        world.init_resource::<Messages<KeyboardFocusLost>>();
         let client = world
             .spawn((
                 Client::default(),
@@ -589,13 +645,13 @@ mod tests {
         (world, client, player)
     }
 
-    fn queued(input: PlayerInput) -> PendingPress {
+    fn queued(input: Turn) -> PendingPress {
         queued_for(input, 1)
     }
 
-    fn queued_for(input: PlayerInput, generation: u128) -> PendingPress {
+    fn queued_for(input: Turn, generation: u128) -> PendingPress {
         let direction = match input {
-            PlayerInput::TurnLeft => TurnDirection::Left,
+            Turn::Left => TurnDirection::Left,
             _ => TurnDirection::Right,
         };
         PendingPress {
@@ -616,10 +672,10 @@ mod tests {
             KeyCode::KeyK,
         ];
         let expected = [
-            PlayerInput::TurnLeftFor(1),
-            PlayerInput::TurnLeftFor(1),
-            PlayerInput::TurnRightFor(1),
-            PlayerInput::TurnRightFor(1),
+            Turn::LeftFor(1),
+            Turn::LeftFor(1),
+            Turn::RightFor(1),
+            Turn::RightFor(1),
         ];
         for key in keys.into_iter().cycle().take(32) {
             world.write_message(KeyboardInput {
@@ -636,14 +692,22 @@ mod tests {
         for turn in expected.into_iter().cycle().take(32) {
             world.run_system_once(read_keyboard).unwrap();
             assert_eq!(
-                world.get::<ActionState<PlayerInput>>(player).unwrap().0,
+                world
+                    .get::<ActionState<PlayerInput>>(player)
+                    .unwrap()
+                    .0
+                    .turn,
                 turn
             );
         }
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
     }
 
@@ -656,7 +720,7 @@ mod tests {
             world
                 .resource_mut::<PendingInput>()
                 .0
-                .push_back(queued(PlayerInput::TurnLeft));
+                .push_back(queued(Turn::Left));
         }
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(turns(&mut world), 1);
@@ -677,14 +741,18 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnLeft));
+            .push_back(queued(Turn::Left));
         world.entity_mut(client).insert(Rollback::FromState);
         // Single validation skips the writer, just like Lightyear's buffer.
         assert!(world.run_system_once(read_keyboard).is_err());
         assert_eq!(world.resource::<PendingInput>().0.len(), 1);
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
         world.entity_mut(client).remove::<Rollback>();
         world.entity_mut(client).remove::<IsSynced<InputTimeline>>();
@@ -696,8 +764,12 @@ mod tests {
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::TurnLeftFor(1)
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::LeftFor(1)
         );
     }
 
@@ -707,7 +779,7 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnRight));
+            .push_back(queued(Turn::Right));
         world
             .entity_mut(player)
             .remove::<NativeBuffer<PlayerInput>>();
@@ -718,8 +790,12 @@ mod tests {
             .insert(NativeBuffer::<PlayerInput>::default());
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::TurnRightFor(1)
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::RightFor(1)
         );
     }
 
@@ -731,7 +807,7 @@ mod tests {
         for (key_code, state, repeat) in [
             (KeyCode::KeyQ, ButtonState::Released, false),
             (KeyCode::KeyQ, ButtonState::Pressed, true),
-            (KeyCode::Space, ButtonState::Pressed, false),
+            (KeyCode::KeyZ, ButtonState::Pressed, false),
         ] {
             world.write_message(KeyboardInput {
                 key_code,
@@ -752,44 +828,56 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnLeft));
+            .push_back(queued(Turn::Left));
         // The prediction says dead (it may be wrong): the press still flows.
         world.get_mut::<IsAlive>(player).unwrap().0 = false;
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::TurnLeftFor(1)
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::LeftFor(1)
         );
         assert_eq!(world.resource::<TurnOutbox>().len(), 1);
         // A press from the old life is dropped when the life changes.
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnRight));
+            .push_back(queued(Turn::Right));
         world
             .entity_mut(player)
             .insert((IsAlive(true), LifeGeneration(2)));
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
         assert_eq!(world.resource::<TurnOutbox>().len(), 1);
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued_for(PlayerInput::TurnRight, 2));
+            .push_back(queued_for(Turn::Right, 2));
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::TurnRightFor(2)
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::RightFor(2)
         );
         // Disconnect clears the live queue.
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnLeft));
+            .push_back(queued(Turn::Left));
         world.entity_mut(client).remove::<Connected>();
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
@@ -823,8 +911,12 @@ mod tests {
         world.get_mut::<IsAlive>(player).unwrap().0 = true;
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::TurnLeftFor(1)
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::LeftFor(1)
         );
         // Whereas a genuine death followed by a respawn is a new life.
         world.get_mut::<IsAlive>(player).unwrap().0 = false;
@@ -833,8 +925,12 @@ mod tests {
             .insert((IsAlive(true), LifeGeneration(2)));
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
         assert!(world.resource::<PendingInput>().0.is_empty());
     }
@@ -894,7 +990,7 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnRight));
+            .push_back(queued(Turn::Right));
         world.entity_mut(client).insert(Rollback::FromState);
         // Rewound dead state must not clear or replace the fresh live queue.
         world.get_mut::<IsAlive>(player).unwrap().0 = false;
@@ -929,8 +1025,12 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnRight));
-        world.get_mut::<ActionState<PlayerInput>>(player).unwrap().0 = PlayerInput::TurnLeft;
+            .push_back(queued(Turn::Right));
+        world
+            .get_mut::<ActionState<PlayerInput>>(player)
+            .unwrap()
+            .0
+            .turn = Turn::Left;
         world.write_message(KeyboardInput {
             key_code: KeyCode::KeyQ,
             logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
@@ -943,8 +1043,12 @@ mod tests {
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
     }
 
@@ -1037,21 +1141,129 @@ mod tests {
         });
     }
 
-    #[test]
-    fn capture_drains_presses_without_queueing_turns() {
-        use crate::settings::TurnSide;
+    fn release(world: &mut World, key: KeyCode) {
+        world.write_message(KeyboardInput {
+            key_code: key,
+            logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+            state: ButtonState::Released,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
 
+    /// One frame of key collection, then one fresh tick: the brake it wrote.
+    fn collect_and_tick(world: &mut World) -> bool {
+        world.run_system_once(buffer_keyboard_input).unwrap();
+        // Every run_system_once gets a fresh reader; drop what was read.
+        world.resource_mut::<Messages<KeyboardInput>>().clear();
+        world.resource_mut::<Messages<KeyboardFocusLost>>().clear();
+        world.run_system_once(read_keyboard).unwrap();
+        let player = world
+            .query_filtered::<Entity, With<LocalRider>>()
+            .single(world)
+            .unwrap();
+        world
+            .get::<ActionState<PlayerInput>>(player)
+            .unwrap()
+            .0
+            .brake
+    }
+
+    #[test]
+    fn the_brake_holds_until_every_brake_key_is_released() {
         let (mut world, _, _) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
-        world.resource_mut::<RebindState>().capturing = Some((TurnSide::Left, 0));
+        world
+            .resource_mut::<TurnBindings>()
+            .add_key(KeyAction::Brake, KeyCode::KeyB, &Key::Character("b".into()))
+            .unwrap();
+        assert!(!collect_and_tick(&mut world));
+        press(&mut world, KeyCode::Space);
+        assert!(collect_and_tick(&mut world));
+        // Held, so every tick carries it with no new press.
+        assert!(collect_and_tick(&mut world));
+        press(&mut world, KeyCode::KeyB);
+        release(&mut world, KeyCode::Space);
+        assert!(collect_and_tick(&mut world), "B is still down");
+        release(&mut world, KeyCode::KeyB);
+        assert!(!collect_and_tick(&mut world));
+        // A brake key never queues a turn.
+        assert!(world.resource::<PendingInput>().0.is_empty());
+    }
+
+    #[test]
+    fn menu_chat_or_focus_loss_stop_the_brake_until_a_new_press() {
+        let (mut world, _, _) = setup();
+        world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
+        press(&mut world, KeyCode::Space);
+        assert!(collect_and_tick(&mut world));
+        world.resource_mut::<MenuState>().open = true;
+        assert!(!collect_and_tick(&mut world), "the menu took the keys");
+        // Pressed again while the menu has the keys, and kept down after.
+        release(&mut world, KeyCode::Space);
+        press(&mut world, KeyCode::Space);
+        assert!(!collect_and_tick(&mut world));
+        world.resource_mut::<MenuState>().open = false;
+        assert!(!collect_and_tick(&mut world), "went down while not taken");
+        release(&mut world, KeyCode::Space);
+        press(&mut world, KeyCode::Space);
+        assert!(collect_and_tick(&mut world), "pressed again: it brakes");
+        world.resource_mut::<ChatState>().typing = true;
+        assert!(!collect_and_tick(&mut world), "the chat took the keys");
+        world.resource_mut::<ChatState>().typing = false;
+        release(&mut world, KeyCode::Space);
+        press(&mut world, KeyCode::Space);
+        assert!(collect_and_tick(&mut world));
+        world.write_message(KeyboardFocusLost);
+        assert!(!collect_and_tick(&mut world), "the window lost the focus");
+        assert!(!collect_and_tick(&mut world));
+    }
+
+    #[test]
+    fn a_brake_key_asks_to_respawn_and_only_a_brake_key_does() {
+        let (mut world, client, player) = setup();
+        world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
+        world
+            .entity_mut(client)
+            .insert(MessageSender::<RespawnRequest>::default());
+        world
+            .entity_mut(player)
+            .insert((IsAlive(false), LifeGeneration(4)));
+        world
+            .resource_mut::<TurnBindings>()
+            .rebind_key(
+                KeyAction::Brake,
+                0,
+                KeyCode::KeyB,
+                &Key::Character("b".into()),
+            )
+            .unwrap();
+        press(&mut world, KeyCode::Space);
+        world.run_system_once(buffer_keyboard_input).unwrap();
+        assert!(world.resource::<RespawnUi>().pending_generation.is_none());
+        world.resource_mut::<Messages<KeyboardInput>>().clear();
+        press(&mut world, KeyCode::KeyB);
+        world.run_system_once(buffer_keyboard_input).unwrap();
+        assert_eq!(world.resource::<RespawnUi>().pending_generation, Some(4));
+    }
+
+    #[test]
+    fn capture_drains_presses_without_queueing_turns() {
+        let (mut world, _, _) = setup();
+        world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<Messages<RespawnIntent>>();
+        world.resource_mut::<RebindState>().capturing = Some((KeyAction::Left, 0));
         // Duplicate of a right-side key: rejected, capture stays open.
         press(&mut world, KeyCode::KeyK);
         world.run_system_once(buffer_keyboard_input).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(
             world.resource::<RebindState>().capturing,
-            Some((TurnSide::Left, 0))
+            Some((KeyAction::Left, 0))
         );
         assert!(world.resource::<RebindState>().error.is_some());
         // Every run_system_once gets a fresh reader; drop the consumed press.
@@ -1066,7 +1278,7 @@ mod tests {
         world.resource_mut::<Messages<KeyboardInput>>().clear();
         // AZERTY glyph: physical KeyQ captured with logical "a" shows "A"
         // but still matches the physical code.
-        world.resource_mut::<RebindState>().capturing = Some((TurnSide::Left, 0));
+        world.resource_mut::<RebindState>().capturing = Some((KeyAction::Left, 0));
         press_logical(&mut world, KeyCode::KeyQ, Key::Character("a".into()));
         world.run_system_once(buffer_keyboard_input).unwrap();
         assert!(world.resource::<RebindState>().capturing.is_none());
@@ -1079,12 +1291,10 @@ mod tests {
 
     #[test]
     fn capture_escape_cancels_without_binding() {
-        use crate::settings::TurnSide;
-
         let (mut world, _, _) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
-        world.resource_mut::<RebindState>().capturing = Some((TurnSide::Right, 1));
+        world.resource_mut::<RebindState>().capturing = Some((KeyAction::Right, 1));
         press(&mut world, KeyCode::Escape);
         world.run_system_once(buffer_keyboard_input).unwrap();
         assert!(world.resource::<RebindState>().capturing.is_none());
@@ -1115,25 +1325,29 @@ mod tests {
         assert_eq!(world.resource::<PendingInput>().0.len(), 3);
         assert_eq!(world.resource::<TurnSeq>().0, 0);
         // Identical consecutive turns stay distinct: Left, Left, Right.
-        for (i, expected) in [
-            PlayerInput::TurnLeftFor(9),
-            PlayerInput::TurnLeftFor(9),
-            PlayerInput::TurnRightFor(9),
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, expected) in [Turn::LeftFor(9), Turn::LeftFor(9), Turn::RightFor(9)]
+            .into_iter()
+            .enumerate()
         {
             world.run_system_once(read_keyboard).unwrap();
             assert_eq!(
-                world.get::<ActionState<PlayerInput>>(player).unwrap().0,
+                world
+                    .get::<ActionState<PlayerInput>>(player)
+                    .unwrap()
+                    .0
+                    .turn,
                 expected
             );
             assert_eq!(world.resource::<TurnSeq>().0, i as u64 + 1);
         }
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
         assert_eq!(world.resource::<TurnSeq>().0, 3);
         // Each pop became a command waiting in the outbox, in order (this
@@ -1154,15 +1368,19 @@ mod tests {
             world
                 .resource_mut::<PendingInput>()
                 .0
-                .push_back(queued(PlayerInput::TurnLeft));
+                .push_back(queued(Turn::Left));
         }
         let interval = shared::TurnInterval::default().0;
         let mut popped = Vec::new();
         for tick in 0..4 * u32::from(interval) {
             world.run_system_once(read_keyboard).unwrap();
             // Stand-in for the sim: a turn starts the cooldown, ticks end it.
-            let turned =
-                world.get::<ActionState<PlayerInput>>(player).unwrap().0 != PlayerInput::None;
+            let turned = world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn
+                != Turn::None;
             let mut cooldown = world.get_mut::<TurnCooldown>(player).unwrap();
             cooldown.0 = if turned {
                 popped.push(tick);
@@ -1188,7 +1406,7 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnLeft));
+            .push_back(queued(Turn::Left));
         world.resource_mut::<MenuState>().open = true;
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
@@ -1197,11 +1415,15 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnRight));
+            .push_back(queued(Turn::Right));
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::TurnRightFor(1)
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::RightFor(1)
         );
         assert_eq!(world.resource::<TurnSeq>().0, 6);
     }
@@ -1213,26 +1435,34 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued_for(PlayerInput::TurnLeft, 7));
+            .push_back(queued_for(Turn::Left, 7));
         // ...then the rider respawns into a new life.
         world.entity_mut(player).insert(LifeGeneration(8));
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(world.resource::<TurnSeq>().0, 0);
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
         // Even without the lifecycle clear, a stale press never leaks.
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued_for(PlayerInput::TurnRight, 7));
+            .push_back(queued_for(Turn::Right, 7));
         world.resource_mut::<InputLifecycle>().observed = Some((player, Some(8)));
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
         assert_eq!(world.resource::<TurnSeq>().0, 0);
     }
@@ -1243,7 +1473,7 @@ mod tests {
         world
             .resource_mut::<PendingInput>()
             .0
-            .push_back(queued(PlayerInput::TurnLeft));
+            .push_back(queued(Turn::Left));
         apply_turn_ack(
             &mut world.resource_mut::<TurnAckState>(),
             TurnAck {
@@ -1263,8 +1493,12 @@ mod tests {
         );
         assert_eq!(world.resource::<PendingInput>().0.len(), 1);
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            world
+                .get::<ActionState<PlayerInput>>(player)
+                .unwrap()
+                .0
+                .turn,
+            Turn::None
         );
     }
 

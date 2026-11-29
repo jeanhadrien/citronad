@@ -43,7 +43,8 @@ it, and what goes on the wire.
   with its reason: `predict()`, `replicate_once()`, plain `replicate()` (room
   values change only while every rider is retired, with a hold longer than a
   rollback), or local-only.
-- **Messages vs inputs:** a one-shot action is a Lightyear message, never a `PlayerInput`.
+- **Messages vs inputs:** a held state (the brake) is a `PlayerInput` field; a
+  one-shot action is a Lightyear message, never a `PlayerInput` field.
 - **Protocol:** new messages and channels go at the end of `register_protocol`,
   so the hello ids stay stable. `PROTOCOL_ID` = hand-bumped `PROTOCOL_VERSION`
   plus a fingerprint of the sim constants. A constant change bumps it by

@@ -6,9 +6,9 @@ use bevy::prelude::*;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color as Tint, Style};
 use ratatui::text::Line;
-use shared::{Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
+use shared::{Braking, Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
 
-use super::rider::{self, RiderMeshes};
+use super::rider::{self, BrakeLight, RiderMeshes};
 use super::smooth::Rendered;
 use super::trail::{self, TrailMaterial, TrailParams};
 use super::wall;
@@ -34,6 +34,13 @@ const NAME_Y_OFFSET: f32 = 27.0;
 const NAME_CELL_H: f32 = 13.0;
 /// Fallback label when `DisplayName` is missing or empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
+/// The brake light's colour (sRGB, 0 to 1 per channel): an unlit cube on the
+/// back of a braking rider.
+const BRAKE_RED: f32 = 1.0;
+const BRAKE_GREEN: f32 = 0.1;
+const BRAKE_BLUE: f32 = 0.1;
+/// The brake light's side, as a fraction of the rider's radius and height.
+const BRAKE_SIZE: f32 = 0.6;
 
 /// How a rider and its name tag look, as a resource so the workbench can edit
 /// it. A new `tag_cell_h` rebuilds the tags' images.
@@ -56,6 +63,16 @@ pub struct RiderLookParams {
     /// Cell height of a name tag's image, in pixels (`tui::panel::TAG_CELL_H`).
     #[reflect(@12.0..=128.0)]
     pub tag_cell_h: u32,
+    /// Brake light colour, sRGB.
+    #[reflect(@0.0..=1.0)]
+    pub brake_red: f32,
+    #[reflect(@0.0..=1.0)]
+    pub brake_green: f32,
+    #[reflect(@0.0..=1.0)]
+    pub brake_blue: f32,
+    /// Brake light side, in rider radii (across) and heights (up).
+    #[reflect(@0.0..=2.0)]
+    pub brake_size: f32,
 }
 
 impl Default for RiderLookParams {
@@ -68,7 +85,17 @@ impl Default for RiderLookParams {
             name_y_offset: NAME_Y_OFFSET,
             name_cell_h: NAME_CELL_H,
             tag_cell_h: TAG_CELL_H,
+            brake_red: BRAKE_RED,
+            brake_green: BRAKE_GREEN,
+            brake_blue: BRAKE_BLUE,
+            brake_size: BRAKE_SIZE,
         }
+    }
+}
+
+impl RiderLookParams {
+    pub fn brake_color(&self) -> Color {
+        Color::srgb(self.brake_red, self.brake_green, self.brake_blue)
     }
 }
 
@@ -148,18 +175,25 @@ pub fn sync_trails(
     }
 }
 
-/// Local-only entity drawing one rider as a solid shape.
+/// Local-only entity drawing one rider as a solid shape, with its brake light
+/// as a child.
 #[derive(Component)]
 pub struct RiderBody {
     rider: Entity,
+    light: Entity,
 }
+
+/// A rider body's brake light (`rider::BrakeLight`).
+#[derive(Component)]
+pub struct BrakeLamp;
 
 /// Spawn, place and despawn one shape mesh per rider, from the smoothed render
 /// pose. A dead rider is hidden; a rider that changes look changes mesh and
-/// color.
+/// color; a braking rider shows its brake light.
 pub fn sync_riders(
     mut commands: Commands,
     shapes: Res<RiderMeshes>,
+    brake: Res<BrakeLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     look: Res<RiderLookParams>,
     riders: Query<
@@ -170,6 +204,7 @@ pub fn sync_riders(
             &PlayerColor,
             &RiderShape,
             &IsAlive,
+            &Braking,
         ),
         With<Player>,
     >,
@@ -181,13 +216,21 @@ pub fn sync_riders(
         &mut Transform,
         &mut Visibility,
     )>,
+    mut lamps: Query<(&mut Transform, &mut Visibility), (With<BrakeLamp>, Without<RiderBody>)>,
 ) {
     let mut by_rider = bevy::platform::collections::HashMap::new();
     for (entity, body, ..) in &bodies {
         by_rider.insert(body.rider, entity);
     }
+    rider::recolor(&mut materials, &brake.material, look.brake_color());
+    let lamp_at = rider::brake_light_at(&look);
 
-    for (rider, rendered, dir, color, shape, alive) in &riders {
+    for (rider, rendered, dir, color, shape, alive, braking) in &riders {
+        let lamp = if braking.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
         if !rendered.is_finite() {
             if let Some(entity) = by_rider.remove(&rider)
                 && let Ok((.., mut vis)) = bodies.get_mut(entity)
@@ -206,7 +249,7 @@ pub fn sync_riders(
         };
         match by_rider.remove(&rider) {
             Some(entity) => {
-                let Ok((_, _, mut current, material, mut at, mut vis)) = bodies.get_mut(entity)
+                let Ok((_, body, mut current, material, mut at, mut vis)) = bodies.get_mut(entity)
                 else {
                     continue;
                 };
@@ -216,20 +259,35 @@ pub fn sync_riders(
                 rider::recolor(&mut materials, &material.0, color);
                 *at = transform;
                 *vis = visibility;
+                if let Ok((mut at, mut vis)) = lamps.get_mut(body.light) {
+                    *at = lamp_at;
+                    *vis = lamp;
+                }
             }
             None => {
-                commands.spawn((
-                    RiderBody { rider },
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(materials.add(StandardMaterial {
-                        base_color: color,
-                        perceptual_roughness: 1.0,
-                        reflectance: 0.0,
-                        ..default()
-                    })),
-                    transform,
-                    visibility,
-                ));
+                let light = commands
+                    .spawn((
+                        BrakeLamp,
+                        Mesh3d(brake.mesh.clone()),
+                        MeshMaterial3d(brake.material.clone()),
+                        lamp_at,
+                        lamp,
+                    ))
+                    .id();
+                commands
+                    .spawn((
+                        RiderBody { rider, light },
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(materials.add(StandardMaterial {
+                            base_color: color,
+                            perceptual_roughness: 1.0,
+                            reflectance: 0.0,
+                            ..default()
+                        })),
+                        transform,
+                        visibility,
+                    ))
+                    .add_child(light);
             }
         }
     }

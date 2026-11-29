@@ -28,6 +28,8 @@ type Predicted = (
     ShouldHandleDeath,
     LifeGeneration,
     Trail,
+    // Nested: `Debug` and `PartialEq` stop at 12-tuples.
+    (BrakeTank, Braking),
 );
 
 const LIFE: LifeGeneration = LifeGeneration(7);
@@ -48,6 +50,10 @@ fn snapshot(world: &World, riders: &[Entity]) -> Vec<Predicted> {
                 *world.get::<ShouldHandleDeath>(e).unwrap(),
                 *world.get::<LifeGeneration>(e).unwrap(),
                 world.get::<Trail>(e).unwrap().clone(),
+                (
+                    *world.get::<BrakeTank>(e).unwrap(),
+                    *world.get::<Braking>(e).unwrap(),
+                ),
             )
         })
         .collect()
@@ -59,14 +65,23 @@ fn fingerprint(state: &[Predicted]) -> String {
     format!("{state:?}")
 }
 
-/// Deterministic turn script: rider `i` turns every `37 + 11 i` ticks,
-/// alternating sides, tagged with its life like a human input.
+/// Ticks rider 0 holds the brake: across the snapshot, so the replay starts
+/// mid-brake.
+const BRAKE_HELD: std::ops::Range<usize> = 30..150;
+
+/// Deterministic input script: rider `i` turns every `37 + 11 i` ticks,
+/// alternating sides, tagged with its life like a human input; rider 0 also
+/// holds the brake over [`BRAKE_HELD`].
 fn input(rider: usize, tick: usize) -> PlayerInput {
     let period = 37 + 11 * rider;
-    match (tick % period == period - 1, (tick / period) % 2) {
-        (true, 0) => PlayerInput::TurnLeftFor(LIFE.0),
-        (true, _) => PlayerInput::TurnRightFor(LIFE.0),
-        _ => PlayerInput::None,
+    let turn = match (tick % period == period - 1, (tick / period) % 2) {
+        (true, 0) => Turn::LeftFor(LIFE.0),
+        (true, _) => Turn::RightFor(LIFE.0),
+        _ => Turn::None,
+    };
+    PlayerInput {
+        turn,
+        brake: rider == 0 && BRAKE_HELD.contains(&tick),
     }
 }
 
@@ -115,6 +130,11 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
         step(&mut world, &mut schedule, &riders, tick);
     }
     let saved = snapshot(&world, &riders);
+    let (tank, braking) = saved[0].11;
+    assert!(
+        braking.0 && tank.0 < BrakeTank::FULL.0,
+        "scenario drifted: rider 0 should be braking at the snapshot"
+    );
     let original: Vec<String> = (WARMUP..WARMUP + REPLAY)
         .map(|tick| {
             step(&mut world, &mut schedule, &riders, tick);

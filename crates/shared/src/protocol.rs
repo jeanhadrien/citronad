@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -81,6 +81,9 @@ sim_constants! {
     RUBBER_REGEN_FLOOR: f32,
     RUBBER_REGEN_PER_SEC: f32,
     RUBBER_REGEN: f32,
+    BRAKE_DECEL_PER_SEC: f32,
+    BRAKE_DRAIN_PER_SEC: f32,
+    BRAKE_REFILL_PER_SEC: f32,
     TURN_LATE_WINDOW_TICKS: u32,
     TURN_MAX_LEAD_TICKS: i32,
     TURN_QUEUE_CAP: usize,
@@ -482,10 +485,10 @@ pub enum TurnDirection {
 impl TurnDirection {
     /// Tag the turn with the life it was pressed in so the sim's
     /// `eligible_turn` gate only fires it for that life.
-    pub fn to_input(self, generation: u128) -> PlayerInput {
+    pub fn to_turn(self, generation: u128) -> Turn {
         match self {
-            Self::Left => PlayerInput::TurnLeftFor(generation),
-            Self::Right => PlayerInput::TurnRightFor(generation),
+            Self::Left => Turn::LeftFor(generation),
+            Self::Right => Turn::RightFor(generation),
         }
     }
 }
@@ -688,6 +691,10 @@ pub fn register_protocol(app: &mut App) {
         .add_interpolation_with(step);
     app.component::<Grinding>().replicate().predict();
     app.component::<IsColliding>().replicate().predict();
+    // The sim reads the tank and writes both every tick a brake is held;
+    // `Braking` is the brake light every viewer draws.
+    app.component::<BrakeTank>().replicate().predict();
+    app.component::<Braking>().replicate().predict();
     app.component::<ShouldHandleDeath>().replicate().predict();
     app.component::<LifeGeneration>().replicate().predict();
     // Re-simulated turns must meet the same minimum interval. Changes only in

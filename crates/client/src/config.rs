@@ -37,6 +37,9 @@ pub struct SavedConfig {
     pub player_name: Option<String>,
     pub left_keys: Option<Vec<Binding>>,
     pub right_keys: Option<Vec<Binding>>,
+    /// Brake keys; `None` (a file from before the brake) means the default,
+    /// or none when the default key already turns.
+    pub brake_keys: Option<Vec<Binding>>,
     /// Lobby manager base URL; the `MANAGER_URL` env var still wins.
     pub manager_url: Option<String>,
     /// Selected visual theme; `None` (or an unknown name) means the default.
@@ -157,9 +160,13 @@ impl SavedConfig {
         let (Some(left), Some(right)) = (&self.left_keys, &self.right_keys) else {
             return TurnBindings::default();
         };
-        let loaded = TurnBindings {
-            left: left.clone(),
-            right: right.clone(),
+        let loaded = match &self.brake_keys {
+            Some(brake) => TurnBindings {
+                left: left.clone(),
+                right: right.clone(),
+                brake: brake.clone(),
+            },
+            None => TurnBindings::without_brake(left.clone(), right.clone()),
         };
         if loaded.is_valid() {
             loaded
@@ -331,6 +338,7 @@ pub fn persist_preferences(
         player_name: Some(name.0.clone()),
         left_keys: Some(bindings.left.clone()),
         right_keys: Some(bindings.right.clone()),
+        brake_keys: Some(bindings.brake.clone()),
         manager_url: prefs.manager_url.clone(),
         theme: Some(theme.id),
         effects: Some(fx.enabled),
@@ -368,6 +376,7 @@ mod tests {
             player_name: Some("Neo".into()),
             left_keys: Some(bindings.left.clone()),
             right_keys: Some(bindings.right.clone()),
+            brake_keys: Some(bindings.brake.clone()),
             manager_url: Some("http://lobby.example:3001".into()),
             theme: Some(ThemeId::Grid82),
             effects: Some(false),
@@ -405,6 +414,22 @@ mod tests {
         assert_eq!(look.color, 0x12_34AB);
         assert_eq!(look.shape, RiderShape::Hexagon);
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_from_before_the_brake_gets_the_default_brake_unless_its_key_turns() {
+        let turns = TurnBindings::default();
+        let old = |left: Vec<Binding>| SavedConfig {
+            left_keys: Some(left),
+            right_keys: Some(turns.right.clone()),
+            ..Default::default()
+        };
+        assert_eq!(old(turns.left.clone()).bindings(), TurnBindings::default());
+        let mut left = turns.left.clone();
+        left.push(TurnBindings::default().brake[0].clone());
+        let loaded = old(left.clone()).bindings();
+        assert_eq!(loaded.left, left, "the saved turn keys are kept");
+        assert!(loaded.brake.is_empty());
     }
 
     #[test]
@@ -665,6 +690,7 @@ mod tests {
             player_name: Some("  Trin\u{7}ity  ".into()),
             left_keys: Some(bindings.left),
             right_keys: Some(bindings.right),
+            brake_keys: Some(bindings.brake),
             manager_url: None,
             theme: None,
             effects: None,

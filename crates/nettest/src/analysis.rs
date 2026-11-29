@@ -85,7 +85,7 @@ pub fn server_turns(server: &TestServer, player_id: &str) -> Vec<(u32, PlayerInp
         .trace()
         .0
         .range((player_id.to_owned(), 0)..=(player_id.to_owned(), u32::MAX))
-        .filter(|(_, tick)| tick.executed != PlayerInput::None)
+        .filter(|(_, tick)| tick.executed.turn != shared::Turn::None)
         .map(|((_, tick), state)| (*tick, state.executed))
         .collect()
 }

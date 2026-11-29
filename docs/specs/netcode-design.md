@@ -242,7 +242,17 @@ Safe spawning checks a current-geometry corridor, not future moving opponents.
 
 Every physical press is one `TurnCommand { seq, direction, generation, tick }`.
 Lightyear's native `PlayerInput` path still runs (it feeds client prediction,
-rollback replay and the input buffer), but the server ignores it for humans.
+rollback replay and the input buffer), but the server ignores its turn for
+humans.
+
+**Held brake.** The brake ([brake.md](brake.md)) is a held state, not a
+press: it rides the native `PlayerInput` as a per-tick flag, and the server
+reads it from Lightyear's input buffer for humans too. Every input message
+carries the last ticks of input, so a lost packet is covered by the next one,
+and a missing tick repeats the previous flag (the brake stays held, BRK-28).
+A brake change that arrives after its tick acts late on the server and the
+client corrects it with a normal rollback, as a late turn does. The brake
+tank bounds what a client can gain from its flag.
 Commands travel as repeated, unreliable `TurnBatch` messages (below), not on a
 reliable channel.
 
@@ -547,8 +557,9 @@ link is closed.
 
 ### B. Missing input and timing
 
-Missing input is no turn: the server overwrites Lightyear's repeat-last-input
-fallback for humans every tick. Client replay reuses recorded inputs and does
+Missing input is no turn: the server overwrites the turn of Lightyear's
+repeat-last-input fallback for humans every tick. The brake flag keeps the
+fallback (a held brake stays held). Client replay reuses recorded inputs and does
 not consume or send anything. The late policy reports `TooLate` rejections and
 never replays stale turns after a stall (they expire after the 12-tick window).
 Still unmeasured: input starvation under client frame hitches, and long stalls.

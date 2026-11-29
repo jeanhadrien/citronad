@@ -24,7 +24,7 @@ same code. It also plays the tutorial and a practice match as a local game
 ## Map
 
 - `connection` — session lifecycle, readiness, autoconnect, quit. `sim` — latency simulator (`CITRONAD_SIM_*`).
-- `input/` — key queue, `TurnOutbox` (redundant turn delivery). `look` — rider color and shape.
+- `input/` — key queue (turns, one-shot), `BrakeHold` (the held brake), `TurnOutbox` (redundant turn delivery). `look` — rider color and shape.
 - `play` — what the in-game UI reads whatever feeds the game: `LocalRider`, `PlayMode`, `OnScreen` (a game is on screen), `LocalKind`, `GameView`.
 - `local/` — the local game (tutorial and practice): start, the human's input and respawns, kill feed, pause, `stop`.
 - `tutorial` — the menu's Tutorial and Practice buttons.
@@ -79,7 +79,8 @@ same code. It also plays the tutorial and a practice match as a local game
   every `wall` mesh, empty ones included.
 - **Other riders** are step-interpolated. No client-side guesses about them
   without a netcode decision (`NETWORK.md`).
-- A one-shot player action is a message on a channel, never a `PlayerInput`.
+- A held state (the brake) is a `PlayerInput` field; a one-shot player action
+  is a message on a channel, never a `PlayerInput` field.
 - UI text states what the server said; it does not re-derive game state.
 - A figure (frame, network) is computed once, in `stats`; displays and
   exporters read the resource and compute nothing.

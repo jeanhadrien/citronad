@@ -346,6 +346,8 @@ pub struct RiderState {
     pub cooldown: u16,
     /// Shortest gap between two executed turns, in ticks (`TurnInterval`).
     pub interval: u16,
+    /// The brake tank (`BrakeTank`), 0 to 1.
+    pub brake_tank: f32,
 }
 
 impl RiderState {
@@ -382,16 +384,22 @@ pub struct StepOutcome {
     /// Cruise multiplier the tick was driven at (after the turn penalty): what
     /// a crossing stop needs to price the distance it takes away.
     pub cruise: f32,
+    /// The brake tank after the tick.
+    pub brake_tank: f32,
+    /// The brake acted this tick (`Braking`).
+    pub braking: bool,
 }
 
 /// Turn → sense → move → rubber for one rider against immutable start-of-tick
 /// obstacles. Adds the turn vertex to `trail`; the moved head is the outcome's
 /// position, and `step_riders` prunes the trail once every head is final.
+/// `brake` is the brake held this tick.
 pub(crate) fn step_rider(
     tick: &TickParams,
     owner: Option<u64>,
     state: RiderState,
-    turn: PlayerInput,
+    turn: Turn,
+    brake: bool,
     obstacles: &[Segment],
     trail: &mut Trail,
 ) -> StepOutcome {
@@ -401,26 +409,26 @@ pub(crate) fn step_rider(
         mut target_speed,
         rubber,
         cooldown,
+        brake_tank,
         ..
     } = state;
     if trail.0.is_empty() {
         *trail = Trail::new(position);
     }
+    // Braking is decided at the start of the tick: a tank emptied by this
+    // tick still brakes it.
+    let (braking, brake_tank) = brake_tank_after(tick, brake, brake_tank);
     // A turn inside the cooldown is not executed (minimum turn interval).
-    let turn = if cooldown > 0 {
-        PlayerInput::None
-    } else {
-        turn
-    };
-    let cooldown = state.cooldown_after(turn != PlayerInput::None);
+    let turn = if cooldown > 0 { Turn::None } else { turn };
+    let cooldown = state.cooldown_after(turn != Turn::None);
     match turn {
-        PlayerInput::None => {}
-        PlayerInput::TurnLeft | PlayerInput::TurnLeftFor(_) => {
+        Turn::None => {}
+        Turn::Left | Turn::LeftFor(_) => {
             trail.turn(position);
             direction = rotate_left(direction);
             target_speed = turn_penalty(tick, target_speed);
         }
-        PlayerInput::TurnRight | PlayerInput::TurnRightFor(_) => {
+        Turn::Right | Turn::RightFor(_) => {
             trail.turn(position);
             direction = rotate_right(direction);
             target_speed = turn_penalty(tick, target_speed);
@@ -450,11 +458,15 @@ pub(crate) fn step_rider(
             died: true,
             front: front_contact,
             cruise,
+            brake_tank: BrakeTank::EMPTY.0,
+            braking: false,
         };
     };
     // Inertia: both sides' grind accelerates the cruise speed, which fades
-    // exponentially toward 1.0. Everything here is + - * / only, so it is
-    // bit-identical across platforms.
+    // exponentially toward 1.0, and the brake takes a constant amount off it.
+    // No slowdown takes it below the minimum speed (one already below stays).
+    // Everything here is + - * / only, so it is bit-identical across
+    // platforms.
     let (left, left_contact) =
         grind_proximity(tick, obstacles, owner, origin, rotate_left(heading));
     let (right, right_contact) =
@@ -465,8 +477,10 @@ pub(crate) fn step_rider(
     } else {
         tick.speed_decay
     };
-    target_speed =
-        (cruise + tick.grind_accel * grind + (1.0 - cruise) * rate).min(tick.max_speed_mult);
+    let brake = if braking { tick.brake_decel } else { 0.0 };
+    target_speed = (cruise + tick.grind_accel * grind + (1.0 - cruise) * rate - brake)
+        .max(cruise.min(tick.min_speed_mult))
+        .min(tick.max_speed_mult);
     let speed = (step / f64::from(tick.base_step)) as f32;
     let position = position + heading.as_dvec2() * step;
     StepOutcome {
@@ -482,7 +496,26 @@ pub(crate) fn step_rider(
         died: false,
         front: front_contact,
         cruise,
+        brake_tank,
+        braking,
     }
+}
+
+/// Whether a living rider with `tank` brakes this tick with the brake `held`,
+/// and its tank after the tick: braking drains it, a released brake refills
+/// it, a brake held on an empty tank leaves it empty. A room with no brake
+/// strength has no brake: nothing drains and no brake light shows.
+fn brake_tank_after(tick: &TickParams, held: bool, tank: f32) -> (bool, f32) {
+    let held = held && tick.brake_decel > 0.0;
+    let braking = held && tank > BrakeTank::EMPTY.0;
+    let tank = if braking {
+        (tank - tick.brake_drain).max(BrakeTank::EMPTY.0)
+    } else if held {
+        tank
+    } else {
+        (tank + tick.brake_refill).min(BrakeTank::FULL.0)
+    };
+    (braking, tank)
 }
 
 #[cfg(test)]
@@ -592,7 +625,7 @@ mod tests {
             for k in 0..200u16 {
                 let wall_x = 40.0 + f64::from(k) * 3.731;
                 let mut r = Pinned::new(hz, wall_x, Some(9));
-                r.ride(secs, PlayerInput::None);
+                r.ride(secs, Turn::None);
                 let gap = wall_x - r.state.position.x;
                 // Braking from at most the braking gap, `1 / gap` grows by
                 // `c` a tick (`approach_rate`): after `n` braking ticks the
@@ -606,7 +639,7 @@ mod tests {
                     gap > 0.0 && gap < bound,
                     "{hz} Hz, trail at {wall_x}: gap {gap}, bound {bound}"
                 );
-                let o = r.ride(0.0, PlayerInput::TurnLeft);
+                let o = r.ride(0.0, Turn::Left);
                 assert_eq!(o.direction, Vec2::Y);
                 assert_eq!(
                     o.step,
@@ -645,6 +678,7 @@ mod tests {
                 rubber: params.base_rubber,
                 cooldown: 0,
                 interval: 1,
+                brake_tank: BrakeTank::FULL.0,
             };
             Self {
                 tick: TickParams::from(&params, (1.0 / hz) as f32),
@@ -655,7 +689,7 @@ mod tests {
             }
         }
 
-        fn ride(&mut self, secs: f64, turn: PlayerInput) -> StepOutcome {
+        fn ride(&mut self, secs: f64, turn: Turn) -> StepOutcome {
             let ticks = (secs / f64::from(self.tick.tick_secs)).round().max(1.0) as u32;
             let mut last = None;
             for i in 0..ticks {
@@ -664,12 +698,13 @@ mod tests {
                     .trail
                     .points(self.state.position, self.tick.trail_max_length);
                 obstacles.extend(Segment::trail_legs(&points, 1));
-                let input = if i == 0 { turn } else { PlayerInput::None };
+                let input = if i == 0 { turn } else { Turn::None };
                 let o = step_rider(
                     &self.tick,
                     Some(1),
                     self.state,
                     input,
+                    false,
                     &obstacles,
                     &mut self.trail,
                 );
@@ -697,23 +732,23 @@ mod tests {
     fn a_rider_pinned_twice_rides_the_corridor_inside_its_own_trail() {
         for hz in [120.0, 400.0] {
             let mut r = Pinned::new(hz, 600.0, None);
-            r.ride(5.25, PlayerInput::None);
-            let slide = r.ride(0.25, PlayerInput::TurnRight);
+            r.ride(5.25, Turn::None);
+            let slide = r.ride(0.25, Turn::Right);
             assert_eq!(slide.direction, Vec2::NEG_Y);
             let slide_x = slide.position.x;
-            let pinned = r.ride(0.25, PlayerInput::TurnLeft);
+            let pinned = r.ride(0.25, Turn::Left);
             assert!(
                 pinned.position.x > slide_x,
                 "{hz} Hz: no closer than the slide"
             );
             // 0.1 s: back along half the slide, which it grinds on both sides.
-            let corridor = r.ride(0.1, PlayerInput::TurnLeft);
+            let corridor = r.ride(0.1, Turn::Left);
             assert_eq!(corridor.direction, Vec2::Y);
             assert!(
                 corridor.step > f64::from(0.9 * corridor.cruise * r.tick.base_step),
                 "{hz} Hz: the corridor is blocked"
             );
-            let out = r.ride(0.25, PlayerInput::TurnLeft);
+            let out = r.ride(0.25, Turn::Left);
             assert_eq!(out.direction, Vec2::NEG_X);
             assert!(out.colliding, "{hz} Hz: through its own slide");
             assert!(out.position.x > slide_x, "{hz} Hz: crossed its slide");
@@ -725,9 +760,9 @@ mod tests {
     #[test]
     fn a_pinned_rider_keeps_closing_in() {
         let mut r = Pinned::new(400.0, 600.0, None);
-        r.ride(60.0, PlayerInput::None);
+        r.ride(60.0, Turn::None);
         let before = r.state.position.x;
-        r.ride(1.0, PlayerInput::None);
+        r.ride(1.0, Turn::None);
         assert!(r.state.position.x > before, "frozen at {before}");
         assert!(r.state.position.x < 600.0);
     }
@@ -740,7 +775,7 @@ mod tests {
         let secs = 0.5;
         for hz in [60.0, 120.0, 410.0, 1200.0] {
             let mut r = Pinned::new(hz, 600.0, Some(9));
-            r.ride(secs, PlayerInput::None);
+            r.ride(secs, Turn::None);
             let gap = 600.0 - r.state.position.x;
             let v = f64::from(r.tick.base_speed);
             let k = f64::from(crate::params::SimParams::DEFAULT.rubber_approach_per_sec);
@@ -756,11 +791,13 @@ mod tests {
 }
 
 /// One rider entering a tick: who it is (for self-trail exclusions), its
-/// state, the turn it executes and its trail, which the tick updates in place.
+/// state, the turn it executes, whether it holds the brake, and its trail,
+/// which the tick updates in place.
 pub struct RiderStep {
     pub owner: Option<u64>,
     pub state: RiderState,
-    pub turn: PlayerInput,
+    pub turn: Turn,
+    pub brake: bool,
     pub trail: Trail,
 }
 
@@ -818,12 +855,17 @@ pub fn step_riders_sensing<'a>(
     buffers: &mut StepBuffers,
 ) {
     outcomes.clear();
-    outcomes.extend(
-        riders
-            .iter_mut()
-            .enumerate()
-            .map(|(i, r)| step_rider(tick, r.owner, r.state, r.turn, sensed(i), &mut r.trail)),
-    );
+    outcomes.extend(riders.iter_mut().enumerate().map(|(i, r)| {
+        step_rider(
+            tick,
+            r.owner,
+            r.state,
+            r.turn,
+            r.brake,
+            sensed(i),
+            &mut r.trail,
+        )
+    }));
     buffers.moves.clear();
     buffers
         .moves

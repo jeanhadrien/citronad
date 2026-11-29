@@ -40,7 +40,7 @@ use crate::render::rider::{self, RiderMeshes};
 use crate::render::trail::{self, TrailMaterial, TrailParams};
 use crate::render::{CameraSettings, FxSettings, OverlayLevel, wall};
 use crate::settings::{
-    MAX_KEYS_PER_SIDE, PlayerName, RebindState, TurnBindings, TurnSide, key_label,
+    KeyAction, MAX_KEYS_PER_ACTION, PlayerName, RebindState, TurnBindings, key_label,
 };
 use crate::telemetry::{OffReason, PRIVACY_URL, TelemetryChoice, TelemetryExport};
 use crate::theme::{Rgb, Theme, ThemeId};
@@ -241,8 +241,8 @@ enum UiAction {
     LeaveQueue,
     /// A ranked room: sign in and fetch a join ticket first.
     ConnectRanked(Endpoint, String),
-    StartCapture(TurnSide, usize),
-    RemoveKey(TurnSide, usize),
+    StartCapture(KeyAction, usize),
+    RemoveKey(KeyAction, usize),
     /// Every setting of the Settings screen to its default (SET-5).
     ResetSettings,
     /// Volumes and mute to their defaults.
@@ -293,7 +293,7 @@ enum Cmd {
     Telemetry,
     Fader(Fader),
     Mute,
-    Keys(TurnSide),
+    Keys(KeyAction),
     /// Hue, saturation or value (0 to 2).
     Hsv(usize),
     Preset,
@@ -535,7 +535,7 @@ fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
     (screen, cmds)
 }
 
-fn keys_row(side: TurnSide, title: &str, v: &View) -> Row {
+fn keys_row(side: KeyAction, title: &str, v: &View) -> Row {
     let keys = v.bindings.keys(side);
     let capture = |index: usize, idle: &str| {
         if v.rebind.capturing == Some((side, index)) {
@@ -549,7 +549,7 @@ fn keys_row(side: TurnSide, title: &str, v: &View) -> Row {
         .enumerate()
         .map(|(i, binding)| capture(i, key_label(binding)))
         .collect();
-    if keys.len() < MAX_KEYS_PER_SIDE {
+    if keys.len() < MAX_KEYS_PER_ACTION {
         chips.push(capture(keys.len(), "+"));
     }
     Row::new(
@@ -622,12 +622,16 @@ fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
     b.add(telemetry, Cmd::Telemetry);
     b.action("What is sent", UiAction::OpenPrivacy);
     b.add(
-        keys_row(TurnSide::Left, "Left", v),
-        Cmd::Keys(TurnSide::Left),
+        keys_row(KeyAction::Left, "Left", v),
+        Cmd::Keys(KeyAction::Left),
     );
     b.add(
-        keys_row(TurnSide::Right, "Right", v),
-        Cmd::Keys(TurnSide::Right),
+        keys_row(KeyAction::Right, "Right", v),
+        Cmd::Keys(KeyAction::Right),
+    );
+    b.add(
+        keys_row(KeyAction::Brake, "Brake", v),
+        Cmd::Keys(KeyAction::Brake),
     );
     b.action("Rider look", UiAction::GotoLook);
     b.action("Audio", UiAction::GotoAudio);
@@ -1784,7 +1788,7 @@ mod tests {
         world
             .resource_mut::<Session>()
             .force_phase(ConnectionPhase::Playing);
-        world.resource_mut::<RebindState>().capturing = Some((TurnSide::Left, 0));
+        world.resource_mut::<RebindState>().capturing = Some((KeyAction::Left, 0));
         world.resource_mut::<RebindState>().error = Some("Key is already bound".into());
         world
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -2035,7 +2039,7 @@ mod tests {
     #[test]
     fn key_chips_end_with_a_plus_until_the_side_is_full() {
         let capturing = RebindState {
-            capturing: Some((TurnSide::Right, 1)),
+            capturing: Some((KeyAction::Right, 1)),
             error: None,
         };
         let (settings, cmds) = built(MenuScreen::Settings, ConnectionPhase::Offline, capturing);
@@ -2053,10 +2057,10 @@ mod tests {
                 .unwrap();
             texts(&settings.rows[at])
         };
-        let (left, keys) = row(TurnSide::Left);
+        let (left, keys) = row(KeyAction::Left);
         assert_eq!((left.len(), keys), (5, 4), "four keys and the +");
         assert_eq!(left.last().unwrap(), "+");
-        let (right, _) = row(TurnSide::Right);
+        let (right, _) = row(KeyAction::Right);
         assert_eq!(right[1], "press key...");
     }
 
@@ -2080,8 +2084,8 @@ mod tests {
             UiAction::SetMute(true)
         ));
         assert!(matches!(
-            resolve(&Cmd::Keys(TurnSide::Left), Act::Remove(2, 1), hsv),
-            UiAction::RemoveKey(TurnSide::Left, 1)
+            resolve(&Cmd::Keys(KeyAction::Left), Act::Remove(2, 1), hsv),
+            UiAction::RemoveKey(KeyAction::Left, 1)
         ));
         assert!(matches!(
             resolve(&Cmd::Inert, Act::Press(0, 0), hsv),

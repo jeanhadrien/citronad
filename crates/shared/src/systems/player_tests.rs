@@ -99,25 +99,42 @@ fn a_non_default_sim_params_on_the_arena_changes_the_sim() {
 fn human_turns_are_scoped_to_the_life_being_simulated() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
+    world.entity_mut(entity).insert((
+        LifeGeneration(2),
+        ActionState(PlayerInput::from(Turn::LeftFor(1))),
+    ));
+    schedule.run(&mut world);
+    assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::X);
     world
-        .entity_mut(entity)
-        .insert((LifeGeneration(2), ActionState(PlayerInput::TurnLeftFor(1))));
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::X);
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
-    schedule.run(&mut world);
-    assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::X);
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeftFor(2);
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::LeftFor(2);
     schedule.run(&mut world);
     assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::Y);
     // Rewound life state accepts its own historical input, not a future life.
     world.get_mut::<LifeGeneration>(entity).unwrap().0 = 1;
     // Out of the turn interval, so only the life decides below.
     world.get_mut::<TurnCooldown>(entity).unwrap().0 = 0;
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnRightFor(2);
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::RightFor(2);
     schedule.run(&mut world);
     assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::Y);
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnRightFor(1);
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::RightFor(1);
     schedule.run(&mut world);
     assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::X);
 }
@@ -242,7 +259,11 @@ fn escape_regenerates_rubber_and_keeps_the_speed() {
     let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
     near(target, 2.0 - SPEED_DECAY);
     let rubber = world.get::<Rubber>(entity).unwrap().0;
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
     assert!(world.get::<Rubber>(entity).unwrap().0 > rubber);
@@ -380,7 +401,11 @@ fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     // The penalty applies to the tick's own step.
     near(
@@ -392,19 +417,23 @@ fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
     world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 1.0;
     world.entity_mut(entity).insert(TurnInterval(1));
     for i in 0..100 {
-        let turn = if i % 2 == 0 {
-            PlayerInput::TurnRight
-        } else {
-            PlayerInput::TurnLeft
-        };
-        world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = turn;
+        let turn = if i % 2 == 0 { Turn::Right } else { Turn::Left };
+        world
+            .get_mut::<ActionState<PlayerInput>>(entity)
+            .unwrap()
+            .0
+            .turn = turn;
         schedule.run(&mut world);
         let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
         assert!(world.get::<IsAlive>(entity).unwrap().0, "died at tick {i}");
         assert!(target >= MIN_SPEED_MULT - 0.05, "stalled at {target}");
     }
     // Back on a straight, it recovers to base speed.
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::None;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::None;
     for i in 0..(1.5 * TICK_HZ) as usize {
         schedule.run(&mut world);
         let p = world.get::<Position>(entity).unwrap().0;
@@ -505,7 +534,11 @@ fn old_self_segment_collides_but_own_active_and_turn_junction_do_not() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![DVec2::NEG_X * 10.0]);
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     near(world.get::<Position>(entity).unwrap().0.x, 0.0);
     near(
@@ -514,7 +547,11 @@ fn old_self_segment_collides_but_own_active_and_turn_junction_do_not() {
     );
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
     assert!(!world.get::<Grinding>(entity).unwrap().any());
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::None;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::None;
     schedule.run(&mut world);
     assert!(!world.get::<Grinding>(entity).unwrap().any());
 }
@@ -624,7 +661,11 @@ fn riding_straight_flags_neither_trail_nor_heading() {
         (world.resource::<Flagged>().0, world.resource::<Flagged>().1),
         (0, 0)
     );
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     assert_eq!(
         (world.resource::<Flagged>().0, world.resource::<Flagged>().1),
@@ -663,7 +704,11 @@ fn client_advances_only_predicted_player_and_has_no_trail_child_entities() {
     let local = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.entity_mut(local).insert(Predicted);
     let remote = cycle(&mut world, DVec2::new(100.0, 100.0), Vec2::Y);
-    world.get_mut::<ActionState<PlayerInput>>(remote).unwrap().0 = PlayerInput::TurnLeft;
+    world
+        .get_mut::<ActionState<PlayerInput>>(remote)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     near(world.get::<Position>(local).unwrap().0.x, step());
     near(world.get::<Position>(local).unwrap().0.y, 0.0);
@@ -722,7 +767,11 @@ fn restoring_trail_snapshot_replays_turn_without_duplicate_geometry() {
     let target = *world.get::<TargetSpeedMult>(entity).unwrap();
     let rubber = *world.get::<Rubber>(entity).unwrap();
     let cooldown = *world.get::<TurnCooldown>(entity).unwrap();
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     let result = world.get::<Trail>(entity).unwrap().clone();
     world
@@ -741,7 +790,11 @@ fn a_turn_inside_the_interval_is_not_executed() {
     assert_eq!(interval, 4, "0.03 s at 120 Hz, rounded up");
     let mut turned = Vec::new();
     for tick in 0..3 * u32::from(interval) {
-        world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+        world
+            .get_mut::<ActionState<PlayerInput>>(entity)
+            .unwrap()
+            .0
+            .turn = Turn::Left;
         let before = world.get::<Direction>(entity).unwrap().0;
         schedule.run(&mut world);
         if world.get::<Direction>(entity).unwrap().0 != before {
@@ -765,7 +818,11 @@ fn an_interval_of_one_tick_allows_a_turn_every_tick() {
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.entity_mut(entity).insert(TurnInterval(1));
     for expected in [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X] {
-        world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+        world
+            .get_mut::<ActionState<PlayerInput>>(entity)
+            .unwrap()
+            .0
+            .turn = Turn::Left;
         schedule.run(&mut world);
         assert_eq!(world.get::<Direction>(entity).unwrap().0, expected);
         assert_eq!(world.get::<TurnCooldown>(entity).unwrap().0, 0);
@@ -789,7 +846,11 @@ fn turn_intervals_round_up_to_whole_ticks() {
 fn death_and_a_new_placement_clear_the_cooldown() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
-    world.get_mut::<ActionState<PlayerInput>>(entity).unwrap().0 = PlayerInput::TurnLeft;
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::Left;
     schedule.run(&mut world);
     assert!(world.get::<TurnCooldown>(entity).unwrap().0 > 0);
     world.get_mut::<IsAlive>(entity).unwrap().0 = false;
@@ -887,9 +948,9 @@ fn same_tick_crossing_blocks_the_later_arrival() {
     }
     assert!(world.get::<Position>(b).unwrap().0.y < 0.0);
     // Stopped just short of A's trail, B can still turn along it.
-    world.get_mut::<ActionState<PlayerInput>>(b).unwrap().0 = PlayerInput::TurnLeft;
+    world.get_mut::<ActionState<PlayerInput>>(b).unwrap().0.turn = Turn::Left;
     schedule.run(&mut world);
-    world.get_mut::<ActionState<PlayerInput>>(b).unwrap().0 = PlayerInput::None;
+    world.get_mut::<ActionState<PlayerInput>>(b).unwrap().0.turn = Turn::None;
     for _ in 0..120 {
         schedule.run(&mut world);
     }
@@ -953,9 +1014,9 @@ fn equal_arrival_turning_away_survives_and_the_other_rider_goes_on() {
         ],
     );
     schedule.run(&mut world);
-    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0 = PlayerInput::TurnRight;
+    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0.turn = Turn::Right;
     schedule.run(&mut world);
-    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0 = PlayerInput::None;
+    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0.turn = Turn::None;
     for _ in 0..120 {
         schedule.run(&mut world);
     }
@@ -983,9 +1044,9 @@ fn boosted_head_on_stops_both_short_and_a_turn_still_escapes() {
         world.get::<Position>(b).unwrap().0.x,
     );
     assert!(xa < 5.0 && xb > 5.0, "riders overlapped: {xa} {xb}");
-    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0 = PlayerInput::TurnLeft;
+    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0.turn = Turn::Left;
     schedule.run(&mut world);
-    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0 = PlayerInput::None;
+    world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0.turn = Turn::None;
     for _ in 0..120 {
         schedule.run(&mut world);
     }
@@ -1030,4 +1091,158 @@ fn a_rider_stopped_before_a_crossing_lays_no_trail_there() {
     let without_b = resolve_crossings(&[a, c]);
     assert_eq!(without_b[0], None);
     assert!(without_b[1].is_some_and(|l| l <= 2.4));
+}
+
+fn hold_brake(world: &mut World, entity: Entity, held: bool) {
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .brake = held;
+}
+
+fn close(a: f32, b: f32) {
+    assert!((a - b).abs() < 1e-5, "{a} != {b}");
+}
+
+/// Cruise after one tick of a rider starting at `cruise` in the room `room`,
+/// the brake held or not, grinding a foreign trail on its left when `grind`.
+fn cruise_after_tick(room: SimParams, cruise: f32, brake: bool, grind: bool) -> f32 {
+    let (mut world, mut schedule) = setup();
+    *world
+        .query_filtered::<&mut SimParams, With<Arena>>()
+        .single_mut(&mut world)
+        .unwrap() = room;
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
+    world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = cruise;
+    hold_brake(&mut world, entity, brake);
+    if grind {
+        let head = DVec2::new(400.0, 3.0);
+        let other = cycle(&mut world, head, Vec2::X);
+        *world.get_mut::<Trail>(other).unwrap() = Trail(vec![head - DVec2::X * 800.0]);
+    }
+    schedule.run(&mut world);
+    world.get::<TargetSpeedMult>(entity).unwrap().0
+}
+
+/// The brake takes its strength off the cruise each tick at any cruise, on
+/// top of the pull toward base speed and of the grind.
+#[test]
+fn braking_lowers_the_cruise_by_the_brake_strength() {
+    let room = SimParams::DEFAULT;
+    let decel = TickParams::from(&room, TICK_SECS).brake_decel;
+    for cruise in [0.8, 1.0, 2.0] {
+        for grind in [false, true] {
+            let free = cruise_after_tick(room, cruise, false, grind);
+            let braked = cruise_after_tick(room, cruise, true, grind);
+            close(free - braked, decel);
+        }
+    }
+    // The grind still adds while braking.
+    assert!(cruise_after_tick(room, 1.0, true, true) > cruise_after_tick(room, 1.0, true, false));
+}
+
+/// No brake takes the cruise below the minimum speed; a cruise already below
+/// it stays.
+#[test]
+fn the_brake_stops_at_the_minimum_speed() {
+    // Two whole cruise units a tick: past the minimum from any start below 2.
+    let room = SimParams {
+        brake_decel_per_sec: 2.0 / TICK_SECS,
+        ..SimParams::DEFAULT
+    };
+    assert_eq!(
+        cruise_after_tick(room, 1.0, true, false),
+        room.min_speed_mult
+    );
+    let below = 0.5 * room.min_speed_mult;
+    assert_eq!(cruise_after_tick(room, below, true, false), below);
+}
+
+#[test]
+fn a_room_without_brake_strength_ignores_the_brake() {
+    let room = SimParams {
+        brake_decel_per_sec: 0.0,
+        ..SimParams::DEFAULT
+    };
+    for grind in [false, true] {
+        assert_eq!(
+            cruise_after_tick(room, 1.0, true, grind).to_bits(),
+            cruise_after_tick(room, 1.0, false, grind).to_bits()
+        );
+    }
+    // No brake at all: no brake light, nothing drained.
+    let (mut world, mut schedule) = setup();
+    *world
+        .query_filtered::<&mut SimParams, With<Arena>>()
+        .single_mut(&mut world)
+        .unwrap() = room;
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
+    hold_brake(&mut world, entity, true);
+    schedule.run(&mut world);
+    assert!(!world.get::<Braking>(entity).unwrap().0);
+    assert_eq!(world.get::<BrakeTank>(entity).unwrap().0, BrakeTank::FULL.0);
+}
+
+/// Braking drains the tank; only a released brake refills it; a brake held on
+/// an empty tank leaves it empty and does not brake.
+#[test]
+fn the_brake_tank_drains_while_braking_and_refills_only_when_released() {
+    let (mut world, mut schedule) = setup();
+    let entity = cycle(&mut world, DVec2::new(-600.0, 0.0), Vec2::X);
+    let tick = TickParams::DEFAULT;
+    let tank = |world: &World| world.get::<BrakeTank>(entity).unwrap().0;
+    let braking = |world: &World| world.get::<Braking>(entity).unwrap().0;
+    assert_eq!(tank(&world), BrakeTank::FULL.0);
+
+    hold_brake(&mut world, entity, true);
+    schedule.run(&mut world);
+    assert!(braking(&world));
+    close(tank(&world), BrakeTank::FULL.0 - tick.brake_drain);
+    hold_brake(&mut world, entity, false);
+    schedule.run(&mut world);
+    assert!(!braking(&world));
+    close(
+        tank(&world),
+        BrakeTank::FULL.0 - tick.brake_drain + tick.brake_refill,
+    );
+
+    // Held until empty, then on: the tank stays empty and the cruise recovers.
+    hold_brake(&mut world, entity, true);
+    let ticks = (BrakeTank::FULL.0 / tick.brake_drain).ceil() as usize + 1;
+    for _ in 0..ticks {
+        schedule.run(&mut world);
+    }
+    assert_eq!(tank(&world), BrakeTank::EMPTY.0);
+    let cruise = world.get::<TargetSpeedMult>(entity).unwrap().0;
+    schedule.run(&mut world);
+    assert!(!braking(&world));
+    assert_eq!(tank(&world), BrakeTank::EMPTY.0);
+    assert!(world.get::<TargetSpeedMult>(entity).unwrap().0 > cruise);
+
+    hold_brake(&mut world, entity, false);
+    schedule.run(&mut world);
+    close(tank(&world), tick.brake_refill);
+}
+
+#[test]
+fn death_empties_the_brake_tank_and_a_placement_fills_it() {
+    let (mut world, mut schedule) = setup();
+    let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
+    hold_brake(&mut world, entity, true);
+    schedule.run(&mut world);
+    assert!(world.get::<Braking>(entity).unwrap().0);
+    world.get_mut::<IsAlive>(entity).unwrap().0 = false;
+    schedule.run(&mut world);
+    assert_eq!(*world.get::<BrakeTank>(entity).unwrap(), BrakeTank::EMPTY);
+    assert!(!world.get::<Braking>(entity).unwrap().0);
+    let spawn = crate::spawn::SafeSpawn {
+        position: Vec2::ZERO,
+        direction: Vec2::X,
+    };
+    world
+        .entity_mut(entity)
+        .insert(crate::spawn::placed(&spawn));
+    assert_eq!(*world.get::<BrakeTank>(entity).unwrap(), BrakeTank::FULL);
+    assert!(!world.get::<Braking>(entity).unwrap().0);
 }

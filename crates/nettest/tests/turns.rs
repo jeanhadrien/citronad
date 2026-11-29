@@ -14,8 +14,8 @@ use std::time::Duration;
 use citronad_nettest::analysis::{Delivery, Fate, deliveries, server_turns};
 use citronad_nettest::client::turns_of;
 use citronad_nettest::{Impairment, LEFT, Net, RIGHT, TestClient, serial, staircase};
-use shared::PlayerInput;
 use shared::protocol::{TURN_LATE_WINDOW_TICKS, TurnRejectReason};
+use shared::{PlayerInput, Turn};
 
 const SPACING: u32 = 12;
 
@@ -195,7 +195,7 @@ fn clean_link_turns_run_on_their_intended_tick_with_no_correction() {
             unreachable!()
         };
         let state = net.server.trace().0[&(id.clone(), tick)];
-        assert_ne!(state.executed, PlayerInput::None);
+        assert_ne!(state.executed.turn, Turn::None);
         assert_eq!(
             state.native,
             Some(state.executed),
@@ -251,7 +251,7 @@ fn native_input_cannot_turn_a_human_and_menu_presses_are_swallowed() {
 
     // A modified client writes a native turn but sends no command.
     let planted_at = net.server.tick();
-    net.clients[0].plant_native_input(PlayerInput::TurnLeftFor(generation));
+    net.clients[0].plant_native_input(PlayerInput::from(Turn::LeftFor(generation)));
     net.run_server_ticks(60);
     let seen_natively = net
         .server
@@ -259,7 +259,7 @@ fn native_input_cannot_turn_a_human_and_menu_presses_are_swallowed() {
         .0
         .iter()
         .filter(|((player, _), state)| {
-            player == &id && state.native.is_some_and(|n| n != PlayerInput::None)
+            player == &id && state.native.is_some_and(|n| n.turn != Turn::None)
         })
         .count();
     assert!(

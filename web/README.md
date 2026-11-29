@@ -69,7 +69,7 @@ Verified in Chromium (Claude desktop browser pane): a room announcing
 works for local testing. The server certificate is ECDSA P-256, <= 14 days, which
 is what `serverCertificateHashes` requires. Session/browse/turn flow: join via the
 room list, or `?CITRONAD_AUTOCONNECT=127.0.0.1:5001&CITRONAD_CERT_DIGEST=<hash>`.
-Keyboard: arrows turn, Space respawns, hold Tab for the scoreboard, Enter opens the chat box (Enter sends, Esc cancels).
+Keyboard: arrows turn, Space brakes (and respawns), hold Tab for the scoreboard, Enter opens the chat box (Enter sends, Esc cancels).
 The canvas prevents the browser's default key handling, so Tab never moves the page focus.
 
 ## Deploy

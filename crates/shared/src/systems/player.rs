@@ -32,6 +32,8 @@ pub struct Cycle {
     alive: &'static mut IsAlive,
     grinding: &'static mut Grinding,
     colliding: &'static mut IsColliding,
+    brake_tank: &'static mut BrakeTank,
+    braking: &'static mut Braking,
     death: &'static mut ShouldHandleDeath,
     trail: &'static mut Trail,
     cooldown: &'static mut TurnCooldown,
@@ -175,8 +177,10 @@ pub fn simulate_players(
                 rubber: player.rubber.0,
                 cooldown: player.cooldown.0,
                 interval: player.interval.0,
+                brake_tank: player.brake_tank.0,
             },
-            turn: player.input.0.eligible_turn(player.life),
+            turn: player.input.0.turn.eligible_turn(player.life),
+            brake: player.input.0.brake,
             trail: std::mem::take(player.trail.bypass_change_detection()),
         });
     }
@@ -212,6 +216,8 @@ pub fn simulate_players(
         player.colliding.set_if_neq(IsColliding(outcome.colliding));
         player.rubber.set_if_neq(Rubber(outcome.rubber));
         player.cooldown.set_if_neq(TurnCooldown(outcome.cooldown));
+        player.brake_tank.set_if_neq(BrakeTank(outcome.brake_tank));
+        player.braking.set_if_neq(Braking(outcome.braking));
         let [left, right] = outcome
             .grind
             .map(|side| side.map(|c| c.map(Entity::from_bits)));
@@ -247,6 +253,8 @@ fn disable(player: &mut CycleItem<'_, '_>) {
     player.rubber.set_if_neq(Rubber(0.0));
     player.grinding.set_if_neq(Grinding::default());
     player.colliding.set_if_neq(IsColliding(false));
+    player.brake_tank.set_if_neq(BrakeTank::EMPTY);
+    player.braking.set_if_neq(Braking(false));
     player.cooldown.set_if_neq(TurnCooldown(0));
     player.trail.set_if_neq(Trail::default());
 }

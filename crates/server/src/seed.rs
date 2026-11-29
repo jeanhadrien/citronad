@@ -152,7 +152,7 @@ mod replay {
                         alive.0,
                         at.map_or(Vec2::NAN, |p| p.pos_f32()),
                         heading.map_or(Vec2::ZERO, |d| d.0),
-                        input.map_or(PlayerInput::None, |i| i.0),
+                        input.map_or(PlayerInput::default(), |i| i.0),
                     )
                 })
                 .collect();
@@ -176,7 +176,11 @@ mod replay {
         let one = play(Some(42), false);
         let two = play(Some(42), true);
         assert!(one.len() > 100, "a round of {} ticks", one.len());
-        assert!(one.iter().flatten().any(|seen| seen.4 != PlayerInput::None));
+        assert!(
+            one.iter()
+                .flatten()
+                .any(|seen| seen.4 != PlayerInput::default())
+        );
         // Vec2 NaN never equals itself: compare the bits.
         let bits = |trace: &[Vec<Seen>]| -> Vec<Vec<(usize, bool, [u32; 4], PlayerInput)>> {
             trace

@@ -51,6 +51,8 @@ impl RiderSnapshot {
             rubber: self.rubber,
             cooldown: self.cooldown,
             interval: self.interval,
+            // The forecast never brakes, so the tank is never read.
+            brake_tank: shared::BrakeTank::FULL.0,
         }
     }
 }

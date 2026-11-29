@@ -104,6 +104,8 @@ pub fn retire(world: &mut World, riders: &[Entity]) {
             Rubber(0.0),
             Grinding::default(),
             IsColliding(false),
+            shared::BrakeTank::EMPTY,
+            shared::Braking(false),
             Trail::default(),
         ));
     }

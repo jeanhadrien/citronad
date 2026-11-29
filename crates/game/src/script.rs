@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 use scene::Action;
-use shared::{ActionState, PlayerInput};
+use shared::{ActionState, PlayerInput, Turn};
 
 use crate::GameSet;
 use crate::bot::{BotDrive, DriveTick};
@@ -35,11 +35,11 @@ pub fn script_input(
     mut riders: Query<(&Script, &mut ActionState<PlayerInput>)>,
 ) {
     for (script, mut input) in &mut riders {
-        input.0 = match script.at(tick.0) {
-            Some(Action::Left) => PlayerInput::TurnLeft,
-            Some(Action::Right) => PlayerInput::TurnRight,
-            _ => PlayerInput::None,
-        };
+        input.0 = PlayerInput::from(match script.at(tick.0) {
+            Some(Action::Left) => Turn::Left,
+            Some(Action::Right) => Turn::Right,
+            _ => Turn::None,
+        });
     }
 }
 
@@ -72,9 +72,9 @@ mod tests {
         for tick in 0..6 {
             world.resource_mut::<DriveTick>().0 = tick;
             schedule.run(&mut world);
-            seen.push(world.get::<ActionState<PlayerInput>>(rider).unwrap().0);
+            seen.push(world.get::<ActionState<PlayerInput>>(rider).unwrap().0.turn);
         }
-        use PlayerInput::{None as Hold, TurnLeft, TurnRight};
-        assert_eq!(seen, [Hold, Hold, TurnLeft, Hold, TurnRight, Hold]);
+        use Turn::{Left, None as Hold, Right};
+        assert_eq!(seen, [Hold, Hold, Left, Hold, Right, Hold]);
     }
 }

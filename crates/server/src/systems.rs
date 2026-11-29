@@ -403,7 +403,7 @@ mod tests {
             IsColliding(true),
             ShouldHandleDeath(false),
             Trail(vec![bevy::math::DVec2::ZERO, bevy::math::DVec2::X]),
-            ActionState(PlayerInput::TurnLeftFor(7)),
+            ActionState(PlayerInput::from(Turn::LeftFor(7))),
             PlayerColor(0x123456),
             RiderShape::Hexagon,
         ));
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(world.get::<TargetSpeedMult>(player).unwrap().0, 1.0);
         assert_eq!(
             world.get::<ActionState<PlayerInput>>(player).unwrap().0,
-            PlayerInput::None
+            PlayerInput::default()
         );
         let pos = world.get::<Position>(player).unwrap().0;
         assert_eq!(world.get::<Trail>(player).unwrap().0, Trail::new(pos).0);
@@ -538,8 +538,8 @@ mod tests {
         assert!(!world.get::<IsAlive>(player).unwrap().0);
         assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, new_life.0);
         assert_eq!(
-            PlayerInput::TurnLeftFor(old_life.0).eligible_turn(Some(&new_life)),
-            PlayerInput::None
+            Turn::LeftFor(old_life.0).eligible_turn(Some(&new_life)),
+            Turn::None
         );
         assert_eq!(
             try_respawn(

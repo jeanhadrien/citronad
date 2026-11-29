@@ -1,4 +1,4 @@
-//! Player entity components + input enum.
+//! Player entity components + input type.
 
 use bevy_ecs::entity::{EntityMapper, MapEntities};
 use bevy_ecs::prelude::*;
@@ -24,6 +24,8 @@ use crate::constants::{BASE_RUBBER, MIN_TURN_INTERVAL_SECS, TICK_HZ};
     Rubber,
     Grinding,
     IsColliding,
+    BrakeTank,
+    Braking,
     ShouldHandleDeath,
     TurnInterval,
     TurnCooldown,
@@ -283,24 +285,60 @@ impl LifeGeneration {
     }
 }
 
-/// Client → server turn input (lightyear `Input` type).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
-pub enum PlayerInput {
-    #[default]
-    None,
-    TurnLeft,
-    TurnRight,
-    TurnLeftFor(u128),
-    TurnRightFor(u128),
+/// Brake tank: 1 full, 0 empty. Braking drains it, a released brake refills
+/// it; full on placement, empty on death.
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
+pub struct BrakeTank(pub f32);
+
+impl BrakeTank {
+    pub const FULL: Self = Self(1.0);
+    pub const EMPTY: Self = Self(0.0);
 }
 
-impl PlayerInput {
-    /// Untagged inputs are for bots only; humans must match the current life.
+impl Default for BrakeTank {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+/// True on a tick the brake acted: alive, brake held, tank not empty.
+#[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
+pub struct Braking(pub bool);
+
+/// Client → server input of one tick (lightyear `Input` type). A held state
+/// is a field here; a one-shot action is a message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+pub struct PlayerInput {
+    pub turn: Turn,
+    /// The brake is held. Acts only on a living rider, whatever its life.
+    pub brake: bool,
+}
+
+impl From<Turn> for PlayerInput {
+    /// The turn, brake released.
+    fn from(turn: Turn) -> Self {
+        Self { turn, brake: false }
+    }
+}
+
+/// The turn of one tick. Humans' turns carry the life they were pressed in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+pub enum Turn {
+    #[default]
+    None,
+    Left,
+    Right,
+    LeftFor(u128),
+    RightFor(u128),
+}
+
+impl Turn {
+    /// Untagged turns are for bots only; humans must match the current life.
     pub fn eligible_turn(self, life: Option<&LifeGeneration>) -> Self {
         match (self, life) {
-            (Self::TurnLeftFor(generation), Some(life)) if generation == life.0 => Self::TurnLeft,
-            (Self::TurnRightFor(generation), Some(life)) if generation == life.0 => Self::TurnRight,
-            (Self::TurnLeft | Self::TurnRight, None) => self,
+            (Self::LeftFor(generation), Some(life)) if generation == life.0 => Self::Left,
+            (Self::RightFor(generation), Some(life)) if generation == life.0 => Self::Right,
+            (Self::Left | Self::Right, None) => self,
             _ => Self::None,
         }
     }

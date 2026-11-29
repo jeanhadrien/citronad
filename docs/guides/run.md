@@ -81,7 +81,7 @@ Menu, **Practice**: a match against the default roster's bots, with no server
 (the same local game as the tutorial, `game::practice`). The rules are
 `crates/scene/rooms/practice.toml` (game tables only: five last-standing rounds
 of 90 seconds, `[bots] roster = "builtin"`); spots and bot brains are random
-each time. The round bar, scoreboard (Tab), death panel (Space places you again
+each time. The round bar, scoreboard (Tab), death panel (the brake key, Space by default, places you again
 when the rules allow it) and the kill feed work as online; Enter (chat) does
 nothing. Escape pauses; **Resume** goes on, **Leave practice** ends it. It runs
 at the client's tick rate. The bots run on the client's main thread under the

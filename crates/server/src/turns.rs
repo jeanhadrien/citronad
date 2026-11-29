@@ -60,7 +60,8 @@ use shared::protocol::{
     TurnVerdict,
 };
 use shared::{
-    ActionState, Arena, IsAlive, LifeGeneration, NetParams, PlayerInput, TurnCooldown, TurnInterval,
+    ActionState, Arena, IsAlive, LifeGeneration, NetParams, PlayerInput, Turn, TurnCooldown,
+    TurnInterval,
 };
 
 use crate::budget::{LinkBudget, Meter};
@@ -460,12 +461,13 @@ pub fn collect_turn_commands(
     }
 }
 
-/// Write each human rider's `ActionState` for this tick: `None`, or the one
-/// turn scheduled for it.
+/// Write each human rider's turn for this tick: `None`, or the one turn
+/// scheduled for it. The brake stays as Lightyear's input buffer delivered it:
+/// a held state, repeated on a gap.
 ///
 /// FixedUpdate, before `simulate_players` and therefore after Lightyear's
-/// `UpdateActionState` (FixedPreUpdate), which this overrides. Bots are not
-/// `Human` and keep writing their own input.
+/// `UpdateActionState` (FixedPreUpdate), whose turn this overrides. Bots are
+/// not `Human` and keep writing their own input.
 pub fn apply_turn_commands(
     timeline: Res<LocalTimeline>,
     mut links: Query<&mut TurnQueue>,
@@ -486,7 +488,7 @@ pub fn apply_turn_commands(
     let now = timeline.tick().0;
     let net = room_net(&arena);
     for (controlled, alive, generation, interval, cooldown, mut action) in &mut riders {
-        action.0 = PlayerInput::None;
+        action.0.turn = Turn::None;
         let link = controlled.owner;
         let Ok(mut queue) = links.get_mut(link) else {
             continue;
@@ -506,7 +508,7 @@ pub fn apply_turn_commands(
                 queue.hold(turn);
                 continue;
             }
-            action.0 = turn.direction.to_input(turn.generation);
+            action.0.turn = turn.direction.to_turn(turn.generation);
             debug!(?link, seq = turn.seq, due = turn.due, now, "Turn applied");
             note(
                 &mut log,
@@ -965,7 +967,7 @@ mod tests {
                 LifeGeneration(GEN),
                 TurnInterval(1),
                 TurnCooldown(0),
-                ActionState(PlayerInput::None),
+                ActionState(PlayerInput::default()),
             ))
             .id();
         app.world_mut()
@@ -979,7 +981,7 @@ mod tests {
             .apply_delta(4);
         app.update();
         let action = app.world().get::<ActionState<PlayerInput>>(rider).unwrap();
-        assert_eq!(action.0, PlayerInput::None);
+        assert_eq!(action.0, PlayerInput::default());
         let ack = app
             .world_mut()
             .get_mut::<TurnQueue>(link)
@@ -1013,7 +1015,7 @@ mod tests {
                 TurnInterval(1),
                 TurnCooldown(0),
                 // Lightyear's last-input fallback has just repeated a turn.
-                ActionState(PlayerInput::TurnLeftFor(GEN)),
+                ActionState(PlayerInput::from(Turn::LeftFor(GEN))),
             ))
             .id();
         app.world_mut()
@@ -1025,7 +1027,7 @@ mod tests {
                 .get::<ActionState<PlayerInput>>(rider)
                 .unwrap()
                 .0,
-            PlayerInput::None
+            PlayerInput::default()
         );
         let mut queue = app.world_mut().get_mut::<TurnQueue>(link).unwrap();
         queue.receive(cmd(0, 111), 110, Some(ALIVE), &NET).unwrap();
@@ -1038,7 +1040,7 @@ mod tests {
                 .get::<ActionState<PlayerInput>>(rider)
                 .unwrap()
                 .0,
-            PlayerInput::TurnLeftFor(GEN)
+            PlayerInput::from(Turn::LeftFor(GEN))
         );
         // The execution is reported in the next ack.
         let ack = app
@@ -1063,8 +1065,61 @@ mod tests {
                 .get::<ActionState<PlayerInput>>(rider)
                 .unwrap()
                 .0,
-            PlayerInput::None
+            PlayerInput::default()
         );
+    }
+
+    /// The override owns the turn only: the held brake Lightyear delivered
+    /// stays, with or without a turn this tick.
+    #[test]
+    fn apply_keeps_the_native_brake() {
+        let mut app = App::new();
+        app.init_resource::<LocalTimeline>();
+        app.add_systems(Update, apply_turn_commands);
+        let link = app.world_mut().spawn(TurnQueue::default()).id();
+        let held = PlayerInput {
+            turn: Turn::LeftFor(GEN),
+            brake: true,
+        };
+        let rider = app
+            .world_mut()
+            .spawn((
+                Human,
+                ControlledBy {
+                    owner: link,
+                    lifetime: Lifetime::SessionBased,
+                },
+                IsAlive(true),
+                LifeGeneration(GEN),
+                TurnInterval(1),
+                TurnCooldown(0),
+                ActionState(held),
+            ))
+            .id();
+        let input = |app: &App| {
+            app.world()
+                .get::<ActionState<PlayerInput>>(rider)
+                .unwrap()
+                .0
+        };
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(110);
+        app.update();
+        assert_eq!(
+            input(&app),
+            PlayerInput {
+                turn: Turn::None,
+                brake: true
+            }
+        );
+        let mut queue = app.world_mut().get_mut::<TurnQueue>(link).unwrap();
+        queue.receive(cmd(0, 111), 110, Some(ALIVE), &NET).unwrap();
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(1);
+        app.update();
+        assert_eq!(input(&app), held);
     }
 
     #[test]
@@ -1086,7 +1141,7 @@ mod tests {
                 TurnInterval(12),
                 // The previous turn ran late: two ticks of cooldown are left.
                 TurnCooldown(2),
-                ActionState(PlayerInput::None),
+                ActionState(PlayerInput::default()),
             ))
             .id();
         app.world_mut()
@@ -1113,9 +1168,9 @@ mod tests {
         assert_eq!(
             inputs,
             [
-                PlayerInput::None,
-                PlayerInput::None,
-                PlayerInput::TurnLeftFor(GEN)
+                PlayerInput::default(),
+                PlayerInput::default(),
+                PlayerInput::from(Turn::LeftFor(GEN))
             ]
         );
     }

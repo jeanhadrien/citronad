@@ -122,6 +122,7 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.init_resource::<input::TurnAckState>();
     app.init_resource::<input::TurnOutbox>();
     app.init_resource::<input::RespawnUi>();
+    app.init_resource::<input::BrakeHold>();
     // The turn keys also switch the spectated rider while dead.
     app.init_resource::<input::SpectateSteps>();
     // What feeds the game (a session or a local game), and the ordered sets
@@ -143,7 +144,7 @@ pub fn add_input_and_prediction(app: &mut App) {
             input::receive_respawn_replies,
             input::receive_turn_acks,
             input::buffer_keyboard_input,
-            // Space on a dead rider: online, the server places it again.
+            // A brake key on a dead rider: online, the server places it again.
             input::send_respawn_request.run_if(in_state(play::PlayMode::Online)),
         )
             .chain()

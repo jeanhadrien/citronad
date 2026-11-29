@@ -11,12 +11,17 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn to_input(self) -> PlayerInput {
+    pub fn to_turn(self) -> shared::Turn {
         match self {
-            Action::Hold => PlayerInput::None,
-            Action::Left => PlayerInput::TurnLeft,
-            Action::Right => PlayerInput::TurnRight,
+            Action::Hold => shared::Turn::None,
+            Action::Left => shared::Turn::Left,
+            Action::Right => shared::Turn::Right,
         }
+    }
+
+    /// The tick's input: this turn, the brake released (bots never brake).
+    pub fn to_input(self) -> PlayerInput {
+        self.to_turn().into()
     }
 
     /// Stable id for the `BotDebug` snapshot (Hold = 0, Left = 1, Right = 2).

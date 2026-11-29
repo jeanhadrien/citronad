@@ -43,6 +43,9 @@ pub struct SimParams {
     pub spawn_clearance: f32,
     pub spawn_forward_secs: f32,
     pub spawn_wall_margin: f32,
+    pub brake_decel_per_sec: f32,
+    pub brake_drain_per_sec: f32,
+    pub brake_refill_per_sec: f32,
 }
 
 impl SimParams {
@@ -68,6 +71,9 @@ impl SimParams {
         spawn_clearance: SPAWN_CLEARANCE,
         spawn_forward_secs: SPAWN_FORWARD_SECS,
         spawn_wall_margin: SPAWN_WALL_MARGIN,
+        brake_decel_per_sec: BRAKE_DECEL_PER_SEC,
+        brake_drain_per_sec: BRAKE_DRAIN_PER_SEC,
+        brake_refill_per_sec: BRAKE_REFILL_PER_SEC,
     };
 }
 
@@ -167,6 +173,12 @@ pub struct TickParams {
     pub max_grind: f32,
     /// `base_speed * spawn_forward_secs`.
     pub spawn_forward: f32,
+    /// Cruise speed the brake takes off in one tick.
+    pub brake_decel: f32,
+    /// Brake tank used by one tick of braking.
+    pub brake_drain: f32,
+    /// Brake tank refilled by one tick with the brake released.
+    pub brake_refill: f32,
 }
 
 impl TickParams {
@@ -196,6 +208,9 @@ impl TickParams {
             base_step: p.base_speed * tick_secs,
             max_grind: 2.1 * p.arena_wall_grind.max(1.0),
             spawn_forward: p.base_speed * p.spawn_forward_secs,
+            brake_decel: p.brake_decel_per_sec * tick_secs,
+            brake_drain: p.brake_drain_per_sec * tick_secs,
+            brake_refill: p.brake_refill_per_sec * tick_secs,
         }
     }
 }

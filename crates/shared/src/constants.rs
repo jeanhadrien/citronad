@@ -72,7 +72,9 @@ pub const SPEED_DECAY: f32 = SPEED_DECAY_PER_SEC * TICK_SECS;
 pub const SPEED_RECOVER: f32 = SPEED_RECOVER_PER_SEC * TICK_SECS;
 /// Cruise speed is multiplied by this on every executed turn.
 pub const TURN_SPEED_FACTOR: f32 = 0.98;
-/// Floor of the turn penalty, so spamming turns cannot stall a rider.
+/// Minimum speed: no slowdown (turn penalty, brake) takes the cruise speed
+/// below it, so spamming turns cannot stall a rider. A cruise already below
+/// stays where it is.
 pub const MIN_SPEED_MULT: f32 = 0.3;
 /// Default shortest time between two executed turns of one rider. A room may
 /// set another; riders carry it in ticks (`TurnInterval::from_secs`, rounded
@@ -105,3 +107,17 @@ pub const RUBBER_REGEN_PER_SEC: f32 = 0.3;
 /// `rubber + floor`): 8 rubber is about 1.5 ticks of drain at the wall.
 pub const RUBBER_REGEN_FLOOR: f32 = 8.0;
 pub const RUBBER_REGEN: f32 = RUBBER_REGEN_PER_SEC * TICK_SECS;
+
+// --- Brake: a held slowdown paid from a tank -------------------------------
+//
+// While braking, the cruise speed loses `BRAKE_DECEL_PER_SEC` on top of the
+// grind and the pull toward 1.0, never below `MIN_SPEED_MULT`. The brake tank
+// runs from 0 (empty) to 1 (full).
+
+/// Cruise speed (x BASE_SPEED) the brake takes off per second, the same at
+/// every speed. 0 = a room without a brake.
+pub const BRAKE_DECEL_PER_SEC: f32 = 3.0;
+/// Share of the brake tank braking uses per second.
+pub const BRAKE_DRAIN_PER_SEC: f32 = 0.5;
+/// Share of the brake tank refilled per second while the brake is released.
+pub const BRAKE_REFILL_PER_SEC: f32 = 0.25;

@@ -1,12 +1,13 @@
-//! Rubber and speed gauges (bottom-left) and status badge (top-right), drawn
-//! into the terminal grid (`tui/`).
+//! Rubber, brake and speed gauges (bottom-left) and status badge (top-right),
+//! drawn into the terminal grid (`tui/`).
 //!
 //! Values come from the local predicted rider; the gauges show only while
-//! Playing, menu closed, local rider alive.
+//! Playing, menu closed, local rider alive. The brake gauge only in a room with
+//! a brake (`docs/specs/brake.md` BRK-14, BRK-24).
 
 use bevy::prelude::*;
 use ratatui::layout::{Alignment, Margin, Rect};
-use shared::{Arena, IsAlive, Player, Rubber, SimParams, SpeedMult};
+use shared::{Arena, BrakeTank, IsAlive, Player, Rubber, SimParams, SpeedMult};
 
 use crate::audio::AudioSettings;
 use crate::menu::MenuState;
@@ -64,6 +65,11 @@ pub fn rubber_percent(fraction: f32) -> u32 {
     (fraction * 100.0).round() as u32
 }
 
+/// A room whose brake strength is zero has no brake, hence no gauge.
+pub fn has_brake(physics: &SimParams) -> bool {
+    physics.brake_decel_per_sec != 0.0
+}
+
 /// Top-right badge while playing: (loudly) whether the network is being
 /// simulated, so it is never mistaken for real conditions, and whether the
 /// sound is muted. Unlike the gauges it stays up while dead.
@@ -89,7 +95,7 @@ pub fn draw_status_badge(
     stack(&mut tui.buf, area, Alignment::Right, false, lines);
 }
 
-/// The `RUB` and `SPD` gauges.
+/// The `RUB`, `BRK` and `SPD` gauges.
 pub fn draw_hud(
     mut tui: ResMut<Tui>,
     view: GameView,
@@ -97,17 +103,17 @@ pub fn draw_hud(
     theme: Res<Theme>,
     params: Res<HudParams>,
     arena: Query<&SimParams, With<Arena>>,
-    players: Query<(&Rubber, &SpeedMult, &IsAlive), (With<Player>, With<LocalRider>)>,
+    players: Query<(&Rubber, &SpeedMult, &BrakeTank, &IsAlive), (With<Player>, With<LocalRider>)>,
     mut fx: ResMut<Effects>,
     time: Res<Time<Real>>,
     mut was_red: Local<bool>,
     mut readout: Local<(f64, f32)>,
 ) {
     let local = players.iter().next();
-    if !hud_visible(view.live(), menu.open, local.map(|(_, _, alive)| alive.0)) {
+    if !hud_visible(view.live(), menu.open, local.map(|(.., alive)| alive.0)) {
         return;
     }
-    let Some((rubber, speed, _)) = local else {
+    let Some((rubber, speed, tank, _)) = local else {
         return;
     };
     let physics = room_physics(&arena);
@@ -116,28 +122,37 @@ pub fn draw_hud(
     if now - readout.0 >= params.speed_refresh_secs {
         *readout = (now, speed.0);
     }
-    let lines = vec![
-        gauge(
-            "RUB",
-            fraction,
-            &format!("{}%", rubber_percent(fraction)),
-            theme.rubber_color(fraction, params.rubber_red_max, params.rubber_amber_max),
+    let mut lines = vec![gauge(
+        "RUB",
+        fraction,
+        &format!("{}%", rubber_percent(fraction)),
+        theme.rubber_color(fraction, params.rubber_red_max, params.rubber_amber_max),
+        &theme,
+        params.gauge_cells,
+    )];
+    if has_brake(&physics) {
+        let level = tank.0.clamp(0.0, 1.0);
+        lines.push(gauge(
+            "BRK",
+            level,
+            &format!("{}%", rubber_percent(level)),
+            theme.body,
             &theme,
             params.gauge_cells,
-        ),
-        gauge(
-            "SPD",
-            speed.0 / physics.max_speed_mult,
-            &format!("{:.1}x", readout.1),
-            theme.accent,
-            &theme,
-            params.gauge_cells,
-        ),
-    ];
+        ));
+    }
+    lines.push(gauge(
+        "SPD",
+        speed.0 / physics.max_speed_mult,
+        &format!("{:.1}x", readout.1),
+        theme.accent,
+        &theme,
+        params.gauge_cells,
+    ));
     let area = tui.area().inner(Margin::new(1, 1));
     let rub = Rect::new(
         area.x,
-        area.bottom().saturating_sub(2),
+        area.bottom().saturating_sub(lines.len() as u16),
         lines[0].width() as u16,
         1,
     );

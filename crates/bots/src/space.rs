@@ -1159,8 +1159,10 @@ mod tests {
                     rubber: BASE_RUBBER,
                     cooldown: 0,
                     interval: 1,
+                    brake_tank: shared::BrakeTank::FULL.0,
                 },
-                turn: Action::Hold.to_input(),
+                turn: Action::Hold.to_turn(),
+                brake: false,
                 trail: Trail::new(pos),
             }
         };
@@ -1188,7 +1190,7 @@ mod tests {
                     } else {
                         Action::Hold
                     }
-                    .to_input();
+                    .to_turn();
                     continue;
                 }
                 rider.turn = match roll {
@@ -1196,7 +1198,7 @@ mod tests {
                     r if r < 0.04 => Action::Right,
                     _ => Action::Hold,
                 }
-                .to_input();
+                .to_turn();
             }
             let obstacles: Vec<Segment> = Segment::walls(&walls)
                 .chain(riders.iter().flat_map(|r| {

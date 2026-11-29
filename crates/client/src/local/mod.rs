@@ -45,6 +45,7 @@ pub fn add_local(app: &mut App) {
     app.init_resource::<InputLifecycle>();
     app.init_resource::<RespawnUi>();
     app.init_resource::<SpectateSteps>();
+    app.init_resource::<crate::input::BrakeHold>();
     game::configure_sets(app);
     // The game's rules are the local game's; online they stay off while the
     // simulation still predicts.
