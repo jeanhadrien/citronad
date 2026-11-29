@@ -2,9 +2,9 @@
 
 <img src="docs/media/menu.png" alt="Citronad main menu" width="720">
 
-**Modernized tron-inspired classic, with strong pvp bias.**
+**Modern tron-like arena, written in Rust.**
 
-A multiplayer arena game written in Rust, with bots, ranked matches and a browser version.
+A multiplayer pvp game written, with bots, ranked matches and a browser version.
 
 [![Play now](https://img.shields.io/badge/▶_PLAY_NOW-in_your_browser-ffef5a?style=for-the-badge&labelColor=000000)](https://play.citron.ad)
 [![Download](https://img.shields.io/github/v/release/jeanhadrien/citronad?style=for-the-badge&label=⬇%20Windows&labelColor=000000&color=2a9d9d)](https://github.com/jeanhadrien/citronad/releases/latest)
