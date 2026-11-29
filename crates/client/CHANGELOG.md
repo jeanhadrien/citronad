@@ -1,5 +1,98 @@
 # Changelog
 
+## [1.1.0](https://github.com/jeanhadrien/citronad/compare/client-v1.0.0...client-v1.1.0) (2026-11-29)
+
+
+### Features
+
+* **audio:** use Orbital as the music bed and retune the mix ([7f71e07](https://github.com/jeanhadrien/citronad/commit/7f71e07faad235268916ac4c504175425be089f4))
+* bot tuning in seconds, converted to ticks when a brain is built (P7, S8) ([f7ea6db](https://github.com/jeanhadrien/citronad/commit/f7ea6db55bed456257d0615f744998a137be4023))
+* brake with tank, HUD gauge and brake light ([689be05](https://github.com/jeanhadrien/citronad/commit/689be0512173c60f317873e6e1d30fa29e860360))
+* **client:** add an overcast light to the 3D world ([bb6bdc1](https://github.com/jeanhadrien/citronad/commit/bb6bdc1bc21f7a1fec5509133db85b2d1e73efde))
+* **client:** ASCII logo above the main menu, sweeping in ([cf1b6fb](https://github.com/jeanhadrien/citronad/commit/cf1b6fb47129b9d54d2310e0db4ae0079b30ce3e))
+* **client:** audio engine, buses, sound bank and the menu blip ([912c091](https://github.com/jeanhadrien/citronad/commit/912c0913b1ae2cc50f11994ce7162615c67674a4))
+* **client:** audio settings screen, F8 mute, and audio assets in web and release builds ([cca699f](https://github.com/jeanhadrien/citronad/commit/cca699fa355e2615a80713ed652f45b2cdbbdbc1))
+* **client:** bench mode for the client-frame target ([176852b](https://github.com/jeanhadrien/citronad/commit/176852badb86ce82cf40ce1000e7e192a7e27917))
+* **client:** draw riders as solid shapes and name tags as billboards ([e351a0b](https://github.com/jeanhadrien/citronad/commit/e351a0bb2aecbd2786d8d5b827a53941856e76c4))
+* **client:** draw trails and walls as solid meshes ([bed0b06](https://github.com/jeanhadrien/citronad/commit/bed0b06f102ff1fba03dcf133f4ab22444caef80))
+* **client:** draw world lines at a fixed world width at any zoom ([cc5d89a](https://github.com/jeanhadrien/citronad/commit/cc5d89a2e84b7e715e29890924f075e8a5bc1e2e))
+* **client:** exact-spring follow camera, sim velocity, glide on top ([4dc1f19](https://github.com/jeanhadrien/citronad/commit/4dc1f19b0b844febeb8d415c3008e7ce7a014493))
+* **client:** Grid '82 default theme, camera rotation on, theme-colored chat events ([c303c42](https://github.com/jeanhadrien/citronad/commit/c303c42286737cee43a8ffca14c08dee2a00bdcd))
+* **client:** Host a server, Stop server and Join my server in the menu ([1502b3f](https://github.com/jeanhadrien/citronad/commit/1502b3f1878c42acfeddc3ce3060b20ad9d12341))
+* **client:** host state and shutdown for a client-hosted server ([5b88d7e](https://github.com/jeanhadrien/citronad/commit/5b88d7e0ed8ea9cc84c40e18e8481d6016ad84ed))
+* **client:** match, tutorial, menu and session cues, and the workbench Audio tab ([ad31800](https://github.com/jeanhadrien/citronad/commit/ad3180053390346fad7dbbc71788d6ff10688e73))
+* **client:** menu spec, menu follows the on-screen game, telemetry opt-in ([13fdb96](https://github.com/jeanhadrien/citronad/commit/13fdb96b06971d0743d9c2303e3d884ea2c237c5))
+* **client:** music director with phase layers, bar timing, stingers and ducks ([ed3a897](https://github.com/jeanhadrien/citronad/commit/ed3a89775522f92d77d84bc60b52be97c28b6f1d))
+* **client:** params resources for the client constants (P1b) ([24c2b69](https://github.com/jeanhadrien/citronad/commit/24c2b6933f1512f5efc24471f3a0c2f26d2a3116))
+* **client:** pixel-sharp terminal grid on the font's strike ladder ([9ab6067](https://github.com/jeanhadrien/citronad/commit/9ab60676f78d371537cab4930ab4e00f90056e61))
+* **client:** player names in their rider's color on the scoreboard and kill feed ([fc4e49b](https://github.com/jeanhadrien/citronad/commit/fc4e49b39b482c5922ce7e1463a9c3e982460575))
+* **client:** positional death, respawn, speed and rubber cues, silent under fog ([12f5469](https://github.com/jeanhadrien/citronad/commit/12f54693e7543588a3f6cea9c71c02bbdddb06c1))
+* **client:** random player name on first launch ([0c4b0d5](https://github.com/jeanhadrien/citronad/commit/0c4b0d58407b32ff243d6bb75be30d47bae8fd0a))
+* **client:** render the world through a 3D perspective camera ([e4a9991](https://github.com/jeanhadrien/citronad/commit/e4a99913738441e4b3d4574c2c625d43a4f27484))
+* **client:** rider engine, grind and squeal voices ([74eff5f](https://github.com/jeanhadrien/citronad/commit/74eff5fa12595368815918f1f388e736be6f18e6))
+* **client:** save, reload and hot reload of the sound bank from the workbench ([12856f3](https://github.com/jeanhadrien/citronad/commit/12856f38b4971205aa0b12055a47fe3725f8f767))
+* **client:** show the rider editor preview in 3D ([e2ed1d6](https://github.com/jeanhadrien/citronad/commit/e2ed1d6d3da7e1baeecf37880002faa318332cbe))
+* **client:** tachyonfx transitions and effects ([98f8474](https://github.com/jeanhadrien/citronad/commit/98f8474d67ffdf5acb630199671c967d2f7339f5))
+* **client:** telemetry export for native and wasm clients ([b76d42a](https://github.com/jeanhadrien/citronad/commit/b76d42a717a90c88ba7372d8f6a6d576b02ce7b6))
+* **client:** terminal UI foundation and HUD ([6c40051](https://github.com/jeanhadrien/citronad/commit/6c40051b0e95fdeab12c8812ace7161cc7bd76ab))
+* **client:** terminal UI menu with keyboard and mouse focus ([f658bff](https://github.com/jeanhadrien/citronad/commit/f658bff913bff549a77add15c1b64ee347fe2198))
+* **client:** terminal UI scoreboard, death overlay and chat ([a1484a3](https://github.com/jeanhadrien/citronad/commit/a1484a33338998404477ee91ff83144896b40492))
+* **client:** terminal-style rider name tags ([f142b50](https://github.com/jeanhadrien/citronad/commit/f142b509a976ed7fb57528fe391ae3dba489059b))
+* **client:** trail material with lit base, see-through volume, lighter top and world-anchored stripes ([b80fd33](https://github.com/jeanhadrien/citronad/commit/b80fd3315ac888384d4ee965be5d6d1becdf9fcb))
+* **client:** turn click, kill-feed tick and kill chime ([2dff228](https://github.com/jeanhadrien/citronad/commit/2dff228f2bb2d1c82d065b40e68a30841811be0d))
+* **client:** workbench shell with grid and effect params (P1) ([dc24031](https://github.com/jeanhadrien/citronad/commit/dc24031c9f7064b6e9d89d594bba5c8aaf0dc702))
+* dead riders are not drawn, no dead-rider mark or colour ([b6fc776](https://github.com/jeanhadrien/citronad/commit/b6fc776db7978fc0c08436a184642751de216501))
+* **deploy:** several official rooms per VM ([ab09636](https://github.com/jeanhadrien/citronad/commit/ab096362d1fd86debfad0a1b147b030b60c752b0))
+* flat grind strength, retuned defaults, editable-constants rule ([8cf9f97](https://github.com/jeanhadrien/citronad/commit/8cf9f97fb77070ab2c009b8e3521ee2906e10971))
+* **fog:** client fog layer with cone, proximity, glow and sparks ([15b19ee](https://github.com/jeanhadrien/citronad/commit/15b19eedbe27f5f2770d0eff75b6e11daffc2174))
+* **fog:** ghosts of seen trail legs and frozen vision of the dead ([5c85ec7](https://github.com/jeanhadrien/citronad/commit/5c85ec7f6fed31f115c18b3f418a3ca690227a7a))
+* **fog:** Sparks only for riders grinding your trail ([1e89654](https://github.com/jeanhadrien/citronad/commit/1e89654ab4e3308d39a4d732a696fcebda8428b0))
+* **game:** a positive Seated marker for non-human riders ([0706382](https://github.com/jeanhadrien/citronad/commit/0706382ed6f47608c9be5a7721a194a395ddde63))
+* kill feed in chat ([59dee8e](https://github.com/jeanhadrien/citronad/commit/59dee8e07a70585212743f1c2d7bb7c813c1c93f))
+* match physics and arena as replicated room data (P2b) ([f23314d](https://github.com/jeanhadrien/citronad/commit/f23314d16c4cce9fae4ae2c92fae360af4b0123e))
+* minimum turn interval between two executed turns ([67c66a5](https://github.com/jeanhadrien/citronad/commit/67c66a58c74cd28f79b37e8d45372fe59ad955fd))
+* **overlay:** F3 performance overlay with client frame and net figures ([219a384](https://github.com/jeanhadrien/citronad/commit/219a38410d9a513de9e2ae2e44b3761a1003ce7a))
+* **overlay:** server figures in the Full performance overlay ([769b06c](https://github.com/jeanhadrien/citronad/commit/769b06ccc8e79b6d1ec2c2e8dd215b9e2e104e8c))
+* **perf:** benchmark and profile driver, lab match, server bench mode ([b2883c0](https://github.com/jeanhadrien/citronad/commit/b2883c0648ddfe6c5f15e421509f9f55465a1b0f))
+* rotating follow camera, spring-smoothed position, spectator mode ([b2a598e](https://github.com/jeanhadrien/citronad/commit/b2a598e387cd2047b0a0f133b4728708a384fa49))
+* **sim:** a rider never stops: exact contacts, a converging approach, f64 geometry ([de734cd](https://github.com/jeanhadrien/citronad/commit/de734cd9fb2552c5b15e8ea3cb3b273313dabcd1))
+* the bots' grid follows the arena, any size and shape (P5) ([8d414b5](https://github.com/jeanhadrien/citronad/commit/8d414b5fb8530aab28992b52d9d4d8d0753f5bab))
+* the game crate, the server on it, local tutorial and practice in the client ([dde8d4a](https://github.com/jeanhadrien/citronad/commit/dde8d4a989c20a322834ad41dd80a07895770a47))
+* tick rate per session, hello refuses a mismatched rate, workbench Session tab (P7, S5) ([3f1a1b2](https://github.com/jeanhadrien/citronad/commit/3f1a1b24926e340811cbdd3af33518b38c8ae4e4))
+* turn timing as room values read by the queue and the outbox (P6) ([78d8286](https://github.com/jeanhadrien/citronad/commit/78d82869a0a01f8262438867212fd1d376f028d5))
+* **tutorial:** step file, closed goal set and a shared judge ([b715b6e](https://github.com/jeanhadrien/citronad/commit/b715b6eb4e1b853a8cc357c34b01e14bb6bff321))
+* **tutorial:** tutorial director on a hosted loopback server ([85c1334](https://github.com/jeanhadrien/citronad/commit/85c1334442d2d198701ffdfb10fbefe595f1c000))
+* workbench Bots tab swaps the roster and rebuilds brains at the next break (P4) ([36b3038](https://github.com/jeanhadrien/citronad/commit/36b3038a3c0c7c54c39c914f321252ccd269b8f6))
+* workbench Match tab applies physics and room rules at the next break (P3) ([4b0d76c](https://github.com/jeanhadrien/citronad/commit/4b0d76cec9f6bec0baeac5c3ba1943d72f7a2d3a))
+
+
+### Bug Fixes
+
+* **client:** a finished host thread never leaves a Running view, clear stale stop flag ([316b3ef](https://github.com/jeanhadrien/citronad/commit/316b3ef06f5152c09065251a8d5ff0ad118f02e7))
+* **client:** audio review fixes (round-end derez, audible ducks, server match result, web unlock, fog silence) ([eaa4c3d](https://github.com/jeanhadrien/citronad/commit/eaa4c3df239da6e7be700327ce39c58a3877cd3a))
+* **client:** keep bevy_text so text2d finds its font assets ([8cbac64](https://github.com/jeanhadrien/citronad/commit/8cbac646af026db79ec80f2ef631f279766ab9de))
+* **client:** keep nettest clients running without the tutorial ([2cc5cd7](https://github.com/jeanhadrien/citronad/commit/2cc5cd7ee9e8489a6777a9fe472e849f19e3a821))
+* **client:** keep short trail legs, drop only exact repeated points ([0f51a71](https://github.com/jeanhadrien/citronad/commit/0f51a71de16e1d704be0d6219ae1b70c0eb58df0))
+* **client:** keep the menu inside the grid on short windows ([e7e5a85](https://github.com/jeanhadrien/citronad/commit/e7e5a85040e08fd895c4f7b8077fc9e1d01dba1e))
+* **client:** make blended trails write depth so they occlude by geometry ([7741334](https://github.com/jeanhadrien/citronad/commit/7741334bcb04040c7c9faa3dd83e15738062c53b))
+* **client:** review fixes for the terminal UI ([50b9ac6](https://github.com/jeanhadrien/citronad/commit/50b9ac64493520086dc987328d3b73ef5c9001f2))
+* **client:** size gizmo lines in pixels, draw overlays on top, lift name tags on screen ([71de1d3](https://github.com/jeanhadrien/citronad/commit/71de1d3f8c235098e1ecb6f1c6041fb9301d2c71))
+* **fog:** code review fixes ([b2d1441](https://github.com/jeanhadrien/citronad/commit/b2d1441e1b0879ccac99c38305b3ff4dc7d843fe))
+* **fog:** review fixes ([fc22e36](https://github.com/jeanhadrien/citronad/commit/fc22e36b192eaa7d1ef30bd3c222587ae0b19483))
+* **overlay:** F3 before the rebind capture; turn tally is per connection ([bd04193](https://github.com/jeanhadrien/citronad/commit/bd0419329e0d8756b93dd955b1584cf20193d18e))
+* **tutorial:** keep spawns clear of laid trails and count rubber survival after contact ([872c575](https://github.com/jeanhadrien/citronad/commit/872c575bd9dec665d6e8880db6c905e777ce915b))
+
+
+### Performance Improvements
+
+* **client:** bench records every frame per view, 25 ms hitch threshold ([de21cab](https://github.com/jeanhadrien/citronad/commit/de21cab042f942a6fee4408faea9f9e63f7e6323))
+* **client:** GPU glyph-atlas terminal grid ([90e6a72](https://github.com/jeanhadrien/citronad/commit/90e6a72c53cb23421137dd1ee96a16211909c304))
+
+
+### Miscellaneous Chores
+
+* release 1.1.0 ([7a0ff87](https://github.com/jeanhadrien/citronad/commit/7a0ff87740992580cd7adecede43d0045cb3d415))
+
 ## [1.0.0](https://github.com/jeanhadrien/citronad/compare/client-v0.16.0...client-v1.0.0) (2026-11-14)
 
 
