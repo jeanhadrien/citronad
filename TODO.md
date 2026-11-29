@@ -73,6 +73,19 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 - AGENT: Client-only: no sim or protocol change. Keep it out of `shared/` and the server.
 - AGENT: The `bevy` feature set is trimmed (no audio compiled in, see `docs/guides/building.md`). Enabling it grows the wasm size, so measure first.
 
+## Tests
+
+- AGENT: `sim_preserves_gameplay_invariants` (`crates/shared/tests/properties.rs`) fails on its saved regression seed at HEAD; suspected geometry slack too tight. Fix it, or skip it in nextest until then.
+
+## Brake: follow-ups
+
+Spec: `docs/specs/brake.md`.
+
+- AGREED: Bots brake. Their copies of the cruise law (`bots/src/forecast.rs`, `bots/src/grind.rs`) lack the brake term and the minimum-speed floor, and the forecast assumes opponents never brake: read their `Braking`. Needs its own plan.
+- AGREED: Tutorial step that teaches the brake.
+- AGREED: Lab scenarios with a brake event, so a golden covers a braking rider.
+- AGREED: Brake sound (client only, see `docs/specs/audio.md`).
+
 ## Spectator mode
 
 - AGENT: A true spectator that joins without a rider needs a protocol change (admission without spawning, capacity rules). Decide whether it is wanted.
