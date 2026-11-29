@@ -27,7 +27,6 @@ use shared::protocol::{
 };
 
 use crate::input::{InputLifecycle, PendingInput, RespawnUi, TurnAckState, TurnOutbox, TurnSeq};
-use crate::menu::MenuState;
 use crate::settings::PlayerName;
 use crate::telemetry::{self, ConnectResult, DisconnectReason};
 
@@ -411,7 +410,8 @@ impl Session {
             ticket,
         };
         // One game at a time: a local game ends before the session's rider
-        // arrives (the menu disables the rows; this covers the rest).
+        // arrives. A practice played while queued for ranked ends here
+        // (menu spec MAIN-23).
         commands.queue(crate::local::stop_if_running);
         info!(?client, %address, "Connecting to server");
         // Connect already triggers LinkStart in Lightyear.
@@ -772,7 +772,6 @@ pub fn add_lifecycle_systems(app: &mut App) {
 
 pub fn monitor_connection(
     mut session: ResMut<Session>,
-    mut menu: ResMut<MenuState>,
     time: Res<Time<Real>>,
     params: Res<ClientNetParams>,
     mut clients: Query<
@@ -818,13 +817,11 @@ pub fn monitor_connection(
     )) = clients.get_mut(entity)
     else {
         session.disconnect_because("Connection entity was lost. Please retry.", Ending::Failed);
-        menu.open = true;
         return;
     };
     if let Some(reason) = disconnected.and_then(|state| state.reason.as_deref()) {
         warn!(%reason, "Connection failed");
         session.disconnect_because(format!("Connection failed: {reason}"), Ending::Failed);
-        menu.open = true;
         return;
     }
     if connected
@@ -855,7 +852,6 @@ pub fn monitor_connection(
                 HelloReply::Rejected(reason) => {
                     warn!(%reason, "Join rejected");
                     session.disconnect_refused(reason);
-                    menu.open = true;
                     return;
                 }
             }
@@ -871,7 +867,6 @@ pub fn monitor_connection(
     if let Some(reason) = session.timed_out(now, params.connect_timeout_secs) {
         warn!(%reason);
         session.disconnect_because(reason, Ending::TimedOut);
-        menu.open = true;
         return;
     }
     if connected
@@ -903,8 +898,6 @@ pub fn monitor_connection(
                         "Session ready: clock, arena and controlled rider received"
                     );
                     session.status = format!("Connected as {}.", session.name());
-                    menu.open = false;
-                    menu.block_this_frame = true;
                 }
             }
             Some(status) => {
@@ -913,7 +906,6 @@ pub fn monitor_connection(
                     info!(?entity, %status, "Session readiness pending");
                     session.status = status.into();
                 }
-                menu.open = true;
             }
         }
     }
@@ -1437,7 +1429,6 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
         world.init_resource::<ClientNetParams>();
-        world.init_resource::<MenuState>();
         // Connected, but with no hello sender yet: the hello cannot go out.
         let entity = world
             .spawn((
@@ -1504,7 +1495,6 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
         world.init_resource::<ClientNetParams>();
-        world.init_resource::<MenuState>();
         let entity = world
             .spawn((Client::default(), RemoteId(PeerId::Server), Connected))
             .id();
@@ -1536,7 +1526,6 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
         world.init_resource::<ClientNetParams>();
-        world.init_resource::<MenuState>();
         let entity = world
             .spawn((
                 Client::default(),
@@ -1554,7 +1543,6 @@ mod tests {
             world.resource::<Session>().phase(),
             ConnectionPhase::Connecting
         );
-        assert!(world.resource::<MenuState>().open);
         // The first heartbeat reply moves on to synchronizing.
         world.resource_mut::<Session>().note_reply(0.0);
         world.run_system_once(monitor_connection).unwrap();
@@ -1583,12 +1571,6 @@ mod tests {
         let session = world.resource::<Session>();
         assert_eq!(session.phase(), ConnectionPhase::Playing);
         assert_eq!(session.name(), "Final", "the admitted name wins");
-        assert!(!world.resource::<MenuState>().open);
-        assert!(world.resource::<MenuState>().block_this_frame);
-        // Ordinary frames must not close a menu the player opened manually.
-        world.resource_mut::<MenuState>().open = true;
-        world.run_system_once(monitor_connection).unwrap();
-        assert!(world.resource::<MenuState>().open);
     }
 
     #[test]

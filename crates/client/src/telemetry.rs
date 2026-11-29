@@ -5,7 +5,7 @@
 //! Who decides what:
 //! - [`decide`] (once, at launch): whether this build exports at all, and
 //!   where to (see its table).
-//! - [`TelemetryChoice`] (the Settings toggle, saved in preferences): on by
+//! - [`TelemetryChoice`] (the Settings toggle, saved in preferences): off by
 //!   default; off stops recording and sending at once.
 //! - The publish systems here copy figures to the `metrics` facade and
 //!   compute nothing; the connection lifecycle calls the event helpers
@@ -257,15 +257,9 @@ pub fn decide(inputs: Inputs<'_>) -> Result<String, OffReason> {
     Ok(PUBLIC_ENDPOINT.to_owned())
 }
 
-/// The player's choice (Settings, saved): on unless turned off.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+/// The player's choice (Settings, saved): off until turned on.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TelemetryChoice(pub bool);
-
-impl Default for TelemetryChoice {
-    fn default() -> Self {
-        Self(true)
-    }
-}
 
 /// This launch's export: running, or why not.
 #[derive(Resource, Clone)]

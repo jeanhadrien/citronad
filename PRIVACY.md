@@ -1,16 +1,17 @@
 # Privacy: what the game sends
 
-Tron Zero sends anonymous performance and reliability figures, so we can see
-how the game runs for real players (frame rate, ping, connection failures,
-crashes) and fix what breaks. This page lists every field sent, from the code
+Tron Zero can send anonymous performance and reliability figures, so we can
+see how the game runs for real players (frame rate, ping, connection failures,
+crashes) and fix what breaks. It sends nothing until you turn it on. This page
+lists every field sent, from the code
 as it is (`crates/client/src/telemetry.rs`, `crates/telemetry/`). If this page
 and the code ever disagree, the code is wrong.
 
-## Turning it off
+## Turning it on and off
 
-- **Settings > "Send anonymous performance data"**: unticked, nothing is
-  recorded or sent from that moment on, and anything waiting to be sent is
-  dropped. The choice is saved with your other settings. If you tick it
+- **Settings > "Send helpful stats to devs"**: off by default. Off, nothing
+  is recorded or sent from that moment on, and anything waiting to be sent is
+  dropped. The choice is saved with your other settings. If you turn it on
   again in the same launch, three running totals (hitches, rollbacks, turn
   verdicts) resume from the game's own counts, which kept running meanwhile.
 - `TRON_TELEMETRY=off` in the environment turns it off for one launch,

@@ -1,0 +1,254 @@
+# Menu
+
+> Normative. The code implements this spec. Changes need the user's
+> explicit acceptance; agents never edit it on their own during
+> implementation. A gap or conflict found while implementing is reported
+> to the user, not fixed here.
+>
+> The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be
+> interpreted as described in BCP 14 (RFC 2119, RFC 8174) when, and only
+> when, they appear in all capitals.
+
+The menu is the player's way in and out of games, and where they change their
+settings. It is drawn on the terminal-style character grid, the same on desktop
+and in the browser. Out of scope: the in-game overlays themselves (see
+[match-rules.md](match-rules.md)), the menu's sounds and the meaning of audio
+settings ([audio.md](audio.md)), connecting and the room list's data
+([netcode-design.md](netcode-design.md), [web.md](web.md)), ranked rules and
+the leaderboard's data ([matchmaking-elo.md](matchmaking-elo.md)), the content
+of the tutorial and of practice, and the content of the rider look, audio,
+server browser and leaderboard screens.
+
+## Terms
+
+- **Player:** the person using the app.
+- **Rider:** the player's lightcycle (see
+  [core-gameplay-mechanics.md](core-gameplay-mechanics.md)).
+- **Online match:** a match on a server, with other players or bots.
+- **Local game:** a tutorial or a practice match, played by the app alone.
+- **Game on screen:** an online match the app has joined and shows, or a local
+  game that runs.
+- **Queue:** the app waits for the lobby to place the player in a ranked
+  match. It ends when the connection to the chosen room starts, or fails.
+- **Connection in progress:** the app is joining an online match, and the
+  match is not on screen yet.
+- **Room:** an online server the player can try to join from the server
+  browser.
+- **In-game overlay:** anything a game draws on the grid over the world: HUD,
+  chat, kill feed, scoreboard.
+- **Menu:** the screens described here.
+- **Screen:** one page of the menu. The **main screen** is the first page.
+  Every other screen is reached through an entry of its **parent screen**.
+- **Settings screen:** a screen whose entries change settings.
+- **Entry:** one line of a screen that offers something to the player.
+- **Available entry:** an entry the player can use now. Other entries are
+  **unavailable**.
+- **Selectable entry:** an available entry, or a room the player cannot join.
+- **Selection:** the one entry that keyboard keys act on.
+- **Action entry:** an entry that does one thing when used.
+- **Choice entry:** an entry that holds one value out of an ordered set.
+- **Slider entry:** an entry that holds a value on a range, changed in steps.
+- **Text entry:** an entry that holds text the player types.
+- **Key entry:** an entry that waits for the next key the player presses.
+- **Setting:** a value the player changes in a settings screen.
+- **Interface size:** the setting that asks for a size of the menu's text.
+- **Text size:** one of the sizes at which the menu's characters are drawn
+  sharp.
+- **Menu area:** the area, counted in characters, that every screen is laid
+  out for. The window **fits** the menu at a text size when it shows the whole
+  menu area at that text size.
+
+## Rules
+
+### Opening and closing
+
+- **OPEN-1** While no game is on screen, the menu MUST be open.
+- **OPEN-2** While a game is on screen and the menu is closed, when the player
+  presses Escape, the menu MUST open.
+- **OPEN-3** While an in-game overlay takes the player's typing, when the
+  player presses Escape, the menu MUST NOT open.
+- **OPEN-4** When the menu opens over a game, it MUST show the main screen.
+- **OPEN-5** When the app launches, the menu MUST show the main screen.
+- **OPEN-6** When a game ends, the menu MUST show the main screen.
+- **OPEN-7** If a connection or a local game fails to start, then the menu
+  MUST show the main screen.
+- **OPEN-8** While the menu shows a screen other than the main screen, when the
+  player presses Escape, the menu MUST show that screen's parent screen.
+- **OPEN-9** While a game is on screen and the menu shows the main screen, when
+  the player presses Escape, the menu MUST close. Escape is the only way back
+  to the game.
+- **OPEN-10** While no game is on screen and the menu shows the main screen,
+  when the player presses Escape, the menu MUST stay on the main screen.
+- **OPEN-11** When a game comes on screen, the menu MUST close.
+- **OPEN-12** Leaving a game, ending a connection and quitting the app MUST NOT
+  ask for a confirmation.
+
+### Over a game
+
+- **GAME-1** While the menu is open over a game, the in-game overlays MUST be
+  hidden.
+- **GAME-2** While the menu is open over a game, the game MUST stay visible
+  around the menu.
+- **GAME-3** While the menu is open over a game, the game MUST look dimmed.
+- **GAME-4** While no game is on screen, the menu MUST show over the arena
+  floor, with no riders and no walls.
+- **GAME-5** While the menu is open over an online match, the match MUST go on.
+- **GAME-6** A key pressed while the menu is open MUST NOT turn the rider, while
+  the menu is open or after it closes.
+- **GAME-7** While the menu is open over a local game, the local game MUST be
+  paused.
+- **GAME-8** When the menu closes over a local game, the local game MUST resume
+  where it paused.
+
+### Entries and selection
+
+- **NAV-1** A screen MUST show all of its entries, available or not.
+- **NAV-2** An unavailable entry MUST look dimmed.
+- **NAV-3** The selection MUST NOT land on an entry that is not selectable.
+- **NAV-4** While the selection is on a room the player cannot join, the screen
+  MUST show why the room cannot be joined.
+- **NAV-5** The selection MUST be highlighted so that it reads apart from every
+  other entry.
+- **NAV-6** When the player presses Up or Down, the selection MUST move to the
+  previous or next selectable entry.
+- **NAV-7** When the selected entry becomes unavailable, the selection MUST move
+  to the nearest selectable entry.
+- **NAV-8** While the player holds Up, Down, Left or Right, the key MUST repeat.
+- **NAV-9** While the player holds Enter, the key MUST NOT repeat.
+- **NAV-10** When the player presses Enter on an action entry, the entry MUST do
+  its action.
+- **NAV-11** When the player presses Left or Right on an action entry, the press
+  MUST have no effect, sound included.
+- **NAV-12** When the player presses Left or Right on a choice entry, the entry
+  MUST take the previous or next value.
+- **NAV-13** When the player presses Left on the first value or Right on the
+  last value of a choice entry, the entry MUST keep its value.
+- **NAV-14** When the player presses Enter on a choice entry, the entry MUST
+  take the next value.
+- **NAV-15** When the player presses Enter on the last value of a choice entry,
+  the entry MUST take the first value.
+- **NAV-16** When the player presses Left or Right on a slider entry, the entry
+  MUST step down or up.
+- **NAV-17** When the player presses Left at the bottom or Right at the top of a
+  slider entry, the entry MUST keep its value.
+- **NAV-18** When the pointer moves onto a selectable entry, the selection MUST
+  move to that entry.
+- **NAV-19** While the pointer does not move, the selection MUST stay where the
+  keyboard put it.
+- **NAV-20** When the player clicks or taps a selectable entry, the selection
+  MUST move to that entry.
+- **NAV-21** When the player clicks or taps an available action entry, the
+  entry MUST do its action.
+- **NAV-22** When the screen changes, the new screen MUST appear with a
+  transition effect.
+
+### Text and key input
+
+- **INPUT-1** When the player types a printable character on a text entry that
+  is not being edited, the entry MUST start editing and add that character
+  after its text.
+- **INPUT-2** When the player presses Enter on a text entry that is not being
+  edited, the entry MUST start editing.
+- **INPUT-3** While a text entry is being edited, the player's keys MUST go to
+  its text.
+- **INPUT-4** While a text entry is being edited, the player's keys MUST NOT
+  move the selection.
+- **INPUT-5** While a text entry is being edited, the entry MUST show a
+  blinking caret.
+- **INPUT-6** While a text entry is being edited, when the player presses Enter
+  or Escape, the edit MUST end.
+- **INPUT-7** When an edit ends, the text entry MUST keep the text as typed.
+- **INPUT-8** A text entry MUST drop the characters typed beyond its length
+  limit.
+- **INPUT-9** While a key entry waits, the next key other than Escape MUST go to
+  that entry.
+- **INPUT-10** While a key entry waits, the key it receives MUST NOT act on the
+  menu.
+- **INPUT-11** While a key entry waits, when the player presses Escape, the wait
+  MUST end with nothing changed.
+- **INPUT-12** While a text entry is being edited or a key entry waits, when the
+  player presses Escape, the menu MUST NOT change screen.
+- **INPUT-13** While a text entry is being edited or a key entry waits, when the
+  player presses Escape, the menu MUST NOT close.
+
+### Main screen
+
+- **MAIN-1** The main screen MUST show the game's logo.
+- **MAIN-2** The main screen MUST show whether the app is offline, connecting
+  or in an online match.
+- **MAIN-3** If a tutorial or a practice match fails to start, then the main
+  screen MUST show why.
+- **MAIN-4** If a connection fails or ends without the player asking for it,
+  then the main screen MUST show why.
+- **MAIN-5** The main screen MUST offer an entry to set the player's name.
+- **MAIN-6** The main screen MUST offer an entry to play a ranked match in a
+  room picked for the player.
+- **MAIN-7** The main screen MUST offer one leave entry. It leaves the game on
+  screen if there is one, else it cancels the connection in progress, else it
+  leaves the queue.
+- **MAIN-10** The main screen MUST offer an entry to open the server browser.
+- **MAIN-11** The main screen MUST offer an entry to open the leaderboard.
+- **MAIN-12** The main screen MUST offer an entry to start the tutorial.
+- **MAIN-13** The main screen MUST offer an entry to start a practice match.
+- **MAIN-14** The main screen MUST offer an entry to open the settings.
+- **MAIN-15** Where the app can host a server, the main screen MUST offer an
+  entry that starts the hosted server, or stops it while it runs.
+- **MAIN-16** Where the app can host a server, the main screen MUST offer an
+  entry to join the hosted server.
+- **MAIN-17** Where the app can host a server, the main screen MUST show the
+  hosted server's state.
+- **MAIN-18** Where the app can quit, the main screen MUST offer an entry to
+  quit.
+- **MAIN-19** While a game is on screen, a connection is in progress or the
+  app is in the queue, the entries that set the name, play a ranked match and
+  join the hosted server MUST be unavailable.
+- **MAIN-20** While a game is on screen or a connection is in progress, the
+  entries that start the tutorial and start a practice match MUST be
+  unavailable. The queue leaves them available.
+- **MAIN-21** While no game is on screen, no connection is in progress and the
+  app is not in the queue, the leave entry MUST be unavailable.
+- **MAIN-22** While no hosted server runs, the entry that joins the hosted
+  server MUST be unavailable.
+- **MAIN-23** When the queue ends with a connection while a local game runs,
+  the local game MUST end.
+
+### Settings
+
+- **SET-1** When the player changes a setting, its entry MUST show the new
+  value at once.
+- **SET-2** When the player changes a setting, the setting MUST take effect
+  without a restart of the app.
+- **SET-3** When the player changes a setting, the new value MUST persist
+  across launches.
+- **SET-4** Changing a setting MUST NOT ask for a confirmation.
+- **SET-5** A settings screen MUST offer an entry that resets the settings of
+  that screen to their defaults.
+- **SET-6** The default rider look MUST be a random look: its reset entry
+  draws a new one.
+
+### Size and sharpness
+
+- **SIZE-1** Every pixel of the menu's characters MUST be either fully covered
+  or not covered by the character's shape: no partly covered pixels.
+- **SIZE-2** The display's scaling MUST scale the menu's text the way the
+  interface size does.
+- **SIZE-3** While the window fits the menu at the text size that the interface
+  size and the display's scaling ask for, the menu MUST use the largest text
+  size that is not larger than that size.
+- **SIZE-4** If the window does not fit the menu at that text size, then the
+  menu MUST use the largest text size at which the window fits it.
+- **SIZE-5** If the window does not fit the menu at the smallest text size,
+  then the menu MUST use the smallest text size and show what fits.
+- **SIZE-6** Where the app runs in its own window, the window MUST NOT shrink
+  below the size that fits the menu at the smallest text size.
+
+## Open questions
+
+- At the first or last selectable entry, does Up or Down stop or wrap around?
+  (NAV-6)
+- Is a setting that cannot take effect in the current launch shown
+  unavailable, with the reason? Does a reset ask for a confirmation, and does
+  it reset unavailable settings? (SET-4, SET-5)
+- What does a click, tap or drag do on a choice entry or a slider entry?
+  (NAV-20, NAV-21)
+- Do lists longer than the menu area scroll, and how? (SIZE-4)

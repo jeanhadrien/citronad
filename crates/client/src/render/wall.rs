@@ -92,7 +92,13 @@ impl Boxes {
     }
 
     /// Replace the mesh's geometry with these boxes.
-    pub fn write(self, mesh: &mut Mesh) {
+    pub fn write(mut self, mesh: &mut Mesh) {
+        // shortcut: Bevy 0.19 logs an error per upload of a mesh with no
+        // vertices (bevyengine/bevy#24874), so "nothing" is a zero-area quad;
+        // drop once on Bevy 0.20.
+        if self.positions.is_empty() {
+            self.quad([Vec3::ZERO; 4], Vec3::Z, Vec2::X);
+        }
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);

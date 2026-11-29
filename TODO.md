@@ -73,9 +73,6 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 - AGENT: Client-only: no sim or protocol change. Keep it out of `shared/` and the server.
 - AGENT: The `bevy` feature set is trimmed (no audio compiled in, see `docs/guides/building.md`). Enabling it grows the wasm size, so measure first.
 
-## Spectator mode (not implemented)
+## Spectator mode
 
-- AGENT: After death, follow another rider instead of freezing on the dead one (cycle with a key).
-- AGENT: Camera work only, if the client already receives every rider's state. Check what replication and interpolation give a dead player before assuming so.
-- AGENT: Must not interfere with manual respawn: Space still requests it, and the death overlay stays.
 - AGENT: A true spectator that joins without a rider needs a protocol change (admission without spawning, capacity rules). Decide whether it is wanted.

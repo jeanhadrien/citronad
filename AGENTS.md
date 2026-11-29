@@ -100,7 +100,7 @@ feeds every recipe). Add a recipe rather than a script. Details:
 
 - Specs (`docs/specs/`): `core-gameplay-mechanics.md` (normative),
   `match-rules.md`, `netcode-design.md`, `matchmaking-elo.md`, `fog.md`,
-  `web.md`, `audio.md`.
+  `web.md`, `audio.md`, `menu.md` (normative).
 - Guides (`docs/guides/`): `run.md` (which commands for which setup; start
   here), `dev.md`, `building.md`, `release.md`. Also `server-manager/README.md`,
   `web/README.md`, `deploy/gce/`.

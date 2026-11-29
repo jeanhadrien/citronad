@@ -19,7 +19,7 @@ use super::atlas::Face;
 pub const MIN_COLS: u32 = 80;
 pub const MIN_ROWS: u32 = 24;
 /// Target cell height in logical pixels (at 100% OS scale and interface size).
-pub const REF_CELL_H: f32 = 32.0;
+pub const REF_CELL_H: f32 = 24.0;
 
 /// The grid's numbers, as a resource so the workbench can edit them. Read
 /// every frame by `tui::begin`.

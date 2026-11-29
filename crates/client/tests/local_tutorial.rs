@@ -109,9 +109,11 @@ type Snapshot = (BTreeSet<String>, usize);
 /// Resources that appear with the first local game and are not its own. Each
 /// entry needs a reason; never list a real leak here.
 const LAZY: &[&str] = &[
-    // Bevy's state machinery inserts it at the first `PlayMode` transition
-    // (Idle to Local) and keeps it for good; no warm-up in `Idle` can create it.
+    // Bevy's state machinery inserts these at a state's first transition
+    // (Idle to Local, Nothing to Game) and keeps them for good; no warm-up in
+    // `Idle` can create them.
     "bevy_state::state::resources::PreviousState<tron_zero_client::play::PlayMode>",
+    "bevy_state::state::resources::PreviousState<tron_zero_client::play::OnScreen>",
 ];
 
 fn snapshot(app: &mut App) -> Snapshot {

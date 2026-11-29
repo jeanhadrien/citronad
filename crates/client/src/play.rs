@@ -37,6 +37,34 @@ pub enum LocalKind {
     Practice,
 }
 
+/// Whether a game is on screen: a local game, or an online session that is
+/// `Playing` ([`GameView::live`]). The menu closes on entering `Game` and opens
+/// on leaving it; other systems may hang their own `OnEnter`/`OnExit` on it.
+#[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OnScreen {
+    #[default]
+    Nothing,
+    Game,
+}
+
+/// Keep [`OnScreen`] in step. Reads `LocalKind` rather than [`PlayMode`], so
+/// both states change in the same transition.
+pub fn follow_game(
+    session: Res<Session>,
+    local: Option<Res<LocalKind>>,
+    shown: Res<State<OnScreen>>,
+    mut next: ResMut<NextState<OnScreen>>,
+) {
+    let wanted = if local.is_some() || session.phase() == ConnectionPhase::Playing {
+        OnScreen::Game
+    } else {
+        OnScreen::Nothing
+    };
+    if *shown.get() != wanted {
+        next.set(wanted);
+    }
+}
+
 /// Keep [`PlayMode`] at `Online` while a session exists and `Idle` otherwise.
 /// A local game (`LocalKind` present) owns the state: only `local` writes it.
 pub fn follow_session(
@@ -58,17 +86,18 @@ pub fn follow_session(
     }
 }
 
-/// The state and its follower, once (a test may add it too).
+/// The states and their followers, once (a test may add them too).
 pub fn add_play_mode(app: &mut App) {
     if app.world().contains_resource::<State<PlayMode>>() {
         return;
     }
     app.init_state::<PlayMode>();
+    app.init_state::<OnScreen>();
     // After the session's own PreUpdate systems; `StateTransition` runs right
     // after `PreUpdate`, so the new mode holds before the fixed ticks.
     app.add_systems(
         PreUpdate,
-        follow_session.after(crate::connection::monitor_connection),
+        (follow_session, follow_game).after(crate::connection::monitor_connection),
     );
 }
 

@@ -125,8 +125,10 @@ impl TestClient {
         app.init_resource::<MenuState>();
         app.init_resource::<tc::settings::TurnBindings>();
         app.init_resource::<tc::settings::RebindState>();
-        // The real client's lifecycle wiring, minus the menu systems.
+        // The real client's lifecycle wiring, minus the menu's screens (it
+        // still closes over a game and opens when it leaves).
         tc::connection::add_lifecycle_systems(&mut app);
+        tc::menu::add_menu_follow(&mut app);
         app.add_systems(
             PreUpdate,
             tc::chat::chat_controls

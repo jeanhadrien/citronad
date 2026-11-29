@@ -47,16 +47,11 @@ impl TutorialState {
     }
 }
 
-/// Close the menu on success, else keep `what failed: why` for the Main screen.
+/// Keep `what failed: why` for the Main screen. On success the menu closes
+/// as the game comes on screen (`menu::close_over_game`).
 fn finish_start(world: &mut World, what: &str, result: Result<(), String>) {
-    let ok = result.is_ok();
     world.resource_mut::<TutorialState>().error =
         result.err().map(|e| format!("{what} failed: {e}"));
-    if ok && let Some(mut menu) = world.get_resource_mut::<MenuState>() {
-        menu.open = false;
-        menu.screen = crate::menu::MenuScreen::Main;
-        menu.block_this_frame = true;
-    }
 }
 
 /// The player is in a tutorial: the match HUD (round bar, death panel) is

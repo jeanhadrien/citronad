@@ -268,8 +268,8 @@ impl Focus {
                     Act::Slide(sel, to)
                 };
             }
-            (Nav::Left, _) => self.step(rows, -1),
-            (Nav::Right, _) => self.step(rows, 1),
+            // Nothing to change on an action or a text entry (NAV-11).
+            (Nav::Left | Nav::Right, _) => {}
             (Nav::Enter, Kind::Action) => return Act::Press(sel, 0),
             (Nav::Enter, Kind::Chips { .. }) => return Act::Press(sel, self.chip),
             (Nav::Enter, Kind::Choice { opts, cur }) => {
@@ -418,11 +418,13 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_change_values_or_act_as_up_and_down() {
+    fn left_and_right_change_values_and_nothing_else() {
         let rows = rows();
         let mut f = Focus::default();
-        f.key(&rows, Nav::Right);
-        assert_eq!(f.sel, 2, "plain row: like Down");
+        assert_eq!(f.key(&rows, Nav::Right), Act::None);
+        assert_eq!(f.key(&rows, Nav::Left), Act::None);
+        assert_eq!(f.sel, 0, "an action entry keeps the selection");
+        f.sel = 2;
         assert_eq!(f.key(&rows, Nav::Right), Act::Pick(2, 1));
         assert_eq!(f.key(&rows, Nav::Left), Act::None, "already first");
         f.sel = 3;

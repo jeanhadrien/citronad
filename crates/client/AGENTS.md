@@ -25,13 +25,13 @@ same code. It also plays the tutorial and a practice match as a local game
 
 - `connection` — session lifecycle, readiness, autoconnect, quit. `sim` — latency simulator (`TRON_SIM_*`).
 - `input/` — key queue, `TurnOutbox` (redundant turn delivery). `look` — rider color and shape.
-- `play` — what the in-game UI reads whatever feeds the game: `LocalRider`, `PlayMode`, `LocalKind`, `GameView`.
+- `play` — what the in-game UI reads whatever feeds the game: `LocalRider`, `PlayMode`, `OnScreen` (a game is on screen), `LocalKind`, `GameView`.
 - `local/` — the local game (tutorial and practice): start, the human's input and respawns, kill feed, pause, `stop`.
 - `tutorial` — the menu's Tutorial and Practice buttons.
 - `host` — "Host a server" (desktop). `draft` — the match draft the workbench edits.
 - `settings`, `config` (bindings, room list, preferences), `browser` (server list), `local_scan`, `account` (manager account, ranked), `chat` (chat and kill feed).
 - `tui/` — the terminal grid, drawn on the GPU: `grid` (sizes), `raster` (a `Buffer` to a cells image), `atlas` (glyph masks), `material` and `grid*.wgsl` (the overlay quad and the name tags), `panel`, `widgets`, `focus`, `fx` (tachyonfx).
-- `menu` — every menu screen, built as rows from game state each frame.
+- `menu` — every menu screen, built as rows from game state each frame. Spec: `docs/specs/menu.md`.
 - `render/` — 3D arena, trail and wall meshes (`wall`), the trail material and its shader (`trail`), rider meshes (`rider`), light, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
 - `stats` — `FrameStats`, `NetStats`, `GraphHistory`, `RemoteServerStats`.
 - `telemetry` — client export; `decide` documents whether and where it sends.
@@ -54,6 +54,10 @@ same code. It also plays the tutorial and a practice match as a local game
 - **Sharp grid:** grid text stays pixel-sharp: glyphs come from the font's
   bitmap strikes, enlarged by whole multiples (`atlas::ladder`). Never draw
   outlines or resample. Cells need not be 1:2: read `Grid::cell`.
+- **Menu opening:** only the player and the `OnScreen` transitions open or
+  close the menu (`menu::add_menu_follow`); other modules never write
+  `MenuState.open`. Main-screen entries never disappear: one that cannot act
+  now is dimmed (`Activity` says which).
 - **Menu input:** the selection moves on hover only when the cursor moved. The
   key that ends a rebind capture belongs to the capture. Never use
   `Modifier::REVERSED` for a selection: invert with explicit colours. Cell

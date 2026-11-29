@@ -110,7 +110,8 @@ impl SavedConfig {
 
     /// The telemetry toggle to start with.
     pub fn telemetry(&self) -> TelemetryChoice {
-        TelemetryChoice(self.telemetry.unwrap_or(true))
+        self.telemetry
+            .map_or_else(TelemetryChoice::default, TelemetryChoice)
     }
 
     /// The volumes to start with (the file is a trust boundary).
@@ -371,7 +372,7 @@ mod tests {
             camera_rotation: Some(true),
             interface_scale: Some(InterfaceScale(12)),
             overlay: Some(OverlayLevel::Net),
-            telemetry: Some(false),
+            telemetry: Some(true),
             audio: Some(AudioSettings {
                 music: 0.25,
                 muted: true,
@@ -394,9 +395,9 @@ mod tests {
         assert_eq!(loaded.bindings(), bindings);
         assert_eq!(loaded.overlay(), OverlayLevel::Net);
         assert_eq!(loaded.interface_scale(), InterfaceScale(12));
-        assert_eq!(loaded.telemetry(), TelemetryChoice(false));
+        assert_eq!(loaded.telemetry(), TelemetryChoice(true));
         assert_eq!(loaded.audio(), config.audio.unwrap());
-        assert_eq!(SavedConfig::default().telemetry(), TelemetryChoice(true));
+        assert_eq!(SavedConfig::default().telemetry(), TelemetryChoice(false));
         let (look, rolled) = loaded.look();
         assert!(!rolled, "a complete saved look is never re-rolled");
         assert_eq!(look.color, 0x12_34AB);

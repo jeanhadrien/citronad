@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::browser::{ManagerConfig, RoomInfo, resolve_room};
 use crate::connection::{Endpoint, Session};
-use crate::menu::MenuState;
 
 /// Longest a ranked join waits on the manager before giving up.
 pub(crate) const REQUEST_TIMEOUT_SECS: f64 = 15.0;
@@ -195,6 +194,11 @@ impl RankedJoin {
         self.pending.is_some()
     }
 
+    /// Leave the queue: drop the join under way (a late reply finds no one).
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+
     /// Begin joining `room_id` at `endpoint` as `name`. Ignored while another
     /// ranked join is under way.
     pub fn start(
@@ -272,7 +276,6 @@ pub fn poll_ranked_join(
     mut join: ResMut<RankedJoin>,
     mut accounts: ResMut<Accounts>,
     mut session: ResMut<Session>,
-    mut menu: ResMut<MenuState>,
     config: Res<ManagerConfig>,
     time: Res<Time<Real>>,
     params: Res<crate::connection::ClientNetParams>,
@@ -337,7 +340,6 @@ pub fn poll_ranked_join(
             join.pending = None;
             warn!(%message, "Ranked sign-in failed");
             session.status = format!("Ranked sign-in failed: {message}");
-            menu.open = true;
         }
     }
 }
