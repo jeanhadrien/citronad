@@ -71,7 +71,7 @@ This is a personal project that helps me :
 - learn agentic coding (vibecoding with clankers you'd say)
 - apply observability stacks as a portfolio for my job (later)
 
-I hope to make it a successful, modern replacement for Armagetron.
+I hope to make it a successful, modern successor to Armagetron with new features.
 
 ## Credits
 
