@@ -953,8 +953,9 @@ rollback. Local prediction adds no configured input-delay ticks.
 ### Player HUD
 
 The HUD (`render/hud.rs`, drawn in the terminal grid) shows `RUB` and `SPD`
-gauges with their readouts at bottom left and a ping badge at top right
-(amber `sim Nms` when the latency simulator is on). There is no
+gauges with their readouts at bottom left and a status badge at top right
+(amber `sim Nms` when the latency simulator is on, `MUTED` when muted; ping
+is in the F3 overlay). There is no
 slide/collision indicator or control hint. The meter color follows the theme and the rubber
 fraction; the bar follows depletion/regeneration immediately, without
 smoothing, and reads the local predicted rider, not remote/confirmed copies.

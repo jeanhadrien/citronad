@@ -40,21 +40,18 @@ impl From<Rgb> for ratatui::style::Color {
 /// Which built-in theme is selected; this is what the preferences store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeId {
-    /// The original look: teal panels on a grey backdrop.
+    /// 1982: black void, thin sky-blue vectors, lemon headings.
     #[default]
-    Classic,
-    /// 1982: black void, thin pale-cyan vectors, square corners.
     Grid82,
     /// Purple night, magenta walls, yellow accents.
     Arcade,
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 3] = [ThemeId::Classic, ThemeId::Grid82, ThemeId::Arcade];
+    pub const ALL: [ThemeId; 2] = [ThemeId::Grid82, ThemeId::Arcade];
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemeId::Classic => "Classic",
             ThemeId::Grid82 => "Grid '82",
             ThemeId::Arcade => "Arcade",
         }
@@ -77,9 +74,9 @@ pub struct Theme {
     pub fx_scale: f32,
 
     // UI.
-    /// Headings, key figures, the player's own name.
+    /// Headings, key figures, the player's own name, chat events.
     pub accent: Rgb,
-    /// Secondary text.
+    /// Secondary text, chat messages.
     pub body: Rgb,
     /// Text of menu rows.
     pub text: Rgb,
@@ -100,29 +97,8 @@ impl Default for Theme {
 impl Theme {
     pub fn from_id(id: ThemeId) -> Self {
         match id {
-            ThemeId::Classic => Self::classic(),
             ThemeId::Grid82 => Self::grid82(),
             ThemeId::Arcade => Self::arcade(),
-        }
-    }
-
-    fn classic() -> Self {
-        Self {
-            id: ThemeId::Classic,
-            background: Rgb(51, 51, 51),
-            grid: Rgb(15, 31, 38),
-            wall: Rgb(115, 128, 140),
-            dead_trail: Rgb(77, 77, 77),
-            line_width: 1.5,
-            fx_scale: 1.0,
-            accent: Rgb(0, 255, 204),
-            body: Rgb(165, 180, 195),
-            text: Rgb(180, 190, 200),
-            panel_fill: Rgb(8, 15, 23),
-            panel_edge: Rgb(20, 60, 66),
-            track: Rgb(31, 46, 56),
-            danger: Rgb(255, 77, 77),
-            warn: Rgb(255, 191, 64),
         }
     }
 
@@ -131,11 +107,11 @@ impl Theme {
             id: ThemeId::Grid82,
             background: Rgb(0, 0, 0),
             grid: Rgb(6, 38, 58),
-            wall: Rgb(140, 235, 255),
+            wall: Rgb(110, 195, 255),
             dead_trail: Rgb(55, 65, 75),
             line_width: 1.85,
             fx_scale: 0.8,
-            accent: Rgb(120, 232, 255),
+            accent: Rgb(255, 244, 79),
             body: Rgb(140, 180, 200),
             text: Rgb(210, 240, 255),
             panel_fill: Rgb(0, 6, 12),

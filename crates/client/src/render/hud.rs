@@ -1,11 +1,10 @@
-//! Rubber and speed gauges (bottom-left) and ping badge (top-right), drawn
+//! Rubber and speed gauges (bottom-left) and status badge (top-right), drawn
 //! into the terminal grid (`tui/`).
 //!
 //! Values come from the local predicted rider; the gauges show only while
 //! Playing, menu closed, local rider alive.
 
 use bevy::prelude::*;
-use lightyear::prelude::{Client, Link};
 use ratatui::layout::{Alignment, Margin, Rect};
 use shared::{Arena, IsAlive, Player, Rubber, SimParams, SpeedMult};
 
@@ -18,16 +17,13 @@ use crate::tui::fx::{Effects, Slot};
 use crate::tui::widgets::{GAUGE_CELLS, backed, gauge, stack, text};
 use crate::tui::{Tui, TuiSet};
 
-/// The ping is re-read this often: a live value would redraw every frame.
-const PING_REFRESH_SECS: f64 = 2.0;
-/// The `SPD` number is re-read this often (about 4 Hz) for the same reason.
+/// The `SPD` number is re-read this often (about 4 Hz): a live value would
+/// redraw every frame.
 const SPEED_REFRESH_SECS: f64 = 0.25;
 
 /// The HUD's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct HudParams {
-    #[reflect(@0.05..=5.0)]
-    pub ping_refresh_secs: f64,
     #[reflect(@0.02..=2.0)]
     pub speed_refresh_secs: f64,
     #[reflect(@2.0..=24.0)]
@@ -41,7 +37,6 @@ pub struct HudParams {
 impl Default for HudParams {
     fn default() -> Self {
         HudParams {
-            ping_refresh_secs: PING_REFRESH_SECS,
             speed_refresh_secs: SPEED_REFRESH_SECS,
             gauge_cells: GAUGE_CELLS,
             rubber_red_max: RUBBER_RED_MAX,
@@ -69,49 +64,21 @@ pub fn rubber_percent(fraction: f32) -> u32 {
     (fraction * 100.0).round() as u32
 }
 
-// Measured round-trip time as "ping 21ms"; empty until Lightyear has a sample.
-pub fn format_ping(rtt: std::time::Duration) -> Option<String> {
-    (!rtt.is_zero()).then(|| format!("ping {}ms", rtt.as_millis()))
-}
-
-/// The ping text and when it was read.
-#[derive(Default)]
-pub struct PingShown {
-    at: f64,
-    text: Option<String>,
-}
-
-/// Top-right badge while playing: measured ping and (loudly) whether the
-/// network is being simulated, so it is never mistaken for real conditions,
-/// and whether the sound is muted.
-/// Unlike the gauges it stays up while dead.
+/// Top-right badge while playing: (loudly) whether the network is being
+/// simulated, so it is never mistaken for real conditions, and whether the
+/// sound is muted. Unlike the gauges it stays up while dead.
 pub fn draw_status_badge(
     mut tui: ResMut<Tui>,
     view: GameView,
     menu: Res<MenuState>,
     theme: Res<Theme>,
-    params: Res<HudParams>,
-    time: Res<Time<Real>>,
     sim: Option<Res<NetSim>>,
     audio: Option<Res<AudioSettings>>,
-    links: Query<&Link, With<Client>>,
-    mut shown: Local<PingShown>,
 ) {
     if !view.live() || menu.open {
         return;
     }
-    let now = time.elapsed_secs_f64();
-    if now - shown.at >= params.ping_refresh_secs {
-        shown.at = now;
-        shown.text = links
-            .iter()
-            .next()
-            .and_then(|link| format_ping(link.stats.rtt));
-    }
     let mut lines = vec![];
-    if let Some(ping) = &shown.text {
-        lines.push(backed(vec![text(ping.clone(), theme.body)]));
-    }
     if let Some(sim) = sim {
         lines.push(backed(vec![text(sim.label(), theme.warn)]));
     }
@@ -200,16 +167,7 @@ mod tests {
     use super::*;
     use crate::connection::{ConnectionPhase, Session};
     use bevy::ecs::system::RunSystemOnce;
-    use lightyear::prelude::{Connected, Controlled, PeerId, Predicted, RemoteId};
-
-    #[test]
-    fn ping_text_waits_for_a_sample() {
-        assert_eq!(format_ping(std::time::Duration::ZERO), None);
-        assert_eq!(
-            format_ping(std::time::Duration::from_millis(21)).as_deref(),
-            Some("ping 21ms")
-        );
-    }
+    use lightyear::prelude::{Client, Connected, Controlled, PeerId, Predicted, RemoteId};
 
     #[test]
     fn rubber_math_matches_old_meters() {

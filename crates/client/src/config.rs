@@ -44,7 +44,7 @@ pub struct SavedConfig {
     pub theme: Option<ThemeId>,
     /// Particle effects on or off; `None` means on.
     pub effects: Option<bool>,
-    /// The camera turns with the followed rider; `None` means no.
+    /// The camera turns with the followed rider; `None` means yes.
     pub camera_rotation: Option<bool>,
     /// Interface size in eighths; `None` (or a size Settings doesn't offer)
     /// means 100%.
@@ -91,9 +91,8 @@ impl SavedConfig {
 
     /// Camera setting to start with.
     pub fn camera(&self) -> CameraSettings {
-        CameraSettings {
-            rotate: self.camera_rotation.unwrap_or(false),
-        }
+        self.camera_rotation
+            .map_or_else(CameraSettings::default, |rotate| CameraSettings { rotate })
     }
 
     /// The interface size to start with (the file is a trust boundary).

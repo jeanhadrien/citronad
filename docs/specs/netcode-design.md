@@ -101,7 +101,7 @@ a human rate (`Meter::ChatMessages`) closes the link.
 The kill feed rides the same channel: each death in the sim's `DeathLog` goes out as
 `KillLine { victim, victim_color, cause: Wall | OwnTrail | Trail { killer, color } }` (display
 names, each with its rider's color) to every admitted link (`server/chat.rs::broadcast_kills`);
-the client logs it as a system chat line with the names in those colors (protocol version 19). Registered last, protocol version 15.
+the client logs it as a system chat line in the theme's event color; it does not use the colors (protocol version 19). Registered last, protocol version 15.
 This is basic lifecycle handling and abuse bounding, not authenticated
 admission or a replacement for the hardening tracked in `NETWORK.md`.
 

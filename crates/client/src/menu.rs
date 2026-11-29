@@ -2056,7 +2056,7 @@ mod tests {
         let hsv = Hsva::new(120.0, 1.0, 0.5, 1.0);
         assert!(matches!(
             resolve(&Cmd::Theme, Act::Pick(0, 1), hsv),
-            UiAction::SetTheme(ThemeId::Grid82)
+            UiAction::SetTheme(id) if id == ThemeId::ALL[1]
         ));
         assert!(matches!(
             resolve(&Cmd::Effects, Act::Pick(1, 0), hsv),

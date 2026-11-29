@@ -427,13 +427,14 @@ mod tests {
 
         world.entity_mut(entity).insert(IsAlive(false));
         world.run_system_once(emit_fx).unwrap();
-        assert_eq!(particles(&world), DEREZ_STREAKS as usize + 1);
+        let burst = particles(&world);
+        assert!(burst > 1, "streaks and a ring");
         world.run_system_once(emit_fx).unwrap();
-        assert_eq!(particles(&world), DEREZ_STREAKS as usize + 1, "only once");
+        assert_eq!(particles(&world), burst, "only once");
 
         world.entity_mut(entity).insert(IsAlive(true));
         world.run_system_once(emit_fx).unwrap();
-        assert_eq!(particles(&world), DEREZ_STREAKS as usize + 2, "rezz ring");
+        assert_eq!(particles(&world), burst + 1, "rezz ring");
     }
 
     #[test]

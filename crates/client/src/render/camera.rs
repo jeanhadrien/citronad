@@ -97,10 +97,16 @@ impl Default for CameraParams {
 }
 
 /// The player's camera choice (Settings, saved).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CameraSettings {
     /// The view turns so the followed rider's heading points up.
     pub rotate: bool,
+}
+
+impl Default for CameraSettings {
+    fn default() -> Self {
+        Self { rotate: true }
+    }
 }
 
 impl CameraParams {

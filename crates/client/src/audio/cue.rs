@@ -1268,7 +1268,6 @@ mod tests {
             color: 0,
             at,
             system,
-            parts: Vec::new(),
         };
         // The menu over no game is silent; over a live game it opens and closes.
         assert_eq!(drain(&mut app), []);
