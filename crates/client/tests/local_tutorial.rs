@@ -183,9 +183,9 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     }
     let before = snapshot(&mut app);
 
-    local::start_tutorial(app.world_mut(), steps.clone(), shared::TICK_HZ).unwrap();
+    local::start_tutorial(app.world_mut(), steps.clone()).unwrap();
     // A second start is refused and changes nothing.
-    assert!(local::start_tutorial(app.world_mut(), steps.clone(), shared::TICK_HZ).is_err());
+    assert!(local::start_tutorial(app.world_mut(), steps.clone()).is_err());
     app.update();
     assert_eq!(mode(&app), PlayMode::Local);
     assert_eq!(
@@ -243,7 +243,7 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     assert_overwritten_back(&app);
 
     // The game runs again from clean: a second start plays the first step.
-    local::start_tutorial(app.world_mut(), steps, shared::TICK_HZ).unwrap();
+    local::start_tutorial(app.world_mut(), steps).unwrap();
     app.update();
     for _ in 0..(game::tutorial::COUNTDOWN_TICKS + 10) {
         tick(&mut app);
@@ -259,17 +259,22 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     local::stop(app.world_mut());
 }
 
+/// A server at another rate leaves the client at it; the tutorial switches back.
 #[test]
-fn a_tutorial_does_not_start_at_another_rate() {
+fn a_tutorial_switches_the_client_back_to_its_rate() {
     let mut app = client();
+    tc::set_tick_rate(app.world_mut(), shared::TICK_HZ / 2.0);
     let steps = game::tutorial::load(game::tutorial::TUTORIAL).unwrap();
-    let err = local::start_tutorial(app.world_mut(), steps, shared::TICK_HZ / 2.0).unwrap_err();
-    assert!(err.contains("Hz"), "{err}");
-    assert!(!app.world().contains_resource::<LocalKind>());
+    local::start_tutorial(app.world_mut(), steps).unwrap();
     assert_eq!(
-        *app.world().resource::<SimulationRole>(),
-        SimulationRole::Client
+        *app.world().resource::<shared::TickRate>(),
+        shared::TickRate::DEFAULT
     );
+    assert_eq!(
+        app.world().resource::<Session>().protocol,
+        shared::protocol::PROTOCOL_ID
+    );
+    local::stop(app.world_mut());
 }
 
 /// A practice room with short rounds: two of two seconds, a break of one.

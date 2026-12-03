@@ -8,6 +8,10 @@
 //! [server]
 //! name = "Citronad"
 //! max_players = 10            # humans; bots do not count
+//! min_riders = 3              # optional: bots fill the room up to this many
+//!                             # riders, the first builds of the roster first,
+//!                             # and none without a human. Absent: the whole
+//!                             # roster is seated.
 //!
 //! # [match], [round], [bots], [physics], [arena]: the game's tables, read by
 //! # `scene::room::GameConfig` (keys and defaults there).
@@ -31,9 +35,9 @@
 //!
 //! [session]                   # optional table
 //! tick_hz = 120               # optional, ticks per second (120 by default). A
-//!                             # property of the session: clients must run the
-//!                             # same rate (`CITRONAD_TICK_HZ`); the env var of the
-//!                             # same name overrides this key. Not a number a
+//!                             # property of the session: a client at another
+//!                             # rate is refused, switches to this one and joins
+//!                             # again; `CITRONAD_TICK_HZ` overrides this key. Not a number a
 //!                             # timestep can be made of (0, negative, NaN):
 //!                             # the default is kept, with a warning.
 //! seed = 42                   # optional: bot brains and spawn spots come
@@ -91,6 +95,10 @@ struct ServerTables {
 pub struct Room {
     pub name: String,
     pub max_players: u32,
+    /// Seat only the bots needed to reach this many riders, none while no
+    /// human is here (`bot::fill`); absent: the whole roster is seated.
+    #[serde(default)]
+    pub min_riders: Option<u32>,
 }
 
 /// `[session]`: what is true of the room for as long as it runs.

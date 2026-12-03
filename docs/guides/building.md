@@ -19,12 +19,13 @@ parse error (an unknown key, a wrong type) or a failed rule check stops the serv
 |-----|--------|
 | `server.name` | Name shown in the server browser. |
 | `server.max_players` | Human capacity; the next player is rejected `ServerFull`. Bots do not count. |
+| `server.min_riders` | Optional: seat only the bots needed to reach this many riders (the first builds of the roster), none while no human is connected. Seats change outside a round. Absent: the whole roster is seated. |
 | `match.*`, `round.*` | Match and round rules: `match.rounds`, `match.intermission_secs`, `match.end_screen_secs`; `round.secs` (0: no limit), `round.respawn` (`anytime` or `next_round`), `round.last_standing`, `round.end_without_humans` (optional, true), `round.end_without_humans_secs` (optional, 4), `round.respawn_delay_secs` (optional, 2: a bot's wait before it rides again with `respawn = "anytime"`), `round.turn_interval_secs` (optional, 0.03: shortest time between two turns of a rider, in (0, 1], sent to clients with each rider; see `docs/specs/core-gameplay-mechanics.md` §2). See `docs/specs/match-rules.md`. |
 | `fog.*` | Optional `[fog]` table, no fog without it: `fog.enabled`, `fog.glow` (true), `fog.sparks` (true), `fog.cone_angle` (degrees, 120), `fog.cone_range` (units, 380), `fog.proximity_radius` (90), `fog.glow_radius` (absent: the room's `grind_range`), `fog.sparks_radius` (150), `fog.sparks_secs` (2); the radii default to the consts of `shared/src/visibility.rs`. See `docs/specs/fog.md`. |
 | `physics.*` | Optional `[physics]` table, every key optional: the match physics (`shared::SimParams` field names: `base_speed`, `max_speed_mult`, `grind_range`, `base_rubber`, `trail_max_length`, `spawn_clearance`, ...); the default of each is its `constants.rs` number. Replicated to clients with the arena. Not range checked: a value applies as written, nonsense included. |
 | `arena.*` | Optional `[arena]` table: `arena.width`, `arena.height` (default 1500 x 1100, any size). Unchecked. The bots' grids follow the arena (`bots::space::Grid`, any size, non-square). |
 | `net.*` | Optional `[net]` table: the turn timing in ticks (`late_window_ticks`, `max_lead_ticks`, `queue_cap`, `batch_max`, `resend_ticks`; defaults the `TURN_*` constants). Replicated to clients with the arena; the server's turn queue and the client's outbox read it from there. Unchecked. |
-| `session.tick_hz` | Optional: ticks per second of the session (120); `CITRONAD_TICK_HZ` overrides it. Clients must run the same rate. |
+| `session.tick_hz` | Optional: ticks per second of the session (120); `CITRONAD_TICK_HZ` overrides it. A client at another rate is refused, switches to the server's rate and joins again. |
 | `session.seed` | Optional integer: seeds every draw the server makes alone (bot brains, bot and human spawn spots, round-start spots; `crates/server/src/seed.rs`), from the seed, what is drawn, the round or life, and the bot's seat or the human's admission order. The same config and seed replay a match's bot decisions and spawns (when humans act still varies). Absent: random draws, as in production. |
 | `bots.roster` | `builtin` (`crates/bots/rosters/default.toml`) or a roster file path, relative to the config file. One bot per build. |
 
@@ -61,7 +62,7 @@ The official config plays five 90-second last-standing rounds. Other files there
 
 Client (`citronad-client`): `MANAGER_URL` (runtime) / `CITRONAD_MANAGER_URL`
 (build time; the release workflow bakes in the production lobby),
-`CITRONAD_CONFIG_FILE`, `CITRONAD_TICK_HZ` (ticks per second of the session; must equal the server's, 120 by default), `CITRONAD_TUTORIAL`, `CITRONAD_AUTOCONNECT=host:port`, `CITRONAD_SIM_LATENCY_MS`,
+`CITRONAD_CONFIG_FILE`, `CITRONAD_TICK_HZ` (ticks per second the client starts at, 120 by default; a server at another rate switches it), `CITRONAD_TUTORIAL`, `CITRONAD_AUTOCONNECT=host:port`, `CITRONAD_SIM_LATENCY_MS`,
 `CITRONAD_SIM_JITTER_MS`, `CITRONAD_SIM_LOSS_PCT`, `CITRONAD_BOT_DEBUG`, `CITRONAD_TELEMETRY=off`
 (no telemetry for this launch) and `OTEL_EXPORTER_OTLP_ENDPOINT` (where the
 client exports; unset, release builds use `https://telemetry.citron.ad`

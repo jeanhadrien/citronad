@@ -1005,4 +1005,29 @@ need_cells = \"x\"
         assert_eq!(bots.len(), 6);
         assert_eq!(bots[5].1, "Newcomer");
     }
+
+    #[test]
+    fn the_fill_seats_the_first_builds_for_the_humans_and_only_outside_a_round() {
+        use crate::bot::fill::{BotFill, fill_bots};
+        let mut room = room(rules(3, BREAK));
+        room.world.insert_resource(BotRoster(Vec::new()));
+        room.world.insert_resource(BotFill {
+            min_riders: 3,
+            builds: bots::roster::builtin().unwrap(),
+        });
+        // One human waiting: two bots, the first builds.
+        fill_bots(&mut room.world);
+        let names: Vec<String> = room.bots().into_iter().map(|b| b.1).collect();
+        assert_eq!(names, ["Ghost (Hard)", "Atlas (Hard)"]);
+        // The human leaves mid-round: the bots ride the round out.
+        room.start();
+        room.world.despawn(room.riders[0]);
+        fill_bots(&mut room.world);
+        assert_eq!(room.bots().len(), 2);
+        room.tick(10);
+        assert_ne!(room.phase(), MatchPhase::Playing);
+        // No human: no bot.
+        fill_bots(&mut room.world);
+        assert!(room.bots().is_empty());
+    }
 }

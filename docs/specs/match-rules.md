@@ -37,7 +37,11 @@ Shipped configs (`crates/server/config/`): `official.toml`, `dev-cloud.toml`
 and `local.toml` (`just play`) all play five 90 s last-standing
 rounds, with the bots winding down 2 s after the last human leaves
 (`end_without_humans_secs`) and the turn interval pinned at its 0.03 s
-default.
+default. `official.toml` runs at 60 Hz and seats only the bots that make
+three riders (`server.min_riders`, `docs/guides/building.md`): two for one
+human, one for two, none for three or more and none for an empty server. The
+seats change only outside a round, so a human who leaves mid-round leaves the
+bots riding until the round ends.
 
 ## Rules
 

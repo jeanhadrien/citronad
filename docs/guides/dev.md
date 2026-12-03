@@ -109,7 +109,7 @@ Environment variables (all opt-in, read by the client; `CITRONAD_BOT_DEBUG=1` is
 | Variable | Effect |
 |----------|--------|
 | `CITRONAD_SIM_LATENCY_MS` | Simulated **round-trip** latency. `just play` reads it at startup and defaults it to 20; `0` disables. Unset disables only a bare `cargo run`. |
-| `CITRONAD_TICK_HZ` | Tick rate of the session, read by the server and the client (`just play` passes it to both; they must agree, a mismatch is refused with the server's rate). Default 120. The tutorial (a local game of the client) and the lab run at 120 only. The workbench Session tab restarts the hosted room at another rate. |
+| `CITRONAD_TICK_HZ` | Tick rate of the session, read by the server and the client (`just play` passes it to both). Default 120. A client at another rate is refused with the server's rate, switches to it and joins again. The tutorial (a local game of the client) switches the client back to 120; the lab runs at 120 only. The workbench Session tab restarts the hosted room at another rate. |
 | `CITRONAD_SIM_JITTER_MS` | Uniform ± jitter applied to each direction. |
 | `CITRONAD_SIM_LOSS_PCT` | Packet loss percentage applied to each direction. |
 | `CITRONAD_AUTOCONNECT` | `host:port` to join at startup; retries every 1.5 s until the server is up. Any menu action by hand (Cancel, Disconnect, Quit) turns it off, as does reaching play once. |
@@ -127,13 +127,14 @@ over the file, so `CITRONAD_TICK_HZ=60 just play` still overrides it; a bare
 
 Server game settings (room name and capacity, match rules, bot roster) come
 from a config file: `SERVER_CONFIG=path`, else the official one built into the
-binary (`crates/server/config/official.toml`, five last-standing rounds).
+binary (`crates/server/config/official.toml`, five last-standing rounds at
+60 Hz, bots only up to three riders).
 `just play` uses `crates/server/config/local.toml` (five
 last-standing rounds, `docs/specs/match-rules.md`). Keys and the server's env vars (`PORT`,
 `WEB_PORT`, the lobby ones) are in `docs/guides/building.md`. `bots.roster`
 names a roster file (see § Ladder) to seat instead of the built-in one,
-`crates/bots/rosters/default.toml` (embedded at build time: one medium bot,
-four hard bots and the artist Escher); an invalid file stops the server.
+`crates/bots/rosters/default.toml` (embedded at build time: four hard bots,
+one medium and the artist Escher); an invalid file stops the server.
 
 **How the simulation works.** Lightyear's link conditioner only delays what a
 peer *receives*, so a client-only conditioner would shape just the server ->
@@ -678,11 +679,12 @@ label and are at most 16 characters), renamed by hand.
 `tests/roster.rs` checks that each rung beats the one below. After a brain
 change that moves strengths, regenerate the rungs and rename them.
 
-The server's roster is `crates/bots/rosters/default.toml`, written by hand:
-`Moth (Medium)` (adaptive, Warden's budget), then four hard bots with budgets
-around Raptor's and the presets of their personality, `Viper (Hard)`
-(trapper), `Blade (Hard)` (duelist), `Atlas (Hard)` (territorialist),
-`Ghost (Hard)` (survivalist), and Escher. In a quick 1v1 round robin with
+The server's roster is `crates/bots/rosters/default.toml`, written by hand, in
+the order a room with `server.min_riders` seats it: `Ghost (Hard)`
+(survivalist), `Atlas (Hard)` (territorialist), `Moth (Medium)` (adaptive,
+Warden's budget), `Viper (Hard)` (trapper), `Blade (Hard)` (duelist), and
+Escher. The hard bots have budgets around Raptor's and the presets of their
+personality. In a quick 1v1 round robin with
 Raptor each hard bot wins at least as many rounds as Raptor. `bots::roster::builtin`
 embeds it, so the binary needs no file; `bots.roster` in the server config loads another one.
 The lab measures builds from roster files (`roster = "builtin"` is this one);

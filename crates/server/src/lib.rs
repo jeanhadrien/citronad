@@ -114,7 +114,7 @@ pub fn add_game(
     if !roster.is_empty() {
         tuning::lock(&cell).roster = config.game.roster_text().unwrap_or_default();
     }
-    bot::add_bots(app, roster, debug);
+    bot::add_bots(app, roster, config.server.min_riders, debug);
     Ok(cell)
 }
 

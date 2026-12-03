@@ -848,6 +848,7 @@ mod tests {
         Room {
             name: "Rust Arena".into(),
             max_players: 16,
+            min_riders: None,
         }
     }
 

@@ -13,6 +13,11 @@
 //!    `---- disconnect() (nothing sent yet) -------^                                |
 //!                                                        Offline <--finish_disconnect
 //! ```
+//!
+//! The tick rate is the one room value a client cannot take from the
+//! replicated Arena: it must be set before the link. A server at another rate
+//! refuses the hello with its rate; the client tears down, switches to that
+//! rate (`set_tick_rate`) and dials again (`Session::rejoin`).
 
 use std::net::SocketAddr;
 
@@ -23,7 +28,8 @@ use lightyear::prelude::input::native::NativeBuffer;
 use lightyear::prelude::*;
 use shared::protocol::{
     HelloReply, JoinRejection, PROTOCOL_ID, SESSION_HEARTBEAT_SECS, SESSION_TIMEOUT_SECS,
-    SessionChannel, SessionHello, SessionReply, SessionRequest, SessionTicket, sanitize_name,
+    SessionChannel, SessionHello, SessionReply, SessionRequest, SessionTicket, rate_of_session_id,
+    sanitize_name,
 };
 
 use crate::input::{InputLifecycle, PendingInput, RespawnUi, TurnAckState, TurnOutbox, TurnSeq};
@@ -147,7 +153,8 @@ enum State {
         /// so automatic reconnecting can tell a refusal from a dropped link.
         refusal: Option<JoinRejection>,
     },
-    /// Link requested, hello not sent yet. The only phase holding a join ticket.
+    /// Link requested, hello not sent yet. The only phase that sends a join
+    /// ticket (`Session::redial` keeps a copy until the hello is answered).
     Dialing {
         link: Link,
         since: f64,
@@ -238,6 +245,20 @@ pub struct Session {
     /// An admitted session ended for a reason other than the player's (audio's "lost" cue).
     lost: bool,
     state: State,
+    /// How to dial the current join again, until its hello is answered.
+    redial: Option<Redial>,
+    /// The server refused the hello for its tick rate alone: once offline,
+    /// switch to that rate and dial again.
+    rejoin: Option<(f64, Redial)>,
+}
+
+/// What a join needs to be dialed again.
+#[derive(Debug)]
+struct Redial {
+    endpoint: Endpoint,
+    name: String,
+    /// Still valid: a server checks the build and the rate before the ticket.
+    ticket: Option<Vec<u8>>,
 }
 
 impl Session {
@@ -260,6 +281,8 @@ impl Default for Session {
             quit_requested_at: None,
             lost: false,
             state: State::default(),
+            redial: None,
+            rejoin: None,
         }
     }
 }
@@ -341,6 +364,14 @@ impl Session {
         now: f64,
         commands: &mut Commands,
     ) {
+        if !self.can_start() {
+            return;
+        }
+        let redial = Redial {
+            endpoint: endpoint.clone(),
+            name: name.to_owned(),
+            ticket: ticket.clone(),
+        };
         let Endpoint {
             addr: address,
             cert_digest,
@@ -353,6 +384,7 @@ impl Session {
             now,
             commands,
         );
+        self.redial = Some(redial);
     }
 
     /// [`Session::connect`] over another transport: `io` is the link's IO
@@ -398,6 +430,7 @@ impl Session {
         self.status = format!("Connecting to {address}...");
         self.name = name.to_owned();
         self.lost = false;
+        self.redial = None;
         self.state = State::Dialing {
             link: Link {
                 client,
@@ -450,8 +483,24 @@ impl Session {
     }
 
     /// [`Session::disconnect`] because the server refused the hello; the
-    /// refusal outlives the teardown (see [`Session::join_rejected`]).
+    /// refusal outlives the teardown (see [`Session::join_rejected`]). A
+    /// server at another tick rate is joined again at its rate instead, once:
+    /// the next refusal finds this client at that rate already.
     fn disconnect_refused(&mut self, reason: JoinRejection) {
+        if let JoinRejection::VersionMismatch { server } = reason
+            && let Some(hz) = rate_of_session_id(server)
+            && rate_of_session_id(self.protocol).is_some_and(|own| own != hz)
+            && let Some(redial) = self.redial.take()
+        {
+            info!(
+                hz,
+                "The server runs at another tick rate; joining again at it"
+            );
+            self.rejoin = Some((f64::from(hz), redial));
+            let text = format!("The server runs at {hz} Hz: joining again at that rate...");
+            self.leave(text, None, Ending::Rejected);
+            return;
+        }
         let text = reason.describe(self.protocol);
         self.leave(text, Some(reason), Ending::Rejected);
     }
@@ -462,6 +511,7 @@ impl Session {
     }
 
     fn leave(&mut self, status: String, refusal: Option<JoinRejection>, ending: Ending) {
+        self.redial = None;
         if let Some(link) = self.state.link()
             && !matches!(self.state, State::Leaving { .. })
         {
@@ -584,6 +634,7 @@ impl Session {
 
     /// The server accepted the hello and chose `name` (at `now`).
     fn admit(&mut self, name: String, now: f64) {
+        self.redial = None;
         let since = match &self.state {
             State::Dialing { since, .. }
             | State::Handshaking { since, .. }
@@ -1105,6 +1156,24 @@ pub fn finish_disconnect(
     *turn_acks = TurnAckState::default();
     *outbox = TurnOutbox::default();
     session.state = State::Offline { refusal };
+    if let Some((hz, redial)) = session.rejoin.take() {
+        commands.queue(move |world: &mut World| rejoin(world, hz, redial));
+    }
+}
+
+/// Switch this client to `hz` and dial the refused join again.
+fn rejoin(world: &mut World, hz: f64, redial: Redial) {
+    crate::set_tick_rate(world, hz);
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    world.resource_scope(|world, mut session: Mut<Session>| {
+        let Redial {
+            endpoint,
+            name,
+            ticket,
+        } = redial;
+        session.dial(endpoint, &name, ticket, now, &mut world.commands());
+    });
+    world.flush();
 }
 
 #[cfg(test)]

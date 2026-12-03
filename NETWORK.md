@@ -57,8 +57,9 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
   build (difficulty 500) still dies on its own trail by design. Tuning the
   planner changes the `bot_duel` and `rounds` goldens (bless after intent).
   Settled by JH: kills between evading bots stay rare, no rule change. The
-  server now seats one medium and four hard bots plus the artist Escher
-  (`crates/bots/rosters/default.toml`, `bots.roster` in the server config to
+  server seats four hard bots, one medium and the artist Escher (the official
+  config only the first ones up to three riders, `server.min_riders`;
+  `crates/bots/rosters/default.toml`, `bots.roster` in the server config to
   override; the generated ladder is `ladder.toml`). Open: in 6-rider rounds the artist wins about
   25% of rounds (it survives while fighters die in the crowd), the ladder was
   measured in full-detail duels while 5+ riders use a lower level of detail.

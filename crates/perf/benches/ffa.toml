@@ -18,6 +18,8 @@ targets = ["lab", "server", "client-net"]
 "match.rounds" = 3
 "round.secs" = 60
 "server.max_players" = 32
+# Every seat rides: the official config seats only the bots that make 3 riders.
+"server.min_riders" = 99
 
 [humans]
 count = 1

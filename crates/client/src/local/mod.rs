@@ -125,32 +125,20 @@ fn pause_with_menu(
     }
 }
 
-/// Why a tutorial cannot start at `hz` ticks per second: its scripts and judge
-/// are written for the compiled rate.
-fn refuse_rate(hz: f64) -> Result<(), String> {
-    if (hz - shared::TICK_HZ).abs() > f64::EPSILON {
-        return Err(format!(
-            "The tutorial runs at {} Hz and this client at {hz} Hz: restart the client \
-             without CITRONAD_TICK_HZ (or Restart room at {} Hz) to play it.",
-            shared::TICK_HZ,
-            shared::TICK_HZ
-        ));
-    }
-    Ok(())
-}
-
-/// Start the tutorial `steps` (`game::tutorial::load` checks them) on this client, which
-/// runs at `hz`. Errors (nothing changed) when `hz` is not the tutorial's
-/// rate or a local game already runs. On success the next frame is
+/// Start the tutorial `steps` (`game::tutorial::load` checks them) on this
+/// offline client, switched to the compiled rate its scripts and judge are
+/// written for (a server may have left it at another). Errors (nothing
+/// changed) when a local game already runs. On success the next frame is
 /// `PlayMode::Local`.
-pub fn start_tutorial(
-    world: &mut World,
-    steps: Vec<game::tutorial::Step>,
-    hz: f64,
-) -> Result<(), String> {
-    refuse_rate(hz)?;
+pub fn start_tutorial(world: &mut World, steps: Vec<game::tutorial::Step>) -> Result<(), String> {
     if world.contains_resource::<LocalKind>() {
         return Err("A local game is already running.".to_owned());
+    }
+    if world
+        .get_resource::<shared::TickRate>()
+        .is_some_and(|rate| *rate != shared::TickRate::DEFAULT)
+    {
+        crate::set_tick_rate(world, shared::TICK_HZ);
     }
     // Before any spawn: the observer tags what it sees only while this is set.
     world.insert_resource(LocalKind::Tutorial);
@@ -282,15 +270,4 @@ pub fn stop(world: &mut World) {
         next.set(PlayMode::Idle);
     }
     info!("Local game stopped");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tutorial_refuses_another_tick_rate() {
-        assert!(refuse_rate(shared::TICK_HZ).is_ok());
-        assert!(refuse_rate(shared::TICK_HZ * 2.0).is_err());
-    }
 }

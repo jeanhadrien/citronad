@@ -113,7 +113,8 @@ same code. It also plays the tutorial and a practice match as a local game
 - **Local game:** `local::stop` is the one exit and leaves the world as it
   found it. The "left clean" tests compare the resource set and entity count
   before start and after stop; a resource that legitimately stays goes in
-  their `LAZY` list with a reason. The tutorial runs at 120 Hz only.
+  their `LAZY` list with a reason. The tutorial runs at 120 Hz only: it switches
+  the client back from a rate a server left it at.
 
 ## Test
 

@@ -12,10 +12,11 @@ use std::fmt;
 use bevy::prelude::*;
 use toml::{Table, Value};
 
-use game::bot::swap_roster;
+use game::bot::{BotRoster, swap_roster};
 use game::round::MatchState;
 use scene::room::secs_of;
 
+use crate::bot::fill::BotFill;
 use crate::tuning::{Tuning, hold_ticks, lock, rate_of};
 
 /// Prefix of every note this module leaves.
@@ -224,6 +225,15 @@ pub(crate) fn apply_roster(world: &mut World) {
         Err(e) => return fail(e),
     };
     let changes = roster_changes(&old, &text).unwrap_or_default();
+    // A filled room keeps its number of seats; the fill takes the new builds.
+    let seated = world.get_resource::<BotRoster>().map_or(0, |r| r.0.len());
+    let builds = match world.get_resource_mut::<BotFill>() {
+        Some(mut fill) => {
+            fill.builds = builds;
+            fill.builds[..seated.min(fill.builds.len())].to_vec()
+        }
+        None => builds,
+    };
     let seats = swap_roster(world, builds);
     info!(
         changes = %changes.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "),

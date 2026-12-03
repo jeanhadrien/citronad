@@ -1,5 +1,5 @@
 //! A session at another tick rate: a 60 Hz server and client agree without
-//! corrections, and a client at another rate is refused with the reason.
+//! corrections, and a client at another rate switches to the server's.
 
 // Test crate: unwraps and prints are fine here.
 #![allow(
@@ -64,22 +64,28 @@ fn a_60_hz_session_plays_without_corrections() {
 }
 
 #[test]
-fn a_client_at_another_rate_is_refused_with_the_servers_rate() {
+fn a_client_at_another_rate_switches_to_the_servers_and_joins() {
     let _guard = serial();
     let mut net = Net::at_rate(SIXTY);
-    let stale = net.add_client_at_rate(shared::TICK_HZ);
-    let refused = net.run_until(WAIT, |net| {
-        net.clients[stale].session().status.contains("60 Hz")
+    let client = net.add_client_at_rate(shared::TICK_HZ);
+    let joined = net.run_until(WAIT, |net| {
+        net.clients[client].phase() == ConnectionPhase::Playing
     });
     assert!(
-        refused,
-        "no explicit refusal; status: {}",
-        net.clients[stale].session().status
+        joined,
+        "never joined; status: {}",
+        net.clients[client].session().status
     );
-    assert!(net.server.player_ids().is_empty(), "no rider for it");
-    assert!(net.run_until(WAIT, |net| {
-        net.clients[stale].phase() == ConnectionPhase::Offline && net.server.link_count() == 0
-    }));
+    let rate = *net.clients[client]
+        .app
+        .world()
+        .resource::<shared::TickRate>();
+    assert_eq!(rate.hz(), SIXTY);
+    assert_eq!(net.server.player_ids().len(), 1);
+    assert!(
+        net.run_until(WAIT, |net| net.server.link_count() == 1),
+        "the refused link is closed"
+    );
 }
 
 #[test]

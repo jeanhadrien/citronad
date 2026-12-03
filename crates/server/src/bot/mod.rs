@@ -3,9 +3,11 @@
 //! The ECS side of the bots lives in `game::bot` (seats, driving, the roster's
 //! seats and their respawns, the debug writer, the valve); this module adds
 //! the server's own parts: `load` (the rayon
-//! pool behind `game::bot::BotFan`, the `BOT_VALVE` switch), `debug_from_env`,
-//! and the planning-time sample (`record_bot_cost`).
+//! pool behind `game::bot::BotFan`, the `BOT_VALVE` switch), `fill` (only the
+//! bots the humans need, `[server] min_riders`), `debug_from_env`, and the
+//! planning-time sample (`record_bot_cost`).
 
+pub mod fill;
 pub mod load;
 
 use bevy::prelude::*;
@@ -21,12 +23,34 @@ pub fn debug_from_env() -> BotDebugConfig {
     BotDebugConfig::from_map(&|key| std::env::var(key).ok())
 }
 
-/// Seat `roster` (may be empty) and drive it (`game::bot::add_drive`). Dead bots are
-/// placed in `GameSet::Spawn` after the humans' respawns (`add_core` orders
+/// Seat `roster` (may be empty) and drive it (`game::bot::add_drive`); with
+/// `min_riders`, only the bots [`fill`] asks for. Dead bots are placed in
+/// `GameSet::Spawn` after the humans' respawns (`add_core` orders
 /// `handle_respawns` before `respawn_bots`), so both see each other. Call
 /// after `add_core`.
-pub fn add_bots(app: &mut App, roster: Vec<BotBuild>, debug: BotDebugConfig) {
-    game::bot::add_bots(app, roster, debug);
+pub fn add_bots(
+    app: &mut App,
+    roster: Vec<BotBuild>,
+    min_riders: Option<u32>,
+    debug: BotDebugConfig,
+) {
+    match min_riders {
+        None => game::bot::add_bots(app, roster, debug),
+        Some(min_riders) => {
+            game::bot::add_bots(app, Vec::new(), debug);
+            app.insert_resource(fill::BotFill {
+                min_riders,
+                builds: roster,
+            });
+            app.add_systems(
+                FixedUpdate,
+                // After a roster swap of the break, so it seats the new builds.
+                fill::fill_bots
+                    .in_set(game::GameSet::Break)
+                    .after(crate::tuning::apply_pending),
+            );
+        }
+    }
     add_figures(app);
 }
 

@@ -38,8 +38,8 @@ The server plays **5 last-standing rounds** from
 `SERVER_CONFIG` to another config file before running it, e.g. a
 copy with `rounds = 1`, `respawn = "anytime"` and `last_standing = false` for
 one long round with respawns. The bots are
-the built-in roster (`Moth (Medium)`, four hard bots of different
-personalities, and the artist `Escher (Artist)`; the old difficulty ladder is
+the built-in roster (four hard bots of different personalities,
+`Moth (Medium)` and the artist `Escher (Artist)`; the old difficulty ladder is
 `crates/bots/rosters/ladder.toml`); `bots.roster` in a config file seats the
 builds of another roster file instead (`docs/guides/dev.md` § Ladder). A bare
 `cargo run -p citronad-server` runs the official config. If a last-standing round is already running when you join, you wait for the
@@ -65,7 +65,8 @@ Menu, **Tutorial**: the client plays the tutorial itself, with no server (the
 `game` crate runs in the client's own world), on desktop and in the browser. It
 judges each step and restarts it on a failure. Escape opens the menu and
 pauses the game; **Resume** (or Escape again) goes on, **Leave tutorial** ends
-it. The next start begins at step 1. It needs the compiled tick rate (120 Hz).
+it. The next start begins at step 1. It runs at the compiled tick rate (120 Hz)
+and switches a client a server left at another rate back to it.
 
 Steps come from `crates/scene/tutorials/basics.toml` (format in
 `crates/scene/src/step.rs`, times in seconds). To try another file without a

@@ -1271,12 +1271,8 @@ fn apply(
         UiAction::Tutorial => {
             if local_ok {
                 menu.block_this_frame = true;
-                let hz = ctx
-                    .rate
-                    .as_deref()
-                    .map_or(shared::TICK_HZ, |rate| rate.hz());
                 // Queued; the menu closes once the game is on screen.
-                TutorialState::start(commands, hz);
+                TutorialState::start(commands);
             }
         }
         UiAction::Practice => {

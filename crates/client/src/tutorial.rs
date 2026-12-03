@@ -27,12 +27,12 @@ impl TutorialState {
         self.error.as_deref()
     }
 
-    /// Start the tutorial on this client, which runs at `hz`. The start is
-    /// queued; on success the menu closes, on failure (a bad step file, another
-    /// tick rate) [`TutorialState::error`] says why.
-    pub fn start(commands: &mut Commands, hz: f64) {
+    /// Start the tutorial on this client. The start is queued; on success the
+    /// menu closes, on failure (a bad step file) [`TutorialState::error`] says
+    /// why.
+    pub fn start(commands: &mut Commands) {
         commands.queue(move |world: &mut World| {
-            let result = steps().and_then(|steps| crate::local::start_tutorial(world, steps, hz));
+            let result = steps().and_then(|steps| crate::local::start_tutorial(world, steps));
             finish_start(world, "Tutorial", result);
         });
     }
