@@ -18,9 +18,9 @@
         { "type": "toml", "path": "crates/shared/Cargo.toml", "jsonpath": "$.package.version" },
         { "type": "toml", "path": "crates/server/Cargo.toml", "jsonpath": "$.package.version" },
         { "type": "toml", "path": "crates/client/Cargo.toml", "jsonpath": "$.package.version" },
-        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name=='citronad-shared')].version" },
-        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name=='citronad-server')].version" },
-        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name=='citronad-client')].version" }
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name.value=='citronad-shared')].version" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name.value=='citronad-server')].version" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name.value=='citronad-client')].version" }
       ]
     }
   }
