@@ -40,9 +40,13 @@ it, and what goes on the wire.
   / `.before(...)` with a comment saying why. Build the obstacle snapshot in one
   piece before any mutation.
 - **Replication:** every replicated component gets one line in `protocol.rs`
-  with its reason: `predict()`, `replicate_once()`, plain `replicate()` (room
+  with its reason: `predict()`, `replicate_once()`, `replicate_diff()` (`Trail`, below), plain `replicate()` (room
   values change only while every rider is retired, with a hold longer than a
   rollback), or local-only.
+- **Trail diffs:** on the server, `simulate_players` changes a replicated rider's
+  `Trail` only through `apply_diff` (`TrailDiff`). Any other write to it in the
+  tick resets replicon's diff history and sends a snapshot: keep new writers to
+  spawn and death.
 - **Messages vs inputs:** a held state (the brake) is a `PlayerInput` field; a
   one-shot action is a Lightyear message, never a `PlayerInput` field.
 - **Protocol:** new messages and channels go at the end of `register_protocol`,

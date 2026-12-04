@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -701,13 +701,15 @@ pub fn register_protocol(app: &mut App) {
     // the ticks after a turn (`set_if_neq`), so it is sent rarely.
     app.component::<TurnCooldown>().replicate().predict();
     // Corners only: the head is `Position` and the tail is derived, so this
-    // changes (and is sent) on turns and prunes, not every tick. Collision
+    // changes on turns and prunes, not every tick. Sent as diffs (`TrailDiff`:
+    // a turn is a few bytes, not the whole trail; `simulate_players` records
+    // them), with a snapshot on spawn, death and a long gap. Collision
     // pairs it with `Position` from the confirmed histories; the renderer
     // slides opponents' heads along it from the same histories.
     app.component::<Trail>()
-        .replicate()
-        .predict()
-        .add_interpolation_with(step);
+        .replicate_diff()
+        .predict_diff()
+        .add_interpolation_diff_with(step);
 
     // --- Replicated-only (no prediction needed) ---
     app.component::<BotDebug>().replicate();

@@ -76,10 +76,13 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
   changes replicate: 58 → 13 KB/s per client with two riders
   (`measure.rs::downlink_bandwidth_with_long_trails`). What is left changes
   every tick (`Position`, and `Rubber`/`TargetSpeedMult`/`SpeedMult` while
-  they move); `Velocity` was removed (nothing read it). A
-  rider turning every tick still resends its whole corner list each tick:
-  replicon's diff replication (`replicate_diff`/`predict_diff`, push/drop-front
-  diffs) would bound that worst case.
+  they move); `Velocity` was removed (nothing read it). `Trail` goes out as
+  diffs (`TrailDiff`: push/drop-front), so turn spam no longer resends the
+  whole corner list: with `local.toml` (6 bots + 1 client, 120 Hz, 20 ms
+  RTT), `Trail` 31 → 0.55 kB/s and the link 55 → 19 kB/s. Needs the vendored
+  replicon fixes (`vendor/README.md`). Left: `Position` (17 B per rider per
+  tick) and `SpeedMult`/`TargetSpeedMult` (change nearly every tick) dominate;
+  no nettest yet of trail convergence under turn spam and loss.
 - [ ] Diagnostics: structured tracing correlating session, command, intended
   tick, applied/rejected and rollback range (the server `TurnLog` and harness
   traces exist; client side and rollback ranges do not); RTT/jitter/loss,

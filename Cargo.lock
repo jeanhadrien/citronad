@@ -2782,6 +2782,7 @@ dependencies = [
  "bevy_app",
  "bevy_ecs",
  "bevy_reflect",
+ "bevy_replicon",
  "glam 0.32.1",
  "lightyear",
  "postcard",

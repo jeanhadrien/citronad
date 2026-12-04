@@ -1,7 +1,7 @@
 //! Shared fixed-tick mechanics with immutable start-of-tick obstacles.
 
 use bevy_ecs::{prelude::*, query::QueryData};
-use glam::DVec2;
+use bevy_replicon::prelude::{EntityCommandsDiffExt, Replicated};
 use lightyear::prelude::{ConfirmedHistory, LocalTimeline, Predicted};
 
 use crate::physics::{RiderState, RiderStep, Segment, step_riders};
@@ -41,6 +41,8 @@ pub struct Cycle {
     input: &'static ActionState<PlayerInput>,
     life: Option<&'static LifeGeneration>,
     predicted: Has<Predicted>,
+    /// Only the authoritative server's riders: their trail goes out as diffs.
+    replicated: Has<Replicated>,
 }
 
 #[derive(QueryData)]
@@ -102,6 +104,7 @@ pub fn simulate_players(
     rate: Option<Res<TickRate>>,
     mut players: ParamSet<(ObstacleQuery, CycleQuery)>,
     mut deaths: Option<ResMut<DeathLog>>,
+    mut commands: Commands,
 ) {
     let tick = timeline.map(|t| t.tick() - 1);
     let mut obstacles = Vec::new();
@@ -150,6 +153,10 @@ pub fn simulate_players(
     // Riders entering the tick alive; trails move into the transaction and
     // come back with its outcome. The move bypasses change detection: only a
     // real change may flag the trail, or it would be replicated every tick.
+    // A replicated rider's trail is never written through the component: a
+    // copy is stepped and the tick's change is queued as a diff, which
+    // replicon records for the clients (any other write would force a
+    // snapshot). The commands are applied before `Observe`, see `GameSet`.
     let mut entities = Vec::new();
     let mut steps = Vec::new();
     for mut player in &mut players.p1() {
@@ -167,7 +174,7 @@ pub fn simulate_players(
             continue;
         }
         player.death.set_if_neq(ShouldHandleDeath(true));
-        entities.push((player.entity, CornersShape::of(&player.trail)));
+        entities.push((player.entity, player.trail.shape(), player.replicated));
         steps.push(RiderStep {
             owner: Some(player.entity.to_bits()),
             state: RiderState {
@@ -181,7 +188,11 @@ pub fn simulate_players(
             },
             turn: player.input.0.turn.eligible_turn(player.life),
             brake: player.input.0.brake,
-            trail: std::mem::take(player.trail.bypass_change_detection()),
+            trail: if player.replicated {
+                player.trail.clone()
+            } else {
+                std::mem::take(player.trail.bypass_change_detection())
+            },
         });
     }
 
@@ -189,17 +200,28 @@ pub fn simulate_players(
     // are not predicted; the server's resolution arrives as a correction.
     let outcomes = step_riders(&tick_params, &mut steps, &obstacles);
     let mut cycles = players.p1();
-    for (((entity, before), step), outcome) in entities.into_iter().zip(steps).zip(outcomes) {
+    for (((entity, before, replicated), step), outcome) in
+        entities.into_iter().zip(steps).zip(outcomes)
+    {
         let Ok(mut player) = cycles.get_mut(entity) else {
             continue;
         };
         // Every write is `set_if_neq` (or an explicit change check):
         // replication sends what change detection flags, so a value rewritten
         // unchanged would go out every tick.
-        let changed = CornersShape::of(&step.trail) != before;
-        *player.trail.bypass_change_detection() = step.trail;
-        if changed {
-            player.trail.set_changed();
+        let diff = step.trail.diff_since(before);
+        if replicated {
+            // A rider that died gets none: `disable` below resets the trail.
+            if !outcome.died
+                && let Some(diff) = diff
+            {
+                commands.entity(entity).apply_diff::<Trail>(diff);
+            }
+        } else {
+            *player.trail.bypass_change_detection() = step.trail;
+            if diff.is_some() {
+                player.trail.set_changed();
+            }
         }
         player.direction.set_if_neq(Direction(outcome.direction));
         if outcome.died {
@@ -229,19 +251,6 @@ pub fn simulate_players(
         // but preserves accumulated boost for escape; boost affects next tick.
         player.speed.set_if_neq(SpeedMult(outcome.speed));
         player.position.set_if_neq(Position(outcome.position));
-    }
-}
-
-/// Enough of a trail to tell whether a tick changed it, in O(1): corners are
-/// only pushed at the back (never twice in a row at the same spot) and drained
-/// from the front, and one tick turns at most once. So any change moves the
-/// length or the last corner.
-#[derive(Clone, Copy, PartialEq)]
-struct CornersShape(usize, Option<DVec2>);
-
-impl CornersShape {
-    fn of(trail: &Trail) -> Self {
-        Self(trail.0.len(), trail.0.last().copied())
     }
 }
 

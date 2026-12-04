@@ -1,7 +1,8 @@
 //! Ordered, rollbackable trail corners on the player itself.
 
-use bevy_ecs::prelude::*;
+use bevy_ecs::{error::Result, prelude::*};
 use bevy_reflect::Reflect;
+use bevy_replicon::prelude::Diffable;
 use glam::{DVec2, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,30 @@ impl Trail {
         if self.0.last().is_some_and(|&last| last != position) {
             self.0.push(position);
         }
+    }
+
+    /// What [`Self::diff_since`] needs to know of a trail before a tick.
+    pub fn shape(&self) -> TrailShape {
+        TrailShape {
+            len: self.0.len(),
+            last: self.0.last().copied(),
+        }
+    }
+
+    /// The change one tick made to this trail, which looked like `before`
+    /// ([`Self::shape`]) when the tick began; `None` when it did not change.
+    ///
+    /// Exact because a tick pushes at most one corner at the back (a turn,
+    /// never twice at the same spot) and only drains the front (`prune`, never
+    /// the last corner): a new last corner is the push, and the length tells
+    /// what was drained.
+    pub fn diff_since(&self, before: TrailShape) -> Option<TrailDiff> {
+        let pushed = self.0.last().copied().filter(|&c| Some(c) != before.last);
+        let pruned = (before.len + usize::from(pushed.is_some())).saturating_sub(self.0.len());
+        (pushed.is_some() || pruned > 0).then_some(TrailDiff {
+            pushed,
+            pruned: pruned as u32,
+        })
     }
 
     /// The full trail geometry with the rider at `head`: tail, live corners,
@@ -96,6 +121,37 @@ impl Trail {
             end = corner;
         }
         self.0.first().map(|&anchor| (0, anchor))
+    }
+}
+
+/// Enough of a trail to tell, in O(1), what a tick did to it
+/// ([`Trail::diff_since`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrailShape {
+    len: usize,
+    last: Option<DVec2>,
+}
+
+/// One tick's change to a [`Trail`], as replicated: the corner pushed at the
+/// back, then how many corners left the front.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrailDiff {
+    pub pushed: Option<DVec2>,
+    pub pruned: u32,
+}
+
+impl Diffable for Trail {
+    type Diff = TrailDiff;
+    /// A client behind by more than this (about a second) gets a snapshot.
+    const HISTORY_LEN: usize = 128;
+
+    /// Replays what the tick did, in its order. The push is unconditional: the
+    /// diff records an actual push (the anchor of an empty trail included).
+    fn apply_diff(&mut self, diff: &Self::Diff) -> Result<()> {
+        self.0.extend(diff.pushed);
+        let pruned = (diff.pruned as usize).min(self.0.len());
+        self.0.drain(..pruned);
+        Ok(())
     }
 }
 
@@ -206,5 +262,81 @@ mod tests {
         let mut empty = Trail::default();
         empty.turn(DVec2::X);
         assert!(empty.0.is_empty());
+    }
+
+    /// One tick as the sim plays it: an empty trail starts at `head`, a turn
+    /// adds a corner, the trail is pruned at the final `head`.
+    fn tick(trail: &mut Trail, turn: Option<DVec2>, head: DVec2) {
+        if trail.0.is_empty() {
+            *trail = Trail::new(head);
+        }
+        if let Some(at) = turn {
+            trail.turn(at);
+        }
+        trail.prune(head, MAX);
+    }
+
+    /// The diff of `tick` replays to the same trail from the same start.
+    fn replayed(before: Trail, turn: Option<DVec2>, head: DVec2) -> Option<TrailDiff> {
+        let mut after = before.clone();
+        tick(&mut after, turn, head);
+        let diff = after.diff_since(before.shape());
+        let mut replay = before;
+        if let Some(diff) = &diff {
+            replay.apply_diff(diff).unwrap();
+        }
+        assert_eq!(replay, after);
+        diff
+    }
+
+    #[test]
+    fn a_tick_diff_replays_to_the_trail_the_tick_made() {
+        let old = Trail(vec![DVec2::ZERO, DVec2::new(0.0, 100.0)]);
+        let corner = DVec2::new(500.0, 100.0);
+        let far = DVec2::new(MAX64 + 40.0, 100.0);
+
+        // A turn alone, a prune alone, both, and neither.
+        let push = replayed(old.clone(), Some(corner), DVec2::new(600.0, 100.0));
+        assert_eq!(
+            push,
+            Some(TrailDiff {
+                pushed: Some(corner),
+                pruned: 0
+            })
+        );
+        let prune = replayed(old.clone(), None, far).unwrap();
+        assert_eq!((prune.pushed, prune.pruned), (None, 1));
+        let both = replayed(old.clone(), Some(corner), far).unwrap();
+        assert_eq!((both.pushed, both.pruned), (Some(corner), 1));
+        assert_eq!(replayed(old.clone(), None, DVec2::new(10.0, 100.0)), None);
+        // A turn where the last corner already is changes nothing.
+        assert_eq!(
+            replayed(old, Some(DVec2::new(0.0, 100.0)), far)
+                .unwrap()
+                .pushed,
+            None
+        );
+    }
+
+    #[test]
+    fn a_diff_from_an_empty_trail_pushes_the_anchor() {
+        let head = DVec2::new(3.0, 4.0);
+        let diff = replayed(Trail::default(), None, head).unwrap();
+        assert_eq!(diff.pushed, Some(head));
+        // A turn on the very first tick lands on the anchor: still one corner.
+        let diff = replayed(Trail::default(), Some(head), head).unwrap();
+        assert_eq!((diff.pushed, diff.pruned), (Some(head), 0));
+    }
+
+    #[test]
+    fn pruning_more_than_the_trail_holds_empties_it() {
+        let mut trail = Trail(vec![DVec2::ZERO, DVec2::X]);
+        trail
+            .apply_diff(&TrailDiff {
+                pushed: None,
+                pruned: u32::MAX,
+            })
+            .unwrap();
+        assert!(trail.0.is_empty());
     }
 }

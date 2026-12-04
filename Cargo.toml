@@ -25,6 +25,8 @@ bevy_ecs = "0.19"
 bevy_math = "0.19"
 bevy_reflect = "0.19"
 lightyear = "0.28"
+# Version matches lightyear_replication. `shared` implements `Diffable`; `server` refreshes link visibility.
+bevy_replicon = "0.41"
 # Only for `TransportSystems`, which the lightyear facade does not re-export.
 lightyear_transport = "0.28"
 bevy_egui = { version = "0.41", default-features = false }

@@ -1,6 +1,10 @@
 use super::*;
 use crate::physics::ray_hit;
 use bevy_ecs::resource::IsResource;
+use bevy_replicon::{
+    prelude::{Replicated, ReplicationStorage},
+    shared::replication::diff::{DiffHistory, diff_index::DiffIndex},
+};
 use glam::{DVec2, Vec2};
 use lightyear::prelude::{HistoryState, Tick};
 
@@ -1245,4 +1249,60 @@ fn death_empties_the_brake_tank_and_a_placement_fills_it() {
         .insert(crate::spawn::placed(&spawn));
     assert_eq!(*world.get::<BrakeTank>(entity).unwrap(), BrakeTank::FULL);
     assert!(!world.get::<Braking>(entity).unwrap().0);
+}
+
+/// The authoritative server records a rider's trail changes as diffs and never
+/// writes the component any other way: the trail matches the in-place one
+/// tick for tick, and the diff history is never reset (which would send a
+/// snapshot instead of a few bytes).
+#[test]
+fn a_replicated_riders_trail_is_the_same_through_recorded_diffs() {
+    let (mut plain, mut plain_schedule) = setup();
+    let (mut diffed, mut diffed_schedule) = setup();
+    diffed.init_resource::<ReplicationStorage>();
+    // A short trail, so turn spam prunes it all the time.
+    for world in [&mut plain, &mut diffed] {
+        let mut arena = world.query_filtered::<&mut SimParams, With<Arena>>();
+        arena.single_mut(world).unwrap().trail_max_length = 4.0 * step() as f32;
+    }
+    let start = DVec2::new(100.0, 100.0);
+    let a = cycle(&mut plain, start, Vec2::X);
+    let b = cycle(&mut diffed, start, Vec2::X);
+    diffed.entity_mut(b).insert(Replicated);
+    plain.entity_mut(a).insert(TurnInterval(1));
+    diffed.entity_mut(b).insert(TurnInterval(1));
+
+    let (mut diffs, mut pruned) = (0u16, false);
+    for i in 0..300 {
+        for (world, rider) in [(&mut plain, a), (&mut diffed, b)] {
+            world
+                .get_mut::<ActionState<PlayerInput>>(rider)
+                .unwrap()
+                .0
+                .turn = if i % 7 < 5 { Turn::Left } else { Turn::Right };
+        }
+        let before = plain.get::<Trail>(a).unwrap().shape();
+        plain_schedule.run(&mut plain);
+        diffed_schedule.run(&mut diffed);
+        let trail = plain.get::<Trail>(a).unwrap();
+        assert_eq!(diffed.get::<Trail>(b), Some(trail), "tick {i}");
+        assert_eq!(
+            diffed.get::<Position>(b).unwrap(),
+            plain.get::<Position>(a).unwrap()
+        );
+        if !plain.get::<IsAlive>(a).unwrap().0 {
+            break;
+        }
+        if let Some(diff) = trail.diff_since(before) {
+            diffs += 1;
+            pruned |= diff.pruned > 0;
+        }
+    }
+    assert!(diffs > 20 && pruned, "the run must turn and prune: {diffs}");
+    // One history entry per changed tick, none of them a reset.
+    let history = diffed
+        .resource::<ReplicationStorage>()
+        .get::<DiffHistory<Trail>>(b)
+        .unwrap();
+    assert_eq!(history.current_index(), DiffIndex::default() + (diffs - 1));
 }
