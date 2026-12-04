@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/jeanhadrien/citronad/compare/client-v1.2.0...client-v1.1.0) (2026-12-04)
+
+
+### Miscellaneous Chores
+
+* **client:** Synchronize citronad versions
+
 ## [1.2.0](https://github.com/jeanhadrien/citronad/compare/client-v1.1.0...client-v1.2.0) (2026-12-04)
 
 
