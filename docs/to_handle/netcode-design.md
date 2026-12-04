@@ -154,9 +154,15 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
   `set_if_neq`: replicon sends whatever change detection flags, so an
   unchanged value rewritten through `Mut` would go out every tick (measured
   with two staircasing riders: 58 → 13 KB/s per client downlink,
-  `nettest --test measure downlink_bandwidth_with_long_trails`). A rider
-  turning every tick still resends its whole corner list each tick; replicon's
-  diff replication (`replicate_diff`/`predict_diff`) would bound that. Corners
+  `nettest --test measure downlink_bandwidth_with_long_trails`). It is
+  replicated as diffs (`replicate_diff`/`predict_diff`): a tick's change is a
+  `TrailDiff` (the corner pushed, how many left the front), a few bytes
+  whatever the trail's length. On the server `simulate_players` changes a
+  replicated rider's trail only through `apply_diff`; spawn and death write it
+  directly, which sends a snapshot, as does a client more than
+  `HISTORY_LEN` diffs behind (measured with 7 riders at 120 Hz: 31 → 0.55
+  kB/s for `Trail`; it relies on the vendored replicon's cursor fixes).
+  Corners
   are replicated and predicted as one component, so turns and pruning roll back
   together instead of spawning untracked child entities.
 - Both sides run `simulate_players` in `FixedUpdate`. Server bot respawns and
