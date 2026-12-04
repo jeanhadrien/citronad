@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.0](https://github.com/jeanhadrien/citronad/compare/client-v1.2.0...client-v1.3.0) (2026-12-04)
+
+
+### Features
+
+* **net:** replicate Trail as per-tick diffs ([a272b2c](https://github.com/jeanhadrien/citronad/commit/a272b2c4af444fc36ce72890306c1fd5fd2a7f2e))
+
+
+### Bug Fixes
+
+* **vendor:** backport bevy_replicon diff cursor fixes from 0.44.3 ([63b141f](https://github.com/jeanhadrien/citronad/commit/63b141f9073fd95d284a5f7520c9519098e24158))
+
 ## [1.2.0](https://github.com/jeanhadrien/citronad/compare/client-v1.1.0...client-v1.2.0) (2026-12-04)
 
 
