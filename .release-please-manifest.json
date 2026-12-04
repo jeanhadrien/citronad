@@ -1,6 +1,6 @@
 {
-  "crates/shared": "1.1.0",
-  "crates/server": "1.1.0",
-  "crates/client": "1.1.0",
-  "crates/nettest": "0.0.15"
+  "crates/shared": "1.2.0",
+  "crates/server": "1.2.0",
+  "crates/client": "1.2.0",
+  "crates/nettest": "0.0.16"
 }
