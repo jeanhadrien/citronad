@@ -1,6 +1,6 @@
 [package]
 name = "citronad-nettest"
-version = "0.0.15"
+version = "0.0.16"
 edition = "2024"
 publish = false
 description = "Headless server + client(s) over real UDP loopback with a link conditioner, for netcode tests."

@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/jeanhadrien/citronad/compare/client-v1.1.0...client-v1.2.0) (2026-12-04)
+
+
+### Features
+
+* **audio:** stream the music bed instead of decoding it whole ([77678b0](https://github.com/jeanhadrien/citronad/commit/77678b04c47c62410ed3436be0d8a8069a7f9de4))
+* **server:** 60 Hz official room, bot fill to 3 riders, client adopts the server's tick rate ([bb1b936](https://github.com/jeanhadrien/citronad/commit/bb1b9363814bed77d170c59088f35a472ef3058a))
+
 ## [1.1.0](https://github.com/jeanhadrien/citronad/compare/client-v1.0.0...client-v1.1.0) (2026-11-29)
 
 
