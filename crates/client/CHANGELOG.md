@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/jeanhadrien/citronad/compare/client-v1.3.0...client-v1.3.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **release:** sync Cargo.lock with the 1.3.0 crate versions ([68fff91](https://github.com/jeanhadrien/citronad/commit/68fff91bb1525f4d828d3430d39839347e4411b3))
+
 ## [1.3.0](https://github.com/jeanhadrien/citronad/compare/client-v1.2.0...client-v1.3.0) (2026-12-04)
 
 
