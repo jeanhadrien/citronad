@@ -20,6 +20,5 @@ turn_interval_secs = 0.03
 [bots]
 roster = "builtin"
 
-# Fog of war (`docs/specs/fog.md`), off: flip `enabled` to try it.
 [fog]
 enabled = false

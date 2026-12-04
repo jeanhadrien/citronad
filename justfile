@@ -46,7 +46,7 @@ default:
 [windows]
 play profile="dev":
     @Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'citronad-server'; ./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release" } else if lowercase(profile) == "dev" { "" } else { error("profile is dev or release") } }} -p citronad-server"; \
-    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'citronad-client'; `$env:CITRONAD_OTEL_REUSE = '1'; {{ if lowercase(profile) == "dev" { "`$env:RUSTC_BOOTSTRAP = '1'; `$env:RUSTFLAGS = '-Zshare-generics=no'; `$env:CARGO_TARGET_DIR = 'target/dyn'; " } else { "" } }}./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release --features workbench" } else if lowercase(profile) == "dev" { "--features dev,workbench" } else { error("profile is dev or release") } }} -p citronad-client"; \
+    Start-Process pwsh '-NoExit', '-Command', "`$Host.UI.RawUI.WindowTitle = 'citronad-client'; `$env:CITRONAD_OTEL_REUSE = '1'; {{ if lowercase(profile) == "dev" { "`$env:RUSTC_BOOTSTRAP = '1'; `$env:RUSTFLAGS = '-Zshare-generics=no'; `$env:CARGO_TARGET_DIR = 'target/dyn'; " } else { "" } }}./scripts/with-otel.ps1 cargo run {{ if lowercase(profile) == "release" { "--release --features workbench" } else if lowercase(profile) == "dev" { "--features 'dev,workbench'" } else { error("profile is dev or release") } }} -p citronad-client"; \
     Write-Host 'Server and client launched (simulated RTT {{ sim_latency }} ms). Close both windows to stop.'
 
 # Server and client export telemetry to local SigNoz when it is there (scripts/with-otel.*;
