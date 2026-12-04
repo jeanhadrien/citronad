@@ -1758,8 +1758,6 @@ dependencies = [
 [[package]]
 name = "bevy_replicon"
 version = "0.41.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a25105650eb1b27c6ada888e06bb38ff7e326a94c7c5b4d75fb5aee50c5ae45e"
 dependencies = [
  "bevy",
  "bitflags 2.13.0",

@@ -73,5 +73,6 @@ panic = "abort"
 
 # Vendored dependency patches (see vendor/README.md).
 [patch.crates-io]
+bevy_replicon = { path = "vendor/bevy_replicon" }
 lightyear_transport = { path = "vendor/lightyear_transport" }
 xwt-web = { path = "vendor/xwt-web" }
