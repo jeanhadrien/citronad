@@ -26,8 +26,12 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
   match ends on a match stinger: win if you took the final round, else over
   (no match winner is replicated; it follows the banner). How many seconds
   tick is in the bank (`countdown_secs`, `last_secs`).
-- **Music:** four looped stems (`bed`, `pulse`, `drums`, `peak`), started
-  together once all are loaded, that fade in and out with the match. The
+- **Music:** four stems (`bed`, `pulse`, `drums`, `peak`) that fade in and
+  out with the match. `pulse`, `drums` and `peak` are short loops, started
+  together once all are loaded. The `bed` is a long track, streamed: it
+  starts on its own once its first chunk is in, pauses while it is silent
+  (in a round, Music at 0, muted) and goes on where it stopped; at its end it
+  starts again. The
   state is the first that holds: menu (no game on screen), tutorial,
   spectator (you are out during a round or while waiting), duel (a round down
   to two riders, from more), heat (the last 15 s of a round, or the whole
@@ -106,7 +110,10 @@ In the browser, sound starts at your first click or key press (browser rule).
 
 Loaded from `crates/client/assets/audio/` (not embedded). Desktop releases
 ship the `assets/` folder next to the exe; the web build copies it to
-`web/dist/assets/` and the browser fetches files on demand.
+`web/dist/assets/` and the browser fetches files on demand. Every file is
+decoded whole into memory when the bank loads, except the bed: it is read in
+256 KiB chunks as it plays (HTTP Range requests in the browser) and only a
+few seconds of it are ever decoded.
 
 ```
 assets/audio/
@@ -114,7 +121,8 @@ assets/audio/
   CREDITS.txt     author and license of every file that is not ours
   sfx/  ui/       one-shots (WAV or OGG, mono)
   engine/         voice loops (seamless WAV)
-  music/grid/     stems (OGG, all the same length) and stingers
+  music/          the bed (OGG Vorbis, any length)
+  music/grid/     the other stems (OGG, all the same length) and stingers
 ```
 
 - An event names its files: `[event.death] files = ["sfx/derez.wav", "sfx/derez.2.wav"]`
@@ -132,7 +140,8 @@ Desktop with the workbench (`just client`): saved files reload live (files
 under `crates/client/assets/`, Bevy's file watcher).
 
 - A one-shot: used by its next play. A loop or a stem: what plays restarts
-  (stems together, from bar 1). `sounds.toml`: applied at once; a new loop
+  (stems together, from bar 1). The bed restarts only when `sounds.toml`
+  names another file. `sounds.toml`: applied at once; a new loop
   or stem file name, or a new `bpm`, restarts it too. `[spatial]` reaches a
   playing loop when it restarts.
 - A `sounds.toml` that does not parse: the last good bank keeps playing, the

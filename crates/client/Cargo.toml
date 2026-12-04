@@ -72,6 +72,10 @@ bevy_seedling = { version = "0.8", default-features = false, features = [
     "rand",
     "effects",
 ] }
+# The streamed music bed (`audio/stream.rs`): decoding a packet at a time and
+# the resampling channel to the audio thread; the versions bevy_seedling uses.
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis"] }
+fixed-resample = "0.12"
 tachyonfx = { version = "0.25", default-features = false, features = ["std", "wasm", "sendable"] }
 
 # Native: raw UDP and a config file in the platform config dir.

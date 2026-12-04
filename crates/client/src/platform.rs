@@ -65,6 +65,86 @@ pub const CAN_HOST: bool = cfg!(not(target_family = "wasm"));
 /// The browser build: fewer rider voices (audio runs on the main thread).
 pub const IS_WEB: bool = cfg!(target_family = "wasm");
 
+/// Part of a shipped asset file and the file's whole length.
+pub struct AssetRange {
+    pub bytes: Vec<u8>,
+    pub total: u64,
+}
+
+/// Read at most `len` bytes of a shipped asset (`path` under `assets/`) from
+/// `start`, without loading the rest of the file: a file read on the IO pool
+/// natively, an HTTP Range request in the browser. `done` gets the bytes (fewer
+/// at the end of the file, the whole rest if the server ignores Range) and the
+/// file's length; it may run on another thread.
+pub fn read_asset_range(
+    path: &str,
+    start: u64,
+    len: u64,
+    done: impl FnOnce(Result<AssetRange, String>) + Send + 'static,
+) {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use bevy::asset::io::file::FileAssetReader;
+        use std::io::{Read, Seek, SeekFrom};
+        let file = FileAssetReader::new(bevy::asset::AssetPlugin::default().file_path)
+            .root_path()
+            .join(path);
+        let read = move || -> std::io::Result<AssetRange> {
+            let mut handle = std::fs::File::open(&file)?;
+            let total = handle.metadata()?.len();
+            handle.seek(SeekFrom::Start(start))?;
+            let mut bytes = Vec::new();
+            handle.take(len).read_to_end(&mut bytes)?;
+            Ok(AssetRange { bytes, total })
+        };
+        bevy::tasks::IoTaskPool::get()
+            .spawn(async move { done(read().map_err(|err| err.to_string())) })
+            .detach();
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let end = start + len.max(1) - 1;
+        let request = ehttp::Request::get(format!("assets/{path}"))
+            .with_header("Range", format!("bytes={start}-{end}"));
+        ehttp::fetch(request, move |result| {
+            done(match result {
+                // A server that ignores Range sends the whole file (200): all
+                // of it from `start` comes back, more than asked.
+                Ok(response) if response.status == 200 => {
+                    bevy::log::warn!(
+                        path = %response.url,
+                        "The server ignores Range requests: the whole file was downloaded"
+                    );
+                    Ok(AssetRange {
+                        total: response.bytes.len() as u64,
+                        bytes: response
+                            .bytes
+                            .get(start as usize..)
+                            .unwrap_or_default()
+                            .to_vec(),
+                    })
+                }
+                Ok(response) if response.status == 206 => {
+                    // "bytes 0-1023/36225973"
+                    let total = response
+                        .headers
+                        .get("content-range")
+                        .and_then(|range| range.rsplit('/').next())
+                        .and_then(|total| total.trim().parse().ok());
+                    total
+                        .map(|total| AssetRange {
+                            bytes: response.bytes,
+                            total,
+                        })
+                        .ok_or_else(|| "no file length in Content-Range".to_owned())
+                }
+                Ok(response) => Err(format!("HTTP {}", response.status)),
+                Err(err) => Err(err),
+            });
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_local_dev_host;

@@ -13,7 +13,7 @@ use super::cue::Sfx;
 
 /// The bank's asset path; the files it names are relative to its folder.
 pub const BANK_PATH: &str = "audio/sounds.toml";
-const AUDIO_DIR: &str = "audio";
+pub(super) const AUDIO_DIR: &str = "audio";
 
 #[derive(Asset, Resource, Reflect, Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -325,14 +325,14 @@ impl Events {
 }
 
 impl Bank {
-    /// Every sound file the bank names, relative to `assets/audio/`.
+    /// Every sound file the bank loads whole, relative to `assets/audio/`.
+    /// The bed is not one: it is streamed (`stream.rs`).
     pub fn files(&self) -> impl Iterator<Item = &str> {
         let stems = &self.music.stems;
         [
             &self.engine.file,
             &self.grind.file,
             &self.squeal.file,
-            &stems.bed,
             &stems.pulse,
             &stems.drums,
             &stems.peak,
@@ -433,7 +433,11 @@ mod tests {
     fn shipped_bank_parses_and_its_files_exist() {
         let bank: Bank = toml::from_str(SHIPPED).expect("sounds.toml parses");
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio");
-        let missing: Vec<&str> = bank.files().filter(|f| !dir.join(f).is_file()).collect();
+        let missing: Vec<&str> = bank
+            .files()
+            .chain([bank.music.stems.bed.as_str()])
+            .filter(|f| !dir.join(f).is_file())
+            .collect();
         assert!(missing.is_empty(), "missing sound files: {missing:?}");
     }
 

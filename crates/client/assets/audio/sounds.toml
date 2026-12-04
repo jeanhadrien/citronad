@@ -118,7 +118,8 @@ countdown_semitones = 2
 # A round's last seconds tick.
 last_secs = 5
 
-# All stems the same length to the sample; they start together and loop.
+# pulse, drums and peak: the same length to the sample; they start together
+# and loop. The bed is a long track, streamed (any length, OGG Vorbis).
 [music.stems]
 bed = "music/1638026_Orbital.ogg"
 pulse = "music/grid/pulse.ogg"

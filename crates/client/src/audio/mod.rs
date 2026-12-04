@@ -9,6 +9,7 @@ pub mod bank;
 pub mod cue;
 pub mod music;
 pub mod play;
+mod stream;
 pub mod voice;
 
 use bank::Bank;
@@ -67,11 +68,12 @@ pub struct MusicFilter;
 
 /// Other riders that can have a voice at once; the bank's `voices` is held to it.
 pub(super) const OTHER_VOICES: usize = 6;
-/// Voice budget per pool: 4 stems; 4 stingers (riser, GO and final round
-/// meet at a round start); world one-shots; own engine, grind and squeal + 2
-/// loops per other rider, twice (as many fading out as heard) + the engines
-/// slider's preview + the workbench's voice preview; menu and feed.
-const MUSIC_VOICES: usize = 4;
+/// Voice budget per pool: 3 sampled stems (the bed is streamed, outside the
+/// pool); 4 stingers (riser, GO and final round meet at a round start); world
+/// one-shots; own engine, grind and squeal + 2 loops per other rider, twice
+/// (as many fading out as heard) + the engines slider's preview + the
+/// workbench's voice preview; menu and feed.
+const MUSIC_VOICES: usize = 3;
 const STINGER_VOICES: usize = 4;
 const EFFECTS_VOICES: usize = 16;
 const ENGINE_VOICES: usize = 3 + 2 * 2 * OTHER_VOICES + 1 + 3;
@@ -202,6 +204,7 @@ pub fn add_audio(app: &mut App) {
         .add_systems(Startup, spawn_graph)
         .add_systems(Update, bus_volumes.in_set(AudioSet::Play));
     bank::add_bank(app);
+    stream::add_stream(app);
     cue::add_cues(app);
     play::add_play(app);
     voice::add_voices(app);
@@ -268,7 +271,7 @@ fn spawn_graph(mut commands: Commands) {
             ..default()
         },
     ));
-    // Full from the start: the four stems must all get a voice in the frame
+    // Full from the start: the sampled stems must all get a voice in the frame
     // they are queued, to start on the same instant.
     commands
         .spawn((

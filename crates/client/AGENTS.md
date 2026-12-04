@@ -38,7 +38,7 @@ same code. It also plays the tutorial and a practice match as a local game
 - `workbench/` — feature `workbench`: F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank` and previews a voice through `VoicePreview`). Each tab's Save writes into the file its defaults come from, through `source` (const literals, `toml_edit` for TOML): the workbench's only write paths into the repository. The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
 - `bench` — benchmark mode (`CITRONAD_BENCH_*`; `crates/perf`'s `client-frame`).
 - `theme` — design tokens; new UI uses them.
-- `audio/` — `bevy_seedling` graph (buses = pools; the music bus is two, stems through the music filter and stingers beside it), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table). Spec: `docs/specs/audio.md`.
+- `audio/` — `bevy_seedling` graph (buses = pools; the music bus is two, stems through the music filter and stingers beside it), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table), the streamed bed (`stream`: chunks through `platform::read_asset_range`, decoded per frame into a custom node; the only audio file never held whole). Spec: `docs/specs/audio.md`.
 
 ## Rules
 

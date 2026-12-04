@@ -19,6 +19,7 @@ use shared::{Arena, IsAlive, MatchPhase, MatchStatus, Player, Rubber, SimParams}
 use super::bank::{Bank, Change, Duck, Layers, Music, Sounds, States};
 use super::cue::Sfx;
 use super::play::Playing;
+use super::stream::{BedVolume, stream_bed};
 use super::voice::ramp;
 use super::{AudioSet, Bus, MusicFilter, OPEN_HZ, set_volume};
 use crate::menu::MenuState;
@@ -38,7 +39,9 @@ pub(super) fn add_music(app: &mut App) {
             Update,
             (
                 duck_levels.in_set(AudioSet::Cues),
-                (start_stems, direct_music).chain().in_set(AudioSet::Play),
+                (start_stems, direct_music, stream_bed)
+                    .chain()
+                    .in_set(AudioSet::Play),
             ),
         );
 }
@@ -234,13 +237,16 @@ pub struct MusicDirector {
     pub duel: bool,
     fade: Option<Fade>,
     phase: Option<MatchPhase>,
+    /// The sampled stems (re)started silent since the last step.
+    stems_started: bool,
 }
 
 impl MusicDirector {
     /// The level at `now` with `wanted` playing or on its way. A new state
     /// fades from what is heard now (a change still waiting for its line is
     /// dropped) and lands on its line of the grid; a round start (GO) and a
-    /// retuned bank land at once.
+    /// retuned bank land at once. Sampled stems that just started fade in from
+    /// silence; the bed, which plays on its own, keeps its level.
     fn step(
         &mut self,
         wanted: MusicState,
@@ -253,7 +259,7 @@ impl MusicDirector {
         let go = phase == Some(MatchPhase::Playing) && self.phase != phase;
         self.phase = phase;
         let fade = match self.fade {
-            Some(fade) if wanted == self.state && !retuned => fade,
+            Some(fade) if wanted == self.state && !retuned && !self.stems_started => fade,
             _ => {
                 let layers = wanted.layers(states);
                 let change = if go || retuned {
@@ -262,8 +268,12 @@ impl MusicDirector {
                     layers.change
                 };
                 self.state = wanted;
+                let mut from = self.fade.map_or(Level::SILENT, |fade| fade.level(now));
+                if self.stems_started {
+                    from.gains[BED + 1..].fill(0.0);
+                }
                 Fade {
-                    from: self.fade.map_or(Level::SILENT, |fade| fade.level(now)),
+                    from,
                     to: Level::of(layers),
                     at: clock.next(now, change),
                     secs: f64::from(layers.fade_ms) / 1000.0,
@@ -271,6 +281,7 @@ impl MusicDirector {
             }
         };
         self.fade = Some(fade);
+        self.stems_started = false;
         fade.level(now)
     }
 }
@@ -279,10 +290,14 @@ impl MusicDirector {
 #[derive(Component, Debug)]
 struct Stem(usize);
 
-/// Once every stem the bank names is loaded, start them all at one instant
-/// (one loaded late would play out of step), silent; the director fades in.
-/// Other stems named, a stem file replaced on disk (a playing sample keeps its
-/// old buffer) or another beat grid: the set stops and starts again.
+/// The bed's index in [`Level::gains`]. It is streamed (`stream.rs`), not a
+/// sampled stem: it starts on its own once its first chunk is in.
+const BED: usize = 0;
+
+/// Once every sampled stem the bank names is loaded, start them all at one
+/// instant (one loaded late would play out of step), silent; the director
+/// fades in. Other stems named, a stem file replaced on disk (a playing sample
+/// keeps its old buffer) or another beat grid: the set stops and starts again.
 fn start_stems(
     time: Res<Time<Audio>>,
     bank: Res<Bank>,
@@ -295,7 +310,8 @@ fn start_stems(
     mut commands: Commands,
 ) {
     let named = &bank.music.stems;
-    let files = [&named.bed, &named.pulse, &named.drums, &named.peak];
+    let none = String::new();
+    let files = [&none, &named.pulse, &named.drums, &named.peak];
     if !stems.is_empty() {
         let mut playing = [None; 4];
         for (_, stem, player) in &stems {
@@ -351,7 +367,7 @@ fn start_stems(
         ));
     }
     *clock = MusicClock::new(start.0, &bank.music);
-    director.fade = None;
+    director.stems_started = true;
     info!(bpm = bank.music.bpm, "Music started");
 }
 
@@ -370,6 +386,7 @@ fn direct_music(
     mut director: ResMut<MusicDirector>,
     stems: Query<(&Stem, &SampleEffects)>,
     mut volumes: Query<&mut VolumeNode, With<EffectOf>>,
+    mut bed: Query<&mut VolumeNode, (With<BedVolume>, Without<EffectOf>)>,
     mut filter: Single<&mut FastLowpassNode, With<MusicFilter>>,
 ) {
     let status = status.single().ok();
@@ -398,6 +415,9 @@ fn direct_music(
         if let Ok(mut node) = volumes.get_effect_mut(effects) {
             set_volume(&mut node, level.gains[stem.0] * duck);
         }
+    }
+    for mut node in &mut bed {
+        set_volume(&mut node, level.gains[BED] * duck);
     }
     let tense = bank.mix.duck.tension_cutoff_hz;
     let cutoff = if tense > 0.0 && tense < level.cutoff_hz {
@@ -711,6 +731,36 @@ mod tests {
     }
 
     #[test]
+    fn restarted_stems_fade_in_from_silence_and_the_bed_keeps_its_level() {
+        let states = States {
+            menu: Layers {
+                bed: 1.0,
+                pulse: 1.0,
+                change: Change::Bar,
+                fade_ms: 500,
+                ..default()
+            },
+            ..default()
+        };
+        let clock = clock();
+        let mut director = MusicDirector::default();
+        let menu = |d: &mut MusicDirector, now| {
+            d.step(MusicState::Menu, None, false, &states, &clock, now)
+        };
+        menu(&mut director, 10.0);
+        let heard = menu(&mut director, 20.0);
+        assert_eq!(heard, Level::of(&states.menu));
+
+        director.stems_started = true;
+        let restarted = menu(&mut director, 20.1);
+        assert_eq!(restarted.gains[BED], heard.gains[BED], "the bed plays on");
+        assert_eq!(restarted.gains[1], 0.0, "the stems start silent");
+        let fade = f64::from(states.menu.fade_ms) / 1000.0;
+        let line = clock.next(20.1, Change::Bar);
+        assert_eq!(menu(&mut director, line + fade), heard, "and fade in");
+    }
+
+    #[test]
     fn a_state_without_a_cutoff_is_open() {
         assert_eq!(Level::of(&Layers::default()).cutoff_hz, OPEN_HZ);
     }
@@ -771,7 +821,7 @@ mod tests {
         let mut samples = Assets::<AudioSample>::default();
         let rate = NonZeroU32::new(48_000).unwrap();
         let mut sounds = Sounds::default();
-        for file in ["bed.ogg", "pulse.ogg", "bed2.ogg"] {
+        for file in ["drums.ogg", "pulse.ogg", "drums2.ogg"] {
             let sample = samples.add(AudioSample::new(vec![vec![0.0; 4]], rate));
             sounds.0.insert(file.into(), sample);
         }
@@ -780,8 +830,10 @@ mod tests {
         world.insert_resource(sounds);
         let mut bank = shipped();
         bank.music.stems = crate::audio::bank::Stems {
+            // Streamed, never a sampled stem.
             bed: "bed.ogg".into(),
             pulse: "pulse.ogg".into(),
+            drums: "drums.ogg".into(),
             ..default()
         };
         world.insert_resource(bank);
@@ -803,7 +855,7 @@ mod tests {
         assert_eq!(stems(&mut world), 2, "the named stems start");
         plays_on(&mut world);
 
-        world.resource_mut::<Bank>().music.stems.bed = "bed2.ogg".into();
+        world.resource_mut::<Bank>().music.stems.drums = "drums2.ogg".into();
         restarts(&mut world);
         plays_on(&mut world);
         world.write_message(AssetEvent::<AudioSample>::Modified { id: pulse });

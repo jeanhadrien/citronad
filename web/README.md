@@ -40,6 +40,10 @@ Any static server works; the wasm needs `application/wasm`:
 python -m http.server 8080 --directory web/dist
 ```
 
+The music bed is streamed with HTTP Range requests. `http.server` ignores
+them, so locally the whole track is downloaded (the console warns). GitHub
+Pages honours them.
+
 Open `http://localhost:8080/?MANAGER_URL=http://localhost:3001`. Query
 parameters stand in for environment variables in the browser, **but only when
 the page is served from `localhost`, `*.localhost`, `127.0.0.1` or `[::1]`**.
