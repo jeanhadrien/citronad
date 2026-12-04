@@ -4,10 +4,10 @@
 //! to `127.0.0.1` so it is reachable only via SSH / loopback. Never exposes
 //! peer IP addresses or player names.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use serde::Serialize;
@@ -18,6 +18,7 @@ use crate::stats::{Anomaly, ServerStats, update_stats};
 pub const DEBUG_PORT_ENV: &str = "DEBUG_PORT";
 
 const IO_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_REQUEST_BYTES: usize = 4096;
 
 /// Read [`DEBUG_PORT_ENV`] from the process environment.
 pub fn port_from_env() -> Result<Option<u16>, String> {
@@ -69,6 +70,7 @@ pub struct DebugSnapshot {
     pub overruns: u64,
     pub bot_plan_p99_ms: f32,
     pub post_p99_ms: f32,
+    pub post_max_ms: f32,
     pub loop_gap_max_ms: f32,
     pub humans: u32,
     pub bots: u32,
@@ -89,7 +91,7 @@ impl DebugSnapshot {
         };
         Self {
             version: env!("CARGO_PKG_VERSION"),
-            protocol_id: shared::protocol::PROTOCOL_ID,
+            protocol_id: shared::protocol::session_protocol_id(tick_hz),
             tick_hz,
             uptime_secs: stats.uptime_secs,
             bot_valve_cap,
@@ -100,6 +102,7 @@ impl DebugSnapshot {
             overruns: stats.overruns,
             bot_plan_p99_ms: stats.bot_plan_p99_ms,
             post_p99_ms: stats.post_p99_ms,
+            post_max_ms: stats.post_max_ms,
             loop_gap_max_ms: stats.loop_gap_max_ms,
             humans: stats.humans,
             bots: stats.bots,
@@ -149,24 +152,85 @@ pub fn spawn(port: u16, snapshot: Arc<Mutex<DebugSnapshot>>) -> std::io::Result<
 }
 
 fn handle_connection(mut stream: TcpStream, snapshot: &Arc<Mutex<DebugSnapshot>>) {
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let mut reader = BufReader::new(&stream);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() {
+    let deadline = Instant::now() + IO_TIMEOUT;
+    let mut buf = [0_u8; MAX_REQUEST_BYTES];
+    let mut filled = 0;
+
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return;
+        };
+        if remaining.is_zero() {
+            return;
+        }
+        let _ = stream.set_read_timeout(Some(remaining));
+        match stream.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                filled += n;
+                let head = &buf[..filled];
+                if head.windows(4).any(|w| w == b"\r\n\r\n")
+                    || head.windows(2).any(|w| w == b"\n\n")
+                {
+                    break;
+                }
+                if filled == MAX_REQUEST_BYTES {
+                    write_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        "",
+                        "text/plain",
+                        b"bad request\n",
+                        false,
+                    );
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+
+    if filled == 0 {
         return;
     }
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let target = parts.next().unwrap_or("");
+    let raw = String::from_utf8_lossy(&buf[..filled]);
+    let first_line = raw.lines().next().unwrap_or("").trim_end_matches('\r');
+    let mut parts = first_line.split_whitespace();
+    let (Some(method), Some(target), Some(version), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        write_response(
+            &mut stream,
+            "400 Bad Request",
+            "",
+            "text/plain",
+            b"bad request\n",
+            false,
+        );
+        return;
+    };
+    if !version.starts_with("HTTP/") {
+        write_response(
+            &mut stream,
+            "400 Bad Request",
+            "",
+            "text/plain",
+            b"bad request\n",
+            false,
+        );
+        return;
+    }
     let path = target.split('?').next().unwrap_or(target);
 
     if method != "GET" {
         write_response(
             &mut stream,
             "405 Method Not Allowed",
+            "Allow: GET\r\n",
             "text/plain",
             b"method not allowed\n",
+            method == "HEAD",
         );
         return;
     }
@@ -176,24 +240,40 @@ fn handle_connection(mut stream: TcpStream, snapshot: &Arc<Mutex<DebugSnapshot>>
                 let guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
                 serde_json::to_vec(&*guard).unwrap_or_else(|_| b"{}".to_vec())
             };
-            write_response(&mut stream, "200 OK", "application/json", &body);
+            write_response(&mut stream, "200 OK", "", "application/json", &body, false);
         }
         "/healthz" => {
-            write_response(&mut stream, "200 OK", "text/plain", b"ok\n");
+            write_response(&mut stream, "200 OK", "", "text/plain", b"ok\n", false);
         }
         _ => {
-            write_response(&mut stream, "404 Not Found", "text/plain", b"not found\n");
+            write_response(
+                &mut stream,
+                "404 Not Found",
+                "",
+                "text/plain",
+                b"not found\n",
+                false,
+            );
         }
     }
 }
 
-fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
+fn write_response(
+    stream: &mut TcpStream,
+    status: &str,
+    extra_headers: &str,
+    content_type: &str,
+    body: &[u8],
+    head_only: bool,
+) {
+    let content_len = if head_only { 0 } else { body.len() };
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+        "HTTP/1.1 {status}\r\n{extra_headers}Content-Type: {content_type}\r\nContent-Length: {content_len}\r\nConnection: close\r\n\r\n"
     );
     let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body);
+    if !head_only {
+        let _ = stream.write_all(body);
+    }
     let _ = stream.flush();
 }
 
@@ -273,11 +353,12 @@ mod tests {
                 humans: 2,
                 bots: 5,
                 post_p99_ms: 0.35,
+                post_max_ms: 1.8,
                 loop_gap_max_ms: 1.4,
                 max_trail_corners: 18,
                 ..Default::default()
             },
-            120.0,
+            60.0,
             None,
         )));
         let addr = spawn(0, snapshot).unwrap();
@@ -288,7 +369,12 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(json["humans"], 2);
         assert_eq!(json["bots"], 5);
-        assert_eq!(json["tick_hz"], 120.0);
+        assert_eq!(json["tick_hz"], 60.0);
+        assert_eq!(
+            json["protocol_id"],
+            shared::protocol::session_protocol_id(60.0)
+        );
+        assert_eq!(json["post_max_ms"], 1.8);
         assert_eq!(json["max_trail_corners"], 18);
         assert!(json.get("per_link").is_some());
         assert!(json.get("recent_anomalies").is_some());
@@ -300,5 +386,60 @@ mod tests {
 
         let (head, _) = http_get(addr, "/unknown");
         assert!(head.starts_with("HTTP/1.1 404 Not Found"), "{head}");
+
+        // Immediate EOF closes without writing a 405 response.
+        {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).unwrap();
+            assert!(raw.is_empty(), "expected silent close, got {raw:?}");
+        }
+
+        // HEAD returns 405 with Allow: GET and an empty body.
+        {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            write!(stream, "HEAD /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            stream.flush().unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).unwrap();
+            let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+            assert!(
+                head.starts_with("HTTP/1.1 405 Method Not Allowed"),
+                "{head}"
+            );
+            assert!(head.contains("Allow: GET"), "{head}");
+            assert!(body.is_empty(), "HEAD must have empty body: {body:?}");
+        }
+
+        // POST returns 405 with Allow: GET.
+        {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            write!(
+                stream,
+                "POST /debug/stats HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            )
+            .unwrap();
+            stream.flush().unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).unwrap();
+            let (head, _) = raw.split_once("\r\n\r\n").unwrap();
+            assert!(
+                head.starts_with("HTTP/1.1 405 Method Not Allowed"),
+                "{head}"
+            );
+            assert!(head.contains("Allow: GET"), "{head}");
+        }
+
+        // Malformed request line returns 400.
+        {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            write!(stream, "GET /healthz\r\n\r\n").unwrap();
+            stream.flush().unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).unwrap();
+            let (head, _) = raw.split_once("\r\n\r\n").unwrap();
+            assert!(head.starts_with("HTTP/1.1 400 Bad Request"), "{head}");
+        }
     }
 }

@@ -193,7 +193,10 @@ pub fn add_fog(app: &mut App) {
 
 #[cfg(debug_assertions)]
 fn toggle_debug_off(keys: Res<ButtonInput<KeyCode>>, mut off: ResMut<FogDebugOff>) {
-    if keys.just_pressed(KeyCode::F3) {
+    if keys.just_pressed(KeyCode::F3)
+        && !keys.pressed(KeyCode::ShiftLeft)
+        && !keys.pressed(KeyCode::ShiftRight)
+    {
         off.0 = !off.0;
     }
 }

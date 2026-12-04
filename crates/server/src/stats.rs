@@ -271,8 +271,10 @@ pub struct ServerStats {
     pub rtt_max_ms: f32,
     pub jitter_p50_ms: f32,
     pub bot_plan_p99_ms: f32,
-    /// `PostUpdate` duration 99th percentile (serialization + transport).
+    /// `PostUpdate` duration 99th percentile (serialization + transport) on tick-bearing frames.
     pub post_p99_ms: f32,
+    /// Max `PostUpdate` duration across all frames in the period.
+    pub post_max_ms: f32,
     /// Max wall-clock gap between consecutive `First` runs in the period.
     pub loop_gap_max_ms: f32,
     /// Max `Trail.0.len()` across alive riders at the period fold.
@@ -335,6 +337,8 @@ pub struct Samples {
     bot_plan_ms: Vec<f32>,
     post_started: Option<Instant>,
     post_ms: Vec<f32>,
+    post_max_ms: f32,
+    had_tick: bool,
     last_frame: Option<Instant>,
     loop_gap_max_ms: f32,
     overruns: u64,
@@ -359,6 +363,8 @@ impl Samples {
             bot_plan_ms: Vec::new(),
             post_started: None,
             post_ms: Vec::new(),
+            post_max_ms: 0.0,
+            had_tick: false,
             last_frame: None,
             loop_gap_max_ms: 0.0,
             overruns: 0,
@@ -434,6 +440,7 @@ pub fn add(app: &mut App) {
                 .before(end_post),
             end_post
                 .after(LinkSystems::Send)
+                .after(aeronet_io::IoSystems::Flush)
                 .after(bevy_replicon::server::ServerSystems::SendPackets)
                 .after(crate::session::close_sessions),
         ),
@@ -470,11 +477,15 @@ fn end_post(mut samples: ResMut<Samples>) {
         return;
     };
     let ms = started.elapsed().as_secs_f32() * 1000.0;
-    push_capped(&mut samples.post_ms, ms, POST_SAMPLE_CAP);
+    samples.post_max_ms = samples.post_max_ms.max(ms);
+    if std::mem::take(&mut samples.had_tick) {
+        push_capped(&mut samples.post_ms, ms, POST_SAMPLE_CAP);
+    }
 }
 
 fn start_tick(mut samples: ResMut<Samples>) {
     samples.tick_started = Some(Instant::now());
+    samples.had_tick = true;
 }
 
 fn end_tick(mut samples: ResMut<Samples>) {
@@ -564,7 +575,8 @@ pub fn update_stats(
     let tick_max_ms = ticks.last().copied().unwrap_or(0.0);
     let bot_max_ms = plans.last().copied().unwrap_or(0.0);
     let post_p99_ms = percentile(&posts, 0.99);
-    let post_max_ms = posts.last().copied().unwrap_or(0.0);
+    let post_max_ms =
+        std::mem::take(&mut samples.post_max_ms).max(posts.last().copied().unwrap_or(0.0));
     let human_count = humans.iter().count() as u32;
     let bot_count = bots.iter().count() as u32;
     let max_trail_corners = trails
@@ -575,7 +587,9 @@ pub fn update_stats(
         .unwrap_or(0);
 
     let mut recent_anomalies = std::mem::take(&mut stats.recent_anomalies);
-    if tick_max_ms > SLOW_TICK_BUDGET_MULT * samples.budget_ms || loop_gap_max_ms > SLOW_LOOP_GAP_MS
+    if tick_max_ms > SLOW_TICK_BUDGET_MULT * samples.budget_ms
+        || post_max_ms > SLOW_TICK_BUDGET_MULT * samples.budget_ms
+        || loop_gap_max_ms > SLOW_LOOP_GAP_MS
     {
         push_anomaly(
             &mut recent_anomalies,
@@ -600,23 +614,26 @@ pub fn update_stats(
         }
     }
 
-    let (max_bytes_out, max_packets_out, max_frags_out) =
-        per_link
-            .iter()
-            .fold((0_u32, 0_u32, 0_u32), |(bytes, pkts, frags), link| {
-                (
-                    bytes.max(link.bytes_out_per_sec),
-                    pkts.max(link.packets_out_per_sec),
-                    frags.max(link.fragments_out_per_sec),
-                )
-            });
-    if max_bytes_out > TRAFFIC_SPIKE_BYTES_OUT || max_frags_out > TRAFFIC_SPIKE_FRAGMENTS_OUT {
+    if let Some(offending) = per_link
+        .iter()
+        .filter(|link| {
+            link.bytes_out_per_sec > TRAFFIC_SPIKE_BYTES_OUT
+                || link.fragments_out_per_sec > TRAFFIC_SPIKE_FRAGMENTS_OUT
+        })
+        .max_by_key(|link| {
+            (
+                link.fragments_out_per_sec > TRAFFIC_SPIKE_FRAGMENTS_OUT,
+                link.bytes_out_per_sec,
+                link.fragments_out_per_sec,
+            )
+        })
+    {
         push_anomaly(
             &mut recent_anomalies,
             Anomaly::TrafficSpike {
                 at_uptime_s: now,
-                bytes_out_per_sec: max_bytes_out,
-                fragments_out_per_sec: max_frags_out,
+                bytes_out_per_sec: offending.bytes_out_per_sec,
+                fragments_out_per_sec: offending.fragments_out_per_sec,
                 max_trail_corners,
             },
         );
@@ -626,9 +643,9 @@ pub fn update_stats(
             ANOMALY_LOG_COOLDOWN_SECS,
         ) {
             tracing::warn!(
-                bytes_out_per_sec = max_bytes_out,
-                packets_out_per_sec = max_packets_out,
-                fragments_out_per_sec = max_frags_out,
+                bytes_out_per_sec = offending.bytes_out_per_sec,
+                packets_out_per_sec = offending.packets_out_per_sec,
+                fragments_out_per_sec = offending.fragments_out_per_sec,
                 max_trail_corners,
                 "Server traffic or fragmentation spike"
             );
@@ -651,6 +668,7 @@ pub fn update_stats(
         jitter_p50_ms: percentile(&sorted(&jitter_ms), 0.5),
         bot_plan_p99_ms: percentile(&plans, 0.99),
         post_p99_ms,
+        post_max_ms,
         loop_gap_max_ms,
         max_trail_corners,
         recent_anomalies,
@@ -881,5 +899,63 @@ mod tests {
             6.0,
             ANOMALY_LOG_COOLDOWN_SECS
         ));
+    }
+
+    #[test]
+    fn post_max_alone_triggers_slow_tick_and_traffic_spike_picks_one_link() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Samples>();
+        app.init_resource::<ServerStats>();
+        app.add_systems(Update, update_stats);
+        app.update();
+        app.world_mut().spawn((
+            ClientOf,
+            RemoteId(PeerId::Local(1)),
+            Connected,
+            Link::default(),
+            LinkTraffic {
+                bytes_in: 0,
+                bytes_out: 60_000,
+                packets_in: 0,
+                packets_out: 60,
+                fragments_out: 0,
+                since: 0.0,
+            },
+        ));
+        app.world_mut().spawn((
+            ClientOf,
+            RemoteId(PeerId::Local(2)),
+            Connected,
+            Link::default(),
+            LinkTraffic {
+                bytes_in: 0,
+                bytes_out: 40_000,
+                packets_in: 0,
+                packets_out: 50,
+                fragments_out: 50,
+                since: 0.0,
+            },
+        ));
+        app.world_mut().resource_mut::<Samples>().post_max_ms = 40.0;
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        app.update();
+
+        let stats = app.world().resource::<ServerStats>();
+        assert_eq!(stats.post_max_ms, 40.0);
+        assert!(stats.recent_anomalies.iter().any(|a| matches!(
+            a,
+            Anomaly::SlowTick { post_ms, .. } if *post_ms == 40.0
+        )));
+        // Link 2 has fragments_out_per_sec > 30, so it wins; its own bytes_out_per_sec
+        // (~36k) is recorded rather than Link 1's (~54k).
+        assert!(stats.recent_anomalies.iter().any(|a| matches!(
+            a,
+            Anomaly::TrafficSpike {
+                bytes_out_per_sec,
+                fragments_out_per_sec,
+                ..
+            } if *fragments_out_per_sec > 30 && *bytes_out_per_sec < 45_000
+        )));
     }
 }

@@ -303,15 +303,19 @@ fn graph(
 
 #[derive(Serialize)]
 struct SeriesSummary {
-    min: f32,
-    p50: f32,
-    p95: f32,
-    max: f32,
-    samples: Vec<f32>,
+    min: f64,
+    p50: f64,
+    p95: f64,
+    max: f64,
+    samples: Vec<f64>,
 }
 
-fn round1(v: f32) -> f32 {
-    (v * 10.0).round() / 10.0
+fn round1(v: f32) -> f64 {
+    (f64::from(v) * 10.0).round() / 10.0
+}
+
+fn round2(v: f32) -> f64 {
+    (f64::from(v) * 100.0).round() / 100.0
 }
 
 fn summarize_series<'a>(values: impl Iterator<Item = &'a f32>) -> Option<SeriesSummary> {
@@ -358,10 +362,10 @@ pub fn diagnostic_bundle(
 ) -> String {
     let server_json = server.latest.map(|f| {
         serde_json::json!({
-            "tick_p50_ms": f.tick_p50_ms(),
-            "tick_p99_ms": f.tick_p99_ms(),
-            "bot_p99_ms": f.bot_p99_ms(),
-            "loop_gap_max_ms": f.loop_gap_max_ms(),
+            "tick_p50_ms": round2(f.tick_p50_ms()),
+            "tick_p99_ms": round2(f.tick_p99_ms()),
+            "bot_p99_ms": round2(f.bot_p99_ms()),
+            "loop_gap_max_ms": round1(f.loop_gap_max_ms()),
             "overruns": f.overruns,
             "humans": f.humans,
             "bots": f.bots,
@@ -377,43 +381,69 @@ pub fn diagnostic_bundle(
         .iter()
         .map(|&b| b / 1000.0)
         .collect();
-    let bundle = serde_json::json!({
-        "session": session,
-        "version": env!("CARGO_PKG_VERSION"),
-        "tick_hz": tick_hz,
-        "frame": {
-            "fps": round1(frame.fps as f32),
-            "ms": round1(frame.frame_ms as f32),
-            "p99_ms": round1(frame.frame_p99_ms as f32),
-            "hitches": frame.hitches,
-        },
-        "net": {
-            "connected": net.connected,
-            "rtt_ms": net.rtt.as_millis(),
-            "jitter_ms": net.jitter.as_millis(),
-            "up_loss_pct": round1(net.loss * 100.0),
-            "rollbacks": net.rollbacks,
-            "rollbacks_per_sec": round1(net.rollbacks_per_sec),
-            "rollback_depth": net.rollback_depth.map(round1),
-            "resyncs": net.resyncs,
-            "resyncs_per_sec": round1(net.resyncs_per_sec),
-            "last_resync_delta": net.last_resync_delta,
-            "turns": {
-                "on_time": net.turns.on_time,
-                "applied_late": net.turns.applied_late,
-                "rejected_late": net.turns.rejected_late,
-                "rejected_other": net.turns.rejected_other,
-            },
-            "local_trail_corners": net.local_trail_corners,
-        },
-        "server": server_json,
-        "history": {
-            "frame_ms": summarize_series(history.frame_ms.iter()),
-            "ping_ms": summarize_series(history.ping_ms.iter()),
-            "server_out_kbs": summarize_series(server_out_kbs.iter()),
-        },
+    let frame_json = serde_json::json!({
+        "fps": round1(frame.fps as f32),
+        "ms": round1(frame.frame_ms as f32),
+        "p99_ms": round1(frame.frame_p99_ms as f32),
+        "hitches": frame.hitches,
     });
-    serde_json::to_string_pretty(&bundle).unwrap_or_default()
+    let net_json = serde_json::json!({
+        "connected": net.connected,
+        "rtt_ms": net.rtt.as_millis(),
+        "jitter_ms": net.jitter.as_millis(),
+        "up_loss_pct": round1(net.loss * 100.0),
+        "rollbacks": net.rollbacks,
+        "rollbacks_per_sec": round1(net.rollbacks_per_sec),
+        "rollback_depth": net.rollback_depth.map(round1),
+        "resyncs": net.resyncs,
+        "resyncs_per_sec": round1(net.resyncs_per_sec),
+        "last_resync_delta": net.last_resync_delta,
+        "turns": {
+            "on_time": net.turns.on_time,
+            "applied_late": net.turns.applied_late,
+            "rejected_late": net.turns.rejected_late,
+            "rejected_other": net.turns.rejected_other,
+        },
+        "local_trail_corners": net.local_trail_corners,
+    });
+    let s = |v: &serde_json::Value| serde_json::to_string(v).unwrap_or_else(|_| "null".to_owned());
+    let opt_series = |ser: Option<SeriesSummary>| {
+        ser.and_then(|v| serde_json::to_string(&v).ok())
+            .unwrap_or_else(|| "null".to_owned())
+    };
+    let mut lines = vec![
+        "{".to_owned(),
+        format!(
+            "  \"session\": {}, \"version\": {}, \"tick_hz\": {tick_hz},",
+            s(&serde_json::json!(session)),
+            s(&serde_json::json!(env!("CARGO_PKG_VERSION"))),
+        ),
+        format!("  \"frame\": {},", s(&frame_json)),
+        format!("  \"net\": {},", s(&net_json)),
+        format!(
+            "  \"server\": {},",
+            server_json.as_ref().map_or_else(|| "null".to_owned(), s)
+        ),
+    ];
+    if net.connected && server.latest.is_none() {
+        lines.push("  \"server_note\": \"open F3 Full to capture server figures\",".to_owned());
+    }
+    lines.push("  \"history\": {".to_owned());
+    lines.push(format!(
+        "    \"frame_ms\": {},",
+        opt_series(summarize_series(history.frame_ms.iter()))
+    ));
+    lines.push(format!(
+        "    \"ping_ms\": {},",
+        opt_series(summarize_series(history.ping_ms.iter()))
+    ));
+    lines.push(format!(
+        "    \"server_out_kbs\": {}",
+        opt_series(summarize_series(server_out_kbs.iter()))
+    ));
+    lines.push("  }".to_owned());
+    lines.push("}".to_owned());
+    lines.join("\n")
 }
 
 pub fn perf_overlay_ui(
@@ -682,11 +712,14 @@ mod tests {
             history.frame_ms.push_back(i as f32);
         }
         let raw = diagnostic_bundle(SESSION, 120.0, &frame, &net, &server, &history);
+        assert!(raw.lines().count() <= 30, "expected compact bundle:\n{raw}");
+        assert!(!raw.contains("8.300000"), "f32 widening leak:\n{raw}");
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["session"], SESSION);
         assert_eq!(parsed["tick_hz"], 120.0);
         assert_eq!(parsed["net"]["resyncs"], 2);
         assert_eq!(parsed["net"]["local_trail_corners"], 14);
+        assert!(parsed["server_note"].as_str().unwrap().contains("F3 Full"));
         let samples = parsed["history"]["frame_ms"]["samples"].as_array().unwrap();
         assert_eq!(samples.len(), BUNDLE_SPARKLINE_POINTS);
     }

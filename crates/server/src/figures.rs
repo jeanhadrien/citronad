@@ -1,8 +1,7 @@
 //! Server figures for the links that ask for them (the client's `Full`
-//! performance overlay): a link subscribes with `FiguresSubscription`, and
-//! then gets one `ServerFigures` per stats period, built from [`ServerStats`]
-//! and nothing else. A link that never subscribes costs nothing: no
-//! component, no byte counting, no message.
+//! performance overlay): `LinkTraffic` counts payload bytes, packets, and
+//! outbound fragments on every admitted link, while `FiguresSubscriber` marks
+//! the links that subscribed to receive one `ServerFigures` per stats period.
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
@@ -63,12 +62,16 @@ impl LinkTraffic {
     }
 
     /// Rates per second since `since`, then start a new count at `now`.
+    /// Clamps the divisor to [`crate::stats::STATS_PERIOD_SECS`] so a link
+    /// admitted just before a stats fold does not extrapolate its initial
+    /// join burst into an artificial spike.
     pub fn take_rates(&mut self, now: f64) -> TrafficRates {
         let span = now - self.since;
+        let denom = span.max(crate::stats::STATS_PERIOD_SECS);
         let rate = |count: u64| {
             if span > 0.0 {
                 // Float to int saturates: a rate never wraps.
-                (count as f64 / span).round() as u32
+                (count as f64 / denom).round() as u32
             } else {
                 0
             }
@@ -349,6 +352,18 @@ mod tests {
             TrafficRates::default(),
             "empty span"
         );
+    }
+
+    #[test]
+    fn sub_period_burst_is_not_extrapolated() {
+        let mut traffic = LinkTraffic::new(10.0);
+        traffic.bytes_out = 1_500;
+        traffic.packets_out = 3;
+        traffic.fragments_out = 1;
+        let rates = traffic.take_rates(10.005);
+        assert_eq!(rates.bytes_out_per_sec, 1_500);
+        assert_eq!(rates.packets_out_per_sec, 3);
+        assert_eq!(rates.fragments_out_per_sec, 1);
     }
 
     #[test]

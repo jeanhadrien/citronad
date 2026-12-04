@@ -22,8 +22,8 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use lightyear::prelude::{
-    Client, Connected, Link, MessageReceiver, MessageSender, PredictionMetrics, SyncEvent,
-    Transport, client::InputTimelineConfig,
+    Client, Connected, InputTimeline, IsSynced, Link, MessageReceiver, MessageSender,
+    PredictionMetrics, SyncEvent, Transport, client::InputTimelineConfig,
 };
 use shared::protocol::{FiguresSubscription, ServerFigures, SessionChannel};
 
@@ -87,7 +87,7 @@ pub struct NetStats {
     pub resyncs_per_sec: f32,
     /// Tick delta of the most recent timeline resync on this connection.
     pub last_resync_delta: Option<i32>,
-    /// Own rider's `Trail.0.len()` (0 when dead or offline).
+    /// Own rider's `Trail.0.len()` (0 when dead or no local rider).
     pub local_trail_corners: u32,
     /// Turn verdicts by outcome on this connection (a sample, see
     /// [`TurnTally`]; reset with the session).
@@ -119,13 +119,13 @@ impl ResyncState {
     }
 
     pub fn sync_link(&mut self, live_link: Option<Entity>) {
-        if let Some(live) = live_link
-            && self.link.is_some_and(|prev| prev != live)
-        {
-            self.link = Some(live);
-            self.total = 0;
-            self.last_delta = None;
-            self.timestamps.clear();
+        match live_link {
+            None => *self = Self::default(),
+            Some(live) if self.link.is_some_and(|prev| prev != live) => {
+                *self = Self::default();
+                self.link = Some(live);
+            }
+            Some(_) => {}
         }
     }
 
@@ -145,12 +145,17 @@ impl ResyncState {
     }
 }
 
-/// Observer that records each `InputTimelineConfig` resync into [`ResyncState`].
+/// Observer that records each `InputTimelineConfig` resync into [`ResyncState`],
+/// ignoring the initial connect sync before `IsSynced<InputTimeline>` is present.
 pub fn record_timeline_resync(
     event: On<SyncEvent<InputTimelineConfig>>,
+    synced: Query<(), With<IsSynced<InputTimeline>>>,
     time: Res<Time<Real>>,
     mut resyncs: ResMut<ResyncState>,
 ) {
+    if !synced.contains(event.entity) {
+        return;
+    }
     resyncs.record(event.entity, time.elapsed_secs_f64(), event.tick_delta);
 }
 
@@ -333,16 +338,20 @@ fn update_graph_history(
     }
     if net.connected {
         GraphHistory::push(&mut history.ping_ms, net.rtt.as_secs_f32() * 1000.0);
-        if let Some(remote) = remote
-            && remote.arrivals != *last_arrivals
-        {
-            *last_arrivals = remote.arrivals;
-            if let Some(figures) = remote.latest {
-                GraphHistory::push_capped(
-                    &mut history.bytes_out_history,
-                    figures.bytes_out_per_sec as f32,
-                    SERVER_HISTORY_SAMPLES,
-                );
+        if let Some(remote) = remote.as_deref() {
+            if remote.latest.is_none() {
+                if !history.bytes_out_history.is_empty() {
+                    history.bytes_out_history.clear();
+                }
+            } else if remote.arrivals != *last_arrivals {
+                *last_arrivals = remote.arrivals;
+                if let Some(figures) = remote.latest {
+                    GraphHistory::push_capped(
+                        &mut history.bytes_out_history,
+                        figures.bytes_out_per_sec as f32,
+                        SERVER_HISTORY_SAMPLES,
+                    );
+                }
             }
         }
     } else {
@@ -714,8 +723,15 @@ mod tests {
         world.init_resource::<ResyncState>();
         world.add_observer(record_timeline_resync);
 
-        let a = entity(10);
-        let b = entity(11);
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        // Initial connect sync (before IsSynced<InputTimeline>) is ignored.
+        world.trigger(SyncEvent::<InputTimelineConfig>::new(a, 100));
+        assert_eq!(world.resource::<ResyncState>().total, 0);
+
+        world
+            .entity_mut(a)
+            .insert(IsSynced::<InputTimeline>::default());
         world.trigger(SyncEvent::<InputTimelineConfig>::new(a, 3));
         world.trigger(SyncEvent::<InputTimelineConfig>::new(a, -2));
 
@@ -729,6 +745,12 @@ mod tests {
         );
 
         resyncs.sync_link(Some(b));
+        assert_eq!(resyncs.total, 0);
+        assert_eq!(resyncs.last_delta, None);
+
+        resyncs.record(b, 1.0, 5);
+        assert_eq!(resyncs.total, 1);
+        resyncs.sync_link(None);
         assert_eq!(resyncs.total, 0);
         assert_eq!(resyncs.last_delta, None);
     }
@@ -758,6 +780,16 @@ mod tests {
         let history = &world.resource::<GraphHistory>().bytes_out_history;
         assert_eq!(history.len(), SERVER_HISTORY_SAMPLES);
         assert_eq!(history.front(), Some(&600.0));
+
+        // Leaving Full (remote.latest = None) clears server_out_kbs even while connected.
+        world.resource_mut::<RemoteServerStats>().latest = None;
+        schedule.run(&mut world);
+        assert!(
+            world
+                .resource::<GraphHistory>()
+                .bytes_out_history
+                .is_empty()
+        );
 
         world.resource_mut::<NetStats>().connected = false;
         schedule.run(&mut world);
