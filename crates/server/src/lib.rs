@@ -11,6 +11,7 @@ pub mod bot;
 pub mod budget;
 pub mod chat;
 pub mod config;
+pub mod debug_http;
 pub mod elimination;
 pub mod embedded;
 pub mod figures;

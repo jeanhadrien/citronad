@@ -288,7 +288,7 @@ pub(crate) fn handle_hello(
                 commands
                     .entity(link)
                     .remove::<AwaitingHello>()
-                    .insert(ReplicationSender);
+                    .insert((ReplicationSender, crate::figures::LinkTraffic::new(now)));
                 refresh_link_visibility(&mut commands, link);
                 let rider = spawn_human(
                     &mut commands,

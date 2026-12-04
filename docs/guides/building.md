@@ -54,6 +54,7 @@ The official config plays five 90-second last-standing rounds. Other files there
 | `BENCH_BMF` | unset | With `BENCH_MATCHES`: where the BMF goes. |
 | `CITRONAD_BOT_DEBUG` | unset | Truthy: replicate bot decision snapshots for the client debug overlay (extra bandwidth; not for public servers). |
 | `RUST_LOG` | `info` | Standard Bevy/tracing filter. |
+| `DEBUG_PORT` | unset | Localhost-only HTTP debug port (`127.0.0.1:<DEBUG_PORT>`): serves `/debug/stats` (JSON) and `/healthz`. Unset or `0` disables it. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL for metrics and WARN/ERROR logs (production: `https://telemetry.citron.ad`, once deployed). Unset: telemetry fully off. See `docs/guides/dev.md` § Telemetry. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | unset | Headers for the collector, e.g. `authorization=Bearer <token>`. A secret: env only, never logged. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Milliseconds between metric exports. |

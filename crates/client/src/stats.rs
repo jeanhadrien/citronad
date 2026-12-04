@@ -22,7 +22,8 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use lightyear::prelude::{
-    Client, Connected, Link, MessageReceiver, MessageSender, PredictionMetrics, Transport,
+    Client, Connected, Link, MessageReceiver, MessageSender, PredictionMetrics, SyncEvent,
+    Transport, client::InputTimelineConfig,
 };
 use shared::protocol::{FiguresSubscription, ServerFigures, SessionChannel};
 
@@ -41,6 +42,8 @@ pub const HITCH_MS: f64 = 25.0;
 pub(crate) const FRAME_PERCENTILE: f64 = 0.99;
 /// Window (seconds) of the rollback rate and depth.
 pub const ROLLBACK_WINDOW_SECS: f64 = 5.0;
+/// Samples kept for the server's outbound bandwidth history (~30 s at 1 Hz).
+pub const SERVER_HISTORY_SAMPLES: usize = 30;
 
 /// Frame figures, from `FrameTimeDiagnosticsPlugin`.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -78,6 +81,14 @@ pub struct NetStats {
     /// Mean ticks re-simulated per rollback over [`ROLLBACK_WINDOW_SECS`];
     /// `None` without a rollback in the window.
     pub rollback_depth: Option<f32>,
+    /// Timeline resyncs on this connection.
+    pub resyncs: u32,
+    /// Timeline resyncs per second over [`ROLLBACK_WINDOW_SECS`].
+    pub resyncs_per_sec: f32,
+    /// Tick delta of the most recent timeline resync on this connection.
+    pub last_resync_delta: Option<i32>,
+    /// Own rider's `Trail.0.len()` (0 when dead or offline).
+    pub local_trail_corners: u32,
     /// Turn verdicts by outcome on this connection (a sample, see
     /// [`TurnTally`]; reset with the session).
     pub turns: TurnTally,
@@ -85,23 +96,88 @@ pub struct NetStats {
     pub turns_since_launch: TurnTally,
 }
 
+/// Tracks `InputTimelineConfig` resync events for the active client link.
+#[derive(Resource, Debug, Default)]
+pub struct ResyncState {
+    link: Option<Entity>,
+    total: u32,
+    last_delta: Option<i32>,
+    timestamps: VecDeque<f64>,
+}
+
+impl ResyncState {
+    pub fn record(&mut self, link: Entity, now: f64, delta: i32) {
+        if self.link.is_some_and(|prev| prev != link) {
+            self.total = 0;
+            self.last_delta = None;
+            self.timestamps.clear();
+        }
+        self.link = Some(link);
+        self.total = self.total.saturating_add(1);
+        self.last_delta = Some(delta);
+        self.timestamps.push_back(now);
+    }
+
+    pub fn sync_link(&mut self, live_link: Option<Entity>) {
+        if let Some(live) = live_link
+            && self.link.is_some_and(|prev| prev != live)
+        {
+            self.link = Some(live);
+            self.total = 0;
+            self.last_delta = None;
+            self.timestamps.clear();
+        }
+    }
+
+    pub fn rate(&mut self, now: f64, window_secs: f64) -> f32 {
+        while self
+            .timestamps
+            .front()
+            .is_some_and(|&t| t < now - window_secs)
+        {
+            self.timestamps.pop_front();
+        }
+        if window_secs > 0.0 {
+            (self.timestamps.len() as f64 / window_secs) as f32
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Observer that records each `InputTimelineConfig` resync into [`ResyncState`].
+pub fn record_timeline_resync(
+    event: On<SyncEvent<InputTimelineConfig>>,
+    time: Res<Time<Real>>,
+    mut resyncs: ResMut<ResyncState>,
+) {
+    resyncs.record(event.entity, time.elapsed_secs_f64(), event.tick_delta);
+}
+
 /// Samples kept per graph series: one per frame, so a few seconds.
 pub const GRAPH_SAMPLES: usize = 240;
 
-/// The last [`GRAPH_SAMPLES`] frame times and pings (ms), oldest first.
+/// The last [`GRAPH_SAMPLES`] frame times and pings (ms), oldest first,
+/// plus the last [`SERVER_HISTORY_SAMPLES`] server outbound byte rates.
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct GraphHistory {
     pub frame_ms: VecDeque<f32>,
     /// Only while connected; cleared offline.
     pub ping_ms: VecDeque<f32>,
+    /// Server `bytes_out_per_sec` samples; cleared offline.
+    pub bytes_out_history: VecDeque<f32>,
 }
 
 impl GraphHistory {
-    fn push(series: &mut VecDeque<f32>, value: f32) {
-        if series.len() == GRAPH_SAMPLES {
+    fn push_capped(series: &mut VecDeque<f32>, value: f32, cap: usize) {
+        if series.len() == cap {
             series.pop_front();
         }
         series.push_back(value);
+    }
+
+    fn push(series: &mut VecDeque<f32>, value: f32) {
+        Self::push_capped(series, value, GRAPH_SAMPLES);
     }
 }
 
@@ -164,7 +240,10 @@ pub fn add_stats(app: &mut App) {
     app.init_resource::<PerfParams>();
     app.init_resource::<FrameStats>();
     app.init_resource::<NetStats>();
+    app.init_resource::<ResyncState>();
+    app.init_resource::<crate::render::perf::DiagnosticCopy>();
     app.init_resource::<GraphHistory>();
+    app.add_observer(record_timeline_resync);
     // PostUpdate: after this frame's measurement (Update) is in the store.
     app.add_systems(
         PostUpdate,
@@ -242,6 +321,8 @@ fn receive_server_figures(
 fn update_graph_history(
     store: Res<DiagnosticsStore>,
     net: Res<NetStats>,
+    remote: Option<Res<RemoteServerStats>>,
+    mut last_arrivals: Local<u32>,
     mut history: ResMut<GraphHistory>,
 ) {
     if let Some(ms) = store
@@ -252,8 +333,25 @@ fn update_graph_history(
     }
     if net.connected {
         GraphHistory::push(&mut history.ping_ms, net.rtt.as_secs_f32() * 1000.0);
-    } else if !history.ping_ms.is_empty() {
-        history.ping_ms.clear();
+        if let Some(remote) = remote
+            && remote.arrivals != *last_arrivals
+        {
+            *last_arrivals = remote.arrivals;
+            if let Some(figures) = remote.latest {
+                GraphHistory::push_capped(
+                    &mut history.bytes_out_history,
+                    figures.bytes_out_per_sec as f32,
+                    SERVER_HISTORY_SAMPLES,
+                );
+            }
+        }
+    } else {
+        if !history.ping_ms.is_empty() {
+            history.ping_ms.clear();
+        }
+        if !history.bytes_out_history.is_empty() {
+            history.bytes_out_history.clear();
+        }
     }
 }
 
@@ -388,28 +486,42 @@ pub fn accumulate_turns(launch: &mut TurnTally, last: TurnTally, current: TurnTa
 
 fn update_net_stats(
     time: Res<Time<Real>>,
-    links: Query<(&Link, Option<&Transport>), (With<Client>, With<Connected>)>,
+    links: Query<(Entity, &Link, Option<&Transport>), (With<Client>, With<Connected>)>,
+    local_trail: Query<&shared::Trail, With<crate::play::LocalRider>>,
     prediction: Option<Res<PredictionMetrics>>,
     acks: Res<TurnAckState>,
     params: Res<PerfParams>,
+    mut resyncs: Option<ResMut<ResyncState>>,
     mut stats: ResMut<NetStats>,
     mut window: Local<RollbackWindow>,
 ) {
+    let now = time.elapsed_secs_f64();
     let link = links.iter().next();
+    let live_entity = link.map(|(e, _, _)| e);
     stats.connected = link.is_some();
-    stats.rtt = link.map_or(Duration::ZERO, |(link, _)| link.stats.rtt);
-    stats.jitter = link.map_or(Duration::ZERO, |(link, _)| link.stats.jitter);
+    stats.rtt = link.map_or(Duration::ZERO, |(_, link, _)| link.stats.rtt);
+    stats.jitter = link.map_or(Duration::ZERO, |(_, link, _)| link.stats.jitter);
     stats.loss = link
-        .and_then(|(_, transport)| transport)
+        .and_then(|(_, _, transport)| transport)
         .map_or(0.0, Transport::packet_loss);
     let (rollbacks, ticks) = prediction.map_or((0, 0), |m| (m.rollbacks, m.rollback_ticks));
     stats.rollbacks = rollbacks;
-    (stats.rollbacks_per_sec, stats.rollback_depth) = window.sample(
-        time.elapsed_secs_f64(),
-        rollbacks,
-        ticks,
-        params.rollback_window_secs,
-    );
+    (stats.rollbacks_per_sec, stats.rollback_depth) =
+        window.sample(now, rollbacks, ticks, params.rollback_window_secs);
+    if let Some(resyncs) = resyncs.as_deref_mut() {
+        resyncs.sync_link(live_entity);
+        stats.resyncs = resyncs.total;
+        stats.resyncs_per_sec = resyncs.rate(now, params.rollback_window_secs);
+        stats.last_resync_delta = resyncs.last_delta;
+    } else {
+        stats.resyncs = 0;
+        stats.resyncs_per_sec = 0.0;
+        stats.last_resync_delta = None;
+    }
+    stats.local_trail_corners = local_trail
+        .iter()
+        .next()
+        .map_or(0, |trail| trail.0.len() as u32);
     let last = stats.turns;
     accumulate_turns(&mut stats.turns_since_launch, last, acks.tally);
     stats.turns = acks.tally;
@@ -593,5 +705,67 @@ mod tests {
         assert_eq!(stats.rtt, Duration::from_millis(42));
         assert_eq!(stats.jitter, Duration::from_millis(3));
         assert_eq!(stats.loss, 0.0, "no transport yet");
+    }
+
+    #[test]
+    fn sync_event_increments_resyncs_and_resets_on_new_link() {
+        let mut world = World::new();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<ResyncState>();
+        world.add_observer(record_timeline_resync);
+
+        let a = entity(10);
+        let b = entity(11);
+        world.trigger(SyncEvent::<InputTimelineConfig>::new(a, 3));
+        world.trigger(SyncEvent::<InputTimelineConfig>::new(a, -2));
+
+        let mut resyncs = world.resource_mut::<ResyncState>();
+        assert_eq!(resyncs.total, 2);
+        assert_eq!(resyncs.last_delta, Some(-2));
+        assert!(resyncs.rate(0.0, ROLLBACK_WINDOW_SECS) > 0.0);
+        assert_eq!(
+            resyncs.rate(ROLLBACK_WINDOW_SECS + 1.0, ROLLBACK_WINDOW_SECS),
+            0.0
+        );
+
+        resyncs.sync_link(Some(b));
+        assert_eq!(resyncs.total, 0);
+        assert_eq!(resyncs.last_delta, None);
+    }
+
+    #[test]
+    fn bytes_out_history_caps_and_clears_offline() {
+        let mut world = World::new();
+        world.init_resource::<DiagnosticsStore>();
+        world.init_resource::<GraphHistory>();
+        world.insert_resource(NetStats {
+            connected: true,
+            ..Default::default()
+        });
+        world.init_resource::<RemoteServerStats>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_graph_history);
+
+        for i in 1..=(SERVER_HISTORY_SAMPLES + 5) {
+            let mut remote = world.resource_mut::<RemoteServerStats>();
+            remote.arrivals = i as u32;
+            remote.latest = Some(ServerFigures {
+                bytes_out_per_sec: (i * 100) as u32,
+                ..Default::default()
+            });
+            schedule.run(&mut world);
+        }
+        let history = &world.resource::<GraphHistory>().bytes_out_history;
+        assert_eq!(history.len(), SERVER_HISTORY_SAMPLES);
+        assert_eq!(history.front(), Some(&600.0));
+
+        world.resource_mut::<NetStats>().connected = false;
+        schedule.run(&mut world);
+        assert!(
+            world
+                .resource::<GraphHistory>()
+                .bytes_out_history
+                .is_empty()
+        );
     }
 }

@@ -13,45 +13,81 @@ use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
 use crate::stats::{LinkFigures, ServerStats};
 
-/// On a link entity while it is subscribed to [`ServerFigures`]. Also counts
-/// the link's payload bytes since the last stats period (`update_stats`
-/// folds and resets them).
+/// Lightyear `PacketType::DataFragment` and `PacketType::DataFragmentCompressed`
+/// (byte 0 of every serialized packet header).
+const PACKET_TYPE_FRAGMENT: u8 = 1;
+const PACKET_TYPE_FRAGMENT_COMPRESSED: u8 = 3;
+
+/// Whether a serialized Lightyear packet payload is a fragment (`DataFragment`
+/// or `DataFragmentCompressed`).
+pub fn is_fragment_packet(payload: &[u8]) -> bool {
+    matches!(
+        payload.first().copied(),
+        Some(PACKET_TYPE_FRAGMENT | PACKET_TYPE_FRAGMENT_COMPRESSED)
+    )
+}
+
+/// Per-second traffic rates computed from [`LinkTraffic::take_rates`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrafficRates {
+    pub bytes_in_per_sec: u32,
+    pub bytes_out_per_sec: u32,
+    pub packets_in_per_sec: u32,
+    pub packets_out_per_sec: u32,
+    pub fragments_out_per_sec: u32,
+}
+
+/// On every admitted link entity: counts payload bytes, packets, and outbound
+/// fragments since `since` (`update_stats` folds and resets them).
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-pub struct FiguresSubscriber {
-    /// Payload bytes read from the link since `since`.
-    pub received: u64,
-    /// Payload bytes handed to the link since `since`.
-    pub sent: u64,
+pub struct LinkTraffic {
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub packets_in: u64,
+    pub packets_out: u64,
+    pub fragments_out: u64,
     /// Start of the current count (seconds of real time).
     pub since: f64,
 }
 
-impl FiguresSubscriber {
-    fn new(now: f64) -> Self {
+impl LinkTraffic {
+    pub fn new(now: f64) -> Self {
         Self {
-            received: 0,
-            sent: 0,
+            bytes_in: 0,
+            bytes_out: 0,
+            packets_in: 0,
+            packets_out: 0,
+            fragments_out: 0,
             since: now,
         }
     }
 
-    /// Bytes per second (received, sent) since `since`, then start a new
-    /// count at `now`.
-    pub fn take_rates(&mut self, now: f64) -> (u32, u32) {
+    /// Rates per second since `since`, then start a new count at `now`.
+    pub fn take_rates(&mut self, now: f64) -> TrafficRates {
         let span = now - self.since;
-        let rate = |bytes: u64| {
+        let rate = |count: u64| {
             if span > 0.0 {
                 // Float to int saturates: a rate never wraps.
-                (bytes as f64 / span).round() as u32
+                (count as f64 / span).round() as u32
             } else {
                 0
             }
         };
-        let rates = (rate(self.received), rate(self.sent));
+        let rates = TrafficRates {
+            bytes_in_per_sec: rate(self.bytes_in),
+            bytes_out_per_sec: rate(self.bytes_out),
+            packets_in_per_sec: rate(self.packets_in),
+            packets_out_per_sec: rate(self.packets_out),
+            fragments_out_per_sec: rate(self.fragments_out),
+        };
         *self = Self::new(now);
         rates
     }
 }
+
+/// Marker on a link entity while it is subscribed to [`ServerFigures`].
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FiguresSubscriber;
 
 /// Register subscription handling, byte counting and sending. Every server
 /// (hosted ones included) calls this from `add_core`.
@@ -119,7 +155,7 @@ fn collect_subscriptions(
         match newest {
             Some(true) if !subscribed => {
                 debug!(?link, "Subscribed to server figures");
-                commands.entity(link).insert(FiguresSubscriber::new(now));
+                commands.entity(link).insert(FiguresSubscriber);
             }
             Some(false) if subscribed => {
                 debug!(?link, "Unsubscribed from server figures");
@@ -151,17 +187,18 @@ fn newest_request(
     Ok(newest)
 }
 
-/// Add up the payloads waiting on each subscribed link. `LinkReceiver` and
+/// Add up the payloads waiting on each admitted link. `LinkReceiver` and
 /// `LinkSender` only iterate by draining, so each queue is drained and
 /// refilled in order (`Bytes` clones are reference counts).
 fn count_received(
-    mut links: Query<(&mut Link, &mut FiguresSubscriber)>,
+    mut links: Query<(&mut Link, &mut LinkTraffic)>,
     mut scratch: Local<Vec<lightyear::link::RecvPayload>>,
 ) {
-    for (mut link, mut subscriber) in &mut links {
+    for (mut link, mut traffic) in &mut links {
         scratch.extend(link.recv.drain());
         for payload in scratch.drain(..) {
-            subscriber.received += payload.len() as u64;
+            traffic.bytes_in += payload.len() as u64;
+            traffic.packets_in += 1;
             link.recv.push_raw(payload);
         }
     }
@@ -169,13 +206,17 @@ fn count_received(
 
 /// See [`count_received`].
 fn count_sent(
-    mut links: Query<(&mut Link, &mut FiguresSubscriber)>,
+    mut links: Query<(&mut Link, &mut LinkTraffic)>,
     mut scratch: Local<Vec<lightyear::link::SendPayload>>,
 ) {
-    for (mut link, mut subscriber) in &mut links {
+    for (mut link, mut traffic) in &mut links {
         scratch.extend(link.send.drain());
         for payload in scratch.drain(..) {
-            subscriber.sent += payload.len() as u64;
+            traffic.bytes_out += payload.len() as u64;
+            traffic.packets_out += 1;
+            if is_fragment_packet(&payload) {
+                traffic.fragments_out += 1;
+            }
             link.send.push(payload);
         }
     }
@@ -198,6 +239,10 @@ pub fn figures(stats: &ServerStats, link: &LinkFigures) -> ServerFigures {
         loss_bp: (link.loss.clamp(0.0, 1.0) * basis_points).round() as u16,
         bytes_in_per_sec: link.bytes_in_per_sec,
         bytes_out_per_sec: link.bytes_out_per_sec,
+        bot_p99_us: micros(stats.bot_plan_p99_ms),
+        loop_gap_max_us: micros(stats.loop_gap_max_ms),
+        packets_out_per_sec: link.packets_out_per_sec,
+        fragments_out_per_sec: link.fragments_out_per_sec,
     }
 }
 
@@ -230,6 +275,8 @@ mod tests {
         let stats = ServerStats {
             tick_p50_ms: 0.4204,
             tick_p99_ms: 1.25,
+            bot_plan_p99_ms: 0.4,
+            loop_gap_max_ms: 1.2,
             overruns: u64::from(u32::MAX) + 5,
             humans: 2,
             bots: 5,
@@ -237,9 +284,14 @@ mod tests {
         };
         let link = LinkFigures {
             link: Entity::PLACEHOLDER,
+            rtt_ms: 21.0,
+            jitter_ms: 3.0,
             loss: 0.015,
             bytes_in_per_sec: 1_800,
             bytes_out_per_sec: 14_000,
+            packets_in_per_sec: 20,
+            packets_out_per_sec: 60,
+            fragments_out_per_sec: 2,
         };
         let sent = figures(&stats, &link);
         assert_eq!(
@@ -253,6 +305,10 @@ mod tests {
                 loss_bp: 150,
                 bytes_in_per_sec: 1_800,
                 bytes_out_per_sec: 14_000,
+                bot_p99_us: 400,
+                loop_gap_max_us: 1_200,
+                packets_out_per_sec: 60,
+                fragments_out_per_sec: 2,
             }
         );
         let lossy = LinkFigures { loss: 3.0, ..link };
@@ -260,13 +316,39 @@ mod tests {
     }
 
     #[test]
-    fn byte_rates_cover_the_count_then_restart() {
-        let mut subscriber = FiguresSubscriber::new(10.0);
-        subscriber.received = 1_000;
-        subscriber.sent = 5_000;
-        assert_eq!(subscriber.take_rates(12.0), (500, 2_500));
-        assert_eq!(subscriber, FiguresSubscriber::new(12.0));
-        assert_eq!(subscriber.take_rates(12.0), (0, 0), "empty span");
+    fn packet_and_fragment_classification() {
+        assert!(!is_fragment_packet(&[]));
+        assert!(!is_fragment_packet(&[0, 1, 2])); // Data
+        assert!(is_fragment_packet(&[1, 1, 2])); // DataFragment
+        assert!(!is_fragment_packet(&[2, 1, 2])); // DataCompressed
+        assert!(is_fragment_packet(&[3, 1, 2])); // DataFragmentCompressed
+        assert!(!is_fragment_packet(&[4, 1, 2])); // unknown
+    }
+
+    #[test]
+    fn link_traffic_rates_cover_the_count_then_restart() {
+        let mut traffic = LinkTraffic::new(10.0);
+        traffic.bytes_in = 1_000;
+        traffic.bytes_out = 5_000;
+        traffic.packets_in = 20;
+        traffic.packets_out = 60;
+        traffic.fragments_out = 4;
+        assert_eq!(
+            traffic.take_rates(12.0),
+            TrafficRates {
+                bytes_in_per_sec: 500,
+                bytes_out_per_sec: 2_500,
+                packets_in_per_sec: 10,
+                packets_out_per_sec: 30,
+                fragments_out_per_sec: 2,
+            }
+        );
+        assert_eq!(traffic, LinkTraffic::new(12.0));
+        assert_eq!(
+            traffic.take_rates(12.0),
+            TrafficRates::default(),
+            "empty span"
+        );
     }
 
     #[test]

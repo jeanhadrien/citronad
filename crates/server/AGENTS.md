@@ -30,7 +30,7 @@ match, seat bots, announce to the lobby, report ranked results.
 - `tuning` — live tuning of a room (physics, arena, net, rules, fog), applied at a break. `roster` — roster swap at a break, `roster_changes`.
 - `bot/` — what the server adds to `game::bot`: cost recording, `BotThreads` (`BOT_THREADS`), `BOT_VALVE`, `CITRONAD_BOT_DEBUG`, `fill` (only the bots the humans need, `[server] min_riders`).
 - `seed` — seeded server matches (`[session] seed`), the `seed::replay` test.
-- `stats` (`ServerStats`, once per second), `figures` (overlay figures for subscribed links), `bench` (`BENCH_MATCHES`, `BENCH_BMF`; `crates/perf`).
+- `stats` (`ServerStats`, once per second, anomaly ring & `WARN` logs), `figures` (`LinkTraffic` on every admitted link, overlay figures for `FiguresSubscriber`), `debug_http` (`DEBUG_PORT`, localhost `/debug/stats`), `bench` (`BENCH_MATCHES`, `BENCH_BMF`; `crates/perf`).
 - `embedded` (`HostHandle`), `look`, `chat` (chat and kill feed), `probe`, `web` (WebTransport, cert rotation), `announce` (manager HTTP), `ranked`, `elimination`.
 
 ## Rules

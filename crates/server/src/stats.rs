@@ -9,6 +9,7 @@
 //! Without a recorder every `metrics` call is a no-op, so the hosted server,
 //! the lab and the netcode tests pay nothing for it.
 
+use std::collections::VecDeque;
 use std::time::Instant;
 
 use bevy::prelude::*;
@@ -16,7 +17,7 @@ use lightyear::prelude::server::ClientOf;
 use lightyear::prelude::*;
 
 use crate::admission::AwaitingHello;
-use crate::figures::FiguresSubscriber;
+use crate::figures::LinkTraffic;
 use game::rider::Human;
 
 /// Every metric name the server emits (Lightyear's own `transport/*`,
@@ -95,6 +96,21 @@ pub const STATS_PERIOD_SECS: f64 = 1.0;
 /// Periods' worth of ticks kept per kind: a stalled period cannot grow the
 /// buffers without bound.
 const SAMPLE_PERIODS: usize = 4;
+
+/// Main loop runs at ~1 kHz under `LOOP_WAIT = 1 ms`, so `post_ms` needs a
+/// higher sample cap than `tick_ms`.
+const POST_SAMPLE_CAP: usize = 4_096;
+
+/// Number of recent anomaly events kept in [`ServerStats::recent_anomalies`].
+pub const MAX_RECENT_ANOMALIES: usize = 16;
+
+/// Minimum seconds between two `WARN` logs of the same anomaly kind.
+pub const ANOMALY_LOG_COOLDOWN_SECS: f64 = 5.0;
+
+const SLOW_TICK_BUDGET_MULT: f32 = 3.0;
+const SLOW_LOOP_GAP_MS: f32 = 50.0;
+const TRAFFIC_SPIKE_BYTES_OUT: u32 = 50_000;
+const TRAFFIC_SPIKE_FRAGMENTS_OUT: u32 = 30;
 
 /// Histogram bucket bounds, set when the recorder is installed (OTLP's
 /// defaults, 0-5-10-25-50..., hide everything under the tick budget).
@@ -214,6 +230,25 @@ pub fn describe() {
     );
 }
 
+/// Recent server anomaly event kept in [`ServerStats::recent_anomalies`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Anomaly {
+    SlowTick {
+        at_uptime_s: f64,
+        tick_ms: f32,
+        bot_ms: f32,
+        post_ms: f32,
+        loop_gap_ms: f32,
+    },
+    TrafficSpike {
+        at_uptime_s: f64,
+        bytes_out_per_sec: u32,
+        fragments_out_per_sec: u32,
+        max_trail_corners: u32,
+    },
+}
+
 /// The server's figures as of the last stats period ([`STATS_PERIOD_SECS`]).
 /// Updated by [`update_stats`] on every server (hosted ones included); read
 /// by [`publish`] and by `figures::send_figures`.
@@ -236,6 +271,14 @@ pub struct ServerStats {
     pub rtt_max_ms: f32,
     pub jitter_p50_ms: f32,
     pub bot_plan_p99_ms: f32,
+    /// `PostUpdate` duration 99th percentile (serialization + transport).
+    pub post_p99_ms: f32,
+    /// Max wall-clock gap between consecutive `First` runs in the period.
+    pub loop_gap_max_ms: f32,
+    /// Max `Trail.0.len()` across alive riders at the period fold.
+    pub max_trail_corners: u32,
+    /// Ring buffer of the last [`MAX_RECENT_ANOMALIES`] slow ticks / traffic spikes.
+    pub recent_anomalies: VecDeque<Anomaly>,
     /// Each admitted link, sorted by entity.
     pub per_link: Vec<LinkFigures>,
     /// The period's raw samples, for histograms.
@@ -256,13 +299,17 @@ impl ServerStats {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LinkFigures {
     pub link: Entity,
+    pub rtt_ms: f32,
+    pub jitter_ms: f32,
     /// Fraction (0..=1) of the packets the server sent on this link that
     /// were never acked, over the transport's rolling window (5 s).
     pub loss: f32,
-    /// Payload bytes per second over the period; only counted while the
-    /// link is subscribed to figures (`figures::FiguresSubscriber`), else 0.
+    /// Payload bytes and packets per second over the period (`LinkTraffic`).
     pub bytes_in_per_sec: u32,
     pub bytes_out_per_sec: u32,
+    pub packets_in_per_sec: u32,
+    pub packets_out_per_sec: u32,
+    pub fragments_out_per_sec: u32,
 }
 
 /// Samples of one stats period.
@@ -286,7 +333,13 @@ pub struct Samples {
     tick_started: Option<Instant>,
     tick_ms: Vec<f32>,
     bot_plan_ms: Vec<f32>,
+    post_started: Option<Instant>,
+    post_ms: Vec<f32>,
+    last_frame: Option<Instant>,
+    loop_gap_max_ms: f32,
     overruns: u64,
+    last_slow_log: Option<f64>,
+    last_traffic_log: Option<f64>,
 }
 
 impl Default for Samples {
@@ -304,7 +357,13 @@ impl Samples {
             tick_started: None,
             tick_ms: Vec::new(),
             bot_plan_ms: Vec::new(),
+            post_started: None,
+            post_ms: Vec::new(),
+            last_frame: None,
+            loop_gap_max_ms: 0.0,
             overruns: 0,
+            last_slow_log: None,
+            last_traffic_log: None,
         }
     }
 
@@ -335,6 +394,22 @@ fn sorted(samples: &[f32]) -> Vec<f32> {
     sorted
 }
 
+fn push_anomaly(ring: &mut VecDeque<Anomaly>, event: Anomaly) {
+    if ring.len() >= MAX_RECENT_ANOMALIES {
+        ring.pop_front();
+    }
+    ring.push_back(event);
+}
+
+fn should_log_anomaly(last: &mut Option<f64>, now: f64, cooldown: f64) -> bool {
+    if last.is_none_or(|prev| now - prev >= cooldown) {
+        *last = Some(now);
+        true
+    } else {
+        false
+    }
+}
+
 /// Compute [`ServerStats`] on every server. Call from `add_core`.
 pub fn add(app: &mut App) {
     let hz = app
@@ -343,10 +418,26 @@ pub fn add(app: &mut App) {
         .map_or(shared::TICK_HZ, |r| r.hz());
     app.insert_resource(Samples::at(hz));
     app.init_resource::<ServerStats>();
+    app.add_systems(First, start_frame);
     // The whole fixed schedule of a tick: Lightyear's input, the sim, bots,
     // the director.
     app.add_systems(FixedFirst, start_tick);
     app.add_systems(FixedLast, end_tick);
+    app.add_systems(
+        PostUpdate,
+        (
+            start_post
+                .before(bevy_replicon::server::ServerSystems::Send)
+                .before(MessageSystems::Send)
+                .before(lightyear_transport::plugin::TransportSystems::Send)
+                .before(LinkSystems::Send)
+                .before(end_post),
+            end_post
+                .after(LinkSystems::Send)
+                .after(bevy_replicon::server::ServerSystems::SendPackets)
+                .after(crate::session::close_sessions),
+        ),
+    );
     app.add_systems(Update, update_stats);
 }
 
@@ -359,6 +450,27 @@ pub fn add_publish(app: &mut App) {
             .after(update_stats)
             .run_if(resource_changed::<ServerStats>),
     );
+}
+
+fn start_frame(mut samples: ResMut<Samples>) {
+    let now = Instant::now();
+    if let Some(prev) = samples.last_frame {
+        let gap_ms = now.saturating_duration_since(prev).as_secs_f32() * 1000.0;
+        samples.loop_gap_max_ms = samples.loop_gap_max_ms.max(gap_ms);
+    }
+    samples.last_frame = Some(now);
+}
+
+fn start_post(mut samples: ResMut<Samples>) {
+    samples.post_started = Some(Instant::now());
+}
+
+fn end_post(mut samples: ResMut<Samples>) {
+    let Some(started) = samples.post_started.take() else {
+        return;
+    };
+    let ms = started.elapsed().as_secs_f32() * 1000.0;
+    push_capped(&mut samples.post_ms, ms, POST_SAMPLE_CAP);
 }
 
 fn start_tick(mut samples: ResMut<Samples>) {
@@ -386,12 +498,13 @@ pub fn update_stats(
     mut stats: ResMut<ServerStats>,
     humans: Query<&ControlledBy, (With<Human>, With<shared::Player>)>,
     bots: Query<(), (With<game::bot::BotBrain>, With<shared::Player>)>,
+    trails: Query<(&shared::Trail, &shared::IsAlive), With<shared::Player>>,
     mut links: Query<
         (
             Entity,
             &Link,
             Option<&Transport>,
-            Option<&mut FiguresSubscriber>,
+            Option<&mut LinkTraffic>,
             Has<AwaitingHello>,
         ),
         (With<ClientOf>, With<Connected>),
@@ -405,8 +518,11 @@ pub fn update_stats(
 
     let tick_ms = std::mem::take(&mut samples.tick_ms);
     let bot_plan_ms = std::mem::take(&mut samples.bot_plan_ms);
+    let post_ms = std::mem::take(&mut samples.post_ms);
+    let loop_gap_max_ms = std::mem::take(&mut samples.loop_gap_max_ms);
     let ticks = sorted(&tick_ms);
     let plans = sorted(&bot_plan_ms);
+    let posts = sorted(&post_ms);
     let (rtt_ms, jitter_ms): (Vec<f32>, Vec<f32>) = humans
         .iter()
         .filter_map(|controlled| links.get(controlled.owner).ok())
@@ -420,19 +536,23 @@ pub fn update_stats(
     let rtts = sorted(&rtt_ms);
     let mut per_link = Vec::new();
     let (mut link_count, mut unadmitted) = (0, 0);
-    for (entity, _, transport, subscriber, waiting) in &mut links {
+    for (entity, link, transport, traffic, waiting) in &mut links {
         link_count += 1;
         if waiting {
             unadmitted += 1;
             continue;
         }
-        let (bytes_in_per_sec, bytes_out_per_sec) =
-            subscriber.map_or((0, 0), |mut subscriber| subscriber.take_rates(now));
+        let rates = traffic.map_or_else(Default::default, |mut traffic| traffic.take_rates(now));
         per_link.push(LinkFigures {
             link: entity,
+            rtt_ms: link.stats.rtt.as_secs_f32() * 1000.0,
+            jitter_ms: link.stats.jitter.as_secs_f32() * 1000.0,
             loss: transport.map_or(0.0, Transport::packet_loss),
-            bytes_in_per_sec,
-            bytes_out_per_sec,
+            bytes_in_per_sec: rates.bytes_in_per_sec,
+            bytes_out_per_sec: rates.bytes_out_per_sec,
+            packets_in_per_sec: rates.packets_in_per_sec,
+            packets_out_per_sec: rates.packets_out_per_sec,
+            fragments_out_per_sec: rates.fragments_out_per_sec,
         });
     }
     per_link.sort_by_key(|figures| figures.link);
@@ -441,21 +561,99 @@ pub fn update_stats(
         .map(|figures| figures.loss * 100.0)
         .collect();
 
+    let tick_max_ms = ticks.last().copied().unwrap_or(0.0);
+    let bot_max_ms = plans.last().copied().unwrap_or(0.0);
+    let post_p99_ms = percentile(&posts, 0.99);
+    let post_max_ms = posts.last().copied().unwrap_or(0.0);
+    let human_count = humans.iter().count() as u32;
+    let bot_count = bots.iter().count() as u32;
+    let max_trail_corners = trails
+        .iter()
+        .filter(|(_, alive)| alive.0)
+        .map(|(trail, _)| trail.0.len() as u32)
+        .max()
+        .unwrap_or(0);
+
+    let mut recent_anomalies = std::mem::take(&mut stats.recent_anomalies);
+    if tick_max_ms > SLOW_TICK_BUDGET_MULT * samples.budget_ms || loop_gap_max_ms > SLOW_LOOP_GAP_MS
+    {
+        push_anomaly(
+            &mut recent_anomalies,
+            Anomaly::SlowTick {
+                at_uptime_s: now,
+                tick_ms: tick_max_ms,
+                bot_ms: bot_max_ms,
+                post_ms: post_max_ms,
+                loop_gap_ms: loop_gap_max_ms,
+            },
+        );
+        if should_log_anomaly(&mut samples.last_slow_log, now, ANOMALY_LOG_COOLDOWN_SECS) {
+            tracing::warn!(
+                tick_ms = tick_max_ms,
+                bot_ms = bot_max_ms,
+                post_ms = post_max_ms,
+                loop_gap_ms = loop_gap_max_ms,
+                humans = human_count,
+                bots = bot_count,
+                "Slow server tick or loop gap"
+            );
+        }
+    }
+
+    let (max_bytes_out, max_packets_out, max_frags_out) =
+        per_link
+            .iter()
+            .fold((0_u32, 0_u32, 0_u32), |(bytes, pkts, frags), link| {
+                (
+                    bytes.max(link.bytes_out_per_sec),
+                    pkts.max(link.packets_out_per_sec),
+                    frags.max(link.fragments_out_per_sec),
+                )
+            });
+    if max_bytes_out > TRAFFIC_SPIKE_BYTES_OUT || max_frags_out > TRAFFIC_SPIKE_FRAGMENTS_OUT {
+        push_anomaly(
+            &mut recent_anomalies,
+            Anomaly::TrafficSpike {
+                at_uptime_s: now,
+                bytes_out_per_sec: max_bytes_out,
+                fragments_out_per_sec: max_frags_out,
+                max_trail_corners,
+            },
+        );
+        if should_log_anomaly(
+            &mut samples.last_traffic_log,
+            now,
+            ANOMALY_LOG_COOLDOWN_SECS,
+        ) {
+            tracing::warn!(
+                bytes_out_per_sec = max_bytes_out,
+                packets_out_per_sec = max_packets_out,
+                fragments_out_per_sec = max_frags_out,
+                max_trail_corners,
+                "Server traffic or fragmentation spike"
+            );
+        }
+    }
+
     *stats = ServerStats {
         uptime_secs: now,
         ticks: ticks.len() as u32,
         tick_p50_ms: percentile(&ticks, 0.5),
         tick_p99_ms: percentile(&ticks, 0.99),
-        tick_max_ms: ticks.last().copied().unwrap_or(0.0),
+        tick_max_ms,
         overruns: samples.overruns,
-        humans: humans.iter().count() as u32,
-        bots: bots.iter().count() as u32,
+        humans: human_count,
+        bots: bot_count,
         links: link_count,
         unadmitted,
         rtt_p50_ms: percentile(&rtts, 0.5),
         rtt_max_ms: rtts.last().copied().unwrap_or(0.0),
         jitter_p50_ms: percentile(&sorted(&jitter_ms), 0.5),
         bot_plan_p99_ms: percentile(&plans, 0.99),
+        post_p99_ms,
+        loop_gap_max_ms,
+        max_trail_corners,
+        recent_anomalies,
         per_link,
         period: PeriodSamples {
             tick_ms,
@@ -567,16 +765,19 @@ mod tests {
             ))
             .id();
         app.update();
-        let subscribed = app
+        let admitted_with_traffic = app
             .world_mut()
             .spawn((
                 ClientOf,
                 RemoteId(PeerId::Local(3)),
                 Connected,
                 Link::default(),
-                FiguresSubscriber {
-                    received: 1_000,
-                    sent: 9_000,
+                LinkTraffic {
+                    bytes_in: 1_000,
+                    bytes_out: 9_000,
+                    packets_in: 10,
+                    packets_out: 30,
+                    fragments_out: 2,
                     since: 0.0,
                 },
             ))
@@ -589,12 +790,96 @@ mod tests {
         let plain = stats.link(plain).unwrap();
         assert_eq!((plain.bytes_in_per_sec, plain.bytes_out_per_sec), (0, 0));
         assert_eq!(plain.loss, 0.0, "no transport");
-        let rates = stats.link(subscribed).unwrap();
+        let rates = stats.link(admitted_with_traffic).unwrap();
         assert!(rates.bytes_in_per_sec > 0 && rates.bytes_in_per_sec <= 1_000);
+        assert!(rates.packets_in_per_sec > 0 && rates.packets_out_per_sec > 0);
+        assert!(rates.fragments_out_per_sec > 0);
         let (sent, received) = (rates.bytes_out_per_sec, rates.bytes_in_per_sec);
         assert!(sent.abs_diff(9 * received) <= 9, "{sent} vs 9 x {received}");
         assert_eq!(stats.period.loss_pct, [0.0, 0.0]);
-        let counted = app.world().get::<FiguresSubscriber>(subscribed).unwrap();
-        assert_eq!((counted.received, counted.sent), (0, 0), "count restarted");
+        let counted = app
+            .world()
+            .get::<LinkTraffic>(admitted_with_traffic)
+            .unwrap();
+        assert_eq!(
+            (counted.bytes_in, counted.bytes_out),
+            (0, 0),
+            "count restarted"
+        );
+    }
+
+    #[test]
+    fn post_p99_loop_gap_and_max_trail_corners_fold_into_stats() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<Samples>();
+        app.init_resource::<ServerStats>();
+        app.add_systems(Update, update_stats);
+        app.world_mut().spawn((
+            shared::Player,
+            shared::IsAlive(true),
+            shared::Trail(vec![bevy::math::DVec2::ZERO; 12]),
+        ));
+        app.world_mut().spawn((
+            shared::Player,
+            shared::IsAlive(false),
+            shared::Trail(vec![bevy::math::DVec2::ZERO; 99]),
+        ));
+        app.update();
+        {
+            let mut samples = app.world_mut().resource_mut::<Samples>();
+            samples.post_ms = vec![0.1, 0.2, 1.5];
+            samples.loop_gap_max_ms = 62.5;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        app.update();
+        let stats = app.world().resource::<ServerStats>();
+        assert_eq!(stats.post_p99_ms, 1.5);
+        assert_eq!(stats.loop_gap_max_ms, 62.5);
+        assert_eq!(stats.max_trail_corners, 12);
+        assert_eq!(stats.recent_anomalies.len(), 1);
+        assert!(matches!(
+            stats.recent_anomalies.front(),
+            Some(Anomaly::SlowTick { loop_gap_ms, .. }) if *loop_gap_ms == 62.5
+        ));
+    }
+
+    #[test]
+    fn anomaly_ring_is_bounded_and_logs_are_rate_limited() {
+        let mut ring = VecDeque::new();
+        for i in 0..25 {
+            push_anomaly(
+                &mut ring,
+                Anomaly::SlowTick {
+                    at_uptime_s: f64::from(i),
+                    tick_ms: 30.0,
+                    bot_ms: 1.0,
+                    post_ms: 0.5,
+                    loop_gap_ms: 1.0,
+                },
+            );
+        }
+        assert_eq!(ring.len(), MAX_RECENT_ANOMALIES);
+        assert!(matches!(
+            ring.front(),
+            Some(Anomaly::SlowTick { at_uptime_s, .. }) if *at_uptime_s == 9.0
+        ));
+
+        let mut last = None;
+        assert!(should_log_anomaly(
+            &mut last,
+            1.0,
+            ANOMALY_LOG_COOLDOWN_SECS
+        ));
+        assert!(!should_log_anomaly(
+            &mut last,
+            3.0,
+            ANOMALY_LOG_COOLDOWN_SECS
+        ));
+        assert!(should_log_anomaly(
+            &mut last,
+            6.0,
+            ANOMALY_LOG_COOLDOWN_SECS
+        ));
     }
 }

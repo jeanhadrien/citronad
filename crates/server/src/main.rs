@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use citronad_server::{
-    add_game, add_web, announce, bench, bot, config, new_app, ranked, stats, web,
+    add_game, add_web, announce, bench, bot, config, debug_http, new_app, ranked, stats, web,
 };
 use std::sync::Arc;
 use telemetry::{KeyValue, Telemetry};
@@ -86,6 +86,10 @@ fn main() {
     });
     // Benchmark mode (`BENCH_MATCHES`, the `perf` tool): x matches, then exit.
     let bench = bench::Bench::from_env().unwrap_or_else(|e| {
+        tracing::error!("Invalid configuration: {e}");
+        std::process::exit(2);
+    });
+    let debug_port = debug_http::port_from_env().unwrap_or_else(|e| {
         tracing::error!("Invalid configuration: {e}");
         std::process::exit(2);
     });
@@ -191,6 +195,9 @@ fn main() {
     app.add_systems(Update, announce::publish_player_count);
     if telemetry.is_some() {
         stats::add_publish(&mut app);
+    }
+    if let Some(port) = debug_port {
+        debug_http::add(&mut app, port);
     }
 
     // Bot looks run on a pool here; the embedded host never builds one.

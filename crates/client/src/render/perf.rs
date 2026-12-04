@@ -41,6 +41,17 @@ const FRAME_GRAPH_FLOOR_MS: f32 = 1000.0 / 60.0;
 const PING_GRAPH_FLOOR_MS: f32 = 50.0;
 /// Opacity of the graph backdrop (out of 255).
 const GRAPH_FILL_ALPHA: u8 = 48;
+/// How long the "copied diagnostics" toast stays visible (seconds).
+const COPY_TOAST_SECS: f64 = 2.0;
+/// Number of points in each downsampled sparkline in [`diagnostic_bundle`].
+const BUNDLE_SPARKLINE_POINTS: usize = 20;
+
+/// One-shot trigger and toast timer for `Shift+F3` diagnostic bundle copy.
+#[derive(Resource, Debug, Default)]
+pub struct DiagnosticCopy {
+    pub pending: bool,
+    pub toast_until: Option<f64>,
+}
 
 /// The F3 overlay's and the figures' numbers, as a resource so the workbench
 /// can edit them. `graph_fill_alpha` is out of 255 (larger values count as
@@ -125,16 +136,22 @@ impl OverlayLevel {
     }
 }
 
-/// F3 cycles the level, except while a key binding is being captured (the
-/// capture owns the next press) or the chat box is open.
+/// F3 cycles the level, and Shift+F3 queues a diagnostic bundle copy, except
+/// while a key binding is being captured (the capture owns the next press) or
+/// the chat box is open.
 pub fn cycle_overlay(
     keys: Res<ButtonInput<KeyCode>>,
     rebind: Res<RebindState>,
     chat: Res<ChatState>,
     mut level: ResMut<OverlayLevel>,
+    mut copy: ResMut<DiagnosticCopy>,
 ) {
     if keys.just_pressed(OVERLAY_KEY) && rebind.capturing.is_none() && !chat.captures_input() {
-        *level = level.next();
+        if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+            copy.pending = true;
+        } else {
+            *level = level.next();
+        }
     }
 }
 
@@ -166,7 +183,7 @@ pub fn overlay_lines(
             ];
             if net.connected {
                 lines.push(format!(
-                    "ping {} ms  jitter {} ms  loss {:.1}%",
+                    "ping {} ms  jitter {} ms  up loss {:.1}%",
                     net.rtt.as_millis(),
                     net.jitter.as_millis(),
                     net.loss * 100.0
@@ -178,8 +195,8 @@ pub fn overlay_lines(
                 .rollback_depth
                 .map_or_else(|| "-".to_owned(), |depth| format!("{depth:.1}"));
             lines.push(format!(
-                "rollbacks {:.1}/s  depth {depth}  total {}",
-                net.rollbacks_per_sec, net.rollbacks
+                "rollbacks {:.1}/s  depth {depth}  resyncs {}  total {}",
+                net.rollbacks_per_sec, net.resyncs, net.rollbacks
             ));
             lines.push(format!(
                 "turns late {}/{}  rejected {}",
@@ -203,21 +220,25 @@ fn server_lines(net: &NetStats, server: &RemoteServerStats) -> Vec<String> {
     };
     vec![
         format!(
-            "server tick p50 {:.2} ms  p99 {:.2} ms  overruns {}",
+            "server tick p50 {:.2} ms  p99 {:.2} ms  bot {:.2} ms  gap {:.1} ms  overruns {}",
             figures.tick_p50_ms(),
             figures.tick_p99_ms(),
+            figures.bot_p99_ms(),
+            figures.loop_gap_max_ms(),
             figures.overruns
         ),
         format!(
-            "server riders {} + {} bots  loss {:.1}%",
+            "server riders {} + {} bots  down loss {:.1}%",
             figures.humans,
             figures.bots,
             figures.loss() * 100.0
         ),
         format!(
-            "server link in {:.1} kB/s  out {:.1} kB/s",
+            "server link in {:.1} kB/s  out {:.1} kB/s  ({} pkt/s, {} frag)",
             f64::from(figures.bytes_in_per_sec) / 1000.0,
-            f64::from(figures.bytes_out_per_sec) / 1000.0
+            f64::from(figures.bytes_out_per_sec) / 1000.0,
+            figures.packets_out_per_sec,
+            figures.fragments_out_per_sec
         ),
     ]
 }
@@ -280,8 +301,124 @@ fn graph(
     ));
 }
 
+#[derive(Serialize)]
+struct SeriesSummary {
+    min: f32,
+    p50: f32,
+    p95: f32,
+    max: f32,
+    samples: Vec<f32>,
+}
+
+fn round1(v: f32) -> f32 {
+    (v * 10.0).round() / 10.0
+}
+
+fn summarize_series<'a>(values: impl Iterator<Item = &'a f32>) -> Option<SeriesSummary> {
+    let raw: Vec<f32> = values.copied().collect();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut sorted = raw.clone();
+    sorted.sort_by(f32::total_cmp);
+    let pick = |q: f32| {
+        let rank = (q * sorted.len() as f32).ceil() as usize;
+        round1(sorted[rank.clamp(1, sorted.len()) - 1])
+    };
+    let n = raw.len();
+    let bucket_count = n.min(BUNDLE_SPARKLINE_POINTS);
+    let samples = (0..bucket_count)
+        .map(|i| {
+            let start = i * n / bucket_count;
+            let end = ((i + 1) * n / bucket_count).max(start + 1);
+            let peak = raw[start..end]
+                .iter()
+                .copied()
+                .fold(f32::NEG_INFINITY, f32::max);
+            round1(peak)
+        })
+        .collect();
+    Some(SeriesSummary {
+        min: round1(sorted[0]),
+        p50: pick(0.5),
+        p95: pick(0.95),
+        max: round1(sorted[sorted.len() - 1]),
+        samples,
+    })
+}
+
+/// Format a compact JSON diagnostic bundle for `Shift+F3` clipboard copy.
+pub fn diagnostic_bundle(
+    session: &str,
+    tick_hz: f64,
+    frame: &FrameStats,
+    net: &NetStats,
+    server: &RemoteServerStats,
+    history: &GraphHistory,
+) -> String {
+    let server_json = server.latest.map(|f| {
+        serde_json::json!({
+            "tick_p50_ms": f.tick_p50_ms(),
+            "tick_p99_ms": f.tick_p99_ms(),
+            "bot_p99_ms": f.bot_p99_ms(),
+            "loop_gap_max_ms": f.loop_gap_max_ms(),
+            "overruns": f.overruns,
+            "humans": f.humans,
+            "bots": f.bots,
+            "down_loss_pct": round1(f.loss() * 100.0),
+            "bytes_in_per_sec": f.bytes_in_per_sec,
+            "bytes_out_per_sec": f.bytes_out_per_sec,
+            "packets_out_per_sec": f.packets_out_per_sec,
+            "fragments_out_per_sec": f.fragments_out_per_sec,
+        })
+    });
+    let server_out_kbs: Vec<f32> = history
+        .bytes_out_history
+        .iter()
+        .map(|&b| b / 1000.0)
+        .collect();
+    let bundle = serde_json::json!({
+        "session": session,
+        "version": env!("CARGO_PKG_VERSION"),
+        "tick_hz": tick_hz,
+        "frame": {
+            "fps": round1(frame.fps as f32),
+            "ms": round1(frame.frame_ms as f32),
+            "p99_ms": round1(frame.frame_p99_ms as f32),
+            "hitches": frame.hitches,
+        },
+        "net": {
+            "connected": net.connected,
+            "rtt_ms": net.rtt.as_millis(),
+            "jitter_ms": net.jitter.as_millis(),
+            "up_loss_pct": round1(net.loss * 100.0),
+            "rollbacks": net.rollbacks,
+            "rollbacks_per_sec": round1(net.rollbacks_per_sec),
+            "rollback_depth": net.rollback_depth.map(round1),
+            "resyncs": net.resyncs,
+            "resyncs_per_sec": round1(net.resyncs_per_sec),
+            "last_resync_delta": net.last_resync_delta,
+            "turns": {
+                "on_time": net.turns.on_time,
+                "applied_late": net.turns.applied_late,
+                "rejected_late": net.turns.rejected_late,
+                "rejected_other": net.turns.rejected_other,
+            },
+            "local_trail_corners": net.local_trail_corners,
+        },
+        "server": server_json,
+        "history": {
+            "frame_ms": summarize_series(history.frame_ms.iter()),
+            "ping_ms": summarize_series(history.ping_ms.iter()),
+            "server_out_kbs": summarize_series(server_out_kbs.iter()),
+        },
+    });
+    serde_json::to_string_pretty(&bundle).unwrap_or_default()
+}
+
 pub fn perf_overlay_ui(
     mut contexts: EguiContexts,
+    time: Res<Time<Real>>,
     level: Res<OverlayLevel>,
     frame: Res<FrameStats>,
     net: Res<NetStats>,
@@ -289,9 +426,32 @@ pub fn perf_overlay_ui(
     history: Res<GraphHistory>,
     theme: Res<Theme>,
     params: Res<PerfParams>,
+    tick_rate: Option<Res<shared::TickRate>>,
+    mut copy: ResMut<DiagnosticCopy>,
 ) {
+    let now = time.elapsed_secs_f64();
     let lines = overlay_lines(*level, &frame, &net, &server, telemetry::session_id());
-    if lines.is_empty() {
+
+    if copy.pending
+        && let Ok(ctx) = contexts.ctx_mut()
+    {
+        let hz = tick_rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
+        let dump = diagnostic_bundle(telemetry::session_id(), hz, &frame, &net, &server, &history);
+        ctx.copy_text(dump);
+        copy.pending = false;
+        copy.toast_until = Some(now + COPY_TOAST_SECS);
+    }
+
+    let show_toast = match copy.toast_until {
+        Some(until) if now < until => true,
+        Some(_) => {
+            copy.toast_until = None;
+            false
+        }
+        None => false,
+    };
+
+    if lines.is_empty() && !show_toast {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -306,6 +466,14 @@ pub fn perf_overlay_ui(
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ctx, |ui| {
+            if show_toast {
+                ui.label(
+                    egui::RichText::new("copied diagnostics")
+                        .size(params.text_size)
+                        .family(egui::FontFamily::Monospace)
+                        .color(egui_color(theme.accent)),
+                );
+            }
             if *level == OverlayLevel::Full {
                 let floor = params.frame_graph_floor_ms;
                 graph(ui, "frame", &history.frame_ms, floor, &theme, &params);
@@ -355,6 +523,7 @@ mod tests {
         world.init_resource::<RebindState>();
         world.init_resource::<ChatState>();
         world.init_resource::<OverlayLevel>();
+        world.init_resource::<DiagnosticCopy>();
         world
     }
 
@@ -386,6 +555,23 @@ mod tests {
         world.run_system_once(cycle_overlay).unwrap();
         world.run_system_once(cycle_overlay).unwrap();
         assert_eq!(*world.resource::<OverlayLevel>(), OverlayLevel::Net);
+    }
+
+    #[test]
+    fn shift_f3_queues_diagnostic_copy_without_cycling_level() {
+        let mut world = key_world();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        press_f3(&mut world);
+        assert_eq!(*world.resource::<OverlayLevel>(), OverlayLevel::Off);
+        assert!(world.resource::<DiagnosticCopy>().pending);
+
+        // Ignored while capturing a binding or typing in chat.
+        world.resource_mut::<DiagnosticCopy>().pending = false;
+        world.resource_mut::<ChatState>().typing = true;
+        press_f3(&mut world);
+        assert!(!world.resource::<DiagnosticCopy>().pending);
     }
 
     const SESSION: &str = "1a2b3c4d";
@@ -423,8 +609,8 @@ mod tests {
             vec![
                 "144 fps",
                 "frame 7.0 ms  p99 12.3 ms  hitches 2",
-                "ping 21 ms  jitter 3 ms  loss 1.5%",
-                "rollbacks 1.5/s  depth 4.0  total 40",
+                "ping 21 ms  jitter 3 ms  up loss 1.5%",
+                "rollbacks 1.5/s  depth 4.0  resyncs 0  total 40",
                 "turns late 1/10  rejected 0",
                 "session 1a2b3c4d",
             ]
@@ -461,15 +647,47 @@ mod tests {
             loss_bp: 150,
             bytes_in_per_sec: 1_800,
             bytes_out_per_sec: 14_000,
+            bot_p99_us: 400,
+            loop_gap_max_us: 1_200,
+            packets_out_per_sec: 60,
+            fragments_out_per_sec: 0,
         });
         let full = overlay_lines(OverlayLevel::Full, &frame, &net, &server, SESSION);
         assert_eq!(
             full[full.len() - 3..],
             [
-                "server tick p50 0.42 ms  p99 1.25 ms  overruns 3",
-                "server riders 2 + 5 bots  loss 1.5%",
-                "server link in 1.8 kB/s  out 14.0 kB/s",
+                "server tick p50 0.42 ms  p99 1.25 ms  bot 0.40 ms  gap 1.2 ms  overruns 3",
+                "server riders 2 + 5 bots  down loss 1.5%",
+                "server link in 1.8 kB/s  out 14.0 kB/s  (60 pkt/s, 0 frag)",
             ]
         );
+    }
+
+    #[test]
+    fn diagnostic_bundle_produces_valid_json_with_downsampled_history() {
+        let frame = FrameStats {
+            fps: 120.0,
+            frame_ms: 8.3,
+            ..Default::default()
+        };
+        let net = NetStats {
+            connected: true,
+            resyncs: 2,
+            local_trail_corners: 14,
+            ..Default::default()
+        };
+        let server = RemoteServerStats::default();
+        let mut history = GraphHistory::default();
+        for i in 0..GRAPH_SAMPLES {
+            history.frame_ms.push_back(i as f32);
+        }
+        let raw = diagnostic_bundle(SESSION, 120.0, &frame, &net, &server, &history);
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["session"], SESSION);
+        assert_eq!(parsed["tick_hz"], 120.0);
+        assert_eq!(parsed["net"]["resyncs"], 2);
+        assert_eq!(parsed["net"]["local_trail_corners"], 14);
+        let samples = parsed["history"]["frame_ms"]["samples"].as_array().unwrap();
+        assert_eq!(samples.len(), BUNDLE_SPARKLINE_POINTS);
     }
 }

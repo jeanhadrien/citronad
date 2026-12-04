@@ -41,6 +41,7 @@ write_files:
           --memory 512m --memory-swap 512m \
           -e PORT="$port" \
           -e WEB_PORT="$((port + 1))" \
+          -e DEBUG_PORT="$((9100 + %i))" \
           -e ADVERTISED_HOST="$ip" \
           -e MANAGER_URL="$manager" \
           -e RANKED_IDENTITY=gcp \

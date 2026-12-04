@@ -59,7 +59,7 @@ fn full_overlay_gets_figures_about_once_a_second_until_it_leaves() {
     assert!(figures.loss_bp <= 10_000, "{figures:?}");
     assert!(figures.tick_p99_us >= figures.tick_p50_us, "{figures:?}");
     assert!(
-        figures.bytes_out_per_sec > 0,
+        figures.bytes_out_per_sec > 0 && figures.packets_out_per_sec > 0,
         "replication counted: {figures:?}"
     );
     assert!(

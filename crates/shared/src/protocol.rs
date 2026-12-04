@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 25;
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -414,6 +414,13 @@ pub struct ServerFigures {
     /// Payload bytes per second on this link, as the server counts them.
     pub bytes_in_per_sec: u32,
     pub bytes_out_per_sec: u32,
+    /// Bot planning 99th percentile, in microseconds.
+    pub bot_p99_us: u32,
+    /// Max wall-clock gap between consecutive main-loop frames, in microseconds.
+    pub loop_gap_max_us: u32,
+    /// Outbound packets and fragmented packets per second on this link.
+    pub packets_out_per_sec: u32,
+    pub fragments_out_per_sec: u32,
 }
 
 impl ServerFigures {
@@ -426,6 +433,14 @@ impl ServerFigures {
 
     pub fn tick_p99_ms(&self) -> f32 {
         self.tick_p99_us as f32 / 1000.0
+    }
+
+    pub fn bot_p99_ms(&self) -> f32 {
+        self.bot_p99_us as f32 / 1000.0
+    }
+
+    pub fn loop_gap_max_ms(&self) -> f32 {
+        self.loop_gap_max_us as f32 / 1000.0
     }
 
     /// Loss as a fraction (0..=1).
@@ -854,15 +869,21 @@ mod tests {
             loss_bp: 150,
             bytes_in_per_sec: 1_800,
             bytes_out_per_sec: 14_000,
+            bot_p99_us: 400,
+            loop_gap_max_us: 1_200,
+            packets_out_per_sec: 60,
+            fragments_out_per_sec: 2,
         };
         let mut buffer = [0u8; 64];
         let bytes = postcard::to_slice(&figures, &mut buffer).unwrap();
-        assert!(bytes.len() <= 16, "{} bytes", bytes.len());
+        assert!(bytes.len() <= 24, "{} bytes", bytes.len());
         assert_eq!(
             postcard::from_bytes::<ServerFigures>(bytes).unwrap(),
             figures
         );
         assert_eq!(figures.tick_p99_ms(), 1.25);
+        assert_eq!(figures.bot_p99_ms(), 0.4);
+        assert_eq!(figures.loop_gap_max_ms(), 1.2);
         assert_eq!(figures.loss(), 0.015);
         let on = FiguresSubscription { on: true };
         let bytes = postcard::to_slice(&on, &mut buffer).unwrap();
