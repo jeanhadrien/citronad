@@ -1,31 +1,27 @@
 {
   "packages": {
-    "crates/shared": {
-      "component": "shared",
-      "release-type": "rust",
-      "skip-github-release": true,
-      "skip-changelog": true
-    },
-    "crates/server": {
-      "component": "server",
-      "release-type": "rust",
-      "skip-github-release": true,
-      "skip-changelog": true
-    },
-    "crates/client": {
+    ".": {
+      "release-type": "simple",
       "component": "client",
-      "release-type": "rust"
+      "include-component-in-tag": true,
+      "changelog-path": "crates/client/CHANGELOG.md",
+      "exclude-paths": [
+        ".github",
+        "docs",
+        "plans",
+        "server-manager",
+        "crates/lab",
+        "crates/perf",
+        "crates/nettest"
+      ],
+      "extra-files": [
+        { "type": "toml", "path": "crates/shared/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "crates/server/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "crates/client/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name=='citronad-shared')].version" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name=='citronad-server')].version" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name=='citronad-client')].version" }
+      ]
     }
-  },
-  "plugins": [
-    {
-      "type": "cargo-workspace",
-      "merge": false
-    },
-    {
-      "type": "linked-versions",
-      "groupName": "citronad",
-      "components": ["shared", "server", "client"]
-    }
-  ]
+  }
 }

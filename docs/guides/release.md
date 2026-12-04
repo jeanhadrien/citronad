@@ -11,8 +11,11 @@ created → `deploy.yml` attaches the Windows exe, publishes the web client to
 GitHub Pages and rolls the game server image out to the GCE VM).
 
 1. Commit with a conventional message (`feat:`, `fix:`) and merge to `main`.
-2. Merge the `release-please` PR it opens (one PR bumps shared/server/client
-   together — linked versions).
+2. Merge the `release-please` PR it opens. The repo has one version, tagged
+   `client-vX.Y.Z`; the PR writes it into the shared, server and client
+   crates (`extra-files` in `release-please-config.json`; add a crate there if
+   it must carry the version). Commits that only touch `exclude-paths` (docs,
+   lab, perf, nettest, server-manager, CI) never cut a release.
 3. Wait for the `deploy` workflow on that merge (~10–20 min, Bevy release
    build). It attaches `citronad-client-vX.Y.Z-windows-x86_64.zip` (the exe and
    its `assets/` folder, which must stay next to it) to the `client-vX.Y.Z` Release.

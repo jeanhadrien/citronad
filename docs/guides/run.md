@@ -146,7 +146,7 @@ update): `deploy/gce/README.md`.
 
 ### 6. Shipping a release
 
-Push `main`; release-please opens or updates the `chore: release main` PR.
+Push `main`; release-please opens or updates its release PR.
 Merging it tags `client-v*` and runs `.github/workflows/deploy.yml`: Windows
 zip on the Release, web build to Pages. Rebuild without a new version:
 `gh workflow run deploy.yml --ref main`. Details: `docs/guides/release.md`.
