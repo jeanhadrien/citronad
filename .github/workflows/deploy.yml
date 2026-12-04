@@ -20,7 +20,7 @@ jobs:
       CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           lfs: true
@@ -59,7 +59,7 @@ jobs:
       # though `gh release view` finds it; the action uploads through the API
       # directly.
       - name: Upload to Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           files: ${{ steps.zip.outputs.zip }}
@@ -87,7 +87,7 @@ jobs:
       IMAGE_REPO: europe-west1-docker.pkg.dev/citronad-game/citronad/citronad-server
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -101,22 +101,22 @@ jobs:
           echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/923917941396/locations/global/workloadIdentityPools/github/providers/github-provider
           service_account: github-deploy@citronad-game.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@v3
 
       - name: Let Docker push to Artifact Registry
         run: gcloud auth configure-docker europe-west1-docker.pkg.dev --quiet
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and push the image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.server
@@ -154,21 +154,13 @@ jobs:
           exit 1
 
   client-web:
-    name: Build web client and deploy to GitHub Pages (play.citron.ad)
+    name: Build web client
     runs-on: ubuntu-latest
     # Fat-LTO wasm build is slow (tens of minutes); cap it so a hung runner
-    # cannot hold the `pages` concurrency group for GitHub's 6 h default.
+    # does not burn GitHub's 6 h default.
     timeout-minutes: 90
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: https://play.citron.ad
     env:
       CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
     steps:
@@ -188,7 +180,7 @@ jobs:
           free -m
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           lfs: true
@@ -225,9 +217,26 @@ jobs:
         run: bash web/build.sh
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
 
+  # A separate job, as GitHub recommends: deploying in the same job as the
+  # upload can race the artifact registration ("No artifacts named github-pages").
+  client-web-deploy:
+    name: Deploy web client to GitHub Pages (play.citron.ad)
+    needs: client-web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: https://play.citron.ad
+    steps:
       - name: Deploy to GitHub Pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

@@ -79,7 +79,7 @@ The canvas prevents the browser's default key handling, so Tab never moves the p
 ## Deploy
 
 `.github/workflows/deploy.yml` job `client-web` builds on Linux with
-`web/build.sh` and publishes `web/dist` to GitHub Pages (custom domain
+`web/build.sh`; job `client-web-deploy` publishes `web/dist` to GitHub Pages (custom domain
 `play.citron.ad`). One-time repository setup: Settings > Pages > Source:
 GitHub Actions; custom domain `play.citron.ad`; DNS `CNAME play ->
 <owner>.github.io`. Like the Windows job it builds the latest `client-v*` tag
