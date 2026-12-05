@@ -19,7 +19,7 @@ use std::time::Instant;
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use serde_json::{Map, Value, json};
-use shared::{IsAlive, MatchPhase, MatchStatus};
+use shared::{Life, MatchPhase, MatchStatus};
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::menu::MenuState;
@@ -169,7 +169,7 @@ fn record_frame(
     params: Res<PerfParams>,
     view: GameView,
     status: Query<&MatchStatus>,
-    riders: Query<&IsAlive, With<LocalRider>>,
+    riders: Query<&Life, With<LocalRider>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if record.done {
@@ -188,7 +188,7 @@ fn record_frame(
             menu.open,
             view.live(),
             status.iter().next().map(|s| s.phase),
-            riders.iter().any(|alive| alive.0),
+            riders.iter().any(|life| life.alive),
         );
         record.frames[kind as usize].push(nanos);
         record.recorded = record.recorded.saturating_add(nanos);

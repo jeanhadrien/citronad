@@ -24,22 +24,16 @@ impl SimulationRole {
 #[query_data(mutable)]
 pub struct Cycle {
     entity: Entity,
-    position: &'static mut Position,
-    direction: &'static mut Direction,
+    pose: &'static mut Pose,
     speed: &'static mut SpeedMult,
-    target: &'static mut TargetSpeedMult,
-    rubber: &'static mut Rubber,
-    alive: &'static mut IsAlive,
+    drive: &'static mut Drive,
+    life: &'static mut Life,
     grinding: &'static mut Grinding,
     colliding: &'static mut IsColliding,
-    brake_tank: &'static mut BrakeTank,
     braking: &'static mut Braking,
     death: &'static mut ShouldHandleDeath,
     trail: &'static mut Trail,
-    cooldown: &'static mut TurnCooldown,
-    interval: &'static TurnInterval,
     input: &'static ActionState<PlayerInput>,
-    life: Option<&'static LifeGeneration>,
     predicted: Has<Predicted>,
     /// Only the authoritative server's riders: their trail goes out as diffs.
     replicated: Has<Replicated>,
@@ -49,12 +43,12 @@ pub struct Cycle {
 pub struct ObstaclePlayer {
     entity: Entity,
     trail: &'static Trail,
-    position: &'static Position,
-    alive: &'static IsAlive,
+    pose: &'static Pose,
+    life: &'static Life,
     predicted: Has<Predicted>,
     trail_history: Option<&'static ConfirmedHistory<Trail>>,
-    position_history: Option<&'static ConfirmedHistory<Position>>,
-    alive_history: Option<&'static ConfirmedHistory<IsAlive>>,
+    pose_history: Option<&'static ConfirmedHistory<Pose>>,
+    life_history: Option<&'static ConfirmedHistory<Life>>,
 }
 
 type ObstacleQuery<'w, 's> = Query<'w, 's, ObstaclePlayer, With<Player>>;
@@ -99,7 +93,7 @@ fn death_cause(victim: Entity, front: Option<Contact>) -> DeathCause {
 /// not separate confirmed/predicted copies.
 pub fn simulate_players(
     role: Res<SimulationRole>,
-    arena: Query<(&WallSegments, &SimParams), With<Arena>>,
+    arena: Query<(&WallSegments, &SimParams, &TurnInterval), With<Arena>>,
     timeline: Option<Res<LocalTimeline>>,
     rate: Option<Res<TickRate>>,
     mut players: ParamSet<(ObstacleQuery, CycleQuery)>,
@@ -108,20 +102,27 @@ pub fn simulate_players(
 ) {
     let tick = timeline.map(|t| t.tick() - 1);
     let mut obstacles = Vec::new();
-    for (walls, _) in &arena {
+    for (walls, ..) in &arena {
         obstacles.extend(Segment::walls(&walls.0));
     }
     let tick_params = TickParams::from(
         arena
             .iter()
-            .map(|(_, params)| params)
+            .map(|(_, params, _)| params)
             .next()
             .unwrap_or(&SimParams::DEFAULT),
         rate.map_or(TICK_SECS, |rate| rate.tick_secs()),
     );
+    // The room's turn rule, in ticks of the session (set where the room is
+    // made, from seconds at the session's rate).
+    let interval = arena
+        .iter()
+        .map(|(.., interval)| interval.0)
+        .next()
+        .unwrap_or(TurnInterval::default().0);
     let mut points = Vec::new();
     for player in &players.p0() {
-        let (trail, head, alive) = if *role == SimulationRole::Client && !player.predicted {
+        let (trail, head, life) = if *role == SimulationRole::Client && !player.predicted {
             // Never use an opponent's rendered (interpolated) state: read its
             // newest confirmed state at or before the tick being simulated.
             // Corners and head of one tick agree: replicon never splits an
@@ -130,23 +131,23 @@ pub fn simulate_players(
                 let Some(trail) = player.trail_history.and_then(|h| h.get_present(tick)) else {
                     continue;
                 };
-                let Some(head) = player.position_history.and_then(|h| h.get_present(tick)) else {
+                let Some(head) = player.pose_history.and_then(|h| h.get_present(tick)) else {
                     continue;
                 };
-                let Some(alive) = player.alive_history.and_then(|h| h.get_present(tick)) else {
+                let Some(life) = player.life_history.and_then(|h| h.get_present(tick)) else {
                     continue;
                 };
-                (trail, head, alive)
+                (trail, head, life)
             } else {
-                (player.trail, player.position, player.alive)
+                (player.trail, player.pose, player.life)
             }
         } else {
-            (player.trail, player.position, player.alive)
+            (player.trail, player.pose, player.life)
         };
-        if !alive.0 {
+        if !life.alive {
             continue;
         }
-        trail.points_into(head.0, tick_params.trail_max_length, &mut points);
+        trail.points_into(head.position, tick_params.trail_max_length, &mut points);
         obstacles.extend(Segment::trail_legs(&points, player.entity.to_bits()));
     }
 
@@ -163,13 +164,13 @@ pub fn simulate_players(
         if !role.simulates(player.predicted) {
             continue;
         }
-        if !player.alive.0 {
+        if !player.life.alive {
             if player.death.0 || !player.trail.0.is_empty() {
                 disable(&mut player);
             }
             continue;
         }
-        if player.rubber.0 <= 0.0 {
+        if player.drive.rubber <= 0.0 {
             disable(&mut player);
             continue;
         }
@@ -178,15 +179,15 @@ pub fn simulate_players(
         steps.push(RiderStep {
             owner: Some(player.entity.to_bits()),
             state: RiderState {
-                position: player.position.0,
-                direction: player.direction.0,
-                target_speed: player.target.0,
-                rubber: player.rubber.0,
-                cooldown: player.cooldown.0,
-                interval: player.interval.0,
-                brake_tank: player.brake_tank.0,
+                position: player.pose.position,
+                direction: player.pose.heading,
+                target_speed: player.drive.target_speed,
+                rubber: player.drive.rubber,
+                cooldown: player.drive.cooldown,
+                interval,
+                brake_tank: player.drive.brake_tank,
             },
-            turn: player.input.0.turn.eligible_turn(player.life),
+            turn: player.input.0.turn.eligible_turn(player.life.generation),
             brake: player.input.0.brake,
             trail: if player.replicated {
                 player.trail.clone()
@@ -223,7 +224,15 @@ pub fn simulate_players(
                 player.trail.set_changed();
             }
         }
-        player.direction.set_if_neq(Direction(outcome.direction));
+        // A rider that died turned on its last tick but never moved.
+        let position = if outcome.died {
+            player.pose.position
+        } else {
+            outcome.position
+        };
+        player
+            .pose
+            .set_if_neq(Pose::new(position, outcome.direction));
         if outcome.died {
             if let Some(deaths) = deaths.as_mut() {
                 deaths.0.push(DeathRecord {
@@ -236,35 +245,35 @@ pub fn simulate_players(
             continue;
         }
         player.colliding.set_if_neq(IsColliding(outcome.colliding));
-        player.rubber.set_if_neq(Rubber(outcome.rubber));
-        player.cooldown.set_if_neq(TurnCooldown(outcome.cooldown));
-        player.brake_tank.set_if_neq(BrakeTank(outcome.brake_tank));
         player.braking.set_if_neq(Braking(outcome.braking));
         let [left, right] = outcome
             .grind
             .map(|side| side.map(|c| c.map(Entity::from_bits)));
         player.grinding.set_if_neq(Grinding { left, right });
-        player
-            .target
-            .set_if_neq(TargetSpeedMult(outcome.target_speed));
-        // JS inertia lives in TargetSpeedMult: collision changes actual speed,
-        // but preserves accumulated boost for escape; boost affects next tick.
+        // JS inertia lives in `Drive::target_speed`: collision changes actual
+        // speed, but preserves accumulated boost for escape; boost affects
+        // next tick.
+        player.drive.set_if_neq(Drive {
+            target_speed: outcome.target_speed,
+            rubber: outcome.rubber,
+            brake_tank: outcome.brake_tank,
+            cooldown: outcome.cooldown,
+        });
         player.speed.set_if_neq(SpeedMult(outcome.speed));
-        player.position.set_if_neq(Position(outcome.position));
     }
 }
 
 fn disable(player: &mut CycleItem<'_, '_>) {
-    player.alive.set_if_neq(IsAlive(false));
+    player.life.set_if_neq(Life {
+        alive: false,
+        ..*player.life
+    });
     player.death.set_if_neq(ShouldHandleDeath(false));
     player.speed.set_if_neq(SpeedMult(0.0));
-    player.target.set_if_neq(TargetSpeedMult(0.0));
-    player.rubber.set_if_neq(Rubber(0.0));
+    player.drive.set_if_neq(Drive::DEAD);
     player.grinding.set_if_neq(Grinding::default());
     player.colliding.set_if_neq(IsColliding(false));
-    player.brake_tank.set_if_neq(BrakeTank::EMPTY);
     player.braking.set_if_neq(Braking(false));
-    player.cooldown.set_if_neq(TurnCooldown(0));
     player.trail.set_if_neq(Trail::default());
 }
 

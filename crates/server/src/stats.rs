@@ -510,7 +510,7 @@ pub fn update_stats(
     mut stats: ResMut<ServerStats>,
     humans: Query<&ControlledBy, (With<Human>, With<shared::Player>)>,
     bots: Query<(), (With<game::bot::BotBrain>, With<shared::Player>)>,
-    trails: Query<(&shared::Trail, &shared::IsAlive), With<shared::Player>>,
+    trails: Query<(&shared::Trail, &shared::Life), With<shared::Player>>,
     mut links: Query<
         (
             Entity,
@@ -582,7 +582,7 @@ pub fn update_stats(
     let bot_count = bots.iter().count() as u32;
     let max_trail_corners = trails
         .iter()
-        .filter(|(_, alive)| alive.0)
+        .filter(|(_, life)| life.alive)
         .map(|(trail, _)| trail.0.len() as u32)
         .max()
         .unwrap_or(0);
@@ -836,12 +836,12 @@ mod tests {
         app.add_systems(Update, update_stats);
         app.world_mut().spawn((
             shared::Player,
-            shared::IsAlive(true),
+            shared::Life::living(None),
             shared::Trail(vec![bevy::math::DVec2::ZERO; 12]),
         ));
         app.world_mut().spawn((
             shared::Player,
-            shared::IsAlive(false),
+            shared::Life::unplaced(None),
             shared::Trail(vec![bevy::math::DVec2::ZERO; 99]),
         ));
         app.update();

@@ -30,7 +30,7 @@ use bots::{Brain, Decision};
 use shared::TickRate;
 use shared::match_rules::{RESPAWN_DELAY_SECS, RESPAWN_DELAY_TICKS};
 use shared::spawn::SpawnField;
-use shared::{ActionState, DisplayName, IsAlive, Player, PlayerColor, PlayerInput};
+use shared::{ActionState, Life, Player, PlayerColor, PlayerInput, Profile, RiderShape, Standing};
 use tracing::{debug, info, warn};
 
 pub use bots::schedule::SchedulerConfig;
@@ -201,10 +201,13 @@ pub fn seat(id: String, name: String, slot: usize) -> impl Bundle {
         Player,
         crate::rider::Seated,
         shared::PlayerId(id),
-        DisplayName(name),
-        PlayerColor(BOT_COLORS[slot % BOT_COLORS.len()]),
-        shared::Score::default(),
-        IsAlive(false),
+        Profile {
+            name,
+            color: PlayerColor(BOT_COLORS[slot % BOT_COLORS.len()]),
+            shape: RiderShape::default(),
+        },
+        Standing::default(),
+        Life::unplaced(None),
     )
 }
 
@@ -295,7 +298,9 @@ pub fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated {
             if let Some(mut bot) = rider.get_mut::<BotBrain>() {
                 bot.brain = Brain::new(build.clone(), seed, slot, hz);
             }
-            rider.insert(DisplayName(build.name.clone()));
+            if let Some(mut profile) = rider.get_mut::<Profile>() {
+                profile.name = build.name.clone();
+            }
             done.rebuilt += 1;
         } else {
             spawn_bot(world, build, slot, hz, draws, debug);
@@ -321,7 +326,7 @@ pub fn bot_brain_input(
     mut ticks: ResMut<DriveTick>,
     mut memory: ResMut<BotMemory>,
     builder: WorldSnapshotBuilder,
-    mut brains: Query<(Entity, &mut BotBrain, &IsAlive), With<Player>>,
+    mut brains: Query<(Entity, &mut BotBrain, &Life), With<Player>>,
     mut inputs: Query<&mut ActionState<PlayerInput>, With<BotBrain>>,
     mut cost: ResMut<BotTickCost>,
     fan: Option<Res<BotFan>>,
@@ -334,7 +339,7 @@ pub fn bot_brain_input(
 
     let mut bots: Vec<_> = brains
         .iter_mut()
-        .map(|(entity, brain, alive)| (entity, alive.0, brain))
+        .map(|(entity, brain, alive)| (entity, alive.alive, brain))
         .collect();
     // In seat order, not the query's: a respawn moves a bot to another
     // archetype and so within the query, and the planner's room-wide choices
@@ -448,14 +453,20 @@ pub fn respawn_bots(world: &mut World) {
         .query_filtered::<(
             Entity,
             &BotBrain,
-            &IsAlive,
+            &Life,
             Option<&RespawnIn>,
             Option<&BotLives>,
         ), With<Player>>()
         .iter(world)
-        .map(|(entity, bot, alive, timer, lives)| {
+        .map(|(entity, bot, life, timer, lives)| {
             let lives = lives.map_or(0, |lives| lives.0);
-            (bot.brain.slot(), entity, alive.0, timer.map(|t| t.0), lives)
+            (
+                bot.brain.slot(),
+                entity,
+                life.alive,
+                timer.map(|t| t.0),
+                lives,
+            )
         })
         .collect();
     // Every bot rides and none waits: nothing to place or to cancel (most
@@ -509,7 +520,7 @@ pub fn place_bot(world: &mut World, entity: Entity, slot: usize, lives: u64, dra
     let spot = draws.pick(Draw::RespawnSpot, life, rider);
     let spawn = SpawnField::with_living(world).and_then(|mut field| {
         let spawn = field.place(spot)?;
-        Some(field.placed(&spawn))
+        Some(field.placed(&spawn, None))
     });
     let Some(spawn) = spawn else {
         return false;
@@ -554,7 +565,7 @@ mod tests {
                 BotBrain {
                     brain: Brain::new(build, 1, 0, shared::TICK_HZ),
                 },
-                IsAlive(false),
+                Life::unplaced(None),
                 RespawnIn(1),
             ))
             .id();
@@ -567,17 +578,17 @@ mod tests {
         let rival = world
             .spawn((
                 Player,
-                IsAlive(true),
-                shared::Position(glam::DVec2::new(200.0, 0.0)),
+                Life::living(None),
+                shared::Pose::new(glam::DVec2::new(200.0, 0.0), glam::Vec2::X),
                 shared::Trail::new(glam::DVec2::new(200.0, 0.0)),
             ))
             .id();
         respawn_bots(&mut world);
-        assert!(world.get::<IsAlive>(bot).unwrap().0);
+        assert!(world.get::<Life>(bot).unwrap().alive);
         assert!(world.get::<RespawnIn>(bot).is_none());
-        let at = world.get::<shared::Position>(bot).unwrap().pos_f32();
-        let heading = world.get::<shared::Direction>(bot).unwrap().0;
-        let rival_at = world.get::<shared::Position>(rival).unwrap().pos_f32();
+        let at = world.get::<shared::Pose>(bot).unwrap().pos_f32();
+        let heading = world.get::<shared::Pose>(bot).unwrap().heading;
+        let rival_at = world.get::<shared::Pose>(rival).unwrap().pos_f32();
         let spawn = shared::spawn::SafeSpawn {
             position: at,
             direction: heading,
@@ -607,19 +618,19 @@ mod tests {
         let (mut world, bot) = arena_with_bot();
         respawn_bots(&mut world);
         // Alive for far longer than a death delay: same entity, same place.
-        let at = world.get::<shared::Position>(bot).unwrap().pos_f32();
+        let at = world.get::<shared::Pose>(bot).unwrap().pos_f32();
         for _ in 0..4000 {
             respawn_bots(&mut world);
         }
-        assert_eq!(world.get::<shared::Position>(bot).unwrap().pos_f32(), at);
+        assert_eq!(world.get::<shared::Pose>(bot).unwrap().pos_f32(), at);
         // It dies: it stays dead for the delay, then comes back.
-        world.entity_mut(bot).insert(IsAlive(false));
+        world.get_mut::<Life>(bot).unwrap().alive = false;
         for _ in 0..RESPAWN_DELAY_TICKS - 1 {
             respawn_bots(&mut world);
-            assert!(!world.get::<IsAlive>(bot).unwrap().0);
+            assert!(!world.get::<Life>(bot).unwrap().alive);
         }
         respawn_bots(&mut world);
-        assert!(world.get::<IsAlive>(bot).unwrap().0);
+        assert!(world.get::<Life>(bot).unwrap().alive);
         assert_eq!(
             world
                 .query_filtered::<Entity, With<BotBrain>>()

@@ -12,8 +12,8 @@ use bevy_ecs::system::SystemParam;
 use glam::{DVec2, Vec2};
 use shared::physics::Segment;
 use shared::{
-    Arena, ArenaSize, Direction, IsAlive, Player, Position, Rubber, SimParams, SpeedMult,
-    TICK_SECS, TargetSpeedMult, TickParams, Trail, TurnCooldown, TurnInterval, WallSegments,
+    Arena, ArenaSize, Drive, Life, Player, Pose, SimParams, SpeedMult, TICK_SECS, TickParams,
+    Trail, TurnInterval, WallSegments,
 };
 
 #[derive(Clone, Debug)]
@@ -30,7 +30,7 @@ pub struct RiderSnapshot {
     pub rubber: f32,
     pub speed_mult: f32,
     pub target_speed_mult: f32,
-    /// Ticks before this rider may turn again (`TurnCooldown`); 0 = ready.
+    /// Ticks before this rider may turn again (`Drive::cooldown`); 0 = ready.
     pub cooldown: u16,
     /// Shortest gap between two of its turns, in ticks (`TurnInterval`).
     pub interval: u16,
@@ -52,7 +52,7 @@ impl RiderSnapshot {
             cooldown: self.cooldown,
             interval: self.interval,
             // The forecast never brakes, so the tank is never read.
-            brake_tank: shared::BrakeTank::FULL.0,
+            brake_tank: shared::Drive::FULL_TANK,
         }
     }
 }
@@ -117,9 +117,10 @@ impl WorldSnapshot {
     }
 }
 
-/// Builds a snapshot from the live ECS. Reads `Position/Direction/Trail/IsAlive/
-/// Rubber/SpeedMult/TargetSpeedMult/TurnCooldown/TurnInterval` and `WallSegments`; the target multiplier
-/// is required so forecasting matches the sim's step exactly.
+/// Builds a snapshot from the live ECS. Reads `Pose/Trail/Life/Drive/SpeedMult`
+/// of the riders and `WallSegments/SimParams/ArenaSize/TurnInterval` of the
+/// arena; the target multiplier is required so forecasting matches the sim's
+/// step exactly.
 #[derive(SystemParam)]
 pub struct WorldSnapshotBuilder<'w, 's> {
     /// The session's tick rate; the compiled one when absent (lab, tests).
@@ -131,6 +132,7 @@ pub struct WorldSnapshotBuilder<'w, 's> {
             &'static WallSegments,
             &'static SimParams,
             &'static ArenaSize,
+            &'static TurnInterval,
         ),
         With<Arena>,
     >,
@@ -139,15 +141,11 @@ pub struct WorldSnapshotBuilder<'w, 's> {
         's,
         (
             Entity,
-            &'static Position,
-            &'static Direction,
+            &'static Pose,
             &'static Trail,
-            &'static IsAlive,
-            &'static Rubber,
+            &'static Life,
+            &'static Drive,
             &'static SpeedMult,
-            &'static TargetSpeedMult,
-            &'static TurnCooldown,
-            &'static TurnInterval,
         ),
         With<Player>,
     >,
@@ -157,44 +155,30 @@ impl WorldSnapshotBuilder<'_, '_> {
     pub fn build(&self, tick: u32) -> WorldSnapshot {
         let arena = self.arena.iter().next();
         let walls = Arc::new(arena.map(|(w, ..)| w.0.clone()).unwrap_or_default());
-        let physics = arena.map_or(TickParams::DEFAULT, |(_, params, _)| {
+        let physics = arena.map_or(TickParams::DEFAULT, |(_, params, ..)| {
             let secs = self
                 .rate
                 .as_deref()
                 .map_or(TICK_SECS, |rate| rate.tick_secs());
             TickParams::from(params, secs)
         });
-        let size = arena.map_or_else(ArenaSize::default, |(.., size)| *size);
+        let size = arena.map_or_else(ArenaSize::default, |(_, _, size, _)| *size);
+        let interval = arena.map_or(TurnInterval::default().0, |(.., interval)| interval.0);
         let riders = self
             .riders
             .iter()
-            .map(
-                |(
-                    entity,
-                    position,
-                    direction,
-                    trail,
-                    alive,
-                    rubber,
-                    speed,
-                    target,
-                    cooldown,
-                    interval,
-                )| {
-                    RiderSnapshot {
-                        id: entity.to_bits(),
-                        pos: position.0,
-                        dir: direction.0,
-                        trail: trail.clone(),
-                        alive: alive.0,
-                        rubber: rubber.0,
-                        speed_mult: speed.0,
-                        target_speed_mult: target.0,
-                        cooldown: cooldown.0,
-                        interval: interval.0,
-                    }
-                },
-            )
+            .map(|(entity, pose, trail, life, drive, speed)| RiderSnapshot {
+                id: entity.to_bits(),
+                pos: pose.position,
+                dir: pose.heading,
+                trail: trail.clone(),
+                alive: life.alive,
+                rubber: drive.rubber,
+                speed_mult: speed.0,
+                target_speed_mult: drive.target_speed,
+                cooldown: drive.cooldown,
+                interval,
+            })
             .collect();
         WorldSnapshot::new(walls, riders, tick).with_params(physics, size)
     }

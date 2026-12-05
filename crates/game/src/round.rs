@@ -15,8 +15,8 @@ use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
 use shared::spawn::SpawnField;
 use shared::{
-    DeathLog, DisplayName, FogRules, LifeGeneration, MatchFlow, MatchRules, MatchStatus, MatchStep,
-    Player, RoundEnd, Score, round_winner,
+    DeathLog, FogRules, Life, LifeGeneration, MatchFlow, MatchRules, MatchStatus, MatchStep,
+    Player, Profile, RoundEnd, Score, Standing, round_winner,
 };
 use tracing::{info, warn};
 
@@ -210,10 +210,10 @@ pub fn may_spawn(world: &World, human: bool, riders: &Riders) -> bool {
 
 /// Credit this tick's deaths to the scores. Reads the log; [`drain_deaths`]
 /// empties it at the end of the tick.
-pub fn count_scores(deaths: Res<DeathLog>, mut scores: Query<&mut Score, With<Player>>) {
+pub fn count_scores(deaths: Res<DeathLog>, mut scores: Query<&mut Standing, With<Player>>) {
     for (entity, credit) in Score::credits(&deaths.0) {
-        if let Ok(mut score) = scores.get_mut(entity) {
-            score.add(credit);
+        if let Ok(mut standing) = scores.get_mut(entity) {
+            standing.score.add(credit);
         }
     }
 }
@@ -251,8 +251,8 @@ pub fn advance_match(world: &mut World) {
             let rules = *world.resource::<MatchState>().rules();
             let winner = round_winner(&rules, reason, winner, || scores(world));
             let name = winner.and_then(|entity| {
-                world.get_mut::<Score>(entity)?.wins += 1;
-                Some(world.get::<DisplayName>(entity)?.0.clone())
+                world.get_mut::<Standing>(entity)?.score.wins += 1;
+                Some(world.get::<Profile>(entity)?.name.clone())
             });
             info!(winner = ?name, ?reason, "Match: round over");
             emit(world, MatchEvent::RoundOver { reason });
@@ -278,9 +278,9 @@ pub fn advance_match(world: &mut World) {
 
 fn scores(world: &mut World) -> Vec<(Entity, Score)> {
     world
-        .query_filtered::<(Entity, &Score), With<Player>>()
+        .query_filtered::<(Entity, &Standing), With<Player>>()
         .iter(world)
-        .map(|(entity, score)| (entity, *score))
+        .map(|(entity, standing)| (entity, standing.score))
         .collect()
 }
 
@@ -324,20 +324,21 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
         };
         let mut rider = world.entity_mut(entity);
         rider.remove::<InitialSpawn>();
-        if new_match && let Some(mut score) = rider.get_mut::<Score>() {
-            *score = Score::default();
+        if new_match && let Some(mut standing) = rider.get_mut::<Standing>() {
+            standing.score = Score::default();
         }
-        let life = rider
-            .get::<LifeGeneration>()
-            .and_then(|generation| generation.next());
+        let mut generation = rider.get::<Life>().and_then(|life| life.generation);
         if rider.contains::<Human>()
-            && let Some(life) = life
+            && let Some(next) = generation.and_then(LifeGeneration::next)
         {
-            rider.insert(life);
+            generation = Some(next);
+            if let Some(mut life) = rider.get_mut::<Life>() {
+                life.generation = generation;
+            }
         }
         match field.place(spot) {
             Some(spawn) => {
-                rider.insert(field.placed(&spawn));
+                rider.insert(field.placed(&spawn, generation));
                 // A bot starts the round with a fresh brain: no plan, no
                 // target, and its engagement clock back at zero.
                 // (A runner that seats bots inserts `Draws`.)
@@ -395,7 +396,7 @@ pub fn publish_status(world: &mut World) {
 mod tests {
     use super::*;
     use glam::Vec2;
-    use shared::{EndRules, IsAlive, MatchPhase, Respawn};
+    use shared::{EndRules, MatchPhase, Respawn};
 
     fn rules(rounds: u32, limit: Option<u32>) -> MatchRules {
         MatchRules {
@@ -430,9 +431,9 @@ mod tests {
         let riders = (0..n)
             .map(|i| {
                 let mut rider =
-                    world.spawn((Player, Score::default(), DisplayName(format!("r{i}"))));
+                    world.spawn((Player, Standing::default(), Profile::named(format!("r{i}"))));
                 if i == 0 {
-                    rider.insert((Human, LifeGeneration(7)));
+                    rider.insert((Human, Life::unplaced(Some(LifeGeneration(7)))));
                 }
                 rider.id()
             })
@@ -447,11 +448,11 @@ mod tests {
     }
 
     fn kill(world: &mut World, rider: Entity) {
-        world.entity_mut(rider).insert(IsAlive(false));
+        world.get_mut::<Life>(rider).unwrap().alive = false;
     }
 
     fn alive(world: &World, rider: Entity) -> bool {
-        world.get::<IsAlive>(rider).unwrap().0
+        world.get::<Life>(rider).unwrap().alive
     }
 
     fn status(world: &mut World) -> MatchStatus {
@@ -482,10 +483,13 @@ mod tests {
         for &rider in &riders {
             assert!(alive(&world, rider));
         }
-        assert_eq!(world.get::<LifeGeneration>(riders[0]).unwrap().0, 8);
+        assert_eq!(
+            world.get::<Life>(riders[0]).unwrap().generation.unwrap().0,
+            8
+        );
         let heads: Vec<Vec2> = riders
             .iter()
-            .map(|&r| world.get::<shared::Position>(r).unwrap().pos_f32())
+            .map(|&r| world.get::<shared::Pose>(r).unwrap().pos_f32())
             .collect();
         assert!(heads[0].distance(heads[1]) >= shared::spawn::SPAWN_CLEARANCE);
 
@@ -496,7 +500,7 @@ mod tests {
         let now = status(&mut world);
         assert_eq!(now.phase, MatchPhase::Intermission);
         assert_eq!(now.winner.as_deref(), Some("r0"));
-        assert_eq!(world.get::<Score>(riders[0]).unwrap().wins, 1);
+        assert_eq!(world.get::<Standing>(riders[0]).unwrap().score.wins, 1);
         assert!(!alive(&world, riders[0]));
 
         // After the break the second round places everybody again.
@@ -506,7 +510,10 @@ mod tests {
         let now = status(&mut world);
         assert_eq!((now.phase, now.round), (MatchPhase::Playing, 2));
         assert!(alive(&world, riders[1]));
-        assert_eq!(world.get::<LifeGeneration>(riders[0]).unwrap().0, 9);
+        assert_eq!(
+            world.get::<Life>(riders[0]).unwrap().generation.unwrap().0,
+            9
+        );
     }
 
     #[test]
@@ -539,10 +546,10 @@ mod tests {
             .spawn((
                 Player,
                 Human,
-                Score::default(),
-                LifeGeneration(1),
+                Standing::default(),
+                Life::unplaced(Some(LifeGeneration(1))),
                 InitialSpawn,
-                DisplayName("late".into()),
+                Profile::named("late"),
             ))
             .id();
         tick(&mut world);
@@ -597,7 +604,7 @@ mod tests {
         for _ in 0..4 {
             tick(&mut world);
         }
-        world.get_mut::<Score>(riders[1]).unwrap().kills = 2;
+        world.get_mut::<Standing>(riders[1]).unwrap().score.kills = 2;
         for _ in 0..5 {
             tick(&mut world);
         }

@@ -13,30 +13,23 @@ use crate::constants::{BASE_RUBBER, MIN_TURN_INTERVAL_SECS, TICK_HZ};
 #[derive(Component, Default, Serialize, Deserialize, Reflect)]
 #[require(
     PlayerId,
-    DisplayName,
-    Position,
-    Direction,
+    Profile,
+    Pose,
+    Life,
+    Drive,
     SpeedMult,
-    TargetSpeedMult,
-    IsAlive,
-    PlayerColor,
-    RiderShape,
-    Rubber,
     Grinding,
     IsColliding,
-    BrakeTank,
     Braking,
     ShouldHandleDeath,
-    TurnInterval,
-    TurnCooldown,
     super::trail::Trail,
     ActionState<PlayerInput>
 )]
 pub struct Player;
 
-/// Shortest gap between two executed turns of this rider, in ticks (at least
-/// 1). The room's rule, set by whoever runs the game and replicated with the
-/// rider so a prediction knows it from its first tick.
+/// Shortest gap between two executed turns of any rider, in ticks (at least
+/// 1). The room's rule: a component of the Arena, set by whoever runs the game
+/// and replicated with it, so a prediction knows it from its first tick.
 #[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Reflect)]
 pub struct TurnInterval(pub u16);
 
@@ -67,53 +60,97 @@ impl Default for TurnInterval {
     }
 }
 
-/// Ticks before this rider may execute its next turn; 0 = ready. A turn
-/// inside it is not executed. Predicted (it rolls back with the turns).
-#[derive(
-    Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Reflect,
-)]
-pub struct TurnCooldown(pub u16);
-
 /// Stable identity across respawns.
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize, Reflect)]
 pub struct PlayerId(pub String);
 
-/// Human-readable label replicated once for client rendering. Identity stays
-/// in `PlayerId`; this is display-only (e.g. `"Player"`, `"trapper-2500 #3"`).
-#[derive(Component, Clone, Debug, Default, Serialize, Deserialize, Reflect)]
-pub struct DisplayName(pub String);
+/// What a rider is called and looks like. `name` is display-only (identity
+/// stays in `PlayerId`; e.g. `"Player"`, `"trapper-2500 #3"`). `color` and
+/// `shape` are chosen by the player and changeable live (see `SetLook`), so
+/// the whole component replicates plainly. Cosmetic: never read by the sim.
+#[derive(Component, Clone, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
+pub struct Profile {
+    pub name: String,
+    pub color: PlayerColor,
+    pub shape: RiderShape,
+}
 
-/// Round-trip time of a human's link in milliseconds, as the server measures
-/// it. Display-only (scoreboard); bots have none.
-#[derive(
-    Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect,
-)]
-pub struct RoundTrip(pub u16);
+impl Profile {
+    /// A profile with the default look.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+}
 
-/// World position, in `f64`: the rubber approach closes in on an obstacle
-/// for minutes by steps far below `f32`'s resolution (`physics::approach_step`).
-/// Readers that only draw or plan take `Position::pos_f32`.
-#[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct Position(pub DVec2);
+/// Where a rider is and which way it faces.
+///
+/// `position` is `f64`: the rubber approach closes in on an obstacle for
+/// minutes by steps far below `f32`'s resolution (`physics::approach_step`).
+/// Readers that only draw or plan take [`Pose::pos_f32`]. `heading` is a unit
+/// vector constrained to ±X / ±Y; turns are 90° component swaps. On the wire
+/// the heading is one byte (`heading_wire`), the position a full `DVec2`.
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
+pub struct Pose {
+    pub position: DVec2,
+    #[serde(with = "heading_wire")]
+    pub heading: Vec2,
+}
 
-impl Position {
+impl Pose {
+    pub const fn new(position: DVec2, heading: Vec2) -> Self {
+        Self { position, heading }
+    }
+
     /// The position at drawing precision.
     pub fn pos_f32(self) -> Vec2 {
-        self.0.as_vec2()
+        self.position.as_vec2()
     }
 }
 
-/// Unit heading. Constrained to ±X / ±Y; turns are 90° component swaps.
-#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct Direction(pub Vec2);
-
-impl Default for Direction {
+impl Default for Pose {
     fn default() -> Self {
-        Self(Vec2::new(1.0, 0.0))
+        Self {
+            position: DVec2::ZERO,
+            heading: Vec2::X,
+        }
     }
 }
 
-/// Current speed multiplier (1.0 = base speed).
+/// A heading is always ±X / ±Y: it travels as the index of one of the four.
+mod heading_wire {
+    use glam::Vec2;
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    const HEADINGS: [Vec2; 4] = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
+
+    pub fn serialize<S: Serializer>(heading: &Vec2, serializer: S) -> Result<S::Ok, S::Error> {
+        // A heading off the four never comes out of the sim; the dominant axis
+        // keeps a stray one deterministic instead of failing a send.
+        let code: u8 = if heading.x.abs() >= heading.y.abs() {
+            if heading.x >= 0.0 { 0 } else { 2 }
+        } else if heading.y >= 0.0 {
+            1
+        } else {
+            3
+        };
+        code.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec2, D::Error> {
+        let code = u8::deserialize(deserializer)?;
+        HEADINGS
+            .get(usize::from(code))
+            .copied()
+            .ok_or_else(|| D::Error::custom("heading code out of range"))
+    }
+}
+
+/// Current speed multiplier (1.0 = base speed): the realized speed after the
+/// wall slowdown and the brake. An output of the tick, never read by the next.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct SpeedMult(pub f32);
 
@@ -123,22 +160,9 @@ impl SpeedMult {
     }
 }
 
-/// Inertial cruise speed multiplier: grind from both sides accelerates it
-/// (capped at `MAX_SPEED_MULT`), it fades exponentially toward 1.0 in open
-/// space, and each turn costs `TURN_SPEED_FACTOR` of it.
-/// `SpeedMult` is the realized speed after the wall slowdown.
-#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct TargetSpeedMult(pub f32);
-
-impl Default for TargetSpeedMult {
-    fn default() -> Self {
-        Self(1.0)
-    }
-}
-
 /// Packed RGB `(r<<16)|(g<<8)|b`. Chosen by the player and changeable live
 /// (see `SetLook`), so it is replicated, not fixed at spawn.
-#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Reflect)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Reflect)]
 pub struct PlayerColor(pub u32);
 
 impl PlayerColor {
@@ -162,9 +186,7 @@ impl Default for PlayerColor {
 }
 
 /// Outline drawn for a rider. Cosmetic: no hitbox, centered on the head point.
-#[derive(
-    Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash, Reflect,
-)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash, Reflect)]
 pub enum RiderShape {
     #[default]
     Circle,
@@ -197,18 +219,93 @@ impl RiderShape {
     }
 }
 
-/// Alive flag. Toggled on death, the entity persists for respawn.
+/// Whether a rider lives and which life it is on. The entity persists across
+/// deaths for respawn.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct IsAlive(pub bool);
+pub struct Life {
+    /// Toggled on death.
+    pub alive: bool,
+    /// Human life identity. `None` for a rider that never respawns by hand
+    /// (bots, scripted riders): its untagged turns are eligible
+    /// ([`Turn::eligible_turn`]). Prediction restores it during rollback.
+    pub generation: Option<LifeGeneration>,
+}
 
-/// Rubber meter. Clamped to `[0, BASE_RUBBER]`. Reaching 0 → death.
-#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct Rubber(pub f32);
-
-impl Default for Rubber {
-    fn default() -> Self {
-        Self(BASE_RUBBER)
+impl Life {
+    /// Not alive yet, on `generation`.
+    pub const fn unplaced(generation: Option<LifeGeneration>) -> Self {
+        Self {
+            alive: false,
+            generation,
+        }
     }
+
+    /// Alive, on `generation`.
+    pub const fn living(generation: Option<LifeGeneration>) -> Self {
+        Self {
+            alive: true,
+            generation,
+        }
+    }
+}
+
+/// The motion state the next tick reads besides the [`Pose`]: what the sim
+/// writes and a rollback must restore. Mirrors `physics::RiderState` minus the
+/// pose and the room's turn interval. Predicted as one component.
+#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
+pub struct Drive {
+    /// Inertial cruise speed multiplier: grind from both sides accelerates it
+    /// (capped at `MAX_SPEED_MULT`), it fades exponentially toward 1.0 in open
+    /// space, and each turn costs `TURN_SPEED_FACTOR` of it. `SpeedMult` is the
+    /// realized speed after the wall slowdown.
+    pub target_speed: f32,
+    /// Rubber meter. Clamped to `[0, BASE_RUBBER]`. Reaching 0 → death.
+    pub rubber: f32,
+    /// Brake tank: 1 full, 0 empty. Braking drains it, a released brake refills
+    /// it; full on placement, empty on death.
+    pub brake_tank: f32,
+    /// Ticks before this rider may execute its next turn; 0 = ready. A turn
+    /// inside it is not executed.
+    pub cooldown: u16,
+}
+
+impl Drive {
+    /// A full brake tank.
+    pub const FULL_TANK: f32 = 1.0;
+    /// An empty brake tank.
+    pub const EMPTY_TANK: f32 = 0.0;
+
+    /// A rider that is not riding: stopped, no rubber, empty tank, no cooldown.
+    pub const DEAD: Self = Self {
+        target_speed: 0.0,
+        rubber: 0.0,
+        brake_tank: Self::EMPTY_TANK,
+        cooldown: 0,
+    };
+}
+
+impl Default for Drive {
+    fn default() -> Self {
+        Self {
+            target_speed: 1.0,
+            rubber: BASE_RUBBER,
+            brake_tank: Self::FULL_TANK,
+            cooldown: 0,
+        }
+    }
+}
+
+/// What a human sees of a rider's standing: the scoreboard line. Server-decided
+/// display data, never read by the sim.
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect,
+)]
+pub struct Standing {
+    pub score: crate::Score,
+    /// Round-trip time of a human's link in milliseconds, as the server
+    /// measures it (about once a second); `None` for a rider with no link
+    /// (bots).
+    pub round_trip: Option<u16>,
 }
 
 /// What a sensor ray touched: an arena wall or the trail of rider `Id`.
@@ -239,7 +336,8 @@ impl MapEntities for Contact<Entity> {
 }
 
 /// What each side sensor grinds (within `GRIND_RANGE`, so it earns speed),
-/// whose trail included; `None` on a side that earns nothing.
+/// whose trail included; `None` on a side that earns nothing. An output of the
+/// tick, never read by the next.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct Grinding {
     #[entities]
@@ -261,17 +359,19 @@ impl Grinding {
 }
 
 /// True while the front sensor ray is inside the rubber zone (at least
-/// `SLOW_DOWN_DISTANCE`, wider with speed).
+/// `SLOW_DOWN_DISTANCE`, wider with speed). Local: every runner that simulates
+/// the rider computes it; only the owner's client reads it.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct IsColliding(pub bool);
 
-/// Armed while alive; cleared when death cleanup has run.
+/// Armed while alive; cleared when death cleanup has run. Local to each
+/// runner's sim.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct ShouldHandleDeath(pub bool);
 
 /// Human life identity: a connection nonce in the high 64 bits and a life
-/// counter in the low 64 bits. Prediction restores both during rollback.
-#[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
+/// counter in the low 64 bits. The value of [`Life::generation`].
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Reflect)]
 pub struct LifeGeneration(pub u128);
 
 impl LifeGeneration {
@@ -285,23 +385,8 @@ impl LifeGeneration {
     }
 }
 
-/// Brake tank: 1 full, 0 empty. Braking drains it, a released brake refills
-/// it; full on placement, empty on death.
-#[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
-pub struct BrakeTank(pub f32);
-
-impl BrakeTank {
-    pub const FULL: Self = Self(1.0);
-    pub const EMPTY: Self = Self(0.0);
-}
-
-impl Default for BrakeTank {
-    fn default() -> Self {
-        Self::FULL
-    }
-}
-
-/// True on a tick the brake acted: alive, brake held, tank not empty.
+/// True on a tick the brake acted: alive, brake held, tank not empty. Output
+/// of the tick; replicated for the brake light every viewer draws.
 #[derive(Component, Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct Braking(pub bool);
 
@@ -333,8 +418,9 @@ pub enum Turn {
 }
 
 impl Turn {
-    /// Untagged turns are for bots only; humans must match the current life.
-    pub fn eligible_turn(self, life: Option<&LifeGeneration>) -> Self {
+    /// Untagged turns are for bots only (a rider with no generation); humans
+    /// must match the current life.
+    pub fn eligible_turn(self, life: Option<LifeGeneration>) -> Self {
         match (self, life) {
             (Self::LeftFor(generation), Some(life)) if generation == life.0 => Self::Left,
             (Self::RightFor(generation), Some(life)) if generation == life.0 => Self::Right,

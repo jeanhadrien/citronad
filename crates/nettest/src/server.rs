@@ -10,8 +10,7 @@ use glam::Vec2;
 use lightyear::prelude::input::native::NativeBuffer;
 use lightyear::prelude::*;
 use shared::{
-    ActionState, DeathCause, DeathLog, DeathRecord, Direction, IsAlive, PlayerId, PlayerInput,
-    Position, Trail,
+    ActionState, DeathCause, DeathLog, DeathRecord, Life, PlayerId, PlayerInput, Pose, Trail,
 };
 use ts::turns::TurnLog;
 
@@ -240,8 +239,8 @@ impl TestServer {
     /// Display names of the human riders, sorted.
     pub fn human_names(&mut self) -> Vec<String> {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<&shared::DisplayName, With<Human>>();
-        let mut names: Vec<String> = query.iter(world).map(|name| name.0.clone()).collect();
+        let mut query = world.query_filtered::<&shared::Profile, With<Human>>();
+        let mut names: Vec<String> = query.iter(world).map(|p| p.name.clone()).collect();
         names.sort();
         names
     }
@@ -249,25 +248,21 @@ impl TestServer {
     /// Player id of the human rider displayed as `name`.
     pub fn player_id_named(&mut self, name: &str) -> Option<String> {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<(&PlayerId, &shared::DisplayName), With<Human>>();
+        let mut query = world.query_filtered::<(&PlayerId, &shared::Profile), With<Human>>();
         query
             .iter(world)
-            .find(|(_, display)| display.0 == name)
+            .find(|(_, profile)| profile.name == name)
             .map(|(id, _)| id.0.clone())
     }
 
     /// Color and shape of the human rider displayed as `name`.
     pub fn look_of(&mut self, name: &str) -> Option<(u32, shared::RiderShape)> {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<(
-            &shared::DisplayName,
-            &shared::PlayerColor,
-            &shared::RiderShape,
-        ), With<Human>>();
+        let mut query = world.query_filtered::<&shared::Profile, With<Human>>();
         query
             .iter(world)
-            .find(|(display, ..)| display.0 == name)
-            .map(|(_, color, shape)| (color.0, *shape))
+            .find(|profile| profile.name == name)
+            .map(|profile| (profile.color.0, profile.shape))
     }
 
     /// Spawn a brainless rider with an explicit look. It is replicated and
@@ -278,12 +273,13 @@ impl TestServer {
             shared::Player,
             game::Seated,
             shared::PlayerId("bot-test".into()),
-            shared::DisplayName(name.into()),
-            shared::PlayerColor(color),
-            shape,
-            Position(glam::DVec2::ZERO),
-            Direction(Vec2::X),
-            IsAlive(true),
+            shared::Profile {
+                name: name.into(),
+                color: shared::PlayerColor(color),
+                shape,
+            },
+            Pose::default(),
+            Life::living(None),
         ));
     }
 
@@ -303,13 +299,12 @@ impl TestServer {
     pub fn place_rider(&mut self, player_id: &str, position: Vec2, direction: Vec2) {
         let (rider, _) = self.rider(player_id).expect("rider exists");
         self.app.world_mut().entity_mut(rider).insert((
-            Position(position.as_dvec2()),
-            Direction(direction),
+            Pose::new(position.as_dvec2(), direction),
             Trail::new(position.as_dvec2()),
         ));
     }
 
-    /// Replace a rider's trail corners (the head stays its `Position`).
+    /// Replace a rider's trail corners (the head stays its `Pose`).
     pub fn set_trail(&mut self, player_id: &str, corners: Vec<Vec2>) {
         let (rider, _) = self.rider(player_id).expect("rider exists");
         self.app
@@ -349,8 +344,9 @@ impl TestServer {
         let (rider, _) = self.rider(player_id).expect("rider exists");
         self.app
             .world_mut()
-            .entity_mut(rider)
-            .insert(IsAlive(false));
+            .get_mut::<Life>(rider)
+            .expect("rider has a life")
+            .alive = false;
     }
 }
 
@@ -379,9 +375,8 @@ fn record_server_tick(
     riders: Query<
         (
             &PlayerId,
-            &Position,
-            &Direction,
-            &IsAlive,
+            &Pose,
+            &Life,
             &ActionState<PlayerInput>,
             Option<&NativeBuffer<PlayerInput>>,
         ),
@@ -390,13 +385,13 @@ fn record_server_tick(
     mut trace: ResMut<ServerTrace>,
 ) {
     let tick = timeline.tick();
-    for (id, position, direction, alive, action, native) in &riders {
+    for (id, pose, life, action, native) in &riders {
         trace.0.insert(
             (id.0.clone(), tick.0),
             ServerTick {
-                position: position.0,
-                direction: direction.0,
-                alive: alive.0,
+                position: pose.position,
+                direction: pose.heading,
+                alive: life.alive,
                 executed: action.0,
                 native: native.and_then(|buffer| buffer.get(tick)).map(|a| a.0),
             },

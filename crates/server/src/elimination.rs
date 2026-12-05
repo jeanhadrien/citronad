@@ -7,7 +7,7 @@
 //! [`Eliminations`].
 
 use bevy::prelude::*;
-use shared::{DeathLog, Elimination, IsAlive, Player, resolve_eliminations};
+use shared::{DeathLog, Elimination, Life, Player, resolve_eliminations};
 
 use crate::ranked::AccountId;
 use game::bot::BotBrain;
@@ -29,7 +29,7 @@ type RiderIdentities<'w, 's> = Query<
     (
         Option<&'static AccountId>,
         Option<&'static BotBrain>,
-        &'static IsAlive,
+        &'static Life,
     ),
     With<Player>,
 >;
@@ -61,7 +61,7 @@ pub fn resolve_deaths(
     };
     let alive: Vec<RatedId> = riders
         .iter()
-        .filter(|(.., alive)| alive.0)
+        .filter(|(.., life)| life.alive)
         .filter_map(|(account, bot, _)| rated_id_of(account, bot))
         .collect();
 

@@ -16,44 +16,39 @@ use citronad_shared::*;
 use glam::Vec2;
 
 /// Mirrors the `.predict()` registrations in `protocol.rs`. Keep in sync.
-type Predicted = (
-    Position,
-    Direction,
+/// Only these are restored on a rollback.
+type Predicted = (Pose, Life, Drive, Trail);
+
+/// Everything the sim writes. A rollback restores [`Predicted`] and nothing
+/// else, so the rest (outputs of a tick, local flags) must come out of the
+/// replay equal on their own.
+type State = (
+    Predicted,
     SpeedMult,
-    TargetSpeedMult,
-    Rubber,
-    IsAlive,
     Grinding,
     IsColliding,
     ShouldHandleDeath,
-    LifeGeneration,
-    Trail,
-    // Nested: `Debug` and `PartialEq` stop at 12-tuples.
-    (BrakeTank, Braking),
+    Braking,
 );
 
 const LIFE: LifeGeneration = LifeGeneration(7);
 
-fn snapshot(world: &World, riders: &[Entity]) -> Vec<Predicted> {
+fn snapshot(world: &World, riders: &[Entity]) -> Vec<State> {
     riders
         .iter()
         .map(|&e| {
             (
-                *world.get::<Position>(e).unwrap(),
-                *world.get::<Direction>(e).unwrap(),
+                (
+                    *world.get::<Pose>(e).unwrap(),
+                    *world.get::<Life>(e).unwrap(),
+                    *world.get::<Drive>(e).unwrap(),
+                    world.get::<Trail>(e).unwrap().clone(),
+                ),
                 *world.get::<SpeedMult>(e).unwrap(),
-                *world.get::<TargetSpeedMult>(e).unwrap(),
-                *world.get::<Rubber>(e).unwrap(),
-                *world.get::<IsAlive>(e).unwrap(),
                 *world.get::<Grinding>(e).unwrap(),
                 *world.get::<IsColliding>(e).unwrap(),
                 *world.get::<ShouldHandleDeath>(e).unwrap(),
-                *world.get::<LifeGeneration>(e).unwrap(),
-                world.get::<Trail>(e).unwrap().clone(),
-                (
-                    *world.get::<BrakeTank>(e).unwrap(),
-                    *world.get::<Braking>(e).unwrap(),
-                ),
+                *world.get::<Braking>(e).unwrap(),
             )
         })
         .collect()
@@ -61,7 +56,7 @@ fn snapshot(world: &World, riders: &[Entity]) -> Vec<Predicted> {
 
 /// `Debug` prints the shortest round-tripping float, so equal strings mean
 /// bitwise-equal state (including the sign of zero).
-fn fingerprint(state: &[Predicted]) -> String {
+fn fingerprint(state: &[State]) -> String {
     format!("{state:?}")
 }
 
@@ -113,11 +108,9 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
             world
                 .spawn((
                     Player,
-                    Position(position.as_dvec2()),
-                    Direction(direction),
-                    IsAlive(true),
+                    Pose::new(position.as_dvec2(), direction),
+                    Life::living(Some(LIFE)),
                     ShouldHandleDeath(true),
-                    LIFE,
                     Trail::new(position.as_dvec2()),
                 ))
                 .id()
@@ -130,9 +123,9 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
         step(&mut world, &mut schedule, &riders, tick);
     }
     let saved = snapshot(&world, &riders);
-    let (tank, braking) = saved[0].11;
+    let (tank, braking) = (saved[0].0.2.brake_tank, saved[0].5);
     assert!(
-        braking.0 && tank.0 < BrakeTank::FULL.0,
+        braking.0 && tank < Drive::FULL_TANK,
         "scenario drifted: rider 0 should be braking at the snapshot"
     );
     let original: Vec<String> = (WARMUP..WARMUP + REPLAY)
@@ -142,12 +135,12 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
         })
         .collect();
     assert!(
-        !world.get::<IsAlive>(riders[2]).unwrap().0,
+        !world.get::<Life>(riders[2]).unwrap().alive,
         "scenario drifted: the east-bound rider should die during replay"
     );
 
     for (&e, state) in riders.iter().zip(saved) {
-        world.entity_mut(e).insert(state);
+        world.entity_mut(e).insert(state.0);
     }
     for (offset, expected) in original.iter().enumerate() {
         step(&mut world, &mut schedule, &riders, WARMUP + offset);

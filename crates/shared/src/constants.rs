@@ -77,7 +77,7 @@ pub const TURN_SPEED_FACTOR: f32 = 0.98;
 /// stays where it is.
 pub const MIN_SPEED_MULT: f32 = 0.3;
 /// Default shortest time between two executed turns of one rider. A room may
-/// set another; riders carry it in ticks (`TurnInterval::from_secs`, rounded
+/// set another; the room carries it in ticks (`TurnInterval::from_secs`, rounded
 /// up, so it holds whatever `TICK_HZ` is).
 pub const MIN_TURN_INTERVAL_SECS: f64 = 0.03;
 

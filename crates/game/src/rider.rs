@@ -1,16 +1,16 @@
 //! Riders as the ECS runners see them: who is a human, who is not placed yet,
-//! the world's roster for the match flow, retiring riders, the room's turn
-//! interval stamped on every new rider.
+//! the world's roster for the match flow, retiring riders.
 
 use bevy_ecs::prelude::*;
 use shared::{
-    Grinding, IsAlive, IsColliding, Player, Roster, Rubber, ShouldHandleDeath, SpeedMult,
-    TargetSpeedMult, Trail, TurnInterval,
+    Braking, Drive, Grinding, IsColliding, Life, Player, Roster, ShouldHandleDeath, SpeedMult,
+    Trail,
 };
 
-/// A rider a person drives (the others are bots or scripted riders).
+/// A rider a person drives (the others are bots or scripted riders). Its
+/// `Life` carries a generation (the runner spawns it so: `Life::unplaced(Some(..))`);
+/// a human with none could not be asked for a respawn.
 #[derive(Component)]
-#[require(shared::LifeGeneration)]
 pub struct Human;
 
 /// A rider that is not a human: a bot, or a tutorial's scripted rider. Added
@@ -61,9 +61,9 @@ pub struct Riders {
 impl Riders {
     pub fn of(world: &mut World) -> Self {
         let mut all: Vec<(Entity, bool, bool)> = world
-            .query_filtered::<(Entity, &IsAlive, Has<Human>), With<Player>>()
+            .query_filtered::<(Entity, &Life, Has<Human>), With<Player>>()
             .iter(world)
-            .map(|(entity, alive, human)| (entity, alive.0, human))
+            .map(|(entity, life, human)| (entity, life.alive, human))
             .collect();
         all.sort_by_key(|(entity, ..)| *entity);
         let alive = all
@@ -96,43 +96,18 @@ impl Riders {
 /// could die in it, which would reach the ranked reports).
 pub fn retire(world: &mut World, riders: &[Entity]) {
     for &entity in riders {
-        world.entity_mut(entity).insert((
-            IsAlive(false),
+        let mut rider = world.entity_mut(entity);
+        if let Some(mut life) = rider.get_mut::<Life>() {
+            life.alive = false;
+        }
+        rider.insert((
             ShouldHandleDeath(false),
             SpeedMult(0.0),
-            TargetSpeedMult(0.0),
-            Rubber(0.0),
+            Drive::DEAD,
             Grinding::default(),
             IsColliding(false),
-            shared::BrakeTank::EMPTY,
-            shared::Braking(false),
+            Braking(false),
             Trail::default(),
         ));
-    }
-}
-
-/// The room's minimum turn interval, stamped on every rider when it is
-/// spawned ([`stamp_turn_interval`]). The runner sets it from its config;
-/// worlds without one (tests, the tutorial) keep the shared default.
-#[derive(Resource, Clone, Copy, Debug, Default)]
-pub struct TurnRules {
-    pub interval: TurnInterval,
-}
-
-/// Give a new rider the room's turn interval. It replicates with the rider,
-/// so the client predicts with the server's value from its first tick.
-///
-/// A world without [`TurnRules`] stamps nothing: an online client takes the
-/// server's value from the replicated rider.
-pub fn stamp_turn_interval(
-    add: On<Add, Player>,
-    rules: Option<Res<TurnRules>>,
-    mut riders: Query<&mut TurnInterval>,
-) {
-    let Some(rules) = rules else {
-        return;
-    };
-    if let Ok(mut interval) = riders.get_mut(add.entity) {
-        interval.set_if_neq(rules.interval);
     }
 }

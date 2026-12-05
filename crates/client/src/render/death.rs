@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
-use shared::{DisplayName, IsAlive, MatchPhase, MatchStatus, Player, PlayerColor};
+use shared::{Life, MatchPhase, MatchStatus, Player, Profile};
 
 use super::scoreboard::{ScoreboardShown, draw_scoreboard};
 use super::spectate::Spectator;
@@ -21,7 +21,6 @@ use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialView;
 
 /// Shown for a rider whose name has not replicated yet.
-const FALLBACK_NAME: &str = "Player";
 /// Joins the parts of the hint line.
 const HINT_SEPARATOR: &str = "  |  ";
 
@@ -123,8 +122,8 @@ pub fn draw_death(
     view: GameView,
     menu: Res<MenuState>,
     theme: Res<Theme>,
-    players: Query<&IsAlive, (With<Player>, With<LocalRider>)>,
-    watched: Query<(Option<&DisplayName>, &PlayerColor), With<Player>>,
+    players: Query<&Life, (With<Player>, With<LocalRider>)>,
+    watched: Query<&Profile, With<Player>>,
     spectator: Res<Spectator>,
     respawn: Res<RespawnUi>,
     bindings: Res<TurnBindings>,
@@ -140,7 +139,7 @@ pub fn draw_death(
         return;
     }
     let round = round.as_deref().copied();
-    let dead = players.iter().next().map(|alive| alive.0);
+    let dead = players.iter().next().map(|life| life.alive);
     // Between rounds the prompt is empty and the banner above says what is
     // going on; the lines below still say who is watched.
     let prompt = death_message(
@@ -156,10 +155,7 @@ pub fn draw_death(
         let watching = spectator
             .target()
             .and_then(|target| watched.get(target).ok())
-            .map(|(name, color)| {
-                let name = name.map_or(FALLBACK_NAME, |n| n.0.as_str());
-                (name, Rgb::from_u32(color.0))
-            });
+            .map(|profile| (profile.name.as_str(), Rgb::from_u32(profile.color.0)));
         spectate_lines(
             &theme,
             spectator.active(),
@@ -241,7 +237,13 @@ mod tests {
         world.init_resource::<Probe>();
         world.spawn((Client::default(), RemoteId(PeerId::Server), Connected));
         let rider = world
-            .spawn((Player, Controlled, Predicted, LocalRider, IsAlive(false)))
+            .spawn((
+                Player,
+                Controlled,
+                Predicted,
+                LocalRider,
+                Life::unplaced(None),
+            ))
             .id();
         world
             .resource_mut::<Session>()
@@ -259,11 +261,11 @@ mod tests {
         assert!(world.resource::<Probe>().0.is_empty());
 
         world.resource_mut::<MenuState>().open = false;
-        world.entity_mut(rider).insert(IsAlive(true));
+        world.get_mut::<Life>(rider).unwrap().alive = true;
         world.run_system_once(update_probe).unwrap();
         assert!(world.resource::<Probe>().0.is_empty());
 
-        world.entity_mut(rider).insert(IsAlive(false));
+        world.get_mut::<Life>(rider).unwrap().alive = false;
         world
             .resource_mut::<Session>()
             .force_phase(ConnectionPhase::Disconnecting);
@@ -345,7 +347,7 @@ mod tests {
     fn update_probe(
         view: GameView,
         menu: Res<MenuState>,
-        players: Query<&IsAlive, (With<Player>, With<LocalRider>)>,
+        players: Query<&Life, (With<Player>, With<LocalRider>)>,
         respawn: Res<RespawnUi>,
         round: Option<Single<&MatchStatus>>,
         probe: Option<ResMut<Probe>>,
@@ -353,7 +355,7 @@ mod tests {
         let text = death_message(
             view.live(),
             menu.open,
-            players.iter().next().map(|alive| alive.0),
+            players.iter().next().map(|life| life.alive),
             &respawn,
             round.as_deref().copied(),
             Some("Space"),

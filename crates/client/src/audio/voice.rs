@@ -13,8 +13,7 @@ use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 use bevy_seedling::prelude::*;
 use shared::{
-    Arena, Contact, Direction, Grinding, IsAlive, IsColliding, Player, PlayerColor, Rubber,
-    SimParams, SpeedMult,
+    Arena, Contact, Drive, Grinding, IsColliding, Life, Player, Pose, Profile, SimParams, SpeedMult,
 };
 
 use super::bank::{Bank, Sounds, Spatial};
@@ -157,7 +156,7 @@ pub struct VoiceInput {
     pub drain: f32,
     /// The own rider: no color offset, the full level, a squeal.
     pub own: bool,
-    /// Its `PlayerColor`: a small pitch offset for the others.
+    /// Its `Profile` color: a small pitch offset for the others.
     pub color: u32,
 }
 
@@ -318,7 +317,7 @@ fn pick_voices(
     fog: Option<Res<FogScene>>,
     preview: Res<VoicePreview>,
     listener: Single<&Transform, (With<SpatialListener2D>, Without<Voice>)>,
-    riders: Query<(Entity, &Rendered, &IsAlive, &Grinding, Has<LocalRider>), With<Player>>,
+    riders: Query<(Entity, &Rendered, &Life, &Grinding, Has<LocalRider>), With<Player>>,
     mut voices: Query<(Entity, &mut Voice, &SamplePlayer)>,
     mut next: Local<f64>,
     mut commands: Commands,
@@ -365,7 +364,7 @@ fn pick_voices(
         let at = listener.translation.truncate();
         let candidates = riders
             .iter()
-            .filter(|(_, rendered, alive, _, own)| !own && alive.0 && rendered.is_finite())
+            .filter(|(_, rendered, life, _, own)| !own && life.alive && rendered.is_finite())
             .map(|(rider, rendered, _, grinding, _)| Candidate {
                 rider,
                 distance: rendered.head.distance(at),
@@ -451,13 +450,13 @@ fn spawn_voice(
 struct Rider {
     entity: Entity,
     rendered: &'static Rendered,
-    direction: &'static Direction,
-    alive: &'static IsAlive,
+    pose: &'static Pose,
+    life: &'static Life,
     speed: &'static SpeedMult,
     grinding: &'static Grinding,
     colliding: &'static IsColliding,
-    rubber: &'static Rubber,
-    color: &'static PlayerColor,
+    drive: &'static Drive,
+    profile: &'static Profile,
     own: Has<LocalRider>,
 }
 
@@ -508,9 +507,9 @@ fn drive_voices(
             && rider == r.entity
             && r.colliding.0
         {
-            lost = (before - r.rubber.0).max(0.0);
+            lost = (before - r.drive.rubber).max(0.0);
         }
-        drain.last = Some((r.entity, r.rubber.0));
+        drain.last = Some((r.entity, r.drive.rubber));
     } else {
         drain.last = None;
     }
@@ -520,8 +519,8 @@ fn drive_voices(
     }
 
     let velocity = |r: &RiderItem| {
-        if r.alive.0 {
-            r.rendered.heading(r.direction.0) * r.speed.0 * room.base_speed
+        if r.life.alive {
+            r.rendered.heading(r.pose.heading) * r.speed.0 * room.base_speed
         } else {
             Vec2::ZERO
         }
@@ -566,14 +565,14 @@ fn drive_voices(
                     threat: !r.own && own.is_some_and(|own| grinding.touches(Contact::Trail(own))),
                     drain: drain.rate,
                     own: r.own,
-                    color: r.color.0,
+                    color: r.profile.color.0,
                 }
             },
         );
         let params = voice_params(&input, &bank, &room);
         // The preview sits on the listener, facing up the screen.
         let (head, heading) = r.as_ref().map_or((ear, Vec2::Y), |r| {
-            (r.rendered.head, r.rendered.heading(r.direction.0))
+            (r.rendered.head, r.rendered.heading(r.pose.heading))
         });
         let (mut target, at) = match voice.layer {
             Layer::Engine => (params.engine, head),
@@ -593,7 +592,7 @@ fn drive_voices(
 
         let heard = seen
             && r.as_ref()
-                .is_none_or(|r| playing && r.alive.0 && r.rendered.is_finite());
+                .is_none_or(|r| playing && r.life.alive && r.rendered.is_finite());
         if !input.own {
             target.gain *= others;
         }
@@ -873,7 +872,15 @@ mod tests {
             head,
             trail: vec![head - Vec2::Y * 100.0, head],
         };
-        let rider = (Player, rendered, IsAlive(alive), SpeedMult(1.0));
+        let rider = (
+            Player,
+            rendered,
+            Life {
+                alive,
+                generation: None,
+            },
+            SpeedMult(1.0),
+        );
         app.world_mut().spawn(rider).id()
     }
 

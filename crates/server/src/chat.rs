@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use shared::protocol::{ChatChannel, ChatLine, ChatSend, KillLine, sanitize_chat};
-use shared::{DeathLog, DisplayName, PlayerColor};
+use shared::{DeathLog, Profile};
 
 use crate::admission::AwaitingHello;
 use crate::budget::{LinkBudget, Meter};
@@ -17,10 +17,10 @@ use game::rider::Human;
 /// riders' display names.
 pub fn broadcast_kills(
     deaths: Res<DeathLog>,
-    names: Query<(&DisplayName, &PlayerColor)>,
+    names: Query<&Profile>,
     mut outgoing: Query<&mut MessageSender<KillLine>, (With<Connected>, Without<AwaitingHello>)>,
 ) {
-    let name = |e: Entity| names.get(e).ok().map(|(n, c)| (n.0.clone(), c.0));
+    let name = |e: Entity| names.get(e).ok().map(|p| (p.name.clone(), p.color.0));
     for record in &deaths.0 {
         let Some(line) = KillLine::of(record, name) else {
             continue;
@@ -48,7 +48,7 @@ pub fn collect_chat(
         ),
         (With<Connected>, Without<AwaitingHello>),
     >,
-    riders: Query<(&ControlledBy, &DisplayName, &PlayerColor), With<Human>>,
+    riders: Query<(&ControlledBy, &Profile), With<Human>>,
     mut outgoing: Query<&mut MessageSender<ChatLine>, (With<Connected>, Without<AwaitingHello>)>,
 ) {
     let now = time.elapsed_secs_f64();
@@ -70,14 +70,13 @@ pub fn collect_chat(
             let Some(text) = sanitize_chat(&message.text) else {
                 continue;
             };
-            let Some((_, name, color)) = riders.iter().find(|(owner, ..)| owner.owner == link)
-            else {
+            let Some((_, profile)) = riders.iter().find(|(owner, ..)| owner.owner == link) else {
                 continue;
             };
             lines.push(ChatLine {
-                name: name.0.clone(),
+                name: profile.name.clone(),
                 text,
-                color: color.0,
+                color: profile.color.0,
             });
         }
     }

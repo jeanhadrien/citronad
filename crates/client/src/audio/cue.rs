@@ -5,10 +5,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use game::tutorial::{Phase, TutorialStatus};
 use shared::protocol::{KillCause, RespawnOutcome};
-use shared::{
-    Arena, DisplayName, IsAlive, LifeGeneration, MatchPhase, MatchStatus, Player, Rubber,
-    SimParams, SpeedMult,
-};
+use shared::{Arena, Drive, Life, MatchPhase, MatchStatus, Player, Profile, SimParams, SpeedMult};
 
 use super::bank::{Bank, Music, Tiers};
 use super::music::MusicDirector;
@@ -341,7 +338,7 @@ fn match_cues(
     bank: Res<Bank>,
     tutorial: TutorialView,
     status: Query<&MatchStatus>,
-    riders: Query<(&IsAlive, Option<&DisplayName>, Has<LocalRider>), With<Player>>,
+    riders: Query<(&Life, Option<&Profile>, Has<LocalRider>), With<Player>>,
     mut edges: Local<MatchEdges>,
     mut director: ResMut<MusicDirector>,
     mut cues: MessageWriter<Cue>,
@@ -354,9 +351,9 @@ fn match_cues(
     let name = riders
         .iter()
         .find(|(.., own)| *own)
-        .and_then(|(_, name, _)| name)
-        .map(|n| n.0.as_str());
-    let alive = riders.iter().filter(|(alive, ..)| alive.0).count();
+        .and_then(|(_, profile, _)| profile)
+        .map(|p| p.name.as_str());
+    let alive = riders.iter().filter(|(life, ..)| life.alive).count();
     let music = &bank.music;
     for sfx in edges.step(status, name, alive, music) {
         let mut pitch = 1.0;
@@ -374,10 +371,6 @@ fn match_cues(
         director.duel = edges.duel;
     }
 }
-
-/// A rider's life as drawn: its generation (humans only; bots have none) and
-/// whether it is alive.
-type Life = (Option<LifeGeneration>, bool);
 
 /// What a rider's life did since the last frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -399,13 +392,15 @@ impl LifeEdges {
     /// (not one already racing when it came into view).
     fn step(&mut self, rider: Entity, life: Life, fresh: bool) -> Option<Edge> {
         let Some(was) = self.0.insert(rider, life) else {
-            return (life.1 && fresh).then_some(Edge::Rezz);
+            return (life.alive && fresh).then_some(Edge::Rezz);
         };
-        match (was.1, life.1) {
+        match (was.alive, life.alive) {
             (true, false) => Some(Edge::Death),
-            (false, true) if life.0.is_some() && life.0 == was.0 => Some(Edge::Undo),
+            (false, true) if life.generation.is_some() && life.generation == was.generation => {
+                Some(Edge::Undo)
+            }
             (false, true) => Some(Edge::Rezz),
-            (true, true) if life.0 != was.0 => Some(Edge::Rezz),
+            (true, true) if life.generation != was.generation => Some(Edge::Rezz),
             _ => None,
         }
     }
@@ -462,17 +457,7 @@ fn life_cues(
     fog: Option<Res<FogScene>>,
     status: Query<&MatchStatus>,
     mut notices: MessageReader<KillNotice>,
-    riders: Query<
-        (
-            Entity,
-            &Rendered,
-            &IsAlive,
-            Option<&LifeGeneration>,
-            Option<&DisplayName>,
-            Has<LocalRider>,
-        ),
-        With<Player>,
-    >,
+    riders: Query<(Entity, &Rendered, &Life, Option<&Profile>, Has<LocalRider>), With<Player>>,
     mut lives: Local<LifeEdges>,
     mut own: Local<OwnDerez>,
     mut victims: Local<Vec<(String, f64)>>,
@@ -491,14 +476,14 @@ fn life_cues(
         .single()
         .is_ok_and(|s| !matches!(s.phase, MatchPhase::Free | MatchPhase::Playing));
     let mut own_edge = None;
-    for (rider, rendered, alive, generation, name, mine) in &riders {
+    for (rider, rendered, life, profile, mine) in &riders {
         let fresh = !lives.0.contains_key(&rider)
             && shared::polyline::length(&rendered.trail) < fx.fresh_spawn_trail;
-        let mut edge = lives.step(rider, (generation.copied(), alive.0), fresh);
+        let mut edge = lives.step(rider, *life, fresh);
         // shortcut: an own death the prediction missed counts only if its kill
         // line comes in the same frame or before; hold the edge a few frames
         // if a final crash is ever heard silent.
-        let killed = || name.is_some_and(|n| victims.iter().any(|(v, _)| *v == n.0));
+        let killed = || profile.is_some_and(|p| victims.iter().any(|(v, _)| *v == p.name));
         if edge == Some(Edge::Death) && round_off && !killed() {
             edge = None;
         }
@@ -542,17 +527,17 @@ fn tier(level: usize, speed: f32, tiers: &Tiers) -> usize {
 /// The own rider whooshes when its speed passes a tier upward.
 fn tier_cues(
     bank: Res<Bank>,
-    own: Query<(Entity, &SpeedMult, &IsAlive), (With<Player>, With<LocalRider>)>,
+    own: Query<(Entity, &SpeedMult, &Life), (With<Player>, With<LocalRider>)>,
     mut was: Local<Option<(Entity, usize)>>,
     mut cues: MessageWriter<Cue>,
 ) {
-    let Ok((rider, speed, alive)) = own.single() else {
+    let Ok((rider, speed, life)) = own.single() else {
         *was = None;
         return;
     };
     let before = was.filter(|w| w.0 == rider).map(|w| w.1);
     let level = tier(before.unwrap_or(0), speed.0, &bank.tiers);
-    if alive.0 && before.is_some_and(|before| level > before) {
+    if life.alive && before.is_some_and(|before| level > before) {
         cues.write(Cue::play(Sfx::Tier));
     }
     *was = Some((rider, level));
@@ -582,7 +567,7 @@ fn alarm_cues(
     hud: Res<HudParams>,
     view: GameView,
     arena: Query<&SimParams, With<Arena>>,
-    own: Query<(&Rubber, &IsAlive), (With<Player>, With<LocalRider>)>,
+    own: Query<(&Drive, &Life), (With<Player>, With<LocalRider>)>,
     mut next: Local<f64>,
     mut cues: MessageWriter<Cue>,
 ) {
@@ -590,9 +575,9 @@ fn alarm_cues(
     let Some(gap) = own
         .single()
         .ok()
-        .filter(|(_, alive)| alive.0 && riding)
-        .and_then(|(rubber, _)| {
-            let fraction = rubber_fraction(rubber.0, room_physics(&arena).base_rubber);
+        .filter(|(_, life)| life.alive && riding)
+        .and_then(|(drive, _)| {
+            let fraction = rubber_fraction(drive.rubber, room_physics(&arena).base_rubber);
             alarm_gap(fraction, hud.rubber_red_max, bank.alarm.rate_hz)
         })
     else {
@@ -659,12 +644,12 @@ fn semitones(n: i32) -> f32 {
 fn kill_cues(
     mut notices: MessageReader<KillNotice>,
     bank: Res<Bank>,
-    own: Query<(&DisplayName, &IsAlive), With<LocalRider>>,
+    own: Query<(&Profile, &Life), With<LocalRider>>,
     mut streak: Local<usize>,
     mut cues: MessageWriter<Cue>,
 ) {
     let own = own.single().ok();
-    if own.is_none_or(|(_, alive)| !alive.0) {
+    if own.is_none_or(|(_, life)| !life.alive) {
         *streak = 0;
     }
     for KillNotice(line) in notices.read() {
@@ -672,7 +657,7 @@ fn kill_cues(
         let KillCause::Trail { killer, .. } = &line.cause else {
             continue;
         };
-        if own.is_some_and(|(me, _)| &me.0 == killer) {
+        if own.is_some_and(|(me, _)| &me.name == killer) {
             let scale = &bank.music.kill_scale;
             let step = scale.get((*streak).min(scale.len().saturating_sub(1)));
             *streak += 1;
@@ -837,12 +822,16 @@ fn tutorial_cues(
 mod tests {
     use super::*;
     use crate::chat::ChatEntry;
+    use shared::LifeGeneration;
     use shared::protocol::KillLine;
 
     const FRAME: f64 = 1.0 / 60.0;
 
     fn life(generation: u128, alive: bool) -> Life {
-        (Some(LifeGeneration(generation)), alive)
+        Life {
+            alive,
+            generation: Some(LifeGeneration(generation)),
+        }
     }
 
     /// The own cues of drawn lives, one per frame from `start` (seconds).
@@ -922,12 +911,62 @@ mod tests {
             Entity::from_raw_u32(2).unwrap(),
         );
         let mut edges = LifeEdges::default();
-        assert_eq!(edges.step(racing, (None, true), false), None);
-        assert_eq!(edges.step(spawned, (None, true), true), Some(Edge::Rezz));
-        assert_eq!(edges.step(racing, (None, false), false), Some(Edge::Death));
-        assert_eq!(edges.step(racing, (None, false), false), None);
+        assert_eq!(
+            edges.step(
+                racing,
+                Life {
+                    alive: true,
+                    generation: None
+                },
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            edges.step(
+                spawned,
+                Life {
+                    alive: true,
+                    generation: None
+                },
+                true
+            ),
+            Some(Edge::Rezz)
+        );
+        assert_eq!(
+            edges.step(
+                racing,
+                Life {
+                    alive: false,
+                    generation: None
+                },
+                false
+            ),
+            Some(Edge::Death)
+        );
+        assert_eq!(
+            edges.step(
+                racing,
+                Life {
+                    alive: false,
+                    generation: None
+                },
+                false
+            ),
+            None
+        );
         // A bot has no generation: alive again is a respawn.
-        assert_eq!(edges.step(racing, (None, true), true), Some(Edge::Rezz));
+        assert_eq!(
+            edges.step(
+                racing,
+                Life {
+                    alive: true,
+                    generation: None
+                },
+                true
+            ),
+            Some(Edge::Rezz)
+        );
     }
 
     fn life_app() -> App {
@@ -958,11 +997,11 @@ mod tests {
             (
                 Player,
                 racing(Vec2::ZERO),
-                IsAlive(true),
-                DisplayName(name.into()),
+                Life::living(None),
+                Profile::named(name),
             )
         };
-        let own = (rider("me"), LifeGeneration(1), LocalRider);
+        let own = (rider("me"), LocalRider);
         let own = app.world_mut().spawn(own).id();
         let crasher = app.world_mut().spawn(rider("ann")).id();
         let survivor = app.world_mut().spawn(rider("bob")).id();
@@ -973,7 +1012,7 @@ mod tests {
         let over = status(1, MatchPhase::Intermission, 5, Some("me"));
         world.entity_mut(game).insert(over);
         for rider in [own, crasher, survivor] {
-            world.entity_mut(rider).insert(IsAlive(false));
+            world.get_mut::<Life>(rider).unwrap().alive = false;
         }
         world.write_message(KillNotice(KillLine {
             victim: "ann".into(),
@@ -998,15 +1037,14 @@ mod tests {
             Player,
             LocalRider,
             racing(Vec2::ZERO),
-            IsAlive(true),
-            LifeGeneration(1),
+            Life::living(Some(LifeGeneration(1))),
         );
         let own = app.world_mut().spawn(own).id();
-        let other = (Player, racing(other_head), IsAlive(true));
+        let other = (Player, racing(other_head), Life::living(None));
         let other = app.world_mut().spawn(other).id();
         app.update();
         for rider in [own, other] {
-            app.world_mut().entity_mut(rider).insert(IsAlive(false));
+            app.world_mut().get_mut::<Life>(rider).unwrap().alive = false;
         }
         app.update();
 
@@ -1033,7 +1071,7 @@ mod tests {
             .add_message::<Cue>()
             .add_systems(Update, kill_cues);
         app.world_mut()
-            .spawn((LocalRider, DisplayName("me".into()), IsAlive(true)));
+            .spawn((LocalRider, Profile::named("me"), Life::living(None)));
         app
     }
 
@@ -1092,10 +1130,10 @@ mod tests {
         // Dead or retired at a round end, then riding again.
         let mut own = app
             .world_mut()
-            .query_filtered::<&mut IsAlive, With<LocalRider>>();
-        own.single_mut(app.world_mut()).unwrap().0 = false;
+            .query_filtered::<&mut Life, With<LocalRider>>();
+        own.single_mut(app.world_mut()).unwrap().alive = false;
         app.update();
-        own.single_mut(app.world_mut()).unwrap().0 = true;
+        own.single_mut(app.world_mut()).unwrap().alive = true;
         assert!(chimes(&mut app));
     }
 

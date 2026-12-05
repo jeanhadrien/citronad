@@ -20,7 +20,7 @@ Each player controls a continuous-moving lightcycle.
 - **Turning:**
   - Players can only turn in fixed degree increments (left/right)
   - Only one turn is executed per tick update.
-  - **Minimum turn interval:** two executed turns of one rider are at least `TurnInterval` ticks apart. The room sets it in seconds (server config `round.turn_interval_secs`, default `MIN_TURN_INTERVAL_SECS` = 0.03 s) and it is converted to ticks rounded up (4 at 120 Hz, 33.3 ms), so it holds whatever the tick rate. A turn on tick `t` allows the next on `t + interval`; a turn input inside the cooldown (`TurnCooldown`) is not executed. A new life may turn at once. The keyboard keeps every press: the client holds a press until the cooldown is over, so four presses in 20 ms are four turns one interval apart.
+  - **Minimum turn interval:** two executed turns of one rider are at least `TurnInterval` ticks apart. The room sets it in seconds (server config `round.turn_interval_secs`, default `MIN_TURN_INTERVAL_SECS` = 0.03 s) and it is converted to ticks rounded up (4 at 120 Hz, 33.3 ms), so it holds whatever the tick rate. A turn on tick `t` allows the next on `t + interval`; a turn input inside the cooldown (`Drive::cooldown`) is not executed. A new life may turn at once. The keyboard keeps every press: the client holds a press until the cooldown is over, so four presses in 20 ms are four turns one interval apart.
   - When a player turns, a new turn coordinate is recorded and added to their trail.
 
 ## 3. Trails & Obstacles

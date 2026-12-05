@@ -19,9 +19,8 @@ use input::{spawn_humans, write_turns};
 use bevy::prelude::*;
 use game::GameSet;
 use shared::{
-    Arena, ArenaSize, DeathLog, DisplayName, IsAlive, LifeGeneration, MatchStatus, NetParams,
-    Player, PlayerColor, PlayerId, Rubber, Score, SimParams, SimulationRole, SpeedMult,
-    TargetSpeedMult,
+    Arena, ArenaSize, DeathLog, Drive, Life, LifeGeneration, MatchStatus, NetParams, Player,
+    PlayerColor, PlayerId, Profile, SimParams, SimulationRole, SpeedMult, Standing, TurnInterval,
 };
 
 use crate::input::{InputLifecycle, PendingInput, RespawnUi, SpectateSteps};
@@ -58,8 +57,6 @@ pub fn add_local(app: &mut App) {
     // The practice match's, gated by the match and roster resources. Bots run
     // on this thread (no `BotFan`), under the `BotValve`.
     game::practice::add_practice_systems(app);
-    // The practice room's turn interval (a no-op online: no `TurnRules`).
-    app.add_observer(game::stamp_turn_interval);
     // (Set conditions do not shield a system's own: no `resource_equals`.)
     let practice =
         |kind: Option<Res<LocalKind>>| kind.is_some_and(|kind| *kind == LocalKind::Practice);
@@ -155,6 +152,7 @@ pub fn start_tutorial(world: &mut World, steps: Vec<game::tutorial::Step>) -> Re
         ArenaSize::default(),
         SimParams::DEFAULT,
         NetParams::DEFAULT,
+        TurnInterval::default(),
     );
     world.flush();
     spawn_human(world);
@@ -206,29 +204,28 @@ fn spawn_human(world: &mut World) {
         .get_resource::<PlayerName>()
         .map_or_else(|| PlayerName::default().0, |name| name.0.clone());
     let look = world.get_resource::<Look>().copied().unwrap_or_default();
-    // (Split insert: the tuple Bundle limit.)
-    world
-        .spawn((
-            Player,
-            game::Human,
-            game::InitialSpawn,
-            // A constant: nothing here needs a nonce, and the sim has no rand.
-            LifeGeneration::for_session(0),
-            game::JoinOrder(0),
-            PlayerId("local".to_owned()),
-            SpeedMult(0.0),
-            TargetSpeedMult(0.0),
-            Rubber(0.0),
-            IsAlive(false),
-            LocalRider,
-        ))
-        .insert((
-            DisplayName(name),
-            PlayerColor(look.color),
-            look.shape,
-            Score::default(),
-            shared::RoundTrip::default(),
-        ));
+    world.spawn((
+        Player,
+        game::Human,
+        game::InitialSpawn,
+        // A constant: nothing here needs a nonce, and the sim has no rand.
+        Life::unplaced(Some(LifeGeneration::for_session(0))),
+        game::JoinOrder(0),
+        PlayerId("local".to_owned()),
+        SpeedMult(0.0),
+        Drive::DEAD,
+        LocalRider,
+        Profile {
+            name,
+            color: PlayerColor(look.color),
+            shape: look.shape,
+        },
+        // The local rider has a link to measure, like a hosted human.
+        Standing {
+            round_trip: Some(0),
+            ..Standing::default()
+        },
+    ));
 }
 
 /// End the local game, whatever its kind: every `LocalGame` entity goes, the

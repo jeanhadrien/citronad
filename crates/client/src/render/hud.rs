@@ -7,7 +7,7 @@
 
 use bevy::prelude::*;
 use ratatui::layout::{Alignment, Margin, Rect};
-use shared::{Arena, BrakeTank, IsAlive, Player, Rubber, SimParams, SpeedMult};
+use shared::{Arena, Drive, Life, Player, SimParams, SpeedMult};
 
 use crate::audio::AudioSettings;
 use crate::menu::MenuState;
@@ -103,21 +103,21 @@ pub fn draw_hud(
     theme: Res<Theme>,
     params: Res<HudParams>,
     arena: Query<&SimParams, With<Arena>>,
-    players: Query<(&Rubber, &SpeedMult, &BrakeTank, &IsAlive), (With<Player>, With<LocalRider>)>,
+    players: Query<(&Drive, &SpeedMult, &Life), (With<Player>, With<LocalRider>)>,
     mut fx: ResMut<Effects>,
     time: Res<Time<Real>>,
     mut was_red: Local<bool>,
     mut readout: Local<(f64, f32)>,
 ) {
     let local = players.iter().next();
-    if !hud_visible(view.live(), menu.open, local.map(|(.., alive)| alive.0)) {
+    if !hud_visible(view.live(), menu.open, local.map(|(.., life)| life.alive)) {
         return;
     }
-    let Some((rubber, speed, tank, _)) = local else {
+    let Some((drive, speed, _)) = local else {
         return;
     };
     let physics = room_physics(&arena);
-    let fraction = rubber_fraction(rubber.0, physics.base_rubber);
+    let fraction = rubber_fraction(drive.rubber, physics.base_rubber);
     let now = time.elapsed_secs_f64();
     if now - readout.0 >= params.speed_refresh_secs {
         *readout = (now, speed.0);
@@ -131,7 +131,7 @@ pub fn draw_hud(
         params.gauge_cells,
     )];
     if has_brake(&physics) {
-        let level = tank.0.clamp(0.0, 1.0);
+        let level = drive.brake_tank.clamp(0.0, 1.0);
         lines.push(gauge(
             "BRK",
             level,
@@ -215,16 +215,26 @@ mod tests {
 
         world.spawn((Client::default(), RemoteId(PeerId::Server), Connected));
         // Confirmed/remote copies must never supply the HUD values.
-        world.spawn((Player, Rubber(1.0), IsAlive(true)));
+        world.spawn((
+            Player,
+            Drive {
+                rubber: 1.0,
+                ..Drive::default()
+            },
+            Life::living(None),
+        ));
         let rider = world
             .spawn((
                 Player,
                 Controlled,
                 Predicted,
                 LocalRider,
-                Rubber(SimParams::DEFAULT.base_rubber / 2.0),
+                Drive {
+                    rubber: SimParams::DEFAULT.base_rubber / 2.0,
+                    ..Drive::default()
+                },
                 SpeedMult(1.5),
-                IsAlive(true),
+                Life::living(None),
             ))
             .id();
         world
@@ -236,7 +246,7 @@ mod tests {
         assert!(probe.0);
         assert_eq!(probe.1, Some(50));
 
-        world.entity_mut(rider).insert(Rubber(0.0));
+        world.get_mut::<Drive>(rider).unwrap().rubber = 0.0;
         world.run_system_once(update_probe).unwrap();
         assert_eq!(world.resource::<Probe>().1, Some(0));
 
@@ -245,13 +255,12 @@ mod tests {
         assert!(!world.resource::<Probe>().0);
 
         world.resource_mut::<MenuState>().open = false;
-        world.entity_mut(rider).insert(IsAlive(false));
+        world.get_mut::<Life>(rider).unwrap().alive = false;
         world.run_system_once(update_probe).unwrap();
         assert!(!world.resource::<Probe>().0);
 
-        world
-            .entity_mut(rider)
-            .insert((IsAlive(true), Rubber(SimParams::DEFAULT.base_rubber)));
+        world.get_mut::<Life>(rider).unwrap().alive = true;
+        world.get_mut::<Drive>(rider).unwrap().rubber = SimParams::DEFAULT.base_rubber;
         world.run_system_once(update_probe).unwrap();
         let probe = world.resource::<Probe>();
         assert!(probe.0);
@@ -278,19 +287,19 @@ mod tests {
     fn update_probe(
         view: GameView,
         menu: Res<MenuState>,
-        players: Query<(&Rubber, &SpeedMult, &IsAlive), (With<Player>, With<LocalRider>)>,
+        players: Query<(&Drive, &SpeedMult, &Life), (With<Player>, With<LocalRider>)>,
         arena: Query<&SimParams, With<Arena>>,
         probe: Option<ResMut<Probe>>,
     ) {
         let local = players.iter().next();
-        let visible = hud_visible(view.live(), menu.open, local.map(|(_, _, alive)| alive.0));
+        let visible = hud_visible(view.live(), menu.open, local.map(|(_, _, life)| life.alive));
         let Some(mut probe) = probe else { return };
         probe.0 = visible;
-        let Some((rubber, _, _)) = local.filter(|_| visible) else {
+        let Some((drive, _, _)) = local.filter(|_| visible) else {
             return;
         };
         probe.1 = Some(rubber_percent(rubber_fraction(
-            rubber.0,
+            drive.rubber,
             room_physics(&arena).base_rubber,
         )));
     }

@@ -217,7 +217,7 @@ pub(crate) fn handle_hello(
         With<Connected>,
     >,
     humans: Query<(), With<Human>>,
-    names: Query<&shared::DisplayName>,
+    names: Query<&shared::Profile>,
     accounts: Query<&AccountId>,
     ranked: Option<Res<RankedMode>>,
     mut nonces: Local<HashMap<String, u64>>,
@@ -233,7 +233,7 @@ pub(crate) fn handle_hello(
     let expected =
         shared::protocol::session_protocol_id(rate.map_or(shared::TICK_HZ, |rate| rate.hz()));
     let mut human_count = humans.iter().count();
-    let mut taken: Vec<String> = names.iter().map(|name| name.0.clone()).collect();
+    let mut taken: Vec<String> = names.iter().map(|profile| profile.name.clone()).collect();
     let mut connected: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let now = time.elapsed_secs_f64();
     for (

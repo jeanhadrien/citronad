@@ -43,6 +43,10 @@ it, and what goes on the wire.
   with its reason: `predict()`, `replicate_once()`, `replicate_diff()` (`Trail`, below), plain `replicate()` (room
   values change only while every rider is retired, with a hold longer than a
   rollback), or local-only.
+- **Few components per rider:** every replicated component costs replication work
+  per rider, so state that changes together lives together (`Pose`, `Life`,
+  `Drive`, `Profile`, `Standing`). A new rider field joins the group with the
+  same cadence and prediction need before it becomes a component of its own.
 - **Trail diffs:** on the server, `simulate_players` changes a replicated rider's
   `Trail` only through `apply_diff` (`TrailDiff`). Any other write to it in the
   tick resets replicon's diff history and sends a snapshot: keep new writers to

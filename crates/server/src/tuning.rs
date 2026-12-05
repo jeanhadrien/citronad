@@ -20,13 +20,12 @@ use bevy::prelude::*;
 use bevy::reflect::structs::Struct;
 use shared::match_rules::RESPAWN_DELAY_TICKS;
 use shared::{
-    Arena, ArenaSize, EndRules, FogRules, MatchPhase, MatchRules, NetParams, Player, Respawn,
-    SimParams, TICK_HZ, TurnInterval, WallSegments, arena_walls,
+    Arena, ArenaSize, EndRules, FogRules, MatchPhase, MatchRules, NetParams, Respawn, SimParams,
+    TICK_HZ, TurnInterval, WallSegments, arena_walls,
 };
 
 use scene::room::{secs_of, ticks_of};
 
-use game::rider::TurnRules;
 use game::round::MatchState;
 
 /// Seconds of a break that must be left for a change to apply: the clients
@@ -343,22 +342,19 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
         }
     }
 
+    // The room's turn rule lives on the Arena, replicated with it.
     let hz = rate_of(world);
     let interval = TurnInterval::from_secs(tuning.turn_interval_secs, hz);
-    if let Some(mut rules) = world.get_resource_mut::<TurnRules>()
-        && rules.interval != interval
+    if let Ok(mut current) = world
+        .query_filtered::<&mut TurnInterval, With<Arena>>()
+        .single_mut(world)
+        && *current != interval
     {
         changes.push(format!(
             "turn interval {} -> {} ticks",
-            rules.interval.0, interval.0
+            current.0, interval.0
         ));
-        rules.interval = interval;
-        for mut rider in world
-            .query_filtered::<&mut TurnInterval, With<Player>>()
-            .iter_mut(world)
-        {
-            rider.set_if_neq(interval);
-        }
+        *current = interval;
     }
 
     let (status, fog) = {
@@ -553,7 +549,7 @@ mod tests {
 
     use game::rider::{Human, Respawns};
     use game::round::advance_match;
-    use shared::{DisplayName, IsAlive, LifeGeneration, Score};
+    use shared::{Life, LifeGeneration, Player, Profile, Standing};
 
     const BREAK: u32 = 100;
 
@@ -614,7 +610,6 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(Respawns::ByMatch);
         world.insert_resource(MatchState::new(rules));
-        world.insert_resource(TurnRules::default());
         world.insert_resource(game::draws::Draws::Entropy(rand::random));
         world.spawn((
             Arena,
@@ -627,9 +622,9 @@ mod tests {
         let riders = (0..3)
             .map(|i| {
                 let mut rider =
-                    world.spawn((Player, Score::default(), DisplayName(format!("r{i}"))));
+                    world.spawn((Player, Standing::default(), Profile::named(format!("r{i}"))));
                 if i == 0 {
-                    rider.insert((Human, LifeGeneration(1)));
+                    rider.insert((Human, Life::unplaced(Some(LifeGeneration(1)))));
                 }
                 rider.id()
             })
@@ -663,7 +658,7 @@ mod tests {
         /// Everybody but the human dies: the round is over this tick.
         fn end_round(&mut self) {
             for &rider in &self.riders[1..] {
-                self.world.entity_mut(rider).insert(IsAlive(false));
+                self.world.get_mut::<Life>(rider).unwrap().alive = false;
             }
             self.tick(1);
         }
@@ -704,11 +699,13 @@ mod tests {
             .0
             .clone();
         assert_eq!(walls, arena_walls(1200.0, 800.0));
-        // The turn interval is re-stamped on every rider.
-        for &rider in &room.riders {
-            assert_eq!(room.world.get::<TurnInterval>(rider).unwrap().0, 12);
-        }
-        assert_eq!(room.world.resource::<TurnRules>().interval.0, 12);
+        // The turn interval is the arena's.
+        let interval = room
+            .world
+            .query_filtered::<&TurnInterval, With<Arena>>()
+            .single(&room.world)
+            .unwrap();
+        assert_eq!(interval.0, 12);
         {
             let state = lock(&room.cell);
             assert_eq!(state.applied.physics, want.physics);
@@ -718,7 +715,7 @@ mod tests {
         room.tick(BREAK);
         assert_eq!(room.phase(), MatchPhase::Playing);
         for &rider in &room.riders {
-            let head = room.world.get::<shared::Position>(rider).unwrap().0;
+            let head = room.world.get::<shared::Pose>(rider).unwrap().position;
             assert!(head.x.abs() < 600.0 && head.y.abs() < 400.0, "{head}");
         }
     }
@@ -878,8 +875,8 @@ mod tests {
         for (slot, build) in bots::roster::builtin().unwrap().into_iter().enumerate() {
             room.world.spawn((
                 Player,
-                Score::default(),
-                DisplayName(build.name.clone()),
+                Standing::default(),
+                Profile::named(build.name.clone()),
                 BotBrain {
                     brain: bots::Brain::new(build, slot as u64 + 1, slot, shared::TICK_HZ),
                 },
@@ -892,7 +889,7 @@ mod tests {
             .iter(&room.world)
             .collect();
         for bot in bots {
-            room.world.entity_mut(bot).insert(IsAlive(false));
+            room.world.get_mut::<Life>(bot).unwrap().alive = false;
         }
         room.end_round();
         assert_eq!(room.phase(), MatchPhase::Intermission);

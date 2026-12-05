@@ -63,7 +63,7 @@ only for links that already have a `ReplicationSender`, so a link still waiting
 for its hello when another rider spawned would otherwise see that rider as its
 own (`Predicted` + `Controlled`). Covered by `nettest/tests/ownership.rs`.
 The hello messages are registered first in `register_protocol` so a mismatched
-build can still decode the rejection. `DisplayName` stays `replicate_once`
+build can still decode the rejection. `Profile` is plain `replicate()` (name, color and shape in one component; a look change replicates)
 because the name is final when the rider spawns.
 The rider look is not: `PlayerColor` and `RiderShape` are plain `replicate()`
 (neither predicted nor interpolated), so a change reaches every client, the
@@ -212,12 +212,12 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
   places every rider at a round start with the same reset as a respawn and a new
   `LifeGeneration` for humans. The match is shown through one replicated,
   non-predicted `MatchStatus` entity (reason in `protocol.rs`); it changes on
-  transitions and once per second for the clock. Scores (`Score`) and human
-  round-trip times (`RoundTrip`, once per second) replicate on the riders.
+  transitions and once per second for the clock. Scores and human
+  round-trip times (once per second) replicate on the riders in one `Standing` component.
   `PROTOCOL_VERSION` 12.
 - An accepted respawn atomically resets the existing entity, not its control or
   replication targets. Serialized spawn allocation sees earlier allocations
-  in the same tick. `LifeGeneration` is replicated **and predicted**, so
+  in the same tick. The life generation (inside `Life`) is replicated **and predicted**, so
   reconciliation/rollback restores it with movement state. Human turn variants
   carry that generation: a 128-bit value combining a server-generated random
   64-bit connection nonce with a 64-bit life counter. Thus old-session requests
@@ -230,7 +230,7 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
 - Physical turns are accepted only for a ready local rider, and the live queue
   is cleared when the observed rider entity or its life generation changes, on
   the menu, and on disconnect. It is *not* cleared by the rider being dead:
-  `IsAlive` is predicted, so the local rider can be dead only because the
+  `Life::alive` is predicted, so the local rider can be dead only because the
   prediction disagrees with interpolated opponent trails while the server still
   has it alive, and dropping presses then would turn that misprediction into a
   real crash. Presses keep flowing and the server answers `NotAlive` if the
@@ -313,11 +313,11 @@ reliable channel.
   per-link `TurnQueue`; `apply_turn_commands` (FixedUpdate, before
   `simulate_players`) writes every human rider's `ActionState` each tick:
   `None`, or the one turn due. Execution tick = `max(intended, previous turn's
-  tick + interval)` (the rider's replicated `TurnInterval`), so turns run in
+  tick + interval)` (the Arena's replicated `TurnInterval`), so turns run in
   order, never closer than the minimum turn interval, and a turn that arrives
   early waits for its tick. A command the interval would push more than the
   late window past its stamp is rejected `TooSoon`; a due turn whose rider is
-  still in its predicted `TurnCooldown` (the previous one ran late) waits. The
+  still in its predicted cooldown (`Drive::cooldown`; the previous one ran late) waits. The
   client takes a press off its queue only once the predicted cooldown is over,
   so its stamps are an interval apart and agree with the prediction.
 - **Exactly once, gaps, reordering.** `next_seq` is the dedup watermark: every

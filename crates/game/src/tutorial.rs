@@ -21,8 +21,8 @@ use bevy_math::{Rect, Vec2};
 use scene::step::{Area, Death, Judge, PLAYER, RiderState};
 use shared::spawn::{SpawnField, placed_at};
 use shared::{
-    Arena, ArenaSize, DeathCause, DeathLog, DeathRecord, IsAlive, IsColliding, LifeGeneration,
-    MatchPhase, MatchStatus, Player, Position, Rubber, SpeedMult, TICK_HZ, WallSegments,
+    Arena, ArenaSize, DeathCause, DeathLog, DeathRecord, IsColliding, Life, LifeGeneration,
+    MatchPhase, MatchStatus, Player, Pose, SpeedMult, TICK_HZ, WallSegments,
 };
 use tracing::{info, warn};
 
@@ -229,10 +229,10 @@ fn rect(area: Area) -> Rect {
 /// `Direct`, after the tick's simulation and the readers of its deaths.
 pub fn advance_tutorial(world: &mut World) {
     let human = world
-        .query_filtered::<(Entity, &IsAlive), With<Human>>()
+        .query_filtered::<(Entity, &Life), With<Human>>()
         .iter(world)
         .next()
-        .map(|(entity, alive)| (entity, alive.0));
+        .map(|(entity, life)| (entity, life.alive));
     let (phase, ticks) = {
         let mut tutorial = world.resource_mut::<Tutorial>();
         tutorial.ticks += 1;
@@ -334,9 +334,9 @@ fn clear_scene(world: &mut World) {
 
 fn retire_all(world: &mut World) {
     let alive: Vec<Entity> = world
-        .query_filtered::<(Entity, &IsAlive), With<Player>>()
+        .query_filtered::<(Entity, &Life), With<Player>>()
         .iter(world)
-        .filter(|(_, alive)| alive.0)
+        .filter(|(_, life)| life.alive)
         .map(|(entity, _)| entity)
         .collect();
     retire(world, &alive);
@@ -380,13 +380,15 @@ fn apply_scene(world: &mut World, human: Entity) {
             continue;
         };
         let mut rider = world.entity_mut(entity);
+        // The scene's player starts a new life; scripted riders have none.
+        let mut generation = rider.get::<Life>().and_then(|life| life.generation);
         if index == step.player {
             rider.remove::<InitialSpawn>();
-            if let Some(life) = rider.get::<LifeGeneration>().and_then(|g| g.next()) {
-                rider.insert(life);
+            if let Some(next) = generation.and_then(LifeGeneration::next) {
+                generation = Some(next);
             }
         }
-        rider.insert(placed_at(&placement.start));
+        rider.insert(placed_at(&placement.start, generation));
         if let Some(brain) = placement.brain {
             rider.insert(BotBrain { brain });
         }
@@ -408,10 +410,10 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
     let player = world.entity(entity);
     let state = RiderState {
         alive,
-        position: player.get::<Position>().map_or(Vec2::ZERO, |p| p.pos_f32()),
+        position: player.get::<Pose>().map_or(Vec2::ZERO, |p| p.pos_f32()),
         speed: player.get::<SpeedMult>().map_or(0.0, |s| s.0),
         colliding: player.get::<IsColliding>().is_some_and(|c| c.0),
-        rubber: player.get::<Rubber>().map_or(0.0, |r| r.0),
+        rubber: player.get::<shared::Drive>().map_or(0.0, |d| d.rubber),
     };
     let outcome = world.resource_scope(|world, mut tutorial: Mut<Tutorial>| {
         let tutorial = &mut *tutorial;
@@ -500,8 +502,7 @@ mod tests {
                 Player,
                 Human,
                 InitialSpawn,
-                LifeGeneration(7),
-                IsAlive(false),
+                Life::unplaced(Some(LifeGeneration(7))),
             ))
             .id();
         (world, human)
@@ -525,11 +526,11 @@ mod tests {
         assert_eq!(status(&world).attempt, 1);
         run(&mut world, COUNTDOWN_TICKS);
         assert_eq!(status(&world).phase, Phase::Playing);
-        assert!(world.get::<IsAlive>(human).unwrap().0);
+        assert!(world.get::<Life>(human).unwrap().alive);
         assert!(world.get::<InitialSpawn>(human).is_none());
-        assert_eq!(world.get::<LifeGeneration>(human).unwrap().0, 8);
+        assert_eq!(world.get::<Life>(human).unwrap().generation.unwrap().0, 8);
         assert_eq!(
-            world.get::<Position>(human).unwrap().pos_f32(),
+            world.get::<Pose>(human).unwrap().pos_f32(),
             Vec2::new(-500.0, -400.0)
         );
         // The match status says: playing, nobody respawns.
@@ -541,7 +542,7 @@ mod tests {
     fn a_death_fails_and_restarts_the_same_step_in_another_life() {
         let (mut world, human) = setup();
         run(&mut world, 1 + COUNTDOWN_TICKS);
-        world.entity_mut(human).insert(IsAlive(false));
+        world.get_mut::<Life>(human).unwrap().alive = false;
         run(&mut world, 1);
         assert_eq!(status(&world).phase, Phase::Failed);
         assert_eq!(status(&world).fail, Some(Fail::Death));
@@ -549,7 +550,7 @@ mod tests {
         let now = status(&world);
         assert_eq!((now.phase, now.attempt, now.step), (Phase::Playing, 2, 0));
         assert_eq!(now.fail, None);
-        assert_eq!(world.get::<LifeGeneration>(human).unwrap().0, 9);
+        assert_eq!(world.get::<Life>(human).unwrap().generation.unwrap().0, 9);
     }
 
     #[test]
@@ -558,10 +559,10 @@ mod tests {
         run(&mut world, 1 + COUNTDOWN_TICKS);
         world
             .entity_mut(human)
-            .insert(Position(Vec2::new(450.0, 300.0).as_dvec2()));
+            .insert(Pose::new(Vec2::new(450.0, 300.0).as_dvec2(), Vec2::X));
         run(&mut world, 1);
         assert_eq!(status(&world).phase, Phase::Passed);
-        assert!(!world.get::<IsAlive>(human).unwrap().0, "retired");
+        assert!(!world.get::<Life>(human).unwrap().alive, "retired");
         run(&mut world, RESULT_TICKS);
         assert_eq!(status(&world).phase, Phase::Done);
 
@@ -619,9 +620,9 @@ mod tests {
 
     fn rider(world: &mut World, name: &str) -> Entity {
         world
-            .query::<(Entity, &shared::DisplayName)>()
+            .query::<(Entity, &shared::Profile)>()
             .iter(world)
-            .find(|(_, n)| n.0 == name)
+            .find(|(_, p)| p.name == name)
             .map(|(e, _)| e)
             .unwrap()
     }
@@ -631,13 +632,13 @@ mod tests {
         let (mut world, mut schedule, _) = placed(0);
         let guide = rider(&mut world, "guide");
         assert_eq!(
-            world.get::<Position>(guide).unwrap().pos_f32(),
+            world.get::<Pose>(guide).unwrap().pos_f32(),
             Vec2::new(0.0, 400.0)
         );
         let mut turned = None;
         for tick in 0..120 {
             schedule.run(&mut world);
-            let heading = world.get::<shared::Direction>(guide).unwrap().0;
+            let heading = world.get::<Pose>(guide).unwrap().heading;
             if heading != Vec2::X && turned.is_none() {
                 turned = Some((tick, heading));
             }
@@ -662,9 +663,9 @@ mod tests {
             status(&world).fail
         );
         let alive = world
-            .query::<&IsAlive>()
+            .query::<&Life>()
             .iter(&world)
-            .filter(|a| a.0)
+            .filter(|l| l.alive)
             .count();
         assert_eq!(alive, 0, "nobody rides while the result shows");
 
@@ -684,7 +685,7 @@ mod tests {
         for _ in 0..60 {
             schedule.run(&mut world);
         }
-        assert!(world.get::<IsAlive>(bot).unwrap().0);
+        assert!(world.get::<Life>(bot).unwrap().alive);
     }
 
     #[test]
@@ -707,14 +708,14 @@ mod tests {
             shared::ArenaSize::default(),
             shared::SimParams::DEFAULT,
             shared::NetParams::DEFAULT,
+            shared::TurnInterval::default(),
         );
         app.world_mut().flush();
         app.world_mut().spawn((
             Player,
             Human,
             InitialSpawn,
-            LifeGeneration(7),
-            IsAlive(false),
+            Life::unplaced(Some(LifeGeneration(7))),
         ));
         // Long enough for the director to publish its status and place the scene.
         for _ in 0..(COUNTDOWN_TICKS + 5) {

@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy_seedling::node::DiffTimestamp;
 use bevy_seedling::pool::Sampler;
 use bevy_seedling::prelude::*;
-use shared::{Arena, IsAlive, MatchPhase, MatchStatus, Player, Rubber, SimParams};
+use shared::{Arena, Drive, Life, MatchPhase, MatchStatus, Player, SimParams};
 
 use super::bank::{Bank, Change, Duck, Layers, Music, Sounds, States};
 use super::cue::Sfx;
@@ -487,7 +487,7 @@ fn duck_levels(
     menu: Res<MenuState>,
     view: GameView,
     arena: Query<&SimParams, With<Arena>>,
-    own: Query<(&IsAlive, &Rubber), (With<Player>, With<LocalRider>)>,
+    own: Query<(&Life, &Drive), (With<Player>, With<LocalRider>)>,
     playing: Query<(&Playing, &Sampler)>,
     mut ducks: ResMut<Ducks>,
 ) {
@@ -501,10 +501,10 @@ fn duck_levels(
     let kill = heard(&|sfx| sfx == Sfx::Kill);
     let live = view.live();
     let own = own.single().ok();
-    let dead = live && own.is_some_and(|(alive, _)| !alive.0);
+    let dead = live && own.is_some_and(|(life, _)| !life.alive);
     let tension = match own {
-        Some((alive, rubber)) if live && alive.0 && !view.paused() => {
-            let fraction = rubber_fraction(rubber.0, room_physics(&arena).base_rubber);
+        Some((life, drive)) if live && life.alive && !view.paused() => {
+            let fraction = rubber_fraction(drive.rubber, room_physics(&arena).base_rubber);
             let amber = hud.rubber_amber_max;
             if amber > 0.0 {
                 (1.0 - fraction / amber).clamp(0.0, 1.0)

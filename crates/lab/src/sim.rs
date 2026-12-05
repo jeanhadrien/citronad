@@ -220,7 +220,7 @@ struct LabRider {
 }
 
 /// A rider's state at one moment, without its trail or its history.
-struct Pose {
+struct Sample {
     alive: bool,
     position: Vec2,
     direction: Vec2,
@@ -366,19 +366,22 @@ impl Lab {
             .zip(placements)
             .enumerate()
         {
+            // A rider whose script asks to respawn stands in for a human
+            // pressing Space: `game` places it as it places a human, on a life.
+            let human =
+                placement.brain.is_none() && spec.script.values().any(|a| *a == Action::Respawn);
+            let generation = human.then(LifeGeneration::default);
             let mut rider = world.spawn((
                 Player,
-                DisplayName(spec.name.clone()),
-                shared::Score::default(),
-                placed_at(&placement.start),
+                Profile::named(spec.name.clone()),
+                Standing::default(),
+                placed_at(&placement.start, generation),
             ));
             let rated_id = placement
                 .brain
                 .as_ref()
                 .map_or_else(|| spec.name.clone(), |b| b.build.rating_id());
-            // A rider whose script asks to respawn stands in for a human
-            // pressing Space: `game` places it as it places a human.
-            if placement.brain.is_none() && spec.script.values().any(|a| *a == Action::Respawn) {
+            if human {
                 rider.insert((Human, JoinOrder(index as u64)));
             } else {
                 rider.insert(Seated);
@@ -494,11 +497,14 @@ impl Lab {
         let entities: Vec<Entity> = self.state().riders.iter().map(|r| r.entity).collect();
         let first = entities.len().saturating_sub(count);
         for (order, &entity) in entities[first..].iter().enumerate() {
-            self.app
-                .world_mut()
-                .entity_mut(entity)
+            let mut rider = self.app.world_mut().entity_mut(entity);
+            rider
                 .remove::<Seated>()
                 .insert((Human, JoinOrder(order as u64)));
+            // A human is on a life: it has a generation.
+            if let Some(mut life) = rider.get_mut::<Life>() {
+                life.generation.get_or_insert_with(LifeGeneration::default);
+            }
         }
         self
     }
@@ -754,22 +760,22 @@ impl LabState {
         view.sliding = pose.sliding;
         view.colliding = pose.colliding;
         w.get::<Trail>(e).unwrap().points_f32_into(
-            w.get::<Position>(e).unwrap().0,
+            w.get::<Pose>(e).unwrap().position,
             self.params.trail_max_length,
             &mut view.trail,
         );
     }
 
     /// The rider's present state, without its trail.
-    fn pose(&self, world: &World, index: usize) -> Pose {
+    fn pose(&self, world: &World, index: usize) -> Sample {
         let e = self.riders[index].entity;
-        Pose {
-            alive: world.get::<IsAlive>(e).unwrap().0,
-            position: world.get::<Position>(e).unwrap().pos_f32(),
-            direction: world.get::<Direction>(e).unwrap().0,
+        Sample {
+            alive: world.get::<Life>(e).unwrap().alive,
+            position: world.get::<Pose>(e).unwrap().pos_f32(),
+            direction: world.get::<Pose>(e).unwrap().heading,
             speed: world.get::<SpeedMult>(e).unwrap().0,
-            target: world.get::<TargetSpeedMult>(e).unwrap().0,
-            rubber: world.get::<Rubber>(e).unwrap().0,
+            target: world.get::<Drive>(e).unwrap().target_speed,
+            rubber: world.get::<Drive>(e).unwrap().rubber,
             sliding: world.get::<Grinding>(e).unwrap().any(),
             colliding: world.get::<IsColliding>(e).unwrap().0,
         }
@@ -788,11 +794,11 @@ impl LabState {
         if self.matched {
             for index in 0..self.riders.len() {
                 let entity = self.riders[index].entity;
-                if self.alive_at_end[index] || !world.get::<IsAlive>(entity).unwrap().0 {
+                if self.alive_at_end[index] || !world.get::<Life>(entity).unwrap().alive {
                     continue;
                 }
-                let at = world.get::<Position>(entity).unwrap().pos_f32();
-                let heading = world.get::<Direction>(entity).unwrap().0;
+                let at = world.get::<Pose>(entity).unwrap().pos_f32();
+                let heading = world.get::<Pose>(entity).unwrap().heading;
                 self.riders[index].life_start = Some(tick);
                 self.push(
                     index,
@@ -821,7 +827,7 @@ impl LabState {
     /// spot (and the bot's new brain) from the game's seeded `Draws`.
     fn respawn(&mut self, world: &mut World, index: usize) {
         let entity = self.riders[index].entity;
-        if world.get::<IsAlive>(entity).unwrap().0 {
+        if world.get::<Life>(entity).unwrap().alive {
             self.push(index, EventKind::RespawnFailed { reason: "alive" });
             return;
         }
@@ -830,7 +836,10 @@ impl LabState {
             let draws = *world.resource::<Draws>();
             game::bot::place_bot(world, entity, slot, lives, draws)
         } else {
-            let generation = world.get::<LifeGeneration>(entity).map_or(0, |g| g.0);
+            let generation = world
+                .get::<Life>(entity)
+                .and_then(|life| life.generation)
+                .map_or(0, |g| g.0);
             game::respawn::place_human(world, entity, generation, 0)
                 == shared::protocol::RespawnOutcome::Accepted
         };
@@ -844,8 +853,8 @@ impl LabState {
             return;
         }
         self.riders[index].life_start = Some(self.tick);
-        let at = world.get::<Position>(entity).unwrap().pos_f32();
-        let heading = world.get::<Direction>(entity).unwrap().0;
+        let at = world.get::<Pose>(entity).unwrap().pos_f32();
+        let heading = world.get::<Pose>(entity).unwrap().heading;
         self.push(
             index,
             EventKind::Respawn {
@@ -928,7 +937,7 @@ impl LabState {
         self.resolve_eliminations(world, &deaths);
 
         let pre = std::mem::take(&mut self.pre);
-        let after: Vec<Pose> = (0..self.riders.len())
+        let after: Vec<Sample> = (0..self.riders.len())
             .map(|i| self.pose(world, i))
             .collect();
         let heads: Vec<Option<Vec2>> = after
@@ -1031,7 +1040,7 @@ impl LabState {
         self.alive_at_end = self
             .riders
             .iter()
-            .map(|r| world.get::<IsAlive>(r.entity).unwrap().0)
+            .map(|r| world.get::<Life>(r.entity).unwrap().alive)
             .collect();
     }
 
@@ -1076,9 +1085,9 @@ impl LabState {
             rider.was_sliding = false;
             rider.prev_nearest = None;
             rider.life_start = world
-                .get::<IsAlive>(rider.entity)
+                .get::<Life>(rider.entity)
                 .unwrap()
-                .0
+                .alive
                 .then_some(first);
         }
         self.push_match(EventKind::RoundStart { round }, first);
@@ -1116,7 +1125,7 @@ impl LabState {
         let alive: Vec<String> = self
             .riders
             .iter()
-            .filter(|r| world.get::<IsAlive>(r.entity).is_some_and(|a| a.0))
+            .filter(|r| world.get::<Life>(r.entity).is_some_and(|life| life.alive))
             .map(|r| r.rated_id.clone())
             .collect();
         let resolved = resolve_eliminations(deaths, rated_id, &alive);
@@ -1141,7 +1150,7 @@ impl LabState {
 }
 
 /// Fold one tick the rider ended alive into its stats.
-fn track(rider: &mut LabRider, index: usize, after: &Pose, heads: &[Option<Vec2>]) {
+fn track(rider: &mut LabRider, index: usize, after: &Sample, heads: &[Option<Vec2>]) {
     let nearest = heads
         .iter()
         .enumerate()

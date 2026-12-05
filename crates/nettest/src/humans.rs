@@ -29,7 +29,7 @@ use bots::world::WorldSnapshotBuilder;
 use citronad_client::connection::ConnectionPhase;
 use lightyear::prelude::*;
 use serde_json::{Map, Value, json};
-use shared::{IsAlive, MatchPhase, Player};
+use shared::{Life, MatchPhase, Player};
 
 use crate::Impairment;
 use crate::client::{LEFT, RIGHT, TestClient};
@@ -194,14 +194,14 @@ fn decide(
     mut hands: ResMut<Hands>,
     builder: WorldSnapshotBuilder,
     timeline: Res<LocalTimeline>,
-    me: Query<(Entity, &IsAlive), (With<Player>, With<Predicted>, With<Controlled>)>,
+    me: Query<(Entity, &Life), (With<Player>, With<Predicted>, With<Controlled>)>,
 ) -> Option<Action> {
     let tick = timeline.tick().0;
     if hands.last_tick == Some(tick) {
         return None;
     }
     hands.last_tick = Some(tick);
-    let (entity, alive) = me.iter().next()?;
+    let (entity, life) = me.iter().next()?;
     let Hands {
         brain,
         memory,
@@ -210,7 +210,7 @@ fn decide(
     } = &mut *hands;
     let mut seats = [Seat {
         entity,
-        alive: alive.0,
+        alive: life.alive,
         brain,
     }];
     let actions = drive(

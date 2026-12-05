@@ -8,8 +8,7 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use shared::{
-    Arena, ArenaSize, BotDebug, Direction, DisplayName, IsAlive, Player, SimParams, TICK_SECS,
-    TickParams,
+    Arena, ArenaSize, BotDebug, Life, Player, Pose, Profile, SimParams, TICK_SECS, TickParams,
 };
 
 use crate::menu::MenuState;
@@ -183,7 +182,7 @@ pub fn draw_bot_debug(
     rate: Option<Res<shared::TickRate>>,
     sizes: Query<&ArenaSize, With<Arena>>,
     locals: Query<&Rendered, LocalPlayer>,
-    bots: Query<(Entity, &Rendered, &Direction, &BotDebug, &IsAlive), DebugBot>,
+    bots: Query<(Entity, &Rendered, &Pose, &BotDebug, &Life), DebugBot>,
     camera: Res<CameraFocus>,
     mut gizmos: Gizmos<FogGizmos>,
 ) {
@@ -193,24 +192,25 @@ pub fn draw_bot_debug(
     let anchor = debug_anchor(&locals, *camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
-        .filter(|(_, _, _, _, alive)| alive.0)
+        .filter(|(_, _, _, _, life)| life.alive)
         .map(|(entity, pos, _, _, _)| (entity, pos.head))
         .collect();
     let Some(selected) = select_debug_bot(anchor, &alive) else {
         return;
     };
-    let Ok((_, pos, dir, dbg, _)) = bots.get(selected) else {
+    let Ok((_, pos, pose, dbg, _)) = bots.get(selected) else {
         return;
     };
-    draw_rays(&mut gizmos, pos.head, dir.0, dbg, params.ray_cap);
+    let dir = pose.heading;
+    draw_rays(&mut gizmos, pos.head, dir, dbg, params.ray_cap);
     draw_enemy_link(&mut gizmos, pos.head, dbg, params.foe_heading_len);
     draw_rings(&mut gizmos, pos.head, dbg, &params);
     let secs = rate.as_deref().map_or(TICK_SECS, |rate| rate.tick_secs());
     let step = TickParams::from(&room_physics(&arena), secs).base_step;
     let size = room_arena(&sizes);
-    draw_forks(&mut gizmos, pos.head, dir.0, dbg, step);
+    draw_forks(&mut gizmos, pos.head, dir, dbg, step);
     draw_cells(&mut gizmos, &size, pos.head, dbg);
-    draw_ray_cells(&mut gizmos, &size, pos.head, dir.0, dbg, params.ray_cap);
+    draw_ray_cells(&mut gizmos, &size, pos.head, dir, dbg, params.ray_cap);
 }
 
 /// Resolve the selection anchor: local rider, else the camera focus.
@@ -349,7 +349,7 @@ pub fn debug_panel_ui(
     view: GameView,
     menu: Res<MenuState>,
     locals: Query<&Rendered, LocalPlayer>,
-    bots: Query<(Entity, &Rendered, &BotDebug, Option<&DisplayName>, &IsAlive), DebugBot>,
+    bots: Query<(Entity, &Rendered, &BotDebug, &Profile, &Life), DebugBot>,
     camera: Res<CameraFocus>,
 ) {
     if !overlay.enabled || menu.open || !view.live() {
@@ -361,7 +361,7 @@ pub fn debug_panel_ui(
     let anchor = debug_anchor(&locals, *camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
-        .filter(|(_, _, _, _, alive)| alive.0)
+        .filter(|(_, _, _, _, life)| life.alive)
         .map(|(entity, pos, _, _, _)| (entity, pos.head))
         .collect();
     let selected = select_debug_bot(anchor, &alive).and_then(|e| bots.get(e).ok());
@@ -375,12 +375,12 @@ pub fn debug_panel_ui(
                 .show(ui, |ui| {
                     ui.set_min_width(220.0);
                     ui.set_max_width(220.0);
-                    let Some((_, _, dbg, name, _)) = selected else {
+                    let Some((_, _, dbg, profile, _)) = selected else {
                         ui.label(egui::RichText::new("BOT DEBUG").size(14.0).strong());
                         ui.label("no debug data");
                         return;
                     };
-                    let title = name.map_or("bot", |n| n.0.as_str());
+                    let title = profile.name.as_str();
                     ui.label(
                         egui::RichText::new(format!("BOT {title}"))
                             .size(14.0)

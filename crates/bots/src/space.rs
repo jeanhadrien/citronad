@@ -1159,7 +1159,7 @@ mod tests {
                     rubber: BASE_RUBBER,
                     cooldown: 0,
                     interval: 1,
-                    brake_tank: shared::BrakeTank::FULL.0,
+                    brake_tank: shared::Drive::FULL_TANK,
                 },
                 turn: Action::Hold.to_turn(),
                 brake: false,

@@ -12,7 +12,6 @@ use scene::room::GameConfig;
 use shared::NetParams;
 
 use crate::bot::{self, BotDebugConfig};
-use crate::rider::TurnRules;
 use crate::round::{self, MatchState};
 
 /// The shipped practice room: the game tables of a room file
@@ -29,8 +28,7 @@ pub fn add_practice_systems(app: &mut App) {
 }
 
 /// Start a practice match from `text` (a room file's game tables, such as
-/// [`PRACTICE`]) in a session running at `hz` ticks per second: the turn rule,
-/// the match (it waits for a human), the arena (size and physics from the room,
+/// [`PRACTICE`]) in a session running at `hz` ticks per second: the match (it waits for a human), the arena (size and physics from the room,
 /// the defaults where it says nothing) and the roster's seats. Nothing changes
 /// when the text is refused. The runner has inserted the `DeathLog` and the
 /// [`crate::Draws`]; it adds the human, which the match places at its first
@@ -41,7 +39,6 @@ pub fn begin_practice(world: &mut World, text: &str, hz: f64) -> Result<(), Stri
     let interval = config.turn_interval(hz)?;
     let roster = config.roster()?;
 
-    world.insert_resource(TurnRules { interval });
     round::begin_match(world, MatchState::new(rules).at_rate(hz));
     let mut commands = world.commands();
     crate::arena::spawn_arena(
@@ -49,19 +46,19 @@ pub fn begin_practice(world: &mut World, text: &str, hz: f64) -> Result<(), Stri
         config.arena_size(),
         config.physics,
         NetParams::DEFAULT,
+        interval,
     );
     world.flush();
     bot::seat_roster(world, roster);
     Ok(())
 }
 
-/// End the practice match: the state, the roster and the turn rule go, the bots'
+/// End the practice match: the state and the roster go, the bots'
 /// clock starts over. The riders, the arena and the status entity are the
 /// runner's to despawn.
 pub fn end_practice(world: &mut World) {
     round::end_match(world);
     bot::unseat_roster(world);
-    world.remove_resource::<TurnRules>();
 }
 
 #[cfg(test)]
@@ -77,7 +74,6 @@ mod tests {
         assert!(begin_practice(&mut world, "[match]\nrounds = 0", shared::TICK_HZ).is_err());
         assert!(!world.contains_resource::<MatchState>());
         assert!(!world.contains_resource::<bot::BotRoster>());
-        assert!(!world.contains_resource::<TurnRules>());
     }
 
     #[test]

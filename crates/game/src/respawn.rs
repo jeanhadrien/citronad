@@ -10,7 +10,7 @@
 use bevy_ecs::prelude::*;
 use shared::protocol::RespawnOutcome;
 use shared::spawn::SpawnField;
-use shared::{IsAlive, LifeGeneration, Player};
+use shared::{Life, LifeGeneration, Player};
 
 use crate::draws::{Draw, Draws, JoinOrder, RiderIndex};
 use crate::rider::{Human, InitialSpawn, Riders};
@@ -19,9 +19,10 @@ use crate::rider::{Human, InitialSpawn, Riders};
 /// particular order ([`place_waiting`] sorts them and places them).
 pub fn waiting_for_first_spawn(world: &mut World) -> Vec<(Entity, u128)> {
     world
-        .query_filtered::<(Entity, &LifeGeneration), (With<Human>, With<InitialSpawn>)>()
+        .query_filtered::<(Entity, &Life), (With<Human>, With<InitialSpawn>)>()
         .iter(world)
-        .map(|(entity, generation)| (entity, generation.0))
+        // A human always has a generation; one without cannot be asked for.
+        .filter_map(|(entity, life)| Some((entity, life.generation?.0)))
         .collect()
 }
 
@@ -94,13 +95,10 @@ pub fn place_human(
     fallback_base: u64,
 ) -> RespawnOutcome {
     let Some((alive, current, order)) = world
-        .query_filtered::<(&IsAlive, &LifeGeneration, Option<&JoinOrder>), (
-            With<Human>,
-            With<Player>,
-        )>()
+        .query_filtered::<(&Life, Option<&JoinOrder>), (With<Human>, With<Player>)>()
         .get(world, entity)
         .ok()
-        .map(|(alive, current, order)| (alive.0, current.0, order.copied()))
+        .and_then(|(life, order)| Some((life.alive, life.generation?.0, order.copied())))
     else {
         return RespawnOutcome::NotEligible;
     };
@@ -127,7 +125,7 @@ pub fn place_human(
     };
     world
         .entity_mut(entity)
-        .insert((field.placed(&spawn), next_life));
+        .insert(field.placed(&spawn, Some(next_life)));
     RespawnOutcome::Accepted
 }
 
@@ -175,8 +173,7 @@ mod tests {
                         Player,
                         Human,
                         InitialSpawn,
-                        IsAlive(false),
-                        LifeGeneration(7),
+                        Life::unplaced(Some(LifeGeneration(7))),
                     ))
                     .id()
             })
@@ -185,16 +182,16 @@ mod tests {
     }
 
     fn life(world: &World, entity: Entity) -> u128 {
-        world.get::<LifeGeneration>(entity).unwrap().0
+        world.get::<Life>(entity).unwrap().generation.unwrap().0
     }
 
     fn alive(world: &World, entity: Entity) -> bool {
-        world.get::<IsAlive>(entity).unwrap().0
+        world.get::<Life>(entity).unwrap().alive
     }
 
     fn pose(world: &World, entity: Entity) -> Option<glam::Vec2> {
         world
-            .get::<shared::Position>(entity)
+            .get::<shared::Pose>(entity)
             .map(|position| position.pos_f32())
     }
 

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 26;
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -553,7 +553,7 @@ pub enum TurnRejectReason {
     TooLate,
     NotEligible,
     /// Stamped so close after the previous turn of the same life that the
-    /// rider's `TurnInterval` would push it more than
+    /// room's `TurnInterval` would push it more than
     /// [`TURN_LATE_WINDOW_TICKS`] past its intended tick.
     TooSoon,
 }
@@ -689,37 +689,28 @@ pub fn register_protocol(app: &mut App) {
     app.add_plugins(InputPlugin::<PlayerInput>::default());
 
     // --- Predicted components (client predicts, server corrects) ---
-    app.component::<Position>()
+    // Where the rider is: the head of its trail, and the heading it turns
+    // from. One component, so a position update is one entry, and the
+    // heading is a byte on the wire. Interpolated for the other riders.
+    app.component::<Pose>()
         .replicate()
         .predict()
         .add_interpolation_with(step);
-    app.component::<Direction>()
+    // Whether it lives and which life it is on; the generation tags the
+    // human's turns, so a re-simulated turn must see the same life.
+    app.component::<Life>()
         .replicate()
         .predict()
         .add_interpolation_with(step);
-    app.component::<SpeedMult>().replicate().predict();
-    app.component::<TargetSpeedMult>().replicate().predict();
-    app.component::<Rubber>().replicate().predict();
-    app.component::<IsAlive>()
-        .replicate()
-        .predict()
-        .add_interpolation_with(step);
-    app.component::<Grinding>().replicate().predict();
-    app.component::<IsColliding>().replicate().predict();
-    // The sim reads the tank and writes both every tick a brake is held;
-    // `Braking` is the brake light every viewer draws.
-    app.component::<BrakeTank>().replicate().predict();
-    app.component::<Braking>().replicate().predict();
-    app.component::<ShouldHandleDeath>().replicate().predict();
-    app.component::<LifeGeneration>().replicate().predict();
-    // Re-simulated turns must meet the same minimum interval. Changes only in
-    // the ticks after a turn (`set_if_neq`), so it is sent rarely.
-    app.component::<TurnCooldown>().replicate().predict();
-    // Corners only: the head is `Position` and the tail is derived, so this
+    // What the next tick reads besides the pose: the rider's target speed,
+    // rubber, brake tank and turn cooldown (a re-simulated turn must meet the
+    // same minimum interval). Changes with the rubber, nearly every tick.
+    app.component::<Drive>().replicate().predict();
+    // Corners only: the head is `Pose` and the tail is derived, so this
     // changes on turns and prunes, not every tick. Sent as diffs (`TrailDiff`:
     // a turn is a few bytes, not the whole trail; `simulate_players` records
     // them), with a snapshot on spawn, death and a long gap. Collision
-    // pairs it with `Position` from the confirmed histories; the renderer
+    // pairs it with `Pose` from the confirmed histories; the renderer
     // slides opponents' heads along it from the same histories.
     app.component::<Trail>()
         .replicate_diff()
@@ -727,20 +718,22 @@ pub fn register_protocol(app: &mut App) {
         .add_interpolation_diff_with(step);
 
     // --- Replicated-only (no prediction needed) ---
+    // Outputs of a tick: recomputed by the sim every tick and never read by
+    // the next, so a rollback has nothing to restore. Remote riders need them
+    // (fog and sparks, the brake light, engine audio), so they replicate.
+    app.component::<SpeedMult>().replicate();
+    app.component::<Grinding>().replicate();
+    app.component::<Braking>().replicate();
+    // `IsColliding` and `ShouldHandleDeath` are local: each runner's sim
+    // computes them (only the owner's client reads the first).
     app.component::<BotDebug>().replicate();
     app.component::<Player>().replicate_once();
-    // The room's turn rule, read by the sim: it comes with the rider, so the
-    // prediction knows it from the first tick. Constant for a server's life,
-    // plain replication rather than once so it never goes stale.
-    app.component::<TurnInterval>().replicate();
     app.component::<PlayerId>().replicate_once();
-    // Final at spawn: the server admits a player (fixing the name) before
-    // spawning the rider, so late joiners get it with the initial state.
-    app.component::<DisplayName>().replicate_once();
-    // Player-chosen and changeable live, so it keeps replicating (no prediction:
-    // purely cosmetic, never read by the sim).
-    app.component::<PlayerColor>().replicate();
-    app.component::<RiderShape>().replicate();
+    // Name, color and shape: the name is final at spawn (the server admits a
+    // player before spawning the rider), color and shape are player-chosen
+    // and change live, so it replicates plainly. Cosmetic: never read by the
+    // sim, no prediction.
+    app.component::<Profile>().replicate();
 
     // Match status and scoreboard: server-decided display data, changes about
     // once a second (clock, ping) or on deaths at most, never read by the sim,
@@ -748,19 +741,20 @@ pub fn register_protocol(app: &mut App) {
     app.component::<MatchStatus>().replicate();
     // Constant for a server's life, shown by clients only: plain replication.
     app.component::<FogRules>().replicate();
-    app.component::<Score>().replicate();
-    app.component::<RoundTrip>().replicate();
+    app.component::<Standing>().replicate();
 
     app.component::<Arena>().replicate_once();
     // Changeable between attempts of a scene (the walls a step sets up) and by
     // the room's tuning (size, physics, turn timing). Not predicted: a
     // director changes them only while every rider is retired, with a hold
     // longer than a rollback, so a re-simulated tick never sees other values
-    // than the server did.
+    // than the server did. `TurnInterval` is the room's turn rule, read by
+    // the sim like `SimParams`.
     app.component::<ArenaSize>().replicate();
     app.component::<WallSegments>().replicate();
     app.component::<SimParams>().replicate();
     app.component::<NetParams>().replicate();
+    app.component::<TurnInterval>().replicate();
 
     // ActionState is local per-tick state (written by input systems, read by
     // simulate_players). Not replicated — the lightyear input system handles
@@ -856,6 +850,30 @@ mod tests {
             let bytes = postcard::to_slice(&look, &mut buffer).unwrap();
             assert_eq!(postcard::from_bytes::<SetLook>(bytes).unwrap(), look);
         }
+    }
+
+    #[test]
+    fn a_pose_round_trips_every_heading_and_sends_it_as_one_byte() {
+        let position = glam::DVec2::new(-12.5, 1_000.25);
+        let mut buffer = [0u8; 32];
+        let bare = postcard::to_slice(&position, &mut buffer).unwrap().len();
+        for heading in [
+            glam::Vec2::X,
+            glam::Vec2::Y,
+            glam::Vec2::NEG_X,
+            glam::Vec2::NEG_Y,
+        ] {
+            let pose = Pose::new(position, heading);
+            let bytes = postcard::to_slice(&pose, &mut buffer).unwrap();
+            assert_eq!(bytes.len(), bare + 1);
+            assert_eq!(postcard::from_bytes::<Pose>(bytes).unwrap(), pose);
+        }
+        // A heading code past the four is a corrupt packet, not a heading.
+        let mut bytes = postcard::to_slice(&Pose::default(), &mut buffer)
+            .unwrap()
+            .to_vec();
+        *bytes.last_mut().unwrap() = 4;
+        assert!(postcard::from_bytes::<Pose>(&bytes).is_err());
     }
 
     #[test]

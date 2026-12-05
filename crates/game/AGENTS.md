@@ -29,7 +29,7 @@ metrics, entropy.
 
 - `lib.rs` — `GameSet`, the fixed tick in order: `Spawn`, `Input`, `Simulate`, `Observe`, `Direct`, `Break`, `Publish`. `GameRules` is every set but `Simulate`.
 - `arena.rs` — `spawn_arena`.
-- `rider.rs` — `Human`, `Seated` (every non-human rider), `InitialSpawn`, `Respawns`, `Riders`, `retire`, `TurnRules`.
+- `rider.rs` — `Human`, `Seated` (every non-human rider), `InitialSpawn`, `Respawns`, `Riders`, `retire`.
 - `respawn.rs` — the rules half of a human's respawn and first spawn; the runner resolves who asks and replies.
 - `round.rs` — the match: `MatchState`, `advance_match`, `may_spawn`, scores, `MatchEvent`, `publish_status`, `drain_deaths`.
 - `bot/` — seats, the roster, `add_drive` (bot driving), `respawn_bots`, `place_bot`; `debug`, `valve` (`BotValve`, the load cap).

@@ -21,14 +21,22 @@ fn cycle(world: &mut World, position: DVec2, direction: Vec2) -> Entity {
     world
         .spawn((
             Player,
-            Position(position),
-            Direction(direction),
+            Pose::new(position, direction),
             SpeedMult::base(),
-            IsAlive(true),
+            Life::living(None),
             ShouldHandleDeath(true),
             Trail::new(position),
         ))
         .id()
+}
+
+/// The room's minimum turn interval, on the arena.
+fn set_interval(world: &mut World, ticks: u16) {
+    world
+        .query_filtered::<&mut TurnInterval, With<Arena>>()
+        .single_mut(world)
+        .unwrap()
+        .0 = ticks;
 }
 
 /// One tick of base-speed travel.
@@ -70,7 +78,7 @@ fn a_cardinal_tick_rides_the_base_speed() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     schedule.run(&mut world);
-    near(world.get::<Position>(entity).unwrap().0.x, step());
+    near(world.get::<Pose>(entity).unwrap().position.x, step());
     near(
         trail_length(world.get::<Trail>(entity).unwrap(), DVec2::X * step()),
         step(),
@@ -93,8 +101,8 @@ fn a_non_default_sim_params_on_the_arena_changes_the_sim() {
         schedule.run(&mut world);
     }
     // 720 u/s over 3 ticks is 18 units, against 9 at the default.
-    near(world.get::<Position>(entity).unwrap().0.x, 18.0);
-    let head = world.get::<Position>(entity).unwrap().0;
+    near(world.get::<Pose>(entity).unwrap().position.x, 18.0);
+    let head = world.get::<Pose>(entity).unwrap().position;
     let trail = world.get::<Trail>(entity).unwrap();
     near(length(&trail.points(head, 5.0)), 5.0);
 }
@@ -104,43 +112,43 @@ fn human_turns_are_scoped_to_the_life_being_simulated() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     world.entity_mut(entity).insert((
-        LifeGeneration(2),
+        Life::living(Some(LifeGeneration(2))),
         ActionState(PlayerInput::from(Turn::LeftFor(1))),
     ));
     schedule.run(&mut world);
-    assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::X);
+    assert_eq!(world.get::<Pose>(entity).unwrap().heading, Vec2::X);
     world
         .get_mut::<ActionState<PlayerInput>>(entity)
         .unwrap()
         .0
         .turn = Turn::Left;
     schedule.run(&mut world);
-    assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::X);
+    assert_eq!(world.get::<Pose>(entity).unwrap().heading, Vec2::X);
     world
         .get_mut::<ActionState<PlayerInput>>(entity)
         .unwrap()
         .0
         .turn = Turn::LeftFor(2);
     schedule.run(&mut world);
-    assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::Y);
+    assert_eq!(world.get::<Pose>(entity).unwrap().heading, Vec2::Y);
     // Rewound life state accepts its own historical input, not a future life.
-    world.get_mut::<LifeGeneration>(entity).unwrap().0 = 1;
+    world.get_mut::<Life>(entity).unwrap().generation = Some(LifeGeneration(1));
     // Out of the turn interval, so only the life decides below.
-    world.get_mut::<TurnCooldown>(entity).unwrap().0 = 0;
+    world.get_mut::<Drive>(entity).unwrap().cooldown = 0;
     world
         .get_mut::<ActionState<PlayerInput>>(entity)
         .unwrap()
         .0
         .turn = Turn::RightFor(2);
     schedule.run(&mut world);
-    assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::Y);
+    assert_eq!(world.get::<Pose>(entity).unwrap().heading, Vec2::Y);
     world
         .get_mut::<ActionState<PlayerInput>>(entity)
         .unwrap()
         .0
         .turn = Turn::RightFor(1);
     schedule.run(&mut world);
-    assert_eq!(world.get::<Direction>(entity).unwrap().0, Vec2::X);
+    assert_eq!(world.get::<Pose>(entity).unwrap().heading, Vec2::X);
 }
 
 #[test]
@@ -211,27 +219,27 @@ fn wall_rubber_drains_then_death_clears_trail_once() {
         DVec2::new(f64::from(ARENA_WIDTH) * 0.5 - 1.0, 0.0),
         Vec2::X,
     );
-    world.get_mut::<Rubber>(entity).unwrap().0 = 10.0;
+    world.get_mut::<Drive>(entity).unwrap().rubber = 10.0;
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(entity).unwrap().0);
-    assert!(world.get::<IsAlive>(entity).unwrap().0);
+    assert!(world.get::<Life>(entity).unwrap().alive);
     // One unit from the wall the rider moves the approach's step and pays for
     // the rest of its normal step.
     let tick = TickParams::DEFAULT;
     let normal = BASE_SPEED * TICK_SECS;
     let lost = normal - crate::physics::approach_step(&tick, 1.0, normal) as f32;
     let expected = 10.0 + (10.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN - lost * RUBBER_COST;
-    near(world.get::<Rubber>(entity).unwrap().0, expected);
+    near(world.get::<Drive>(entity).unwrap().rubber, expected);
     for _ in 0..3 {
         schedule.run(&mut world);
     }
-    assert!(!world.get::<IsAlive>(entity).unwrap().0);
+    assert!(!world.get::<Life>(entity).unwrap().alive);
     assert!(!world.get::<ShouldHandleDeath>(entity).unwrap().0);
-    assert_eq!(world.get::<Rubber>(entity).unwrap().0, 0.0);
+    assert_eq!(world.get::<Drive>(entity).unwrap().rubber, 0.0);
     assert!(world.get::<Trail>(entity).unwrap().0.is_empty());
-    let position = world.get::<Position>(entity).unwrap().0;
+    let position = world.get::<Pose>(entity).unwrap().position;
     schedule.run(&mut world);
-    assert_eq!(world.get::<Position>(entity).unwrap().0, position);
+    assert_eq!(world.get::<Pose>(entity).unwrap().position, position);
 }
 
 #[test]
@@ -247,7 +255,7 @@ fn entering_the_slowdown_zone_never_speeds_the_rider_up() {
     let speed = world.get::<SpeedMult>(entity).unwrap().0;
     assert!(speed <= 1.0 + 1e-4, "lurched forward at {speed}x");
     // The edge of the zone is free: nothing was lost yet.
-    assert!(world.get::<Rubber>(entity).unwrap().0 >= BASE_RUBBER - 1e-3);
+    assert!(world.get::<Drive>(entity).unwrap().rubber >= BASE_RUBBER - 1e-3);
 }
 
 #[test]
@@ -255,14 +263,14 @@ fn escape_regenerates_rubber_and_keeps_the_speed() {
     let (mut world, mut schedule) = setup();
     let edge = f64::from(ARENA_WIDTH) * 0.5;
     let entity = cycle(&mut world, DVec2::new(edge - 1.0, 0.0), Vec2::X);
-    world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
-    world.get_mut::<Rubber>(entity).unwrap().0 = 70.0;
+    world.get_mut::<Drive>(entity).unwrap().target_speed = 2.0;
+    world.get_mut::<Drive>(entity).unwrap().rubber = 70.0;
     schedule.run(&mut world);
     assert!(world.get::<SpeedMult>(entity).unwrap().0 < 1.0);
     // Facing the wall does not bleed the boost: it only fades like in open space.
-    let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
+    let target = world.get::<Drive>(entity).unwrap().target_speed;
     near(target, 2.0 - SPEED_DECAY);
-    let rubber = world.get::<Rubber>(entity).unwrap().0;
+    let rubber = world.get::<Drive>(entity).unwrap().rubber;
     world
         .get_mut::<ActionState<PlayerInput>>(entity)
         .unwrap()
@@ -270,7 +278,7 @@ fn escape_regenerates_rubber_and_keeps_the_speed() {
         .turn = Turn::Left;
     schedule.run(&mut world);
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
-    assert!(world.get::<Rubber>(entity).unwrap().0 > rubber);
+    assert!(world.get::<Drive>(entity).unwrap().rubber > rubber);
     // The turn costs 5% of the cruise speed.
     near(
         world.get::<SpeedMult>(entity).unwrap().0,
@@ -287,25 +295,25 @@ fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_left() {
         DVec2::new(0.0, f64::from(ARENA_HEIGHT) * 0.5 - 5.0),
         Vec2::X,
     );
-    world.get_mut::<Rubber>(entity).unwrap().0 = 20.0;
+    world.get_mut::<Drive>(entity).unwrap().rubber = 20.0;
     schedule.run(&mut world);
     // The top wall, on the left of a rider heading +X.
     let grinding = *world.get::<Grinding>(entity).unwrap();
     assert_eq!(grinding.left, Some(Contact::Wall));
     near(
-        world.get::<Rubber>(entity).unwrap().0,
+        world.get::<Drive>(entity).unwrap().rubber,
         20.0 + (20.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN,
     );
     // More left means faster, and the meter never exceeds its maximum.
-    world.get_mut::<Rubber>(entity).unwrap().0 = 100.0;
+    world.get_mut::<Drive>(entity).unwrap().rubber = 100.0;
     schedule.run(&mut world);
     near(
-        world.get::<Rubber>(entity).unwrap().0,
+        world.get::<Drive>(entity).unwrap().rubber,
         100.0 + (100.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN,
     );
-    world.get_mut::<Rubber>(entity).unwrap().0 = BASE_RUBBER - 0.01;
+    world.get_mut::<Drive>(entity).unwrap().rubber = BASE_RUBBER - 0.01;
     schedule.run(&mut world);
-    assert_eq!(world.get::<Rubber>(entity).unwrap().0, BASE_RUBBER);
+    assert_eq!(world.get::<Drive>(entity).unwrap().rubber, BASE_RUBBER);
 }
 
 /// Grind strength of a trail `d` units to the side, as the sim defines it.
@@ -333,7 +341,7 @@ fn first_tick_target(sides: &[f32]) -> f32 {
         *world.get_mut::<Trail>(other).unwrap() = Trail(vec![head - DVec2::X * 800.0]);
     }
     schedule.run(&mut world);
-    world.get::<TargetSpeedMult>(entity).unwrap().0
+    world.get::<Drive>(entity).unwrap().target_speed
 }
 
 #[test]
@@ -355,7 +363,7 @@ fn grinding_converges_on_the_terminal_speed() {
     let mut last = 1.0;
     for _ in 0..(10.0 * TICK_HZ) as usize {
         schedule.run(&mut world);
-        let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
+        let target = world.get::<Drive>(entity).unwrap().target_speed;
         assert!(target >= last - 1e-6 && target <= MAX_SPEED_MULT);
         last = target;
     }
@@ -377,25 +385,25 @@ fn slide_boosts_next_tick_and_open_space_decays_exponentially() {
     schedule.run(&mut world);
     assert!(world.get::<Grinding>(entity).unwrap().any());
     near(world.get::<SpeedMult>(entity).unwrap().0, 1.0);
-    let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
+    let target = world.get::<Drive>(entity).unwrap().target_speed;
     assert!(target > 1.0);
     schedule.run(&mut world);
     near(world.get::<SpeedMult>(entity).unwrap().0, target);
-    world.get_mut::<Position>(entity).unwrap().0 = DVec2::ZERO;
+    world.get_mut::<Pose>(entity).unwrap().position = DVec2::ZERO;
     *world.get_mut::<Trail>(entity).unwrap() = Trail::new(DVec2::ZERO);
-    world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
+    world.get_mut::<Drive>(entity).unwrap().target_speed = 2.0;
     schedule.run(&mut world);
     assert!(!world.get::<Grinding>(entity).unwrap().any());
     near(
-        world.get::<TargetSpeedMult>(entity).unwrap().0,
+        world.get::<Drive>(entity).unwrap().target_speed,
         2.0 - SPEED_DECAY,
     );
     near(world.get::<SpeedMult>(entity).unwrap().0, 2.0);
     // The excess fades by a fixed fraction per tick, not a fixed amount.
-    world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 1.5;
+    world.get_mut::<Drive>(entity).unwrap().target_speed = 1.5;
     schedule.run(&mut world);
     near(
-        world.get::<TargetSpeedMult>(entity).unwrap().0,
+        world.get::<Drive>(entity).unwrap().target_speed,
         1.5 - 0.5 * SPEED_DECAY,
     );
 }
@@ -404,7 +412,7 @@ fn slide_boosts_next_tick_and_open_space_decays_exponentially() {
 fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
-    world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 2.0;
+    world.get_mut::<Drive>(entity).unwrap().target_speed = 2.0;
     world
         .get_mut::<ActionState<PlayerInput>>(entity)
         .unwrap()
@@ -418,8 +426,8 @@ fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
     );
     // Turn spam settles at the floor instead of stalling the rider, even in a
     // room that allows a turn every tick.
-    world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 1.0;
-    world.entity_mut(entity).insert(TurnInterval(1));
+    world.get_mut::<Drive>(entity).unwrap().target_speed = 1.0;
+    set_interval(&mut world, 1);
     for i in 0..100 {
         let turn = if i % 2 == 0 { Turn::Right } else { Turn::Left };
         world
@@ -428,8 +436,8 @@ fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
             .0
             .turn = turn;
         schedule.run(&mut world);
-        let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
-        assert!(world.get::<IsAlive>(entity).unwrap().0, "died at tick {i}");
+        let target = world.get::<Drive>(entity).unwrap().target_speed;
+        assert!(world.get::<Life>(entity).unwrap().alive, "died at tick {i}");
         assert!(target >= MIN_SPEED_MULT - 0.05, "stalled at {target}");
     }
     // Back on a straight, it recovers to base speed.
@@ -440,13 +448,13 @@ fn turns_cost_speed_down_to_a_floor_and_recover_below_base() {
         .turn = Turn::None;
     for i in 0..(1.5 * TICK_HZ) as usize {
         schedule.run(&mut world);
-        let p = world.get::<Position>(entity).unwrap().0;
+        let p = world.get::<Pose>(entity).unwrap().position;
         assert!(
-            world.get::<IsAlive>(entity).unwrap().0,
+            world.get::<Life>(entity).unwrap().alive,
             "died in recovery tick {i} at {p}"
         );
     }
-    near(world.get::<TargetSpeedMult>(entity).unwrap().0, 1.0);
+    near(world.get::<Drive>(entity).unwrap().target_speed, 1.0);
 }
 
 #[test]
@@ -460,7 +468,7 @@ fn opponent_active_trail_can_be_a_sliding_wall() {
     assert_eq!(grinding.left, Some(Contact::Trail(other)));
     assert_eq!(grinding.right, None);
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
-    assert!(world.get::<TargetSpeedMult>(entity).unwrap().0 > 1.0);
+    assert!(world.get::<Drive>(entity).unwrap().target_speed > 1.0);
 }
 
 #[test]
@@ -491,11 +499,11 @@ fn exact_boundary_contact_blocks_outward_but_allows_escape_or_tangent() {
         let entity = cycle(&mut world, start, heading);
         schedule.run(&mut world);
         let blocked = heading == Vec2::X;
-        let moved = world.get::<Position>(entity).unwrap().0 != start;
+        let moved = world.get::<Pose>(entity).unwrap().position != start;
         assert_eq!(world.get::<IsColliding>(entity).unwrap().0, blocked);
         assert_eq!(moved, !blocked);
         if blocked {
-            assert!(world.get::<Rubber>(entity).unwrap().0 < BASE_RUBBER);
+            assert!(world.get::<Drive>(entity).unwrap().rubber < BASE_RUBBER);
         }
     }
 }
@@ -517,8 +525,8 @@ fn opponent_active_and_completed_segments_both_collide() {
         *world.get_mut::<Trail>(other).unwrap() = Trail(points[..points.len() - 1].to_vec());
         schedule.run(&mut world);
         assert!(world.get::<IsColliding>(entity).unwrap().0);
-        assert!(world.get::<Position>(entity).unwrap().0.x < 5.0);
-        assert!(world.get::<Rubber>(entity).unwrap().0 < BASE_RUBBER);
+        assert!(world.get::<Pose>(entity).unwrap().position.x < 5.0);
+        assert!(world.get::<Drive>(entity).unwrap().rubber < BASE_RUBBER);
     }
 }
 
@@ -544,9 +552,9 @@ fn old_self_segment_collides_but_own_active_and_turn_junction_do_not() {
         .0
         .turn = Turn::Left;
     schedule.run(&mut world);
-    near(world.get::<Position>(entity).unwrap().0.x, 0.0);
+    near(world.get::<Pose>(entity).unwrap().position.x, 0.0);
     near(
-        world.get::<Position>(entity).unwrap().0.y,
+        world.get::<Pose>(entity).unwrap().position.y,
         BASE_SPEED * TICK_SECS * TURN_SPEED_FACTOR,
     );
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
@@ -567,7 +575,7 @@ fn reversing_into_own_active_segment_is_not_excluded() {
     *world.get_mut::<Trail>(entity).unwrap() = Trail(vec![DVec2::NEG_X * 10.0]);
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(entity).unwrap().0);
-    assert_eq!(world.get::<Position>(entity).unwrap().0, DVec2::ZERO);
+    assert_eq!(world.get::<Pose>(entity).unwrap().position, DVec2::ZERO);
 }
 
 #[test]
@@ -582,11 +590,11 @@ fn high_speed_cannot_tunnel_through_wall_or_trail() {
         } else {
             1200.0
         };
-        world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = 1000.0;
+        world.get_mut::<Drive>(entity).unwrap().target_speed = 1000.0;
         schedule.run(&mut world);
-        assert!(world.get::<Position>(entity).unwrap().0.x < barrier);
+        assert!(world.get::<Pose>(entity).unwrap().position.x < barrier);
         schedule.run(&mut world);
-        assert!(world.get::<Position>(entity).unwrap().0.x < barrier);
+        assert!(world.get::<Pose>(entity).unwrap().position.x < barrier);
     }
 }
 
@@ -628,29 +636,30 @@ fn simulation_caps_long_straight_trail_without_erasing_active_segment() {
         schedule.run(&mut world);
     }
     let trail = world.get::<Trail>(entity).unwrap();
-    let head = world.get::<Position>(entity).unwrap().0;
+    let head = world.get::<Pose>(entity).unwrap().position;
     near(trail_length(trail, head), TRAIL_MAX_LENGTH);
     // A straight run never adds corners: the replicated value stays put.
     assert_eq!(trail.0, vec![DVec2::new(-3000.0, 0.0)]);
     let points = trail.points(head, TRAIL_MAX_LENGTH);
     assert_eq!(points.len(), 2);
     assert!(points[0].distance(points[1]) > 0.0);
-    assert!(world.get::<IsAlive>(entity).unwrap().0);
+    assert!(world.get::<Life>(entity).unwrap().alive);
 }
 
 /// Replication sends what change detection flags: a rider riding straight
-/// must leave its trail and heading unflagged, or they go out every tick.
+/// must leave its trail and its drive unflagged, or they go out every tick
+/// (the drive here: a full tank, no cooldown and a cruise already at rest).
 #[test]
-fn riding_straight_flags_neither_trail_nor_heading() {
+fn riding_straight_flags_neither_trail_nor_drive() {
     #[derive(Resource, Default)]
     struct Flagged(u32, u32);
     fn count(
         trails: Query<(), Changed<Trail>>,
-        headings: Query<(), Changed<Direction>>,
+        drives: Query<(), Changed<Drive>>,
         mut flagged: ResMut<Flagged>,
     ) {
         flagged.0 += trails.iter().count() as u32;
-        flagged.1 += headings.iter().count() as u32;
+        flagged.1 += drives.iter().count() as u32;
     }
     let (mut world, mut schedule) = setup();
     world.init_resource::<Flagged>();
@@ -673,7 +682,8 @@ fn riding_straight_flags_neither_trail_nor_heading() {
     schedule.run(&mut world);
     assert_eq!(
         (world.resource::<Flagged>().0, world.resource::<Flagged>().1),
-        (1, 1)
+        (1, 1),
+        "a turn flags the trail and the drive (cooldown, speed)"
     );
 }
 
@@ -695,7 +705,7 @@ fn dead_opponents_are_not_obstacles() {
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     let other = cycle(&mut world, DVec2::new(1.0, 10.0), Vec2::Y);
     *world.get_mut::<Trail>(other).unwrap() = Trail(vec![DVec2::new(1.0, -10.0)]);
-    world.get_mut::<IsAlive>(other).unwrap().0 = false;
+    world.get_mut::<Life>(other).unwrap().alive = false;
     schedule.run(&mut world);
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
     assert!(world.get::<Trail>(other).unwrap().0.is_empty());
@@ -714,13 +724,13 @@ fn client_advances_only_predicted_player_and_has_no_trail_child_entities() {
         .0
         .turn = Turn::Left;
     schedule.run(&mut world);
-    near(world.get::<Position>(local).unwrap().0.x, step());
-    near(world.get::<Position>(local).unwrap().0.y, 0.0);
+    near(world.get::<Pose>(local).unwrap().position.x, step());
+    near(world.get::<Pose>(local).unwrap().position.y, 0.0);
     assert_eq!(
-        world.get::<Position>(remote).unwrap().0,
+        world.get::<Pose>(remote).unwrap().position,
         DVec2::new(100.0, 100.0)
     );
-    assert_eq!(world.get::<Direction>(remote).unwrap().0, Vec2::Y);
+    assert_eq!(world.get::<Pose>(remote).unwrap().heading, Vec2::Y);
     assert_eq!(sim_entities(&mut world), 3);
 }
 
@@ -743,21 +753,21 @@ fn client_rollback_uses_historical_opponent_trails_not_future_render_state() {
         Tick(20),
         HistoryState::Updated(Trail::new(DVec2::new(100.0, 100.0))),
     );
-    let mut heads = ConfirmedHistory::<Position>::default();
+    let mut heads = ConfirmedHistory::<Pose>::default();
     heads.insert_explicit(
         Tick(10),
-        HistoryState::Updated(Position(DVec2::new(5.0, 10.0))),
+        HistoryState::Updated(Pose::new(DVec2::new(5.0, 10.0), Vec2::Y)),
     );
     heads.insert_explicit(
         Tick(20),
-        HistoryState::Updated(Position(DVec2::new(100.0, 100.0))),
+        HistoryState::Updated(Pose::new(DVec2::new(100.0, 100.0), Vec2::Y)),
     );
-    let mut lives = ConfirmedHistory::<IsAlive>::default();
-    lives.insert_explicit(Tick(10), HistoryState::Updated(IsAlive(true)));
+    let mut lives = ConfirmedHistory::<Life>::default();
+    lives.insert_explicit(Tick(10), HistoryState::Updated(Life::living(None)));
     world.entity_mut(remote).insert((trails, heads, lives));
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(local).unwrap().0);
-    assert!(world.get::<Position>(local).unwrap().0.x < 5.0);
+    assert!(world.get::<Pose>(local).unwrap().position.x < 5.0);
 }
 
 #[test]
@@ -766,11 +776,8 @@ fn restoring_trail_snapshot_replays_turn_without_duplicate_geometry() {
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     schedule.run(&mut world);
     let trail = world.get::<Trail>(entity).unwrap().clone();
-    let position = *world.get::<Position>(entity).unwrap();
-    let direction = *world.get::<Direction>(entity).unwrap();
-    let target = *world.get::<TargetSpeedMult>(entity).unwrap();
-    let rubber = *world.get::<Rubber>(entity).unwrap();
-    let cooldown = *world.get::<TurnCooldown>(entity).unwrap();
+    let pose = *world.get::<Pose>(entity).unwrap();
+    let drive = *world.get::<Drive>(entity).unwrap();
     world
         .get_mut::<ActionState<PlayerInput>>(entity)
         .unwrap()
@@ -778,9 +785,7 @@ fn restoring_trail_snapshot_replays_turn_without_duplicate_geometry() {
         .turn = Turn::Left;
     schedule.run(&mut world);
     let result = world.get::<Trail>(entity).unwrap().clone();
-    world
-        .entity_mut(entity)
-        .insert((trail, position, direction, target, rubber, cooldown));
+    world.entity_mut(entity).insert((trail, pose, drive));
     schedule.run(&mut world);
     assert_eq!(*world.get::<Trail>(entity).unwrap(), result);
     assert_eq!(sim_entities(&mut world), 2);
@@ -799,9 +804,9 @@ fn a_turn_inside_the_interval_is_not_executed() {
             .unwrap()
             .0
             .turn = Turn::Left;
-        let before = world.get::<Direction>(entity).unwrap().0;
+        let before = world.get::<Pose>(entity).unwrap().heading;
         schedule.run(&mut world);
-        if world.get::<Direction>(entity).unwrap().0 != before {
+        if world.get::<Pose>(entity).unwrap().heading != before {
             turned.push(tick);
         }
     }
@@ -812,7 +817,7 @@ fn a_turn_inside_the_interval_is_not_executed() {
         "one turn per interval, on its first tick"
     );
     // Turn spam pays one penalty per executed turn only.
-    let target = world.get::<TargetSpeedMult>(entity).unwrap().0;
+    let target = world.get::<Drive>(entity).unwrap().target_speed;
     assert!(target > TURN_SPEED_FACTOR * TURN_SPEED_FACTOR, "{target}");
 }
 
@@ -820,7 +825,7 @@ fn a_turn_inside_the_interval_is_not_executed() {
 fn an_interval_of_one_tick_allows_a_turn_every_tick() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
-    world.entity_mut(entity).insert(TurnInterval(1));
+    set_interval(&mut world, 1);
     for expected in [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X] {
         world
             .get_mut::<ActionState<PlayerInput>>(entity)
@@ -828,8 +833,8 @@ fn an_interval_of_one_tick_allows_a_turn_every_tick() {
             .0
             .turn = Turn::Left;
         schedule.run(&mut world);
-        assert_eq!(world.get::<Direction>(entity).unwrap().0, expected);
-        assert_eq!(world.get::<TurnCooldown>(entity).unwrap().0, 0);
+        assert_eq!(world.get::<Pose>(entity).unwrap().heading, expected);
+        assert_eq!(world.get::<Drive>(entity).unwrap().cooldown, 0);
     }
 }
 
@@ -856,11 +861,11 @@ fn death_and_a_new_placement_clear_the_cooldown() {
         .0
         .turn = Turn::Left;
     schedule.run(&mut world);
-    assert!(world.get::<TurnCooldown>(entity).unwrap().0 > 0);
-    world.get_mut::<IsAlive>(entity).unwrap().0 = false;
+    assert!(world.get::<Drive>(entity).unwrap().cooldown > 0);
+    world.get_mut::<Life>(entity).unwrap().alive = false;
     schedule.run(&mut world);
-    assert_eq!(world.get::<TurnCooldown>(entity).unwrap().0, 0);
-    world.entity_mut(entity).insert(TurnCooldown(5));
+    assert_eq!(world.get::<Drive>(entity).unwrap().cooldown, 0);
+    world.get_mut::<Drive>(entity).unwrap().cooldown = 5;
     let spawn = crate::spawn::SafeSpawn {
         position: Vec2::ZERO,
         direction: Vec2::X,
@@ -868,7 +873,7 @@ fn death_and_a_new_placement_clear_the_cooldown() {
     world
         .entity_mut(entity)
         .insert(crate::spawn::placed(&spawn));
-    assert_eq!(world.get::<TurnCooldown>(entity).unwrap().0, 0);
+    assert_eq!(world.get::<Drive>(entity).unwrap().cooldown, 0);
 }
 
 #[test]
@@ -897,8 +902,8 @@ fn snapshot_collision_results_do_not_depend_on_spawn_order() {
             .iter()
             .map(|(_, e)| {
                 (
-                    world.get::<Position>(*e).unwrap().0,
-                    world.get::<Rubber>(*e).unwrap().0,
+                    world.get::<Pose>(*e).unwrap().position,
+                    world.get::<Drive>(*e).unwrap().rubber,
                 )
             })
             .collect::<Vec<_>>()
@@ -938,19 +943,19 @@ fn same_tick_crossing_blocks_the_later_arrival() {
         ],
     );
     schedule.run(&mut world);
-    near(world.get::<Position>(a).unwrap().0.x, 2.0 * step() / 3.0);
+    near(world.get::<Pose>(a).unwrap().position.x, 2.0 * step() / 3.0);
     // B approaches A's new trail like any obstacle: closer, never across.
-    let pb = world.get::<Position>(b).unwrap().0;
+    let pb = world.get::<Pose>(b).unwrap().position;
     assert!(
         pb.y < 0.0 && pb.y > -2.0 * step() / 3.0,
         "B crossed or did not move: {pb}"
     );
     assert!(world.get::<IsColliding>(b).unwrap().0);
-    assert!(world.get::<Rubber>(b).unwrap().0 < BASE_RUBBER);
+    assert!(world.get::<Drive>(b).unwrap().rubber < BASE_RUBBER);
     for _ in 0..5 {
         schedule.run(&mut world);
     }
-    assert!(world.get::<Position>(b).unwrap().0.y < 0.0);
+    assert!(world.get::<Pose>(b).unwrap().position.y < 0.0);
     // Stopped just short of A's trail, B can still turn along it.
     world.get_mut::<ActionState<PlayerInput>>(b).unwrap().0.turn = Turn::Left;
     schedule.run(&mut world);
@@ -958,8 +963,8 @@ fn same_tick_crossing_blocks_the_later_arrival() {
     for _ in 0..120 {
         schedule.run(&mut world);
     }
-    assert!(world.get::<IsAlive>(b).unwrap().0, "B could not turn away");
-    assert!(world.get::<IsAlive>(a).unwrap().0);
+    assert!(world.get::<Life>(b).unwrap().alive, "B could not turn away");
+    assert!(world.get::<Life>(a).unwrap().alive);
 }
 
 #[test]
@@ -979,7 +984,7 @@ fn a_crossing_stop_keeps_the_full_trail_length() {
     *world.get_mut::<Trail>(b).unwrap() = Trail(vec![DVec2::new(0.0, -3000.0)]);
     schedule.run(&mut world);
     assert!(world.get::<IsColliding>(b).unwrap().0);
-    let head = world.get::<Position>(b).unwrap().0;
+    let head = world.get::<Pose>(b).unwrap().position;
     near(
         trail_length(world.get::<Trail>(b).unwrap(), head),
         TRAIL_MAX_LENGTH,
@@ -997,14 +1002,14 @@ fn equal_arrival_at_a_crossing_blocks_both() {
         ],
     );
     schedule.run(&mut world);
-    assert!(world.get::<Position>(a).unwrap().0.x < 0.0);
-    assert!(world.get::<Position>(b).unwrap().0.y < 0.0);
+    assert!(world.get::<Pose>(a).unwrap().position.x < 0.0);
+    assert!(world.get::<Pose>(b).unwrap().position.y < 0.0);
     // Neither yields: both stay stopped, drain rubber and die together.
     for _ in 0..120 {
         schedule.run(&mut world);
     }
-    assert!(!world.get::<IsAlive>(a).unwrap().0);
-    assert!(!world.get::<IsAlive>(b).unwrap().0);
+    assert!(!world.get::<Life>(a).unwrap().alive);
+    assert!(!world.get::<Life>(b).unwrap().alive);
 }
 
 #[test]
@@ -1024,9 +1029,9 @@ fn equal_arrival_turning_away_survives_and_the_other_rider_goes_on() {
     for _ in 0..120 {
         schedule.run(&mut world);
     }
-    assert!(world.get::<IsAlive>(a).unwrap().0, "A could not turn away");
-    assert!(world.get::<IsAlive>(b).unwrap().0);
-    assert!(world.get::<Position>(b).unwrap().0.y > 100.0);
+    assert!(world.get::<Life>(a).unwrap().alive, "A could not turn away");
+    assert!(world.get::<Life>(b).unwrap().alive);
+    assert!(world.get::<Pose>(b).unwrap().position.y > 100.0);
 }
 
 #[test]
@@ -1040,12 +1045,12 @@ fn boosted_head_on_stops_both_short_and_a_turn_still_escapes() {
         ],
     );
     for e in [a, b] {
-        world.get_mut::<TargetSpeedMult>(e).unwrap().0 = 2.0;
+        world.get_mut::<Drive>(e).unwrap().target_speed = 2.0;
     }
     schedule.run(&mut world);
     let (xa, xb) = (
-        world.get::<Position>(a).unwrap().0.x,
-        world.get::<Position>(b).unwrap().0.x,
+        world.get::<Pose>(a).unwrap().position.x,
+        world.get::<Pose>(b).unwrap().position.x,
     );
     assert!(xa < 5.0 && xb > 5.0, "riders overlapped: {xa} {xb}");
     world.get_mut::<ActionState<PlayerInput>>(a).unwrap().0.turn = Turn::Left;
@@ -1055,10 +1060,10 @@ fn boosted_head_on_stops_both_short_and_a_turn_still_escapes() {
         schedule.run(&mut world);
     }
     assert!(
-        world.get::<IsAlive>(a).unwrap().0,
+        world.get::<Life>(a).unwrap().alive,
         "turning away did not escape"
     );
-    assert!(!world.get::<IsAlive>(b).unwrap().0);
+    assert!(!world.get::<Life>(b).unwrap().alive);
 }
 
 #[test]
@@ -1118,7 +1123,7 @@ fn cruise_after_tick(room: SimParams, cruise: f32, brake: bool, grind: bool) -> 
         .single_mut(&mut world)
         .unwrap() = room;
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
-    world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = cruise;
+    world.get_mut::<Drive>(entity).unwrap().target_speed = cruise;
     hold_brake(&mut world, entity, brake);
     if grind {
         let head = DVec2::new(400.0, 3.0);
@@ -1126,7 +1131,7 @@ fn cruise_after_tick(room: SimParams, cruise: f32, brake: bool, grind: bool) -> 
         *world.get_mut::<Trail>(other).unwrap() = Trail(vec![head - DVec2::X * 800.0]);
     }
     schedule.run(&mut world);
-    world.get::<TargetSpeedMult>(entity).unwrap().0
+    world.get::<Drive>(entity).unwrap().target_speed
 }
 
 /// The brake takes its strength off the cruise each tick at any cruise, on
@@ -1185,7 +1190,10 @@ fn a_room_without_brake_strength_ignores_the_brake() {
     hold_brake(&mut world, entity, true);
     schedule.run(&mut world);
     assert!(!world.get::<Braking>(entity).unwrap().0);
-    assert_eq!(world.get::<BrakeTank>(entity).unwrap().0, BrakeTank::FULL.0);
+    assert_eq!(
+        world.get::<Drive>(entity).unwrap().brake_tank,
+        Drive::FULL_TANK
+    );
 }
 
 /// Braking drains the tank; only a released brake refills it; a brake held on
@@ -1195,34 +1203,34 @@ fn the_brake_tank_drains_while_braking_and_refills_only_when_released() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(&mut world, DVec2::new(-600.0, 0.0), Vec2::X);
     let tick = TickParams::DEFAULT;
-    let tank = |world: &World| world.get::<BrakeTank>(entity).unwrap().0;
+    let tank = |world: &World| world.get::<Drive>(entity).unwrap().brake_tank;
     let braking = |world: &World| world.get::<Braking>(entity).unwrap().0;
-    assert_eq!(tank(&world), BrakeTank::FULL.0);
+    assert_eq!(tank(&world), Drive::FULL_TANK);
 
     hold_brake(&mut world, entity, true);
     schedule.run(&mut world);
     assert!(braking(&world));
-    close(tank(&world), BrakeTank::FULL.0 - tick.brake_drain);
+    close(tank(&world), Drive::FULL_TANK - tick.brake_drain);
     hold_brake(&mut world, entity, false);
     schedule.run(&mut world);
     assert!(!braking(&world));
     close(
         tank(&world),
-        BrakeTank::FULL.0 - tick.brake_drain + tick.brake_refill,
+        Drive::FULL_TANK - tick.brake_drain + tick.brake_refill,
     );
 
     // Held until empty, then on: the tank stays empty and the cruise recovers.
     hold_brake(&mut world, entity, true);
-    let ticks = (BrakeTank::FULL.0 / tick.brake_drain).ceil() as usize + 1;
+    let ticks = (Drive::FULL_TANK / tick.brake_drain).ceil() as usize + 1;
     for _ in 0..ticks {
         schedule.run(&mut world);
     }
-    assert_eq!(tank(&world), BrakeTank::EMPTY.0);
-    let cruise = world.get::<TargetSpeedMult>(entity).unwrap().0;
+    assert_eq!(tank(&world), Drive::EMPTY_TANK);
+    let cruise = world.get::<Drive>(entity).unwrap().target_speed;
     schedule.run(&mut world);
     assert!(!braking(&world));
-    assert_eq!(tank(&world), BrakeTank::EMPTY.0);
-    assert!(world.get::<TargetSpeedMult>(entity).unwrap().0 > cruise);
+    assert_eq!(tank(&world), Drive::EMPTY_TANK);
+    assert!(world.get::<Drive>(entity).unwrap().target_speed > cruise);
 
     hold_brake(&mut world, entity, false);
     schedule.run(&mut world);
@@ -1236,9 +1244,12 @@ fn death_empties_the_brake_tank_and_a_placement_fills_it() {
     hold_brake(&mut world, entity, true);
     schedule.run(&mut world);
     assert!(world.get::<Braking>(entity).unwrap().0);
-    world.get_mut::<IsAlive>(entity).unwrap().0 = false;
+    world.get_mut::<Life>(entity).unwrap().alive = false;
     schedule.run(&mut world);
-    assert_eq!(*world.get::<BrakeTank>(entity).unwrap(), BrakeTank::EMPTY);
+    assert_eq!(
+        world.get::<Drive>(entity).unwrap().brake_tank,
+        Drive::EMPTY_TANK
+    );
     assert!(!world.get::<Braking>(entity).unwrap().0);
     let spawn = crate::spawn::SafeSpawn {
         position: Vec2::ZERO,
@@ -1247,7 +1258,10 @@ fn death_empties_the_brake_tank_and_a_placement_fills_it() {
     world
         .entity_mut(entity)
         .insert(crate::spawn::placed(&spawn));
-    assert_eq!(*world.get::<BrakeTank>(entity).unwrap(), BrakeTank::FULL);
+    assert_eq!(
+        world.get::<Drive>(entity).unwrap().brake_tank,
+        Drive::FULL_TANK
+    );
     assert!(!world.get::<Braking>(entity).unwrap().0);
 }
 
@@ -1269,8 +1283,8 @@ fn a_replicated_riders_trail_is_the_same_through_recorded_diffs() {
     let a = cycle(&mut plain, start, Vec2::X);
     let b = cycle(&mut diffed, start, Vec2::X);
     diffed.entity_mut(b).insert(Replicated);
-    plain.entity_mut(a).insert(TurnInterval(1));
-    diffed.entity_mut(b).insert(TurnInterval(1));
+    set_interval(&mut plain, 1);
+    set_interval(&mut diffed, 1);
 
     let (mut diffs, mut pruned) = (0u16, false);
     for i in 0..300 {
@@ -1287,10 +1301,10 @@ fn a_replicated_riders_trail_is_the_same_through_recorded_diffs() {
         let trail = plain.get::<Trail>(a).unwrap();
         assert_eq!(diffed.get::<Trail>(b), Some(trail), "tick {i}");
         assert_eq!(
-            diffed.get::<Position>(b).unwrap(),
-            plain.get::<Position>(a).unwrap()
+            diffed.get::<Pose>(b).unwrap(),
+            plain.get::<Pose>(a).unwrap()
         );
-        if !plain.get::<IsAlive>(a).unwrap().0 {
+        if !plain.get::<Life>(a).unwrap().alive {
             break;
         }
         if let Some(diff) = trail.diff_since(before) {

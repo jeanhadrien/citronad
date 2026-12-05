@@ -23,7 +23,7 @@ use citronad_client::play::{LocalKind, LocalRider, PlayMode};
 use citronad_client::settings::{RebindState, TurnBindings};
 use game::bot::{BotMemory, BotValve, DriveTick};
 use game::tutorial::{Action, Phase, TutorialStatus};
-use shared::{Arena, IsAlive, Player, SimulationRole};
+use shared::{Arena, Life, Player, SimulationRole};
 
 /// Fixed ticks run so far.
 #[derive(Resource, Default)]
@@ -251,10 +251,10 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     assert_eq!(status(&app).phase, Phase::Playing);
     assert!(
         app.world_mut()
-            .query_filtered::<&IsAlive, With<LocalRider>>()
+            .query_filtered::<&Life, With<LocalRider>>()
             .single(app.world())
             .unwrap()
-            .0
+            .alive
     );
     local::stop(app.world_mut());
 }
@@ -340,9 +340,9 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
         if now.phase == shared::MatchPhase::Playing {
             let mut heads: Vec<Vec2> = app
                 .world_mut()
-                .query_filtered::<(&shared::Position, &IsAlive), With<game::bot::BotBrain>>()
+                .query_filtered::<(&shared::Pose, &Life), With<game::bot::BotBrain>>()
                 .iter(app.world())
-                .filter(|(_, alive)| alive.0)
+                .filter(|(_, life)| life.alive)
                 .map(|(pos, _)| pos.pos_f32())
                 .collect();
             heads.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));

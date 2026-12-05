@@ -58,6 +58,7 @@ pub fn spawn_server_arena_and_start(
     bind: Res<UdpBind>,
     web: Option<Res<crate::web::WebEndpoint>>,
     tuning: Option<Res<crate::tuning::Tuning>>,
+    rate: Option<Res<shared::TickRate>>,
     mut commands: Commands,
 ) {
     // Arena: replicated to all clients; a director or the room's tuning may
@@ -65,9 +66,16 @@ pub fn spawn_server_arena_and_start(
     // with what the room plays now (the config's values; the defaults without
     // a tuning source).
     let applied = tuning.map(|t| crate::tuning::lock(&t.0.state()).applied.clone());
-    let (size, physics, net) =
-        applied.map_or_else(Default::default, |t| (t.arena, t.physics, t.net));
-    let arena = game::spawn_arena(&mut commands, size, physics, net);
+    let hz = rate.map_or(shared::TICK_HZ, |rate| rate.hz());
+    let (size, physics, net, interval) = applied.map_or_else(Default::default, |t| {
+        (
+            t.arena,
+            t.physics,
+            t.net,
+            shared::TurnInterval::from_secs(t.turn_interval_secs, hz),
+        )
+    });
+    let arena = game::spawn_arena(&mut commands, size, physics, net, interval);
     commands
         .entity(arena)
         .insert(Replicate::to_clients(NetworkTarget::All));
@@ -122,18 +130,15 @@ pub(crate) fn spawn_human(
     look: LinkLook,
     order: JoinOrder,
 ) -> Entity {
-    // (Split insert: the 15-component tuple Bundle limit is already reached.)
     commands
         .spawn((
             shared::Player,
             Human,
             InitialSpawn,
-            shared::LifeGeneration::for_session(rand::random()),
+            shared::Life::unplaced(Some(shared::LifeGeneration::for_session(rand::random()))),
             shared::PlayerId(peer.to_string()),
             shared::SpeedMult(0.0),
-            shared::TargetSpeedMult(0.0),
-            shared::Rubber(0.0),
-            shared::IsAlive(false),
+            shared::Drive::DEAD,
             Replicate::to_clients(NetworkTarget::All),
             // The owning client predicts this entity.
             PredictionTarget::to_clients(NetworkTarget::Single(peer)),
@@ -146,17 +151,22 @@ pub(crate) fn spawn_human(
             },
         ))
         .insert((
-            shared::DisplayName(name),
-            shared::PlayerColor(look.color),
-            look.shape,
-            shared::Score::default(),
-            shared::RoundTrip::default(),
+            shared::Profile {
+                name,
+                color: shared::PlayerColor(look.color),
+                shape: look.shape,
+            },
+            // A human has a link to measure: no round trip yet is 0 ms.
+            shared::Standing {
+                round_trip: Some(0),
+                ..Default::default()
+            },
             order,
         ))
         .id()
 }
 
-/// Seconds between two updates of the riders' [`shared::RoundTrip`]: often
+/// Seconds between two updates of the riders' [`shared::Standing::round_trip`]: often
 /// enough for a scoreboard, rare enough not to replicate every frame.
 const ROUND_TRIP_PERIOD: f64 = 1.0;
 
@@ -165,19 +175,21 @@ pub fn publish_round_trips(
     time: Res<Time<Real>>,
     mut next: Local<f64>,
     links: Query<&Link>,
-    mut riders: Query<(&ControlledBy, &mut shared::RoundTrip), With<Human>>,
+    mut riders: Query<(&ControlledBy, &mut shared::Standing), With<Human>>,
 ) {
     let now = time.elapsed_secs_f64();
     if now < *next {
         return;
     }
     *next = now + ROUND_TRIP_PERIOD;
-    for (controlled, mut rtt) in &mut riders {
+    for (controlled, mut standing) in &mut riders {
         let Ok(link) = links.get(controlled.owner) else {
             continue;
         };
         let ms = link.stats.rtt.as_millis().min(u128::from(u16::MAX)) as u16;
-        rtt.set_if_neq(shared::RoundTrip(ms));
+        if standing.round_trip != Some(ms) {
+            standing.round_trip = Some(ms);
+        }
     }
 }
 
@@ -344,8 +356,7 @@ mod tests {
             .spawn((
                 Player,
                 Human,
-                LifeGeneration(7),
-                IsAlive(false),
+                Life::unplaced(Some(LifeGeneration(7))),
                 ControlledBy {
                     owner,
                     lifetime: Lifetime::SessionBased,
@@ -368,12 +379,12 @@ mod tests {
             try_respawn(&mut world, owner, RespawnRequest { generation: 6 }),
             RespawnOutcome::NotEligible
         );
-        world.get_mut::<IsAlive>(player).unwrap().0 = true;
+        world.get_mut::<Life>(player).unwrap().alive = true;
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
         );
-        world.get_mut::<IsAlive>(player).unwrap().0 = false;
+        world.get_mut::<Life>(player).unwrap().alive = false;
         world.entity_mut(owner).remove::<Connected>();
         assert_eq!(
             try_respawn(&mut world, owner, request),
@@ -391,11 +402,13 @@ mod tests {
     fn respawn_resets_same_entity_and_duplicate_is_ineligible_even_after_next_death() {
         let (mut world, owner, player) = setup();
         world.entity_mut(player).insert((
-            Position(bevy::math::DVec2::splat(999.0)),
-            Direction(Vec2::NEG_Y),
+            Pose::new(bevy::math::DVec2::splat(999.0), Vec2::NEG_Y),
             SpeedMult(20.0),
-            TargetSpeedMult(30.0),
-            Rubber(0.0),
+            Drive {
+                target_speed: 30.0,
+                rubber: 0.0,
+                ..Drive::default()
+            },
             Grinding {
                 left: Some(Contact::Wall),
                 right: None,
@@ -404,19 +417,20 @@ mod tests {
             ShouldHandleDeath(false),
             Trail(vec![bevy::math::DVec2::ZERO, bevy::math::DVec2::X]),
             ActionState(PlayerInput::from(Turn::LeftFor(7))),
-            PlayerColor(0x123456),
-            RiderShape::Hexagon,
+            Profile {
+                color: PlayerColor(0x123456),
+                shape: RiderShape::Hexagon,
+                ..Profile::default()
+            },
         ));
         let request = RespawnRequest { generation: 7 };
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::Accepted
         );
-        assert_eq!(world.get::<PlayerColor>(player).unwrap().0, 0x123456);
-        assert_eq!(
-            *world.get::<RiderShape>(player).unwrap(),
-            RiderShape::Hexagon
-        );
+        let profile = world.get::<Profile>(player).unwrap();
+        assert_eq!(profile.color.0, 0x123456);
+        assert_eq!(profile.shape, RiderShape::Hexagon);
         assert_eq!(
             world
                 .query_filtered::<Entity, With<Player>>()
@@ -425,25 +439,25 @@ mod tests {
             1
         );
         assert_eq!(world.get::<ControlledBy>(player).unwrap().owner, owner);
-        assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, 8);
-        assert!(world.get::<IsAlive>(player).unwrap().0);
+        assert_eq!(world.get::<Life>(player).unwrap().generation.unwrap().0, 8);
+        assert!(world.get::<Life>(player).unwrap().alive);
         assert!(world.get::<ShouldHandleDeath>(player).unwrap().0);
         assert!(!world.get::<Grinding>(player).unwrap().any());
         assert!(!world.get::<IsColliding>(player).unwrap().0);
-        assert_eq!(world.get::<Rubber>(player).unwrap().0, BASE_RUBBER);
+        assert_eq!(world.get::<Drive>(player).unwrap().rubber, BASE_RUBBER);
         assert_eq!(world.get::<SpeedMult>(player).unwrap().0, 1.0);
-        assert_eq!(world.get::<TargetSpeedMult>(player).unwrap().0, 1.0);
+        assert_eq!(world.get::<Drive>(player).unwrap().target_speed, 1.0);
         assert_eq!(
             world.get::<ActionState<PlayerInput>>(player).unwrap().0,
             PlayerInput::default()
         );
-        let pos = world.get::<Position>(player).unwrap().0;
+        let pos = world.get::<Pose>(player).unwrap().position;
         assert_eq!(world.get::<Trail>(player).unwrap().0, Trail::new(pos).0);
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
         );
-        world.get_mut::<IsAlive>(player).unwrap().0 = false;
+        world.get_mut::<Life>(player).unwrap().alive = false;
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
@@ -465,8 +479,8 @@ mod tests {
             try_respawn(&mut world, owner, RespawnRequest { generation: 7 }),
             RespawnOutcome::NoSafeSpace
         );
-        assert!(!world.get::<IsAlive>(player).unwrap().0);
-        assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, 7);
+        assert!(!world.get::<Life>(player).unwrap().alive);
+        assert_eq!(world.get::<Life>(player).unwrap().generation.unwrap().0, 7);
         assert_eq!(
             world
                 .query_filtered::<Entity, With<Player>>()
@@ -484,6 +498,7 @@ mod tests {
             .spawn((
                 Player,
                 Human,
+                Life::unplaced(Some(LifeGeneration(0))),
                 ControlledBy {
                     owner: owner2,
                     lifetime: Lifetime::SessionBased,
@@ -498,8 +513,8 @@ mod tests {
             try_respawn(&mut world, owner2, RespawnRequest { generation: 0 }),
             RespawnOutcome::Accepted
         );
-        let pos1 = world.get::<Position>(player).unwrap().0;
-        let pos2 = world.get::<Position>(player2).unwrap().0;
+        let pos1 = world.get::<Pose>(player).unwrap().position;
+        let pos2 = world.get::<Pose>(player2).unwrap().position;
         assert!(pos1.distance(pos2) >= f64::from(shared::spawn::SPAWN_CLEARANCE));
     }
 
@@ -515,8 +530,8 @@ mod tests {
         world.entity_mut(owner).remove::<Connected>();
         handle_respawns(&mut world);
         assert!(world.resource::<PendingRespawns>().0.is_empty());
-        assert!(!world.get::<IsAlive>(player).unwrap().0);
-        assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, 7);
+        assert!(!world.get::<Life>(player).unwrap().alive);
+        assert_eq!(world.get::<Life>(player).unwrap().generation.unwrap().0, 7);
     }
 
     #[test]
@@ -524,7 +539,9 @@ mod tests {
         let (mut world, owner, player) = setup();
         let old_life = LifeGeneration::for_session(123).next().unwrap();
         let new_life = LifeGeneration::for_session(456).next().unwrap();
-        world.entity_mut(player).insert(new_life);
+        world
+            .entity_mut(player)
+            .insert(Life::unplaced(Some(new_life)));
         assert_eq!(
             try_respawn(
                 &mut world,
@@ -535,10 +552,13 @@ mod tests {
             ),
             RespawnOutcome::NotEligible
         );
-        assert!(!world.get::<IsAlive>(player).unwrap().0);
-        assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, new_life.0);
+        assert!(!world.get::<Life>(player).unwrap().alive);
         assert_eq!(
-            Turn::LeftFor(old_life.0).eligible_turn(Some(&new_life)),
+            world.get::<Life>(player).unwrap().generation.unwrap().0,
+            new_life.0
+        );
+        assert_eq!(
+            Turn::LeftFor(old_life.0).eligible_turn(Some(new_life)),
             Turn::None
         );
         assert_eq!(
@@ -552,7 +572,7 @@ mod tests {
             RespawnOutcome::Accepted
         );
         assert_eq!(
-            world.get::<LifeGeneration>(player).unwrap().0,
+            world.get::<Life>(player).unwrap().generation.unwrap().0,
             new_life.0 + 1
         );
     }
@@ -561,13 +581,18 @@ mod tests {
     fn exhausted_life_counter_is_rejected_without_changing_session_nonce() {
         let (mut world, owner, player) = setup();
         let generation = LifeGeneration::for_session(123).0 | u64::MAX as u128;
-        world.entity_mut(player).insert(LifeGeneration(generation));
+        world
+            .entity_mut(player)
+            .insert(Life::unplaced(Some(LifeGeneration(generation))));
         assert_eq!(
             try_respawn(&mut world, owner, RespawnRequest { generation }),
             RespawnOutcome::NotEligible
         );
-        assert!(!world.get::<IsAlive>(player).unwrap().0);
-        assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, generation);
+        assert!(!world.get::<Life>(player).unwrap().alive);
+        assert_eq!(
+            world.get::<Life>(player).unwrap().generation.unwrap().0,
+            generation
+        );
     }
 
     #[test]
@@ -577,7 +602,7 @@ mod tests {
             .spawn((
                 Player,
                 Human,
-                LifeGeneration(7),
+                Life::unplaced(Some(LifeGeneration(7))),
                 ControlledBy {
                     owner,
                     lifetime: Lifetime::SessionBased,
@@ -589,8 +614,8 @@ mod tests {
             RespawnOutcome::NotEligible
         );
         for entity in [player, duplicate] {
-            assert!(!world.get::<IsAlive>(entity).unwrap().0);
-            assert_eq!(world.get::<LifeGeneration>(entity).unwrap().0, 7);
+            assert!(!world.get::<Life>(entity).unwrap().alive);
+            assert_eq!(world.get::<Life>(entity).unwrap().generation.unwrap().0, 7);
         }
         assert_eq!(
             world

@@ -59,10 +59,7 @@ use shared::protocol::{
     TurnAck, TurnAckChannel, TurnBatch, TurnCommand, TurnDirection, TurnOutcome, TurnRejectReason,
     TurnVerdict,
 };
-use shared::{
-    ActionState, Arena, IsAlive, LifeGeneration, NetParams, PlayerInput, Turn, TurnCooldown,
-    TurnInterval,
-};
+use shared::{ActionState, Arena, Drive, Life, NetParams, PlayerInput, Turn, TurnInterval};
 
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
@@ -377,12 +374,20 @@ fn room_net(arena: &Query<&NetParams, With<Arena>>) -> NetParams {
     arena.single().copied().unwrap_or_default()
 }
 
-fn rider_view(alive: &IsAlive, generation: &LifeGeneration, interval: &TurnInterval) -> RiderView {
-    RiderView {
-        alive: alive.0,
-        generation: generation.0,
+/// The room's minimum turn interval: the Arena's, the compiled default while
+/// there is no Arena (unit tests).
+fn room_interval(arena: &Query<&TurnInterval, With<Arena>>) -> TurnInterval {
+    arena.single().copied().unwrap_or_default()
+}
+
+/// What the queue needs of a human rider; `None` for one with no generation
+/// (a human always has one).
+fn rider_view(life: &Life, interval: TurnInterval) -> Option<RiderView> {
+    Some(RiderView {
+        alive: life.alive,
+        generation: life.generation?.0,
         interval: interval.0,
-    }
+    })
 }
 
 /// Decide the commands of received `TurnBatch`es and queue the accepted ones
@@ -405,18 +410,20 @@ pub fn collect_turn_commands(
         ),
         With<Connected>,
     >,
-    riders: Query<(&ControlledBy, &IsAlive, &LifeGeneration, &TurnInterval), With<Human>>,
+    riders: Query<(&ControlledBy, &Life), With<Human>>,
     arena: Query<&NetParams, With<Arena>>,
+    intervals: Query<&TurnInterval, With<Arena>>,
     mut log: Option<ResMut<TurnLog>>,
 ) {
     let now = timeline.tick().0;
     let net = room_net(&arena);
+    let interval = room_interval(&intervals);
     let clock = time.elapsed_secs_f64();
     for (link, mut receiver, mut queue, mut budget, mut lease) in &mut links {
         let rider = riders
             .iter()
             .find(|(controlled, ..)| controlled.owner == link)
-            .map(|(_, alive, generation, interval)| rider_view(alive, generation, interval));
+            .and_then(|(_, life)| rider_view(life, interval));
         for mut batch in receiver.receive() {
             let oversized = batch.commands.len() > net.batch_max as usize;
             if oversized || !budget.spend(Meter::TurnBatches, 1, clock) {
@@ -471,29 +478,23 @@ pub fn collect_turn_commands(
 pub fn apply_turn_commands(
     timeline: Res<LocalTimeline>,
     mut links: Query<&mut TurnQueue>,
-    mut riders: Query<
-        (
-            &ControlledBy,
-            &IsAlive,
-            &LifeGeneration,
-            &TurnInterval,
-            &TurnCooldown,
-            &mut ActionState<PlayerInput>,
-        ),
-        With<Human>,
-    >,
+    mut riders: Query<(&ControlledBy, &Life, &Drive, &mut ActionState<PlayerInput>), With<Human>>,
     arena: Query<&NetParams, With<Arena>>,
+    intervals: Query<&TurnInterval, With<Arena>>,
     mut log: Option<ResMut<TurnLog>>,
 ) {
     let now = timeline.tick().0;
     let net = room_net(&arena);
-    for (controlled, alive, generation, interval, cooldown, mut action) in &mut riders {
+    let interval = room_interval(&intervals);
+    for (controlled, life, drive, mut action) in &mut riders {
         action.0.turn = Turn::None;
         let link = controlled.owner;
         let Ok(mut queue) = links.get_mut(link) else {
             continue;
         };
-        let view = rider_view(alive, generation, interval);
+        let Some(view) = rider_view(life, interval) else {
+            continue;
+        };
         for (turn, reason) in queue.remove_invalid(view) {
             reject_queued(&mut log, &mut queue, link, turn.seq, now, reason);
         }
@@ -503,7 +504,7 @@ pub fn apply_turn_commands(
             reject_queued(&mut log, &mut queue, link, turn.seq, now, reason);
         }
         if let Some(turn) = due {
-            if cooldown.0 > 0 {
+            if drive.cooldown > 0 {
                 // The previous turn ran late: this one waits for the sim.
                 queue.hold(turn);
                 continue;
@@ -535,6 +536,7 @@ pub fn send_turn_acks(mut links: Query<(&mut TurnQueue, &mut MessageSender<TurnA
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::LifeGeneration;
     use shared::protocol::{TURN_LATE_WINDOW_TICKS, TURN_MAX_LEAD_TICKS, TURN_QUEUE_CAP};
 
     const NET: NetParams = NetParams::DEFAULT;
@@ -963,10 +965,8 @@ mod tests {
                     owner: link,
                     lifetime: Lifetime::SessionBased,
                 },
-                IsAlive(true),
-                LifeGeneration(GEN),
-                TurnInterval(1),
-                TurnCooldown(0),
+                Life::living(Some(LifeGeneration(GEN))),
+                Drive::default(),
                 ActionState(PlayerInput::default()),
             ))
             .id();
@@ -1010,10 +1010,8 @@ mod tests {
                     owner: link,
                     lifetime: Lifetime::SessionBased,
                 },
-                IsAlive(true),
-                LifeGeneration(GEN),
-                TurnInterval(1),
-                TurnCooldown(0),
+                Life::living(Some(LifeGeneration(GEN))),
+                Drive::default(),
                 // Lightyear's last-input fallback has just repeated a turn.
                 ActionState(PlayerInput::from(Turn::LeftFor(GEN))),
             ))
@@ -1089,10 +1087,8 @@ mod tests {
                     owner: link,
                     lifetime: Lifetime::SessionBased,
                 },
-                IsAlive(true),
-                LifeGeneration(GEN),
-                TurnInterval(1),
-                TurnCooldown(0),
+                Life::living(Some(LifeGeneration(GEN))),
+                Drive::default(),
                 ActionState(held),
             ))
             .id();
@@ -1136,11 +1132,12 @@ mod tests {
                     owner: link,
                     lifetime: Lifetime::SessionBased,
                 },
-                IsAlive(true),
-                LifeGeneration(GEN),
-                TurnInterval(12),
+                Life::living(Some(LifeGeneration(GEN))),
                 // The previous turn ran late: two ticks of cooldown are left.
-                TurnCooldown(2),
+                Drive {
+                    cooldown: 2,
+                    ..Drive::default()
+                },
                 ActionState(PlayerInput::default()),
             ))
             .id();
@@ -1162,8 +1159,8 @@ mod tests {
                     .0,
             );
             // The sim counts the cooldown down.
-            let mut cooldown = app.world_mut().get_mut::<TurnCooldown>(rider).unwrap();
-            cooldown.0 = cooldown.0.saturating_sub(1);
+            let mut drive = app.world_mut().get_mut::<Drive>(rider).unwrap();
+            drive.cooldown = drive.cooldown.saturating_sub(1);
         }
         assert_eq!(
             inputs,

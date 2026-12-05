@@ -839,7 +839,7 @@ pub fn monitor_connection(
         With<Client>,
     >,
     players: Query<
-        Option<&ControlledBy>,
+        (Option<&ControlledBy>, &shared::Life),
         (
             With<shared::Player>,
             // Mine: `attach_local_input` (controlled, owned by this client, with its
@@ -847,7 +847,6 @@ pub fn monitor_connection(
             With<crate::play::LocalRider>,
             With<Predicted>,
             With<NativeBuffer<shared::PlayerInput>>,
-            With<shared::LifeGeneration>,
         ),
     >,
     arenas: Query<(), (With<shared::Arena>, With<shared::WallSegments>)>,
@@ -931,9 +930,11 @@ pub fn monitor_connection(
     }
     if session.awaits_readiness() {
         // Controlled is replicated; ControlledBy is normally sender-side only.
-        let rider = players
-            .iter()
-            .any(|owner| owns_rider(owner.map(|c| c.owner), entity));
+        // Its life came with it: a human rider carries a generation, which a
+        // rider still holding the default `Life` does not.
+        let rider = players.iter().any(|(owner, life)| {
+            life.generation.is_some() && owns_rider(owner.map(|c| c.owner), entity)
+        });
         let readiness = Readiness {
             connected,
             synced,
@@ -1623,7 +1624,7 @@ mod tests {
         world.spawn((shared::Arena, shared::WallSegments::default()));
         world.spawn((
             shared::Player,
-            shared::LifeGeneration(1),
+            shared::Life::living(Some(shared::LifeGeneration(1))),
             Controlled,
             Predicted,
             crate::play::LocalRider,

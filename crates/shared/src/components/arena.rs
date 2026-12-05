@@ -4,12 +4,13 @@ use bevy_ecs::prelude::*;
 use bevy_reflect::Reflect;
 use serde::{Deserialize, Serialize};
 
+use crate::TurnInterval;
 use crate::constants::{ARENA_HEIGHT, ARENA_WIDTH};
 use crate::params::{NetParams, SimParams};
 
 /// Marker for the single arena entity.
 #[derive(Component, Default, Serialize, Deserialize, Reflect)]
-#[require(ArenaSize, WallSegments, SimParams, NetParams)]
+#[require(ArenaSize, WallSegments, SimParams, NetParams, TurnInterval)]
 pub struct Arena;
 
 /// Arena dimensions in world units.

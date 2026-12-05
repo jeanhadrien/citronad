@@ -94,11 +94,9 @@ pub const FOG_CONE_ANGLE: f32 = 120.0;
 /// Default depth of the vision cone, in world units.
 pub const FOG_CONE_RANGE: f32 = 380.0;
 
-/// A rider's record this match, reset when a new match starts. Replicated on
-/// the rider for the scoreboard.
-#[derive(
-    Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect,
-)]
+/// A rider's record this match, reset when a new match starts. Replicated in
+/// the rider's [`Standing`](crate::Standing) for the scoreboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 pub struct Score {
     pub kills: u32,
     pub deaths: u32,

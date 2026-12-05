@@ -9,7 +9,7 @@ use ratatui::layout::{Constraint, Margin};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row as TableRow, Table, Widget};
-use shared::{DisplayName, MatchPhase, MatchStatus, Player, PlayerColor, RoundTrip, Score};
+use shared::{MatchPhase, MatchStatus, Player, Profile, Score, Standing};
 
 use super::round::PanelParams;
 use crate::chat::ChatState;
@@ -82,16 +82,7 @@ pub fn draw_scoreboard(
     theme: Res<Theme>,
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
-    riders: Query<
-        (
-            &DisplayName,
-            Option<&PlayerColor>,
-            Option<&Score>,
-            Option<&RoundTrip>,
-            Has<LocalRider>,
-        ),
-        With<Player>,
-    >,
+    riders: Query<(&Profile, Option<&Standing>, Has<LocalRider>), With<Player>>,
     mut shown: ResMut<ScoreboardShown>,
 ) {
     let status = status.as_deref().copied();
@@ -107,12 +98,12 @@ pub fn draw_scoreboard(
     }
     let mut rows: Vec<Row> = riders
         .iter()
-        .map(|(name, color, score, ping, me)| Row {
-            name: name.0.clone(),
-            color: color.copied().unwrap_or_default().0,
-            score: score.copied().unwrap_or_default(),
+        .map(|(profile, standing, me)| Row {
+            name: profile.name.clone(),
+            color: profile.color.0,
+            score: standing.map(|s| s.score).unwrap_or_default(),
             // No sample yet reads 0: show nothing, like the HUD.
-            ping: ping.map(|p| p.0).filter(|ms| *ms > 0),
+            ping: standing.and_then(|s| s.round_trip).filter(|ms| *ms > 0),
             me,
         })
         .collect();

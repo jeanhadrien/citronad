@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use shared::{Arena, Direction, IsAlive, Player, SimParams, SpeedMult};
+use shared::{Arena, Life, Player, Pose, SimParams, SpeedMult};
 
 use super::smooth::{OwnRider, Rendered};
 use super::spectate::Spectator;
@@ -324,9 +324,9 @@ fn approach_angle(angle: f32, target: f32, dt: f32, smooth_secs: f32, max_rate: 
 type Followable = (
     Entity,
     &'static Rendered,
-    &'static Direction,
+    &'static Pose,
     &'static SpeedMult,
-    &'static IsAlive,
+    &'static Life,
     Option<&'static OwnRider>,
 );
 
@@ -356,18 +356,18 @@ pub fn follow_player(
 
     // Where to turn the view; `None` holds it as it is.
     let mut forward = None;
-    let at = if let Some((entity, rendered, direction, speed, alive, own)) = watched.or(own) {
+    let at = if let Some((entity, rendered, pose, speed, life, own)) = watched.or(own) {
         if !rendered.is_finite() {
             return;
         }
         let heading = view_heading(
             &rendered.trail,
-            rendered.heading(direction.0),
+            rendered.heading(pose.heading),
             params.rotate_window,
             params.rotate_heading_mix,
         );
         // The dead have no trail, so no way to face: the crash is watched as is.
-        forward = alive.0.then_some(heading);
+        forward = life.alive.then_some(heading);
         let base_speed = arena
             .single()
             .map_or(SimParams::DEFAULT.base_speed, |sim| sim.base_speed);
@@ -376,7 +376,7 @@ pub fn follow_player(
         let chase = Chase {
             aim: rendered.head + heading * params.follow_lead,
             head: rendered.head,
-            vel: direction.0 * speed.0 * base_speed,
+            vel: pose.heading * speed.0 * base_speed,
         };
         match follow.focus.replace(entity) {
             None => follow.snap(chase, &params),

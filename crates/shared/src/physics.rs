@@ -342,11 +342,11 @@ pub struct RiderState {
     pub direction: Vec2,
     pub target_speed: f32,
     pub rubber: f32,
-    /// Ticks before a turn may execute again (`TurnCooldown`); 0 = ready.
+    /// Ticks before a turn may execute again (`Drive::cooldown`); 0 = ready.
     pub cooldown: u16,
     /// Shortest gap between two executed turns, in ticks (`TurnInterval`).
     pub interval: u16,
-    /// The brake tank (`BrakeTank`), 0 to 1.
+    /// The brake tank (`Drive::brake_tank`), 0 to 1.
     pub brake_tank: f32,
 }
 
@@ -458,7 +458,7 @@ pub(crate) fn step_rider(
             died: true,
             front: front_contact,
             cruise,
-            brake_tank: BrakeTank::EMPTY.0,
+            brake_tank: Drive::EMPTY_TANK,
             braking: false,
         };
     };
@@ -507,13 +507,13 @@ pub(crate) fn step_rider(
 /// strength has no brake: nothing drains and no brake light shows.
 fn brake_tank_after(tick: &TickParams, held: bool, tank: f32) -> (bool, f32) {
     let held = held && tick.brake_decel > 0.0;
-    let braking = held && tank > BrakeTank::EMPTY.0;
+    let braking = held && tank > Drive::EMPTY_TANK;
     let tank = if braking {
-        (tank - tick.brake_drain).max(BrakeTank::EMPTY.0)
+        (tank - tick.brake_drain).max(Drive::EMPTY_TANK)
     } else if held {
         tank
     } else {
-        (tank + tick.brake_refill).min(BrakeTank::FULL.0)
+        (tank + tick.brake_refill).min(Drive::FULL_TANK)
     };
     (braking, tank)
 }
@@ -678,7 +678,7 @@ mod tests {
                 rubber: params.base_rubber,
                 cooldown: 0,
                 interval: 1,
-                brake_tank: BrakeTank::FULL.0,
+                brake_tank: Drive::FULL_TANK,
             };
             Self {
                 tick: TickParams::from(&params, (1.0 / hz) as f32),

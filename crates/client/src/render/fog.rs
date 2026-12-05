@@ -33,8 +33,7 @@ use shared::WallSegments;
 use shared::physics::Segment;
 use shared::visibility::{Vertex, clip_to_circle, visibility_polygon, visible_parts};
 use shared::{
-    Arena, ArenaSize, Contact, Direction, FogRules, Grinding, IsAlive, Player, PlayerColor,
-    SimParams,
+    Arena, ArenaSize, Contact, FogRules, Grinding, Life, Player, Pose, Profile, SimParams,
 };
 
 use super::arena::ArenaLookParams;
@@ -331,8 +330,8 @@ fn update_fog(
     camera: Res<CameraParams>,
     window: Query<&Window, With<PrimaryWindow>>,
     rules: Query<&FogRules>,
-    own: Query<(Entity, &Rendered, &Direction, &IsAlive), (With<Player>, With<OwnRider>)>,
-    riders: Query<(Entity, &Rendered, &Grinding, &IsAlive, &PlayerColor), With<Player>>,
+    own: Query<(Entity, &Rendered, &Pose, &Life), (With<Player>, With<OwnRider>)>,
+    riders: Query<(Entity, &Rendered, &Grinding, &Life, &Profile), With<Player>>,
     arena: Query<(&WallSegments, &ArenaSize, &SimParams), With<Arena>>,
     mut ghosts: Gizmos<FogGizmos>,
     mut quad: Query<&mut Transform, With<FogQuad>>,
@@ -388,16 +387,16 @@ fn update_fog(
 
     // The dead and the waiting keep the last pose they rode with.
     let own = own.single().ok();
-    let live = own.filter(|o| o.3.0 && o.1.is_finite());
-    if let Some((_, rendered, dir, _)) = live {
-        scene.pose = Some((rendered.head, rendered.heading(dir.0)));
+    let live = own.filter(|o| o.3.alive && o.1.is_finite());
+    if let Some((_, rendered, pose, _)) = live {
+        scene.pose = Some((rendered.head, rendered.heading(pose.heading)));
     }
     let pose = scene.pose;
 
     let mut segments: Vec<Segment> = Vec::new();
     // Per trail leg: ghost key and color; `None` for the own trail.
     let mut legs: Vec<Option<(GhostKey, Color)>> = Vec::new();
-    for (entity, rendered, _, _, color) in &riders {
+    for (entity, rendered, _, _, profile) in &riders {
         if !rendered.is_finite() {
             continue;
         }
@@ -409,7 +408,7 @@ fn update_fog(
                 // shortcut: the oldest leg's start moves while the tail is cut,
                 // so it never keeps a ghost; upgrade if that shows.
                 let key = (entity, s.a.as_vec2().to_array().map(f32::to_bits));
-                (key, Color::srgb_u32(color.0))
+                (key, Color::srgb_u32(profile.color.0))
             })
         }));
     }
@@ -481,7 +480,9 @@ fn update_fog(
             riders
                 .iter()
                 .filter(|(_, r, ..)| r.is_finite())
-                .map(|(e, r, grinding, alive, _)| (e, r.head, alive.0 && sparks_on(grinding, me))),
+                .map(|(e, r, grinding, life, _)| {
+                    (e, r.head, life.alive && sparks_on(grinding, me))
+                }),
         );
         for (at, radius) in scene.sparks.circles(rules.sparks_radius, rules.sparks_secs) {
             mask.circle(at, radius);

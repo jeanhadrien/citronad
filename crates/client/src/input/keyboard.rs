@@ -9,8 +9,9 @@
 //! without consuming the live queue.
 //!
 //! MINIMUM TURN INTERVAL: every press is kept, but one only leaves the queue
-//! on a tick the predicted rider's `TurnCooldown` is over (the room's
-//! `TurnInterval`, set by the server and replicated with the rider). Four
+//! on a tick the predicted rider's turn cooldown (`Drive::cooldown`) is over
+//! (the room's `TurnInterval`, set by the server and replicated with the
+//! Arena). Four
 //! presses in 20 ms become four turns one interval apart, each stamped with
 //! the tick it runs on, so the server (which rejects closer stamps as
 //! `TooSoon`) agrees with the prediction.
@@ -28,7 +29,7 @@
 //! prediction and causes no correction. Rollback never pops the queue or
 //! creates a command.
 //!
-//! PREDICTED DEATH IS NOT A REASON TO DROP A PRESS. `IsAlive` is predicted, so
+//! PREDICTED DEATH IS NOT A REASON TO DROP A PRESS. `Life` is predicted, so
 //! a rider can be dead locally only because the prediction disagrees with the
 //! opponents' interpolated trails while the server still has it alive. Presses
 //! therefore keep flowing (the server is the judge and answers `NotAlive` if
@@ -66,7 +67,7 @@ use shared::{PlayerInput, Turn};
 
 use super::TurnPlayed;
 use super::outbox::TurnOutbox;
-use shared::{IsAlive, LifeGeneration, NetParams, TurnCooldown};
+use shared::{Drive, Life, NetParams};
 
 /// One queued physical press, tagged with the life it was pressed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,8 +258,7 @@ type RiderQuery<'w, 's> = Query<
     's,
     (
         Entity,
-        &'static IsAlive,
-        Option<&'static LifeGeneration>,
+        &'static Life,
         Has<InputMarker<PlayerInput>>,
         Has<NativeBuffer<PlayerInput>>,
     ),
@@ -293,22 +293,22 @@ pub fn buffer_keyboard_input(
     let player = if local {
         players.iter().next()
     } else {
-        client.and_then(|_| players.iter().find(|rider| rider.3 && rider.4))
+        client.and_then(|_| players.iter().find(|rider| rider.2 && rider.3))
     }
-    .map(|(entity, alive, life, ..)| (entity, alive, life));
+    .map(|(entity, life, ..)| (entity, life));
     if !rollback {
         lifecycle.observe(
-            player.map(|(entity, _, life)| (entity, life.map(|l| l.0))),
+            player.map(|(entity, life)| (entity, life.generation.map(|g| g.0))),
             &mut pending,
         );
-        let current_life = player.and_then(|(entity, _, life)| life.map(|l| (entity, l.0)));
+        let current_life = player.and_then(|(entity, life)| life.generation.map(|g| (entity, g.0)));
         if respawn.life != current_life {
             *respawn = RespawnUi {
                 life: current_life,
                 ..Default::default()
             };
         }
-        if player.is_some_and(|(_, alive, _)| alive.0) {
+        if player.is_some_and(|(_, life)| life.alive) {
             respawn.pending_generation = None;
             respawn.outcome = None;
         }
@@ -361,37 +361,41 @@ pub fn buffer_keyboard_input(
         if action == Some(KeyAction::Brake) {
             brake.press(key);
         }
-        let Some((_, alive, life)) = player else {
+        let Some((_, life)) = player else {
             continue;
         };
+        let alive = life.alive;
+        let generation = life.generation;
         let direction = match action {
             Some(KeyAction::Left) => Some(TurnDirection::Left),
             Some(KeyAction::Right) => Some(TurnDirection::Right),
             _ => None,
         };
         if let Some(direction) = direction {
-            if !alive.0 {
+            if !alive {
                 spectate.0 += match direction {
                     TurnDirection::Left => -1,
                     TurnDirection::Right => 1,
                 };
             }
             // A rider without a life tag cannot turn authoritatively.
-            if let Some(life) = life {
+            if let Some(generation) = generation {
                 pending.0.push_back(PendingPress {
                     direction,
-                    generation: life.0,
+                    generation: generation.0,
                 });
             }
         } else if action == Some(KeyAction::Brake)
             && !rollback
-            && !alive.0
+            && !alive
             && respawn.pending_generation.is_none()
             && (local || client.is_some())
-            && let Some(life) = life
+            && let Some(generation) = generation
         {
-            intents.write(RespawnIntent { generation: life.0 });
-            respawn.pending_generation = Some(life.0);
+            intents.write(RespawnIntent {
+                generation: generation.0,
+            });
+            respawn.pending_generation = Some(generation.0);
             respawn.outcome = None;
         }
     }
@@ -487,7 +491,7 @@ fn apply_turn_ack(acks: &mut TurnAckState, ack: TurnAck) {
 /// the one decision both consumers (`read_keyboard` online, `local::write_turns`
 /// locally) share. Observes the rider's life (a new rider or life drops the
 /// queue), empties the queue while the menu or the chat has the keys, keeps a
-/// press waiting while the rider's `TurnCooldown` runs (the sim would not
+/// press waiting while the rider's turn cooldown runs (the sim would not
 /// execute a turn inside the minimum interval), and never lets a press tagged
 /// for a prior life out. A locally dead rider still pops: the death may be a
 /// misprediction (see the module docs).
@@ -497,15 +501,16 @@ pub fn next_press(
     menu: &MenuState,
     chat: &ChatState,
     entity: Entity,
-    life: Option<&LifeGeneration>,
-    cooldown: Option<&TurnCooldown>,
+    life: &Life,
+    drive: &Drive,
 ) -> Option<PendingPress> {
-    lifecycle.observe(Some((entity, life.map(|l| l.0))), pending);
+    let generation = life.generation.map(|g| g.0);
+    lifecycle.observe(Some((entity, generation)), pending);
     if menu.captures_input() || chat.captures_input() {
         pending.0.clear();
     }
     // The cooldown read here is the one this tick's simulation starts from.
-    if cooldown.is_some_and(|c| c.0 > 0) {
+    if drive.cooldown > 0 {
         return None;
     }
     pending
@@ -513,7 +518,7 @@ pub fn next_press(
         .pop_front()
         // A press tagged for a prior life must never leak into the new life,
         // even if the lifecycle clear somehow missed it.
-        .filter(|press| Some(press.generation) == life.map(|l| l.0))
+        .filter(|press| Some(press.generation) == generation)
 }
 
 /// Write this tick's `ActionState` (prediction): the held brake, and at most
@@ -542,12 +547,7 @@ pub fn read_keyboard(
     chat: Res<ChatState>,
     brake: Res<BrakeHold>,
     mut players: Query<
-        (
-            Entity,
-            &mut ActionState<PlayerInput>,
-            Option<&LifeGeneration>,
-            Option<&TurnCooldown>,
-        ),
+        (Entity, &mut ActionState<PlayerInput>, &Life, &Drive),
         (
             With<LocalRider>,
             With<InputMarker<PlayerInput>>,
@@ -558,7 +558,7 @@ pub fn read_keyboard(
     // Match Lightyear's buffering prerequisites: otherwise a press can be
     // consumed without ever entering the network input history.
     let (_, input_timeline) = client.into_inner();
-    let Some((entity, mut action, life, cooldown)) = players.iter_mut().next() else {
+    let Some((entity, mut action, life, drive)) = players.iter_mut().next() else {
         return;
     };
     // Held, so written on every tick; Lightyear repeats it to the server.
@@ -573,7 +573,7 @@ pub fn read_keyboard(
         &chat,
         entity,
         life,
-        cooldown,
+        drive,
     ) else {
         action.0.turn = Turn::None;
         return;
@@ -600,6 +600,7 @@ mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::input::{ButtonState, keyboard::Key};
+    use shared::LifeGeneration;
     use shared::protocol::TurnVerdict;
 
     fn setup() -> (World, Entity, Entity) {
@@ -634,8 +635,8 @@ mod tests {
         let player = world
             .spawn((
                 ActionState::<PlayerInput>::default(),
-                IsAlive(true),
-                LifeGeneration(1),
+                Life::living(Some(LifeGeneration(1))),
+                Drive::default(),
                 LocalRider,
                 InputMarker::<PlayerInput>::default(),
                 NativeBuffer::<PlayerInput>::default(),
@@ -725,10 +726,10 @@ mod tests {
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(turns(&mut world), 1);
         // The cooldown keeps the second press queued: no turn, no click.
-        world.entity_mut(player).insert(TurnCooldown(3));
+        world.get_mut::<Drive>(player).unwrap().cooldown = 3;
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(turns(&mut world), 0);
-        world.entity_mut(player).insert(TurnCooldown(0));
+        world.get_mut::<Drive>(player).unwrap().cooldown = 0;
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(turns(&mut world), 1);
         world.run_system_once(read_keyboard).unwrap();
@@ -830,7 +831,7 @@ mod tests {
             .0
             .push_back(queued(Turn::Left));
         // The prediction says dead (it may be wrong): the press still flows.
-        world.get_mut::<IsAlive>(player).unwrap().0 = false;
+        world.get_mut::<Life>(player).unwrap().alive = false;
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(
@@ -849,7 +850,7 @@ mod tests {
             .push_back(queued(Turn::Right));
         world
             .entity_mut(player)
-            .insert((IsAlive(true), LifeGeneration(2)));
+            .insert(Life::living(Some(LifeGeneration(2))));
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
             world
@@ -890,7 +891,7 @@ mod tests {
         let (mut world, _, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
-        world.get_mut::<IsAlive>(player).unwrap().0 = false;
+        world.get_mut::<Life>(player).unwrap().alive = false;
         for key_code in [KeyCode::KeyQ, KeyCode::KeyK] {
             world.write_message(KeyboardInput {
                 key_code,
@@ -908,7 +909,7 @@ mod tests {
             "a locally dead rider's presses are kept"
         );
         // The server's state wins: the rider never died, same life.
-        world.get_mut::<IsAlive>(player).unwrap().0 = true;
+        world.get_mut::<Life>(player).unwrap().alive = true;
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
             world
@@ -919,10 +920,10 @@ mod tests {
             Turn::LeftFor(1)
         );
         // Whereas a genuine death followed by a respawn is a new life.
-        world.get_mut::<IsAlive>(player).unwrap().0 = false;
+        world.get_mut::<Life>(player).unwrap().alive = false;
         world
             .entity_mut(player)
-            .insert((IsAlive(true), LifeGeneration(2)));
+            .insert(Life::living(Some(LifeGeneration(2))));
         world.run_system_once(read_keyboard).unwrap();
         assert_eq!(
             world
@@ -945,7 +946,7 @@ mod tests {
             world
                 .entity_mut(client)
                 .insert(MessageSender::<RespawnRequest>::default());
-            world.entity_mut(player).insert(LifeGeneration(4));
+            world.get_mut::<Life>(player).unwrap().generation = Some(shared::LifeGeneration(4));
             let press = KeyboardInput {
                 key_code,
                 logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
@@ -957,12 +958,12 @@ mod tests {
             world.write_message(press.clone());
             world.run_system_once(buffer_keyboard_input).unwrap();
             assert!(world.resource::<RespawnUi>().pending_generation.is_none());
-            world.get_mut::<IsAlive>(player).unwrap().0 = false;
+            world.get_mut::<Life>(player).unwrap().alive = false;
             world.write_message(press.clone());
             world.run_system_once(buffer_keyboard_input).unwrap();
             assert_eq!(world.resource::<RespawnUi>().pending_generation, Some(4));
-            assert!(!world.get::<IsAlive>(player).unwrap().0);
-            assert_eq!(world.get::<LifeGeneration>(player).unwrap().0, 4);
+            assert!(!world.get::<Life>(player).unwrap().alive);
+            assert_eq!(world.get::<Life>(player).unwrap().generation.unwrap().0, 4);
             world.write_message(press);
             world.run_system_once(buffer_keyboard_input).unwrap();
             assert_eq!(world.resource::<RespawnUi>().pending_generation, Some(4));
@@ -976,7 +977,7 @@ mod tests {
             assert_eq!(intents, [RespawnIntent { generation: 4 }]);
             world
                 .entity_mut(player)
-                .insert((IsAlive(true), LifeGeneration(5)));
+                .insert(Life::living(Some(LifeGeneration(5))));
             world.run_system_once(buffer_keyboard_input).unwrap();
             assert!(world.resource::<RespawnUi>().pending_generation.is_none());
         }
@@ -993,7 +994,7 @@ mod tests {
             .push_back(queued(Turn::Right));
         world.entity_mut(client).insert(Rollback::FromState);
         // Rewound dead state must not clear or replace the fresh live queue.
-        world.get_mut::<IsAlive>(player).unwrap().0 = false;
+        world.get_mut::<Life>(player).unwrap().alive = false;
         world.write_message(KeyboardInput {
             key_code: KeyCode::KeyQ,
             logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
@@ -1062,7 +1063,7 @@ mod tests {
             .insert(MessageSender::<RespawnRequest>::default());
         world
             .entity_mut(player)
-            .insert((IsAlive(false), LifeGeneration(4)));
+            .insert(Life::unplaced(Some(LifeGeneration(4))));
         for key_code in [KeyCode::Enter, KeyCode::NumpadEnter] {
             press(&mut world, key_code);
         }
@@ -1080,7 +1081,7 @@ mod tests {
             .insert(MessageSender::<RespawnRequest>::default());
         world
             .entity_mut(player)
-            .insert((IsAlive(false), LifeGeneration(4)));
+            .insert(Life::unplaced(Some(LifeGeneration(4))));
         world.resource_mut::<ChatState>().typing = true;
         press(&mut world, KeyCode::Space);
         press(&mut world, KeyCode::ArrowLeft);
@@ -1105,7 +1106,7 @@ mod tests {
                 .insert(MessageSender::<RespawnRequest>::default());
             world
                 .entity_mut(player)
-                .insert((IsAlive(false), LifeGeneration(4)));
+                .insert(Life::unplaced(Some(LifeGeneration(4))));
             for key_code in [KeyCode::Space, KeyCode::Enter, KeyCode::NumpadEnter] {
                 world.write_message(KeyboardInput {
                     key_code,
@@ -1118,7 +1119,7 @@ mod tests {
             }
             world.run_system_once(buffer_keyboard_input).unwrap();
             assert!(world.resource::<RespawnUi>().pending_generation.is_none());
-            assert!(!world.get::<IsAlive>(player).unwrap().0);
+            assert!(!world.get::<Life>(player).unwrap().alive);
         }
     }
 
@@ -1232,7 +1233,7 @@ mod tests {
             .insert(MessageSender::<RespawnRequest>::default());
         world
             .entity_mut(player)
-            .insert((IsAlive(false), LifeGeneration(4)));
+            .insert(Life::unplaced(Some(LifeGeneration(4))));
         world
             .resource_mut::<TurnBindings>()
             .rebind_key(
@@ -1314,7 +1315,7 @@ mod tests {
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
         let _ = client;
-        world.entity_mut(player).insert(LifeGeneration(9));
+        world.get_mut::<Life>(player).unwrap().generation = Some(shared::LifeGeneration(9));
         world.resource_mut::<InputLifecycle>().observed = Some((player, Some(9)));
         for key in [KeyCode::KeyQ, KeyCode::KeyQ, KeyCode::KeyK] {
             press(&mut world, key);
@@ -1363,7 +1364,7 @@ mod tests {
     #[test]
     fn presses_wait_in_the_queue_while_the_rider_is_in_its_cooldown() {
         let (mut world, _, player) = setup();
-        world.entity_mut(player).insert(TurnCooldown(0));
+        world.get_mut::<Drive>(player).unwrap().cooldown = 0;
         for _ in 0..4 {
             world
                 .resource_mut::<PendingInput>()
@@ -1381,12 +1382,12 @@ mod tests {
                 .0
                 .turn
                 != Turn::None;
-            let mut cooldown = world.get_mut::<TurnCooldown>(player).unwrap();
-            cooldown.0 = if turned {
+            let mut drive = world.get_mut::<Drive>(player).unwrap();
+            drive.cooldown = if turned {
                 popped.push(tick);
                 interval - 1
             } else {
-                cooldown.0.saturating_sub(1)
+                drive.cooldown.saturating_sub(1)
             };
         }
         let n = u32::from(interval);
@@ -1437,7 +1438,7 @@ mod tests {
             .0
             .push_back(queued_for(Turn::Left, 7));
         // ...then the rider respawns into a new life.
-        world.entity_mut(player).insert(LifeGeneration(8));
+        world.get_mut::<Life>(player).unwrap().generation = Some(shared::LifeGeneration(8));
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(world.resource::<TurnSeq>().0, 0);

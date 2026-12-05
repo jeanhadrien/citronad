@@ -14,8 +14,8 @@ use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::*;
 use shared::protocol::{ChatChannel, ChatSend, TurnBatch, TurnChannel};
 use shared::{
-    ActionState, Arena, ArenaSize, Direction, DisplayName, IsAlive, LifeGeneration, NetParams,
-    Player, PlayerColor, PlayerId, PlayerInput, Position, RiderShape, SimParams, Turn,
+    ActionState, Arena, ArenaSize, Life, NetParams, Player, PlayerId, PlayerInput, Pose, Profile,
+    RiderShape, SimParams, Turn,
 };
 use tc::connection::{ConnectionPhase, Session};
 use tc::input::{PendingInput, TurnAckState};
@@ -220,8 +220,8 @@ impl TestClient {
     /// Names of every rider this client knows (its own and replicated others).
     pub fn rider_names(&mut self) -> Vec<String> {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<&DisplayName, With<Player>>();
-        let mut names: Vec<String> = query.iter(world).map(|name| name.0.clone()).collect();
+        let mut query = world.query_filtered::<&Profile, With<Player>>();
+        let mut names: Vec<String> = query.iter(world).map(|p| p.name.clone()).collect();
         names.sort();
         names
     }
@@ -310,15 +310,15 @@ impl TestClient {
     pub fn rider_roles(&mut self) -> Vec<RiderRole> {
         let world = self.app.world_mut();
         let mut query = world.query_filtered::<(
-            &DisplayName,
+            &Profile,
             Has<Predicted>,
             Has<Controlled>,
             Has<Interpolated>,
         ), With<Player>>();
         let mut roles: Vec<RiderRole> = query
             .iter(world)
-            .map(|(name, predicted, controlled, interpolated)| RiderRole {
-                name: name.0.clone(),
+            .map(|(profile, predicted, controlled, interpolated)| RiderRole {
+                name: profile.name.clone(),
                 predicted,
                 controlled,
                 interpolated,
@@ -365,16 +365,15 @@ impl TestClient {
 
     pub fn rider_alive(&mut self) -> bool {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<&IsAlive, (With<Predicted>, With<Controlled>)>();
-        query.iter(world).next().is_some_and(|alive| alive.0)
+        let mut query = world.query_filtered::<&Life, (With<Predicted>, With<Controlled>)>();
+        query.iter(world).next().is_some_and(|life| life.alive)
     }
 
     /// The local rider's predicted head, once it exists.
     pub fn rider_position(&mut self) -> Option<glam::DVec2> {
         let world = self.app.world_mut();
-        let mut query =
-            world.query_filtered::<&shared::Position, (With<Predicted>, With<Controlled>)>();
-        query.iter(world).next().map(|p| p.0)
+        let mut query = world.query_filtered::<&Pose, (With<Predicted>, With<Controlled>)>();
+        query.iter(world).next().map(|p| p.position)
     }
 
     /// Every distinct set of room values this client's sim ran with, in order.
@@ -395,9 +394,12 @@ impl TestClient {
 
     pub fn rider_generation(&mut self) -> Option<u128> {
         let world = self.app.world_mut();
-        let mut query =
-            world.query_filtered::<&LifeGeneration, (With<Predicted>, With<Controlled>)>();
-        query.iter(world).next().map(|life| life.0)
+        let mut query = world.query_filtered::<&Life, (With<Predicted>, With<Controlled>)>();
+        query
+            .iter(world)
+            .next()
+            .and_then(|life| life.generation)
+            .map(|generation| generation.0)
     }
 
     /// The match status this client has received, once replicated.
@@ -410,11 +412,10 @@ impl TestClient {
     /// The scores this client sees, by rider name, sorted by name.
     pub fn scores(&mut self) -> Vec<(String, shared::Score)> {
         let world = self.app.world_mut();
-        let mut query =
-            world.query_filtered::<(&shared::DisplayName, &shared::Score), With<Player>>();
+        let mut query = world.query_filtered::<(&Profile, &shared::Standing), With<Player>>();
         let mut scores: Vec<_> = query
             .iter(world)
-            .map(|(name, score)| (name.0.clone(), *score))
+            .map(|(profile, standing)| (profile.name.clone(), standing.score))
             .collect();
         scores.sort_by(|a, b| a.0.cmp(&b.0));
         scores
@@ -525,24 +526,22 @@ impl TestClient {
     /// (its own predicted rider or a replicated copy).
     pub fn look_of(&mut self, name: &str) -> Option<(u32, RiderShape)> {
         let world = self.app.world_mut();
-        let mut query =
-            world.query_filtered::<(&DisplayName, &PlayerColor, &RiderShape), With<Player>>();
+        let mut query = world.query_filtered::<&Profile, With<Player>>();
         query
             .iter(world)
-            .find(|(display, ..)| display.0 == name)
-            .map(|(_, color, shape)| (color.0, *shape))
+            .find(|profile| profile.name == name)
+            .map(|profile| (profile.color.0, profile.shape))
     }
 
     /// Color and shape on this client's own predicted, controlled rider (the
     /// one the renderer draws for the local player).
     pub fn own_look(&mut self) -> Option<(u32, RiderShape)> {
         let world = self.app.world_mut();
-        let mut query = world
-            .query_filtered::<(&PlayerColor, &RiderShape), (With<Predicted>, With<Controlled>)>();
+        let mut query = world.query_filtered::<&Profile, (With<Predicted>, With<Controlled>)>();
         query
             .iter(world)
             .next()
-            .map(|(color, shape)| (color.0, *shape))
+            .map(|profile| (profile.color.0, profile.shape))
     }
 
     /// Cheat: put a hand-made chat message on the wire (what a modified client
@@ -667,20 +666,17 @@ fn follow_timeline_resync(
 fn record_client_tick(
     timeline: Res<LocalTimeline>,
     rollback: Query<(), (With<Client>, With<Rollback>)>,
-    riders: Query<
-        (&Position, &Direction, &ActionState<PlayerInput>),
-        (With<Predicted>, With<Controlled>),
-    >,
+    riders: Query<(&Pose, &ActionState<PlayerInput>), (With<Predicted>, With<Controlled>)>,
     mut trace: ResMut<ClientTrace>,
 ) {
     let tick = timeline.tick().0;
     let in_rollback = !rollback.is_empty();
-    for (position, direction, action) in &riders {
+    for (pose, action) in &riders {
         trace.history.insert(
             tick,
             ClientTick {
-                position: position.0,
-                direction: direction.0,
+                position: pose.position,
+                direction: pose.heading,
                 executed: action.0,
             },
         );

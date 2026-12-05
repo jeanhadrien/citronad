@@ -4,9 +4,8 @@ use bevy_ecs::prelude::*;
 use glam::{DVec2, Vec2};
 
 use crate::{
-    Arena, ArenaSize, BrakeTank, Braking, Direction, Grinding, IsAlive, IsColliding, PlayerInput,
-    Position, Rubber, ShouldHandleDeath, SimParams, SpeedMult, TargetSpeedMult, Trail,
-    WallSegments,
+    Arena, ArenaSize, Braking, Drive, Grinding, IsColliding, Life, LifeGeneration, PlayerInput,
+    Pose, ShouldHandleDeath, SimParams, SpeedMult, Trail, WallSegments,
 };
 
 /// A rider (radius 13) starts well outside rubber/sliding range.
@@ -213,9 +212,10 @@ impl Start {
     }
 }
 
-/// Components of a rider placed at `start`: alive, no pending input, a full
-/// brake tank, speed, rubber and trail as `start` says.
-pub fn placed_at(start: &Start) -> impl Bundle + use<> {
+/// Components of a rider placed at `start`: alive on `generation` (the life it
+/// is on: a human's, `None` for a rider with no manual respawn), no pending
+/// input, a full brake tank, speed, rubber and trail as `start` says.
+pub fn placed_at(start: &Start, generation: Option<LifeGeneration>) -> impl Bundle + use<> {
     let head = start.spawn.position.as_dvec2();
     let trail = if start.trail.is_empty() {
         Trail::new(head)
@@ -223,29 +223,30 @@ pub fn placed_at(start: &Start) -> impl Bundle + use<> {
         Trail(start.trail.clone())
     };
     (
-        Position(head),
-        Direction(start.spawn.direction),
+        Pose::new(head, start.spawn.direction),
         SpeedMult(start.speed),
-        TargetSpeedMult(start.speed),
-        Rubber(start.rubber),
-        IsAlive(true),
+        // A new life has a full brake tank and may turn at once.
+        Drive {
+            target_speed: start.speed,
+            rubber: start.rubber,
+            brake_tank: Drive::FULL_TANK,
+            cooldown: 0,
+        },
+        Life::living(generation),
         trail,
         ShouldHandleDeath(true),
         Grinding::default(),
         IsColliding(false),
-        BrakeTank::FULL,
         Braking(false),
-        // A new life may turn at once.
-        crate::TurnCooldown(0),
         crate::ActionState(PlayerInput::default()),
     )
 }
 
 /// Components of a rider placed at `spawn` for a fresh life with the default
-/// rubber. Production code places through [`SpawnField::placed`], which uses
-/// the room's rubber.
+/// rubber and no generation. Production code places through
+/// [`SpawnField::placed`], which uses the room's rubber.
 pub fn placed(spawn: &SafeSpawn) -> impl Bundle + use<> {
-    placed_at(&Start::fresh(*spawn, SpawnRules::DEFAULT.rubber))
+    placed_at(&Start::fresh(*spawn, SpawnRules::DEFAULT.rubber), None)
 }
 
 /// What a new spawn must stay clear of, gathered from the world.
@@ -282,13 +283,13 @@ impl SpawnField {
     /// one rider back among the others.
     pub fn with_living(world: &mut World) -> Option<Self> {
         let mut field = Self::walls(world)?;
-        for (alive, position, trail) in world
-            .query_filtered::<(&IsAlive, &Position, &Trail), With<crate::Player>>()
+        for (life, pose, trail) in world
+            .query_filtered::<(&Life, &Pose, &Trail), With<crate::Player>>()
             .iter(world)
         {
-            if alive.0 {
-                field.heads.push(position.pos_f32());
-                field.occupy_trail(&trail.points(position.0, field.trail_cap));
+            if life.alive {
+                field.heads.push(pose.pos_f32());
+                field.occupy_trail(&trail.points(pose.position, field.trail_cap));
             }
         }
         Some(field)
@@ -317,10 +318,14 @@ impl SpawnField {
         &self.rules
     }
 
-    /// Components of a rider placed at `spawn` for a fresh life, with the
-    /// room's rubber.
-    pub fn placed(&self, spawn: &SafeSpawn) -> impl Bundle + use<> {
-        placed_at(&Start::fresh(*spawn, self.rules.rubber))
+    /// Components of a rider placed at `spawn` for a fresh life on
+    /// `generation`, with the room's rubber.
+    pub fn placed(
+        &self,
+        spawn: &SafeSpawn,
+        generation: Option<LifeGeneration>,
+    ) -> impl Bundle + use<> {
+        placed_at(&Start::fresh(*spawn, self.rules.rubber), generation)
     }
 }
 
@@ -415,15 +420,15 @@ mod tests {
         let alive = world
             .spawn((
                 crate::Player,
-                IsAlive(true),
-                Position(DVec2::ZERO),
+                Life::living(None),
+                Pose::new(DVec2::ZERO, Vec2::X),
                 Trail::new(DVec2::ZERO),
             ))
             .id();
         world.spawn((
             crate::Player,
-            IsAlive(false),
-            Position(DVec2::new(500.0, 0.0)),
+            Life::unplaced(None),
+            Pose::new(DVec2::new(500.0, 0.0), Vec2::X),
             Trail(vec![DVec2::new(500.0, -300.0), DVec2::new(500.0, 0.0)]),
         ));
         let mut field = SpawnField::with_living(&mut world).unwrap();
@@ -433,7 +438,7 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(field.heads.len(), 3);
         world.entity_mut(alive).insert(placed(&first));
-        assert!(world.get::<IsAlive>(alive).unwrap().0);
+        assert!(world.get::<Life>(alive).unwrap().alive);
         // Walls only: living riders do not count.
         assert!(SpawnField::walls(&mut world).unwrap().heads.is_empty());
     }

@@ -20,7 +20,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::PrimaryWindow;
-use shared::{IsAlive, Player};
+use shared::{Life, Player};
 use telemetry::KeyValue;
 use telemetry::pull::{ClientExport, PullConfig};
 
@@ -484,7 +484,7 @@ fn publish_samples(
     frame: Res<FrameStats>,
     net: Res<NetStats>,
     session: Res<Session>,
-    riders: Query<&IsAlive, (With<Player>, With<LocalRider>)>,
+    riders: Query<&Life, (With<Player>, With<LocalRider>)>,
     window: Query<&Window, With<PrimaryWindow>>,
     adapter: Option<Res<RenderAdapterInfo>>,
     mut last: Local<Option<f64>>,
@@ -517,7 +517,7 @@ fn publish_samples(
         metrics::counter!(metric::TURNS, label::OUTCOME => outcome).absolute(count);
     }
 
-    let screen = Screen::of(session.phase(), riders.iter().next().map(|alive| alive.0));
+    let screen = Screen::of(session.phase(), riders.iter().next().map(|life| life.alive));
     for state in Screen::ALL {
         let on = if state == screen { 1.0 } else { 0.0 };
         metrics::gauge!(metric::SCREEN, label::STATE => state.label()).set(on);

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color as Tint, Style};
 use ratatui::text::Line;
-use shared::{Braking, Direction, DisplayName, IsAlive, Player, PlayerColor, RiderShape};
+use shared::{Braking, Life, Player, Pose, Profile};
 
 use super::rider::{self, BrakeLight, RiderMeshes};
 use super::smooth::Rendered;
@@ -32,7 +32,7 @@ const NAME_Y_OFFSET: f32 = 27.0;
 /// World height of a name tag's cell (its width follows the face); small
 /// relative to the 9-unit rider radius.
 const NAME_CELL_H: f32 = 13.0;
-/// Fallback label when `DisplayName` is missing or empty (pre-replication).
+/// Fallback label when the name is empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
 /// The brake light's colour (sRGB, 0 to 1 per channel): an unlit cube on the
 /// back of a braking rider.
@@ -126,7 +126,7 @@ pub fn sync_trails(
     look: Res<RiderLookParams>,
     style: Res<TrailParams>,
     theme: Res<Theme>,
-    riders: Query<(Entity, &Rendered, &PlayerColor, &IsAlive), With<Player>>,
+    riders: Query<(Entity, &Rendered, &Profile, &Life), With<Player>>,
     trails: Query<(Entity, &TrailMesh, &Mesh3d, &MeshMaterial3d<TrailMaterial>)>,
 ) {
     let mut by_rider = bevy::platform::collections::HashMap::new();
@@ -134,9 +134,9 @@ pub fn sync_trails(
         by_rider.insert(trail.rider, (entity, mesh.0.clone(), material.0.clone()));
     }
 
-    for (rider, rendered, color, alive) in &riders {
-        let color = if alive.0 {
-            Color::srgb_u32(color.0)
+    for (rider, rendered, profile, life) in &riders {
+        let color = if life.alive {
+            Color::srgb_u32(profile.color.0)
         } else {
             theme.dead_trail.bevy()
         };
@@ -196,18 +196,7 @@ pub fn sync_riders(
     brake: Res<BrakeLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     look: Res<RiderLookParams>,
-    riders: Query<
-        (
-            Entity,
-            &Rendered,
-            &Direction,
-            &PlayerColor,
-            &RiderShape,
-            &IsAlive,
-            &Braking,
-        ),
-        With<Player>,
-    >,
+    riders: Query<(Entity, &Rendered, &Pose, &Profile, &Life, &Braking), With<Player>>,
     mut bodies: Query<(
         Entity,
         &RiderBody,
@@ -225,7 +214,7 @@ pub fn sync_riders(
     rider::recolor(&mut materials, &brake.material, look.brake_color());
     let lamp_at = rider::brake_light_at(&look);
 
-    for (rider, rendered, dir, color, shape, alive, braking) in &riders {
+    for (rider, rendered, pose, profile, life, braking) in &riders {
         let lamp = if braking.0 {
             Visibility::Inherited
         } else {
@@ -239,10 +228,10 @@ pub fn sync_riders(
             }
             continue;
         }
-        let color = Color::srgb_u32(color.0);
-        let mesh = shapes.get(*shape);
-        let transform = rider::placed(rendered.head, rendered.heading(dir.0), &look);
-        let visibility = if alive.0 {
+        let color = Color::srgb_u32(profile.color.0);
+        let mesh = shapes.get(profile.shape);
+        let transform = rider::placed(rendered.head, rendered.heading(pose.heading), &look);
+        let visibility = if life.alive {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -301,7 +290,7 @@ pub fn sync_riders(
 /// an unlit quad ([`GridMaterial`]), turned every frame to the world camera.
 ///
 /// Local-only: tags are never replicated. Text comes from the replicated
-/// `DisplayName` (server-set; the chosen name for humans, the build's name for
+/// `Profile::name` (server-set; the chosen name for humans, the build's name for
 /// bots) with a hardcoded `"Player"` fallback while it is missing. A tag is
 /// repainted only when its cells change; a new name of another width gets a
 /// new panel.
@@ -314,16 +303,7 @@ pub fn sync_name_labels(
     look: Res<RiderLookParams>,
     raster: Res<RasterParams>,
     camera: Query<&Transform, (With<Camera3d>, Without<UiCamera>, Without<NameLabel>)>,
-    riders: Query<
-        (
-            Entity,
-            Option<&DisplayName>,
-            &Rendered,
-            &PlayerColor,
-            &IsAlive,
-        ),
-        With<Player>,
-    >,
+    riders: Query<(Entity, &Profile, &Rendered, &Life), With<Player>>,
     mut labels: Query<(
         Entity,
         &NameLabel,
@@ -342,14 +322,12 @@ pub fn sync_name_labels(
     let facing = camera.single().map_or(Quat::IDENTITY, |at| at.rotation);
     let face = face_at_most(look.tag_cell_h);
 
-    for (rider, name, rendered, color, alive) in &riders {
-        let text = name.map_or(FALLBACK_NAME, |name| {
-            if name.0.is_empty() {
-                FALLBACK_NAME
-            } else {
-                name.0.as_str()
-            }
-        });
+    for (rider, profile, rendered, life) in &riders {
+        let text = if profile.name.is_empty() {
+            FALLBACK_NAME
+        } else {
+            profile.name.as_str()
+        };
         if !rendered.is_finite() {
             if let Some(entity) = by_rider.remove(&rider)
                 && let Ok((.., mut vis)) = labels.get_mut(entity)
@@ -358,10 +336,10 @@ pub fn sync_name_labels(
             }
             continue;
         }
-        let tint = Rgb::from_u32(color.0).into();
+        let tint = Rgb::from_u32(profile.color.0).into();
         // Up on the screen, whatever the pitch: a world-Z lift vanishes at pitch 0.
         let translation = rendered.head.extend(0.0) + facing * Vec3::Y * look.name_y_offset;
-        let visibility = if alive.0 {
+        let visibility = if life.alive {
             Visibility::Visible
         } else {
             Visibility::Hidden

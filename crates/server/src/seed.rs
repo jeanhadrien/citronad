@@ -38,9 +38,9 @@ pub fn install(app: &mut App, seed: Option<u64>) {
 mod replay {
     use bevy::ecs::system::RunSystemOnce;
     use shared::{
-        ActionState, Arena, ArenaSize, DeathLog, Direction, DisplayName, IsAlive, LifeGeneration,
-        MatchPhase, NetParams, Player, PlayerInput, Position, Score, SimParams, SimulationRole,
-        WallSegments, arena_walls,
+        ActionState, Arena, ArenaSize, DeathLog, Life, LifeGeneration, MatchPhase, NetParams,
+        Player, PlayerInput, Profile, SimParams, SimulationRole, Standing, WallSegments,
+        arena_walls,
     };
 
     use super::*;
@@ -61,10 +61,9 @@ mod replay {
             Human,
             JoinOrder(0),
             // Random on purpose: the wire's life id decides nothing.
-            LifeGeneration::for_session(rand::random()),
-            IsAlive(false),
-            Score::default(),
-            DisplayName("stub".into()),
+            Life::unplaced(Some(LifeGeneration::for_session(rand::random()))),
+            Standing::default(),
+            Profile::named("stub"),
         ));
     }
 
@@ -93,7 +92,6 @@ mod replay {
         world.insert_resource(SimulationRole::Server);
         world.init_resource::<DeathLog>();
         world.init_resource::<crate::elimination::Eliminations>();
-        world.init_resource::<game::rider::TurnRules>();
         world.init_resource::<game::bot::SchedulerConfig>();
         world.init_resource::<DriveTick>();
         world.init_resource::<game::bot::BotTickCost>();
@@ -140,18 +138,17 @@ mod replay {
             let mut tick: Vec<Seen> = world
                 .query::<(
                     &BotBrain,
-                    &IsAlive,
-                    Option<&Position>,
-                    Option<&Direction>,
+                    &Life,
+                    Option<&shared::Pose>,
                     Option<&ActionState<PlayerInput>>,
                 )>()
                 .iter(&world)
-                .map(|(bot, alive, at, heading, input)| {
+                .map(|(bot, life, pose, input)| {
                     (
                         bot.brain.slot(),
-                        alive.0,
-                        at.map_or(Vec2::NAN, |p| p.pos_f32()),
-                        heading.map_or(Vec2::ZERO, |d| d.0),
+                        life.alive,
+                        pose.map_or(Vec2::NAN, |p| p.pos_f32()),
+                        pose.map_or(Vec2::ZERO, |p| p.heading),
                         input.map_or(PlayerInput::default(), |i| i.0),
                     )
                 })

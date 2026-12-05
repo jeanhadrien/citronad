@@ -3,7 +3,7 @@
 //! never reaches the server.
 
 use bevy::prelude::*;
-use shared::{IsAlive, Player};
+use shared::{Life, Player};
 
 use super::camera::CameraParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
@@ -59,11 +59,11 @@ pub fn update_spectator(
     tutorial: TutorialView,
     mut steps: ResMut<SpectateSteps>,
     mut spectator: ResMut<Spectator>,
-    own: Query<&IsAlive, (With<Player>, With<OwnRider>)>,
-    others: Query<(Entity, &IsAlive, &Rendered), (With<Player>, Without<OwnRider>)>,
+    own: Query<&Life, (With<Player>, With<OwnRider>)>,
+    others: Query<(Entity, &Life, &Rendered), (With<Player>, Without<OwnRider>)>,
 ) {
     let presses = std::mem::take(&mut steps.0);
-    let out = !tutorial.active() && own.iter().next().is_some_and(|alive| !alive.0);
+    let out = !tutorial.active() && own.iter().next().is_some_and(|life| !life.alive);
     if !out {
         let idle = Spectator::default();
         if spectator.active || spectator.target.is_some() || spectator.dead_secs > 0.0 {
@@ -78,7 +78,7 @@ pub fn update_spectator(
     }
     let mut living: Vec<Entity> = others
         .iter()
-        .filter(|(_, alive, rendered)| alive.0 && rendered.is_finite())
+        .filter(|(_, life, rendered)| life.alive && rendered.is_finite())
         .map(|(entity, ..)| entity)
         .collect();
     living.sort();

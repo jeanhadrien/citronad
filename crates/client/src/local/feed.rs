@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use shared::protocol::KillLine;
-use shared::{DeathLog, DisplayName, PlayerColor};
+use shared::{DeathLog, Profile};
 
 use crate::chat::{ChatLog, ChatParams, KillNotice, push_kill};
 
@@ -11,13 +11,13 @@ use crate::chat::{ChatLog, ChatParams, KillNotice, push_kill};
 /// them (`game` drains it in `Publish`).
 pub fn kill_feed(
     deaths: Res<DeathLog>,
-    names: Query<(&DisplayName, &PlayerColor)>,
+    names: Query<&Profile>,
     time: Res<Time<Real>>,
     params: Res<ChatParams>,
     mut log: ResMut<ChatLog>,
     mut notices: MessageWriter<KillNotice>,
 ) {
-    let name = |entity: Entity| names.get(entity).ok().map(|(n, c)| (n.0.clone(), c.0));
+    let name = |entity: Entity| names.get(entity).ok().map(|p| (p.name.clone(), p.color.0));
     for record in &deaths.0 {
         if let Some(line) = KillLine::of(record, name) {
             push_kill(&mut log, &line, time.elapsed_secs_f64(), params.log_cap);
@@ -43,7 +43,11 @@ mod tests {
             .add_systems(Update, kill_feed);
         let mut rider = |name: &str| {
             app.world_mut()
-                .spawn((DisplayName(name.into()), PlayerColor(1)))
+                .spawn(Profile {
+                    name: name.into(),
+                    color: shared::PlayerColor(1),
+                    ..Profile::default()
+                })
                 .id()
         };
         let (a, b) = (rider("a"), rider("b"));

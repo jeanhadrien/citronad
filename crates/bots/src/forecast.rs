@@ -428,19 +428,17 @@ mod tests {
     use bevy_ecs::prelude::*;
     use glam::{DVec2, Vec2};
     use shared::{
-        ARENA_HEIGHT, ARENA_WIDTH, ActionState, Arena, Direction, IsAlive, Player, Position,
-        Rubber, SimParams, SimulationRole, SpeedMult, TargetSpeedMult, Trail, WallSegments,
-        arena_walls, simulate_players,
+        ARENA_HEIGHT, ARENA_WIDTH, ActionState, Arena, Drive, Life, Player, Pose, SimParams,
+        SimulationRole, SpeedMult, Trail, WallSegments, arena_walls, simulate_players,
     };
 
     fn cycle(world: &mut World, position: Vec2, direction: Vec2) -> Entity {
         world
             .spawn((
                 Player,
-                Position(position.as_dvec2()),
-                Direction(direction),
+                Pose::new(position.as_dvec2(), direction),
                 SpeedMult::base(),
-                IsAlive(true),
+                Life::living(None),
                 shared::ShouldHandleDeath(true),
                 Trail::new(position.as_dvec2()),
             ))
@@ -468,15 +466,15 @@ mod tests {
                 let trail = world.get::<Trail>(*entity).unwrap().clone();
                 RiderSnapshot {
                     id: entity.to_bits(),
-                    pos: world.get::<Position>(*entity).unwrap().0,
-                    dir: world.get::<Direction>(*entity).unwrap().0,
+                    pos: world.get::<Pose>(*entity).unwrap().position,
+                    dir: world.get::<Pose>(*entity).unwrap().heading,
                     trail,
-                    alive: world.get::<IsAlive>(*entity).unwrap().0,
-                    rubber: world.get::<Rubber>(*entity).unwrap().0,
+                    alive: world.get::<Life>(*entity).unwrap().alive,
+                    rubber: world.get::<Drive>(*entity).unwrap().rubber,
                     speed_mult: world.get::<SpeedMult>(*entity).unwrap().0,
-                    target_speed_mult: world.get::<TargetSpeedMult>(*entity).unwrap().0,
-                    cooldown: world.get::<shared::TurnCooldown>(*entity).unwrap().0,
-                    interval: world.get::<shared::TurnInterval>(*entity).unwrap().0,
+                    target_speed_mult: world.get::<Drive>(*entity).unwrap().target_speed,
+                    cooldown: world.get::<Drive>(*entity).unwrap().cooldown,
+                    interval: shared::TurnInterval::default().0,
                 }
             })
             .collect();
@@ -490,9 +488,9 @@ mod tests {
 
     fn sim_state(world: &World, entity: Entity) -> (DVec2, Vec2, f32) {
         (
-            world.get::<Position>(entity).unwrap().0,
-            world.get::<Direction>(entity).unwrap().0,
-            world.get::<Rubber>(entity).unwrap().0,
+            world.get::<Pose>(entity).unwrap().position,
+            world.get::<Pose>(entity).unwrap().heading,
+            world.get::<Drive>(entity).unwrap().rubber,
         )
     }
 
@@ -581,7 +579,7 @@ mod tests {
         );
         for (entity, speed) in [(a, 3.0), (b, 2.0)] {
             world.get_mut::<SpeedMult>(entity).unwrap().0 = speed;
-            world.get_mut::<TargetSpeedMult>(entity).unwrap().0 = speed;
+            world.get_mut::<Drive>(entity).unwrap().target_speed = speed;
         }
         let mut schedule = Schedule::default();
         schedule.add_systems(simulate_players);

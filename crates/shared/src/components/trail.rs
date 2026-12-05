@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 ///
 /// Only what a client cannot infer is stored, so the component changes on a
 /// turn or when its oldest corner falls out of the trail, not every tick (it
-/// is replicated): the head is the rider's `Position`, and the tail is the
+/// is replicated): the head is the rider's `Pose`, and the tail is the
 /// point `cap` (`TickParams::trail_max_length`) back from the head along the
 /// corners. Use
 /// [`Self::points`] for the drawn and collidable geometry.
 ///
-/// Corners are `f64` like the head (`Position`), so a leg laid a hair from
+/// Corners are `f64` like the head (`Pose`), so a leg laid a hair from
 /// another stays apart from it; drawing takes [`Self::points_f32`].
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct Trail(pub Vec<DVec2>);

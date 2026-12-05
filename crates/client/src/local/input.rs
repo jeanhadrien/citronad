@@ -7,7 +7,7 @@ use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use game::{Draw, Draws, RiderIndex};
 use shared::protocol::RespawnOutcome;
-use shared::{ActionState, LifeGeneration, PlayerInput, Turn, TurnCooldown};
+use shared::{ActionState, Drive, Life, PlayerInput, Turn};
 
 use crate::chat::ChatState;
 use crate::input::{
@@ -28,17 +28,9 @@ pub fn write_turns(
     chat: Res<ChatState>,
     brake: Res<BrakeHold>,
     mut played: MessageWriter<TurnPlayed>,
-    mut riders: Query<
-        (
-            Entity,
-            &mut ActionState<PlayerInput>,
-            Option<&LifeGeneration>,
-            Option<&TurnCooldown>,
-        ),
-        With<LocalRider>,
-    >,
+    mut riders: Query<(Entity, &mut ActionState<PlayerInput>, &Life, &Drive), With<LocalRider>>,
 ) {
-    let Some((entity, mut action, life, cooldown)) = riders.iter_mut().next() else {
+    let Some((entity, mut action, life, drive)) = riders.iter_mut().next() else {
         return;
     };
     let press = next_press(
@@ -48,7 +40,7 @@ pub fn write_turns(
         &chat,
         entity,
         life,
-        cooldown,
+        drive,
     );
     if press.is_some() {
         played.write(TurnPlayed);

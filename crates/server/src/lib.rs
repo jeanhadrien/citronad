@@ -153,7 +153,6 @@ pub fn add_game(
     seed::install(app, config.session.seed);
     app.insert_resource(admission::MaxPlayers(config.server.max_players));
     tracing::info!(ticks = interval.0, "Minimum turn interval");
-    app.insert_resource(::game::rider::TurnRules { interval });
     // Before `add_core`: the arena is spawned at startup from the tuning.
     let source = tuning::TuningSource::cell(start);
     let cell = source.state();
@@ -205,9 +204,6 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     app.init_resource::<systems::PendingRespawns>();
     // `add_game` inserts the configured cap first; the default only serves tests.
     app.init_resource::<admission::MaxPlayers>();
-    // Likewise the turn interval; every rider is stamped with it at spawn.
-    app.init_resource::<::game::rider::TurnRules>();
-    app.add_observer(::game::rider::stamp_turn_interval);
     // Bots and scene riders get their replication when seated (`replicate`).
     app.add_observer(replicate::replicate_riders);
     // A rider that is neither a human nor seated would reach no client.

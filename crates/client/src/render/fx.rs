@@ -14,7 +14,7 @@
 use bevy::color::Mix;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use shared::{Direction, Grinding, IsAlive, Player, PlayerColor, SpeedMult};
+use shared::{Grinding, Life, Player, Pose, Profile, SpeedMult};
 
 use super::player::RiderLookParams;
 use super::smooth::{RenderSet, Rendered};
@@ -113,7 +113,7 @@ impl Particle {
 #[derive(Resource)]
 pub struct Fx {
     particles: Vec<Particle>,
-    /// Last seen `IsAlive` per rider, to catch deaths and spawns.
+    /// Last seen `Life::alive` per rider, to catch deaths and spawns.
     seen: HashMap<Entity, bool>,
     rng: u32,
     /// Pool size, copied from [`WorldFxParams`] every frame.
@@ -234,9 +234,9 @@ fn emit_fx(
         (
             Entity,
             &Rendered,
-            &Direction,
-            &PlayerColor,
-            &IsAlive,
+            &Pose,
+            &Profile,
+            &Life,
             &Grinding,
             &SpeedMult,
         ),
@@ -250,16 +250,16 @@ fn emit_fx(
     }
     let radius = look.rider_radius;
     let dt = time.delta_secs().min(params.max_step_secs);
-    for (entity, rendered, dir, color, alive, grinding, speed) in &riders {
-        let was_alive = fx.seen.insert(entity, alive.0);
+    for (entity, rendered, pose, profile, life, grinding, speed) in &riders {
+        let was_alive = fx.seen.insert(entity, life.alive);
         if !settings.enabled {
             continue;
         }
         if !rendered.is_finite() {
             continue;
         }
-        let color = Color::srgb_u32(color.0);
-        match (was_alive, alive.0) {
+        let color = Color::srgb_u32(profile.color.0);
+        match (was_alive, life.alive) {
             (Some(true), false) => fx.derez(rendered.head, color, theme.fx_scale, &params, radius),
             (Some(false), true) => fx.rezz(rendered.head, color, &params, radius),
             (None, true)
@@ -269,13 +269,13 @@ fn emit_fx(
             }
             _ => {}
         }
-        if alive.0 && grinding.any() {
+        if life.alive && grinding.any() {
             let expected = params.sparks_per_sec * speed.0 * dt * theme.fx_scale;
             let mut count = expected.floor() as u32;
             if fx.random() < expected.fract() {
                 count += 1;
             }
-            let heading = rendered.heading(dir.0);
+            let heading = rendered.heading(pose.heading);
             for _ in 0..count {
                 fx.spark(rendered.head, heading, color);
             }
@@ -330,6 +330,7 @@ pub fn add_fx(app: &mut App) {
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+    use shared::PlayerColor;
 
     fn streak(life: f32) -> Particle {
         Particle {
@@ -391,9 +392,15 @@ mod tests {
                 head: Vec2::ZERO,
                 trail,
             },
-            Direction(Vec2::X),
-            PlayerColor(0xff0000),
-            IsAlive(alive),
+            Pose::default(),
+            Profile {
+                color: PlayerColor(0xff0000),
+                ..Profile::default()
+            },
+            Life {
+                alive,
+                generation: None,
+            },
             Grinding::default(),
             SpeedMult(1.0),
         )
@@ -425,14 +432,14 @@ mod tests {
         world.run_system_once(emit_fx).unwrap();
         assert_eq!(particles(&world), 0, "already racing when first seen");
 
-        world.entity_mut(entity).insert(IsAlive(false));
+        world.get_mut::<Life>(entity).unwrap().alive = false;
         world.run_system_once(emit_fx).unwrap();
         let burst = particles(&world);
         assert!(burst > 1, "streaks and a ring");
         world.run_system_once(emit_fx).unwrap();
         assert_eq!(particles(&world), burst, "only once");
 
-        world.entity_mut(entity).insert(IsAlive(true));
+        world.get_mut::<Life>(entity).unwrap().alive = true;
         world.run_system_once(emit_fx).unwrap();
         assert_eq!(particles(&world), burst + 1, "rezz ring");
     }
@@ -451,7 +458,7 @@ mod tests {
         world.resource_mut::<FxSettings>().enabled = false;
         let entity = world.spawn(rider(long_trail(), true)).id();
         world.run_system_once(emit_fx).unwrap();
-        world.entity_mut(entity).insert(IsAlive(false));
+        world.get_mut::<Life>(entity).unwrap().alive = false;
         world.run_system_once(emit_fx).unwrap();
         assert_eq!(particles(&world), 0);
         world.resource_mut::<FxSettings>().enabled = true;

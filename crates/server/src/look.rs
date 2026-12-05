@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use shared::protocol::SetLook;
-use shared::{PlayerColor, RiderShape};
+use shared::{PlayerColor, Profile, RiderShape};
 
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
@@ -30,16 +30,8 @@ impl Default for LinkLook {
     }
 }
 
-type OwnedRiders<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static ControlledBy,
-        &'static mut PlayerColor,
-        &'static mut RiderShape,
-    ),
-    With<Human>,
->;
+type OwnedRiders<'w, 's> =
+    Query<'w, 's, (&'static ControlledBy, &'static mut Profile), With<Human>>;
 
 /// Drain this frame's `SetLook` messages. Runs before `admission::handle_hello`
 /// so a look that arrives together with the hello is already on the link when
@@ -90,10 +82,14 @@ fn apply_look(link: Entity, look: SetLook, stash: &mut LinkLook, riders: &mut Ow
         shape: look.shape,
     };
     *stash = look;
-    for (owner, mut color, mut shape) in riders {
+    for (owner, mut profile) in riders {
         if owner.owner == link {
-            color.set_if_neq(PlayerColor(look.color));
-            shape.set_if_neq(look.shape);
+            let color = PlayerColor(look.color);
+            // One write, so one change flag, and none when nothing changed.
+            if profile.color != color || profile.shape != look.shape {
+                profile.color = color;
+                profile.shape = look.shape;
+            }
         }
     }
 }
@@ -159,18 +155,11 @@ mod tests {
                 shape: RiderShape::Chevron,
             },
         );
-        assert_eq!(world.get::<PlayerColor>(my_rider).unwrap().0, 0x0A0B0C);
-        assert_eq!(
-            *world.get::<RiderShape>(my_rider).unwrap(),
-            RiderShape::Chevron
-        );
-        assert_eq!(
-            *world.get::<PlayerColor>(other_rider).unwrap(),
-            PlayerColor::default()
-        );
-        assert_eq!(
-            *world.get::<RiderShape>(other_rider).unwrap(),
-            RiderShape::Circle
-        );
+        let mine = world.get::<Profile>(my_rider).unwrap();
+        assert_eq!(mine.color.0, 0x0A0B0C);
+        assert_eq!(mine.shape, RiderShape::Chevron);
+        let theirs = world.get::<Profile>(other_rider).unwrap();
+        assert_eq!(theirs.color, PlayerColor::default());
+        assert_eq!(theirs.shape, RiderShape::Circle);
     }
 }

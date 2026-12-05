@@ -106,10 +106,12 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
             world
                 .spawn((
                     Player,
-                    Position(plan.position.as_dvec2()),
-                    Direction(plan.direction),
-                    TargetSpeedMult(plan.target_speed),
-                    IsAlive(true),
+                    Pose::new(plan.position.as_dvec2(), plan.direction),
+                    Drive {
+                        target_speed: plan.target_speed,
+                        ..Drive::default()
+                    },
+                    Life::living(None),
                     ShouldHandleDeath(true),
                     Trail::new(plan.position.as_dvec2()),
                 ))
@@ -131,9 +133,9 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
         let mut obstacles = wall_segments.clone();
         let mut before = Vec::with_capacity(riders.len());
         for (&entity, plan) in riders.iter().zip(&plans) {
-            let alive = world.get::<IsAlive>(entity).unwrap().0;
+            let alive = world.get::<Life>(entity).unwrap().alive;
             if alive {
-                let head = world.get::<Position>(entity).unwrap().0;
+                let head = world.get::<Pose>(entity).unwrap().position;
                 let trail = world
                     .get::<Trail>(entity)
                     .unwrap()
@@ -142,8 +144,8 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
             }
             before.push(Before {
                 alive,
-                position: world.get::<Position>(entity).unwrap().0,
-                target_speed: world.get::<TargetSpeedMult>(entity).unwrap().0,
+                position: world.get::<Pose>(entity).unwrap().position,
+                target_speed: world.get::<Drive>(entity).unwrap().target_speed,
             });
             // Inputs are one-shot: every tick without a turn must hold.
             world
@@ -160,8 +162,8 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
         schedule.run(&mut world);
 
         for (&entity, before) in riders.iter().zip(&before) {
-            let alive = world.get::<IsAlive>(entity).unwrap().0;
-            let rubber = world.get::<Rubber>(entity).unwrap().0;
+            let alive = world.get::<Life>(entity).unwrap().alive;
+            let rubber = world.get::<Drive>(entity).unwrap().rubber;
             let corners = world.get::<Trail>(entity).unwrap().clone();
             prop_assert!(
                 (0.0..=BASE_RUBBER).contains(&rubber),
@@ -176,8 +178,8 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
                 continue;
             }
             prop_assert!(before.alive, "tick {tick}: rider came back to life");
-            let position = world.get::<Position>(entity).unwrap().0;
-            let direction = world.get::<Direction>(entity).unwrap().0;
+            let position = world.get::<Pose>(entity).unwrap().position;
+            let direction = world.get::<Pose>(entity).unwrap().heading;
             let speed = world.get::<SpeedMult>(entity).unwrap().0;
             prop_assert!(
                 CARDINALS.contains(&direction),

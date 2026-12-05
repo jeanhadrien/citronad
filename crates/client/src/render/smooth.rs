@@ -10,7 +10,7 @@
 //!   exactly the correction: predicted vs corrected head at the same tick) and
 //!   catches up within about 100 ms. Anything that is not a plain correction
 //!   (respawn, death, first sight) snaps; a timeline resync only drops the lag.
-//! * Opponents: the replicated `Trail` holds corners only and `Position` steps
+//! * Opponents: the replicated `Trail` holds corners only and `Pose` steps
 //!   tick to tick, so the trail is rebuilt from the two confirmed snapshots
 //!   around the interpolation time and its head slides between them
 //!   (`shared::polyline::interpolate_trail`); the body is drawn from its head.
@@ -27,7 +27,7 @@ use lightyear::prelude::{
     RollbackSystems, SyncEvent, Tick, interpolation_fraction,
 };
 use shared::polyline::{arc_to_end, interpolate_trail, truncate_back};
-use shared::{Arena, IsAlive, LifeGeneration, Player, Position, SimParams, Trail};
+use shared::{Arena, Life, LifeGeneration, Player, Pose, SimParams, Trail};
 
 /// Time constant of the rollback-correction catch-up (4x it is about 100 ms).
 const LAG_DECAY_SECS: f32 = 0.025;
@@ -154,7 +154,7 @@ impl TickLerp {
 /// replicated history to interpolate, so it is drawn between its last two
 /// ticks like the own rider, without the rollback correction.
 ///
-/// The life is the `LifeGeneration` when the rider has one (humans) and its
+/// The life is the generation when the rider has one (humans) and its
 /// alive flag: a local game's bots carry no generation (nothing on a wire
 /// names their lives), so for them a death or a respawn is the alive flag
 /// changing.
@@ -172,12 +172,12 @@ pub struct OwnRider {
     lag: f32,
     /// Sim head (`tick.curr`) as predicted just before a rollback started.
     predicted_before_rollback: Vec2,
-    life: (LifeGeneration, bool),
+    life: (Option<LifeGeneration>, bool),
     teleported: bool,
 }
 
 impl OwnRider {
-    fn new(position: Vec2, life: (LifeGeneration, bool)) -> Self {
+    fn new(position: Vec2, life: (Option<LifeGeneration>, bool)) -> Self {
         Self {
             tick: TickLerp::at(position),
             lag: 0.0,
@@ -263,26 +263,23 @@ pub fn add_smoothing(app: &mut App) {
 }
 
 fn remember_tick_start(
-    mut own: Query<(&Position, &mut OwnRider)>,
-    mut stepped: Query<(&Position, &mut Stepped)>,
+    mut own: Query<(&Pose, &mut OwnRider)>,
+    mut stepped: Query<(&Pose, &mut Stepped)>,
 ) {
-    for (position, mut own) in &mut own {
-        own.tick.begin_tick(position.pos_f32());
+    for (pose, mut own) in &mut own {
+        own.tick.begin_tick(pose.pos_f32());
     }
-    for (position, mut stepped) in &mut stepped {
-        stepped.tick.begin_tick(position.pos_f32());
+    for (pose, mut stepped) in &mut stepped {
+        stepped.tick.begin_tick(pose.pos_f32());
     }
 }
 
-fn record_tick(
-    mut own: Query<(&Position, &mut OwnRider)>,
-    mut stepped: Query<(&Position, &mut Stepped)>,
-) {
-    for (position, mut own) in &mut own {
-        own.tick.end_tick(position.pos_f32());
+fn record_tick(mut own: Query<(&Pose, &mut OwnRider)>, mut stepped: Query<(&Pose, &mut Stepped)>) {
+    for (pose, mut own) in &mut own {
+        own.tick.end_tick(pose.pos_f32());
     }
-    for (position, mut stepped) in &mut stepped {
-        stepped.tick.end_tick(position.pos_f32());
+    for (pose, mut stepped) in &mut stepped {
+        stepped.tick.end_tick(pose.pos_f32());
     }
 }
 
@@ -303,11 +300,11 @@ fn capture_predicted_head(mut riders: Query<&mut OwnRider>) {
 fn measure_correction(
     params: Res<SmoothParams>,
     arena: Query<&SimParams, With<Arena>>,
-    mut riders: Query<(&Trail, &Position, &mut OwnRider)>,
+    mut riders: Query<(&Trail, &Pose, &mut OwnRider)>,
 ) {
     let cap = trail_cap(&arena);
-    for (trail, position, mut own) in &mut riders {
-        let corrected = trail.points_f32(position.0, cap);
+    for (trail, pose, mut own) in &mut riders {
+        let corrected = trail.points_f32(pose.position, cap);
         own.lag = match correction_lag(&corrected, own.predicted_before_rollback, &params) {
             Some(correction) => (own.lag + correction).min(params.max_lag),
             None => 0.0,
@@ -331,10 +328,9 @@ fn update_own_riders(
     mut riders: Query<
         (
             Entity,
-            &Position,
+            &Pose,
             &Trail,
-            &LifeGeneration,
-            &IsAlive,
+            &Life,
             Option<&mut OwnRider>,
             Option<&mut Rendered>,
         ),
@@ -342,29 +338,30 @@ fn update_own_riders(
     >,
 ) {
     let cap = trail_cap(&arena);
-    for (entity, position, trail, generation, alive, own, rendered) in &mut riders {
-        let life = (*generation, alive.0);
+    for (entity, pose, trail, life, own, rendered) in &mut riders {
+        let (position, alive) = (pose.position, life.alive);
+        let life = (life.generation, alive);
         let (Some(mut own), Some(mut rendered)) = (own, rendered) else {
             let mut first = Rendered::default();
-            first.snap(trail, position.0, cap);
+            first.snap(trail, position, cap);
             commands
                 .entity(entity)
-                .insert((OwnRider::new(position.pos_f32(), life), first));
+                .insert((OwnRider::new(pose.pos_f32(), life), first));
             continue;
         };
 
         let teleported = life.0 != own.life.0
-            && rendered.head.distance(position.pos_f32()) > params.teleport_distance;
-        if own.life != life || !alive.0 {
-            *own = OwnRider::new(position.pos_f32(), life);
+            && rendered.head.distance(pose.pos_f32()) > params.teleport_distance;
+        if own.life != life || !alive {
+            *own = OwnRider::new(pose.pos_f32(), life);
             own.teleported = teleported;
-            rendered.snap(trail, position.0, cap);
+            rendered.snap(trail, position, cap);
             continue;
         }
         own.teleported = false;
 
         let head = own.tick.head(fixed.overstep_fraction());
-        trail.points_f32_into(position.0, cap, &mut rendered.trail);
+        trail.points_f32_into(position, cap, &mut rendered.trail);
         rendered.head = draw_head(&mut rendered.trail, head, own.lag);
     }
 }
@@ -378,10 +375,9 @@ fn update_stepped_riders(
     mut riders: Query<
         (
             Entity,
-            &Position,
+            &Pose,
             &Trail,
-            Option<&LifeGeneration>,
-            &IsAlive,
+            &Life,
             Option<&mut Stepped>,
             Option<&mut Rendered>,
         ),
@@ -389,30 +385,31 @@ fn update_stepped_riders(
     >,
 ) {
     let cap = trail_cap(&arena);
-    for (entity, position, trail, generation, alive, stepped, rendered) in &mut riders {
-        let life = (generation.copied(), alive.0);
+    for (entity, pose, trail, life, stepped, rendered) in &mut riders {
+        let (position, alive) = (pose.position, life.alive);
+        let life = (life.generation, alive);
         let (Some(mut stepped), Some(mut rendered)) = (stepped, rendered) else {
             let mut first = Rendered::default();
-            first.snap(trail, position.0, cap);
+            first.snap(trail, position, cap);
             commands.entity(entity).insert((
                 Stepped {
-                    tick: TickLerp::at(position.pos_f32()),
+                    tick: TickLerp::at(pose.pos_f32()),
                     life,
                 },
                 first,
             ));
             continue;
         };
-        if stepped.life != life || !alive.0 {
+        if stepped.life != life || !alive {
             *stepped = Stepped {
-                tick: TickLerp::at(position.pos_f32()),
+                tick: TickLerp::at(pose.pos_f32()),
                 life,
             };
-            rendered.snap(trail, position.0, cap);
+            rendered.snap(trail, position, cap);
             continue;
         }
         let head = stepped.tick.head(fixed.overstep_fraction());
-        trail.points_f32_into(position.0, cap, &mut rendered.trail);
+        trail.points_f32_into(position, cap, &mut rendered.trail);
         rendered.head = draw_head(&mut rendered.trail, head, 0.0);
     }
 }
@@ -424,9 +421,9 @@ fn update_other_riders(
     mut riders: Query<
         (
             Entity,
-            &Position,
+            &Pose,
             &Trail,
-            Option<&ConfirmedHistory<Position>>,
+            Option<&ConfirmedHistory<Pose>>,
             Option<&ConfirmedHistory<Trail>>,
             Option<&mut Rendered>,
         ),
@@ -438,7 +435,7 @@ fn update_other_riders(
         .ok()
         .map(|timeline| (timeline.tick(), timeline.overstep().to_f32()));
     let cap = trail_cap(&arena);
-    for (entity, position, trail, heads, trails, rendered) in &mut riders {
+    for (entity, pose, trail, heads, trails, rendered) in &mut riders {
         let interpolated = match (now, heads, trails) {
             (Some((tick, overstep)), Some(heads), Some(trails)) => {
                 interpolated_points(heads, trails, tick, overstep, cap)
@@ -452,10 +449,10 @@ fn update_other_riders(
         };
         match interpolated {
             Some(points) => {
-                rendered.head = points.last().copied().unwrap_or(position.pos_f32());
+                rendered.head = points.last().copied().unwrap_or(pose.pos_f32());
                 rendered.trail = points;
             }
-            None => rendered.snap(trail, position.0, cap),
+            None => rendered.snap(trail, pose.position, cap),
         }
         if let Some(fresh) = fresh {
             commands.entity(entity).insert(fresh);
@@ -469,7 +466,7 @@ fn update_other_riders(
 /// `InterpolationRegistry::sample` (crate-private): the same bracketing, no
 /// extrapolation past the newest snapshot. `None` before the first snapshot.
 fn interpolated_points(
-    heads: &ConfirmedHistory<Position>,
+    heads: &ConfirmedHistory<Pose>,
     trails: &ConfirmedHistory<Trail>,
     tick: Tick,
     overstep: f32,
@@ -480,11 +477,11 @@ fn interpolated_points(
         .take_while(|&i| heads.get_nth_tick(i).is_some_and(|t| t <= tick))
         .last()?;
     let (start_tick, start_head) = heads.get_nth_present(before)?;
-    let start = points(trails.get_present(start_tick)?, start_head.0);
+    let start = points(trails.get_present(start_tick)?, start_head.position);
     let end = heads
         .get_nth_present(before + 1)
         .and_then(|(end_tick, end_head)| {
-            let end = points(trails.get_present(end_tick)?, end_head.0);
+            let end = points(trails.get_present(end_tick)?, end_head.position);
             Some((end_tick, end))
         });
     let Some((end_tick, end)) = end else {
@@ -525,13 +522,13 @@ mod tests {
     /// Confirmed opponent snapshots: `(tick, corners, head)`.
     fn histories(
         snapshots: &[(u32, Vec<Vec2>, Vec2)],
-    ) -> (ConfirmedHistory<Position>, ConfirmedHistory<Trail>) {
+    ) -> (ConfirmedHistory<Pose>, ConfirmedHistory<Trail>) {
         let mut heads = ConfirmedHistory::default();
         let mut trails = ConfirmedHistory::default();
         for (tick, corners, head) in snapshots {
             heads.insert_explicit(
                 Tick(*tick),
-                HistoryState::Updated(Position(head.as_dvec2())),
+                HistoryState::Updated(Pose::new(head.as_dvec2(), Vec2::X)),
             );
             let corners = corners.iter().map(|c| c.as_dvec2()).collect();
             trails.insert_explicit(Tick(*tick), HistoryState::Updated(Trail(corners)));
@@ -599,7 +596,7 @@ mod tests {
         assert_eq!(lerp.head(0.5), Vec2::new(4.0, 2.0));
     }
 
-    /// A local game's bot has no `LifeGeneration` (only humans require one):
+    /// A local game's bot has no life generation (only humans have one):
     /// it is still drawn where the sim has it, and a respawn snaps.
     #[test]
     fn a_stepped_rider_without_a_life_generation_is_drawn_where_it_rides() {
@@ -608,9 +605,13 @@ mod tests {
         world.insert_resource(Time::<Fixed>::default());
         let start = DVec2::new(100.0, 50.0);
         let bot = world
-            .spawn((Player, Position(start), Trail::new(start), IsAlive(true)))
+            .spawn((
+                Player,
+                Pose::new(start, Vec2::X),
+                Trail::new(start),
+                Life::living(None),
+            ))
             .id();
-        assert!(world.get::<LifeGeneration>(bot).is_none());
         let rendered = |world: &World| {
             let r = world.get::<Rendered>(bot).unwrap();
             (r.head, r.trail.clone())
@@ -621,7 +622,7 @@ mod tests {
         // One tick of travel: the head follows, the trail reaches it.
         let moved = start + DVec2::new(5.0, 0.0);
         world.run_system_once(remember_tick_start).unwrap();
-        world.get_mut::<Position>(bot).unwrap().0 = moved;
+        world.get_mut::<Pose>(bot).unwrap().position = moved;
         world.run_system_once(record_tick).unwrap();
         world.run_system_once(update_stepped_riders).unwrap();
         let (head, trail) = rendered(&world);
@@ -629,12 +630,13 @@ mod tests {
         assert!(!trail.is_empty() && head != Vec2::ZERO);
 
         // Death, then a respawn elsewhere: drawn at the new spot at once.
-        world.get_mut::<IsAlive>(bot).unwrap().0 = false;
+        world.get_mut::<Life>(bot).unwrap().alive = false;
         world.run_system_once(update_stepped_riders).unwrap();
+        world.get_mut::<Life>(bot).unwrap().alive = true;
         let spot = DVec2::new(-300.0, 200.0);
         world
             .entity_mut(bot)
-            .insert((IsAlive(true), Position(spot), Trail::new(spot)));
+            .insert((Pose::new(spot, Vec2::X), Trail::new(spot)));
         world.run_system_once(update_stepped_riders).unwrap();
         assert_eq!(rendered(&world).0, spot.as_vec2());
     }
