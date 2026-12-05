@@ -539,7 +539,7 @@ justifies an index; consider the JS spatial-query work first. Swept collision
 for simultaneously growing trails/head-to-head movement is a correctness
 prerequisite for richer geometry, not something a faster index solves.
 **L** if an index/topology engine is needed.
-Sources: [grid API][grid], [topology-police caveats][settings], [current collision limitations](docs/specs/core-gameplay-mechanics.md).
+Sources: [grid API][grid], [topology-police caveats][settings], [current collision limitations](docs/to_handle/core-gameplay-mechanics.md).
 
 ### 38. Bounded lag forgiveness and network observability
 

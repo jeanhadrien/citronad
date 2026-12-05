@@ -1,4 +1,4 @@
-//! Fog of war (`docs/specs/fog.md`): cone, proximity, glow, sparks, ghosts and
+//! Fog of war (`docs/to_handle/fog.md`): cone, proximity, glow, sparks, ghosts and
 //! the frozen vision of the dead.
 //!
 //! When the server announces `FogRules` (and this is no tutorial) the scene is

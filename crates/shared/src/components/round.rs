@@ -45,7 +45,7 @@ pub struct MatchStatus {
     pub respawn_now: bool,
 }
 
-/// Fog-of-war settings (`docs/specs/fog.md`), on the match status entity.
+/// Fog-of-war settings (`docs/to_handle/fog.md`), on the match status entity.
 /// Absent when fog is off.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct FogRules {

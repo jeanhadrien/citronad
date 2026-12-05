@@ -1,6 +1,6 @@
 # `shared/` — rules of the game and wire protocol
 
-Root rules: `../../AGENTS.md`. Gameplay rules: `docs/specs/core-gameplay-mechanics.md` (normative). Wire contract: `docs/specs/netcode-design.md`.
+Root rules: `../../AGENTS.md`. Gameplay rules: `docs/to_handle/core-gameplay-mechanics.md` (normative). Wire contract: `docs/to_handle/netcode-design.md`.
 
 ## Purpose
 
@@ -24,7 +24,7 @@ it, and what goes on the wire.
 - `components/` — player, trail (rollbackable corners), arena, round (`MatchStatus`, `Score`, `FogRules`).
 - `spawn.rs` — safe-spawn search and placement. `math.rs` — rotations, arena walls.
 - `match_rules.rs` — `MatchRules` and `MatchFlow`, the pure match state machine. Outside the sim and `PROTOCOL_ID`.
-- `visibility.rs` — fog of war query (render-only, not in `PROTOCOL_ID`). Spec: `docs/specs/fog.md`.
+- `visibility.rs` — fog of war query (render-only, not in `PROTOCOL_ID`). Spec: `docs/to_handle/fog.md`.
 - `elimination.rs` — rated elimination events from the death log.
 - `protocol.rs` — components, messages, channels, `PROTOCOL_ID`. `probe.rs` — UDP discovery. `polyline.rs` — render helpers.
 

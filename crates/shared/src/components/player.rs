@@ -60,7 +60,8 @@ impl Default for TurnInterval {
     }
 }
 
-/// Stable identity across respawns.
+/// Stable identity across respawns. Replicated to every client, so it is an
+/// opaque label (`human-3`, `bot-1`) and never carries a network address.
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize, Reflect)]
 pub struct PlayerId(pub String);
 

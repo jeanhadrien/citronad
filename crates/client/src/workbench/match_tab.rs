@@ -100,7 +100,7 @@ fn match_save(world: &mut World, entry: &Entry) -> Result<String, String> {
     let mut line = source::summary(done + keys, "shared consts and local.toml", &notes);
     if done > 0 {
         line.push_str(
-            "\nConstants changed: update the numbers in docs/specs/core-gameplay-mechanics.md \
+            "\nConstants changed: update the numbers in docs/to_handle/core-gameplay-mechanics.md \
              and re-bless the lab goldens (just bless).",
         );
     }

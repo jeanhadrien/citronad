@@ -55,7 +55,7 @@ The first build takes a while: Bevy is compiled once with full optimisation.
 
 ## Docs
 
-The [`docs/`](docs) folder has the game rules ([`docs/specs`](docs/specs)) and
+The [`docs/`](docs) folder has the game rules ([`docs/specs`](docs/specs), [`docs/to_handle`](docs/to_handle)) and
 the guides to run, build and release the game ([`docs/guides`](docs/guides)).
 Start with [`docs/guides/run.md`](docs/guides/run.md).
 

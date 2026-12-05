@@ -14,7 +14,7 @@ the image named in the instance metadata and runs with host networking.
 Room `i` listens on UDP `5000+2i` (raw UDP, desktop) and `5001+2i`
 (WebTransport, browsers). The firewall and the VM open `5000-5019`: 10 rooms
 at most. Every room is always running: placement fills one room to 80% before
-it sends anyone to an empty one (`docs/specs/matchmaking-elo.md`), and an
+it sends anyone to an empty one (`docs/to_handle/matchmaking-elo.md`), and an
 empty room costs little.
 
 ## Set up a project (once)

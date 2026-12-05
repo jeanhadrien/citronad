@@ -46,7 +46,7 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
 Rules:
 
 - **Sound follows the picture.** A rider hidden by fog makes no sound at all
-  (`docs/specs/fog.md`); it is heard as soon as part of its body shows.
+  (`docs/to_handle/fog.md`); it is heard as soon as part of its body shows.
   Hidden, its voice is silent at once (a fade out would let you follow it);
   shown, it fades in over `fog_fade_ms`. Its death is only heard as the
   kill-feed tick.

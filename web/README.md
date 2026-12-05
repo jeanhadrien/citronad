@@ -1,7 +1,7 @@
 # Web client
 
 The browser build of the game: `wasm32-unknown-unknown` + `wasm-bindgen`,
-WebGL2 rendering, WebTransport to the server. Design: `docs/specs/web.md`.
+WebGL2 rendering, WebTransport to the server. Design: `docs/to_handle/web.md`.
 
 ## Build
 

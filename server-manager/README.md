@@ -52,7 +52,7 @@ Heartbeat and DELETE require `Authorization: Bearer <token>`.
 | `POST /api/rooms/:id/heartbeat` | `{ playerCount, botCount? }` + bearer token | `{ ok: true }`; `404` unknown/evicted; `401` missing/wrong token; `400` if a count is not a number |
 | `DELETE /api/rooms/:id` | bearer token | `{ ok: true, existed }`; `401` missing/wrong token for a live room (an unknown id is still `200`, `existed: false`) |
 
-Accounts, tickets and ratings (see `docs/specs/matchmaking-elo.md`). Account endpoints use `Authorization: Bearer <account credential>`:
+Accounts, tickets and ratings (see `docs/to_handle/matchmaking-elo.md`). Account endpoints use `Authorization: Bearer <account credential>`:
 
 | Endpoint | Body | Response |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
 // Tuning constants for the rating system. Starting values from
-// docs/specs/matchmaking-elo.md; to be tuned with the lab validation run.
+// docs/to_handle/matchmaking-elo.md; to be tuned with the lab validation run.
 
 export const RATING_CONFIG = {
   /** Rating every new account starts at. */

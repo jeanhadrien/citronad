@@ -136,7 +136,9 @@ pub(crate) fn spawn_human(
             Human,
             InitialSpawn,
             shared::Life::unplaced(Some(shared::LifeGeneration::for_session(rand::random()))),
-            shared::PlayerId(peer.to_string()),
+            // Opaque: `PlayerId` is replicated to every client, so it must
+            // never carry the peer's address. `JoinOrder` is unique per run.
+            shared::PlayerId(format!("human-{}", order.0)),
             shared::SpeedMult(0.0),
             shared::Drive::DEAD,
             Replicate::to_clients(NetworkTarget::All),

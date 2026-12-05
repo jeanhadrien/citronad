@@ -500,7 +500,7 @@ impl AudioNode for StreamNode {
 
     // shortcut: a processor built again (the audio stream restarted) finds the
     // feed taken and stays silent, like the rest of the game after a lost device
-    // (`docs/specs/audio.md`); upgrade by re-opening the stream on its rebuild.
+    // (`docs/to_handle/audio.md`); upgrade by re-opening the stream on its rebuild.
     fn construct_processor(
         &self,
         _: &EmptyConfig,

@@ -140,6 +140,15 @@ mod tests {
     }
 
     #[test]
+    fn a_humans_replicated_id_carries_no_network_address() {
+        let mut app = app();
+        let addr: core::net::SocketAddr = "203.0.113.9:40123".parse().unwrap();
+        let human = spawn_human(&mut app, PeerId::Raw(addr));
+        let id = &app.world().get::<shared::PlayerId>(human).unwrap().0;
+        assert!(!id.contains("203.0.113.9") && !id.contains("40123"), "{id}");
+    }
+
+    #[test]
     fn a_seated_rider_replicates_to_everyone() {
         let mut app = app();
         let bot = app

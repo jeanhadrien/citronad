@@ -128,7 +128,7 @@ fn yes() -> bool {
     true
 }
 
-/// Fog of war (`docs/specs/fog.md`).
+/// Fog of war (`docs/to_handle/fog.md`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fog {

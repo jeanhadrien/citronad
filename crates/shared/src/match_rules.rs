@@ -3,7 +3,7 @@
 //! Plain data and pure decisions, outside the simulation: nothing here is read
 //! by `simulate_players`, replicated or part of `PROTOCOL_ID`. [`MatchRules`]
 //! is the data, [`MatchFlow`] the state machine that plays a match by it
-//! (`docs/specs/match-rules.md`). Every way to play is a set of rules: one long
+//! (`docs/to_handle/match-rules.md`). Every way to play is a set of rules: one long
 //! round with respawns, or several last-standing rounds. Later rules (first to
 //! K kills, teams) are new fields of `EndRules` and new `RoundEnd` variants,
 //! not a new type.

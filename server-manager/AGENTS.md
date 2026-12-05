@@ -1,6 +1,6 @@
 # `server-manager/` — lobby service (Bun + TypeScript)
 
-Root rules: `../AGENTS.md`. API, env vars and deployment: `README.md`. Rating design: `docs/specs/matchmaking-elo.md`.
+Root rules: `../AGENTS.md`. API, env vars and deployment: `README.md`. Rating design: `docs/to_handle/matchmaking-elo.md`.
 
 ## Purpose
 

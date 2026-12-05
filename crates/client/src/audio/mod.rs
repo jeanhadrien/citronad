@@ -1,5 +1,5 @@
 //! Client audio on `bevy_seedling` (Firewheel), desktop and browser. Spec:
-//! `docs/specs/audio.md`. Only `main.rs` calls [`add_audio`]: tests, the lab
+//! `docs/to_handle/audio.md`. Only `main.rs` calls [`add_audio`]: tests, the lab
 //! and `nettest` build their apps without it and stay silent.
 //!
 //! Audio reads the drawn world and messages in `Update`, after the draws,

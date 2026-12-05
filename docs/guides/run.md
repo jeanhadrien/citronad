@@ -34,7 +34,7 @@ just play            # or: just play release
 
 Server with bots + a client that joins by itself with a simulated 20 ms ping.
 The server plays **5 last-standing rounds** from
-`crates/server/config/local.toml` (see `docs/specs/match-rules.md`). Set
+`crates/server/config/local.toml` (see `docs/to_handle/match-rules.md`). Set
 `SERVER_CONFIG` to another config file before running it, e.g. a
 copy with `rounds = 1`, `respawn = "anytime"` and `last_standing = false` for
 one long round with respawns. The bots are

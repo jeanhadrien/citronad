@@ -100,6 +100,13 @@ server's), a server address you typed, your computer's host name or user
 name, file paths containing your user name, and anything from a server you
 host (its own figures stay inside it).
 
+## What other players learn
+
+A game server shows the other players on it your player name, rider look,
+score, ping and chat. It never sends them your IP address or port: the
+identifier it attaches to your rider is a counter, not derived from your
+connection. The server's operator does see your address, as any host does.
+
 ## What the network sees
 
 Like any web request, a send reveals your IP address and HTTP client (the

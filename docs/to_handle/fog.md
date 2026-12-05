@@ -99,7 +99,7 @@ Research notes (2026-11). No new dependency is needed.
 
 | Option | Why not |
 |--------|---------|
-| `bevy_firefly` (2D lights, polyline occluders, Bevy 0.19) | WebGPU only. The browser client renders with WebGL2 (`docs/specs/web.md`). |
+| `bevy_firefly` (2D lights, polyline occluders, Bevy 0.19) | WebGPU only. The browser client renders with WebGL2 (`docs/to_handle/web.md`). |
 | `bevy_fog_of_war` (foxzool) | Compute shaders (not in WebGL2), tile chunks, no segment occluders. |
 | `geo-visibility` (angular sweep) | `f64` and `geo` types, pulls `geo-clipper` (C++ bindings), a poor fit for wasm and `shared/`. |
 | Grid shadowcasting crates | For tile maps; we have segments. |
@@ -174,5 +174,5 @@ Research notes (2026-11). No new dependency is needed.
   back to a death.
 - Bots. They still see the whole arena.
 - A death flash that reveals the place of a death.
-- Sound of hidden riders: they are silent (`docs/specs/audio.md`).
+- Sound of hidden riders: they are silent (`docs/to_handle/audio.md`).
 - Own-trail glow limited to the last N seconds of trail.

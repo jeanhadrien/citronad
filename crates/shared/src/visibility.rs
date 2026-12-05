@@ -1,4 +1,4 @@
-//! Fog-of-war visibility (`docs/specs/fog.md`): what a viewer sees through a
+//! Fog-of-war visibility (`docs/to_handle/fog.md`): what a viewer sees through a
 //! cone, with trails and walls blocking the sight. Pure and deterministic, and
 //! not part of the sim (only render code calls it, so it may use trig).
 

@@ -1,6 +1,6 @@
 # `server/` — headless authoritative server
 
-Root rules: `../../AGENTS.md`. Netcode contract: `docs/specs/netcode-design.md`. Matches: `docs/specs/match-rules.md`. Env and ports: `docs/guides/building.md`.
+Root rules: `../../AGENTS.md`. Netcode contract: `docs/to_handle/netcode-design.md`. Matches: `docs/to_handle/match-rules.md`. Env and ports: `docs/guides/building.md`.
 
 ## Purpose
 

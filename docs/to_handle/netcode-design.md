@@ -211,7 +211,7 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
   `FixedUpdate`, rechecking connected session ownership, dead human eligibility
   and generation. Accepted/no-space/ineligible outcomes are observable through
   replies and structured server logs. Disconnect invalidates queued requests.
-- Matches (`docs/specs/match-rules.md`): the server's match runner runs after
+- Matches (`docs/to_handle/match-rules.md`): the server's match runner runs after
   `resolve_deaths` in `FixedUpdate`, outside `simulate_players`, on every
   server. `handle_respawns` spawns joiners and accepts requests only when the
   match allows it, else answers `RespawnOutcome::WaitForNextRound`; the runner
@@ -495,7 +495,7 @@ rejection delivery with 8 clients at 30% loss each way.
 Collision is against zero-thickness, start-of-tick segments. Swept front clearance
 prevents crossing that geometry; a second pass sweeps every rider's movement of
 the tick against the others', resolving same-tick crossings and head-on
-meetings (see `docs/specs/core-gameplay-mechanics.md`, "Rust collision
+meetings (see `docs/to_handle/core-gameplay-mechanics.md`, "Rust collision
 timing"). Multiplayer rollback and contact behavior still require runtime
 playtesting; compilation alone does not establish network correctness.
 

@@ -2,7 +2,7 @@
 
 This file
 lists only what is **open**. What is implemented, how it works and the measured
-numbers are in `docs/specs/netcode-design.md`; the headless harness is
+numbers are in `docs/to_handle/netcode-design.md`; the headless harness is
 `crates/nettest` (`cargo nextest run -p citronad-nettest`; arrival measurements with
 `cargo test -p citronad-nettest --test measure -- --ignored --nocapture`).
 
@@ -101,7 +101,7 @@ numbers are in `docs/specs/netcode-design.md`; the headless harness is
   disconnect reasons; fields in `PRIVACY.md`). Still open: the structured
   tracing above.
 - [ ] Presentation and capacity: render smoothing exists (see
-  `docs/specs/netcode-design.md`), but its feel under real jitter and loss is
+  `docs/to_handle/netcode-design.md`), but its feel under real jitter and loss is
   unmeasured and opponent trail tails still step at snapshot rate. Still to do:
   rollback cost and brute-force collision
   scans at the intended player count; declared player cap, bandwidth and

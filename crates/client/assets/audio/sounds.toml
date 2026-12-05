@@ -1,5 +1,5 @@
 # The sound bank: every level, distance, voice, music state and event file.
-# Spec: docs/specs/audio.md. File paths are relative to this folder.
+# Spec: docs/to_handle/audio.md. File paths are relative to this folder.
 # A key the game does not know is an error (the last good bank stays).
 # A missing key is neutral: 0 dB, pitch 1, no file (silence).
 

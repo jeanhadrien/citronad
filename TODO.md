@@ -67,7 +67,7 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 
 ## Audio (not implemented)
 
-- AGENT: Design proposal (generative, synthesized from sim state): `docs/specs/audio.md`.
+- AGENT: Design proposal (generative, synthesized from sim state): `docs/to_handle/audio.md`.
 - AGENT: Engine hum scaled with the rider's speed multiplier; explosion on death.
 - AGENT: Spatial listener on the local rider, so opponents' sounds pan and fade with distance.
 - AGENT: Volume setting in the settings screen (persisted in `client.json`).
@@ -85,7 +85,7 @@ Spec: `docs/specs/brake.md`.
 - AGREED: Bots brake. Their copies of the cruise law (`bots/src/forecast.rs`, `bots/src/grind.rs`) lack the brake term and the minimum-speed floor, and the forecast assumes opponents never brake: read their `Braking`. Needs its own plan.
 - AGREED: Tutorial step that teaches the brake.
 - AGREED: Lab scenarios with a brake event, so a golden covers a braking rider.
-- AGREED: Brake sound (client only, see `docs/specs/audio.md`).
+- AGREED: Brake sound (client only, see `docs/to_handle/audio.md`).
 
 ## Spectator mode
 

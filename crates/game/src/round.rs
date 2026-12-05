@@ -5,7 +5,7 @@
 //! [`advance_match`] applies its decisions to the world: it retires and places
 //! riders and keeps the scores; [`publish_status`] mirrors the match into the
 //! [`MatchStatus`] entity. Respawns ask [`MatchState::may_spawn`]. Nothing here
-//! is read by `simulate_players`. Normative rules: `docs/specs/match-rules.md`.
+//! is read by `simulate_players`. Normative rules: `docs/to_handle/match-rules.md`.
 //!
 //! Counting is the runner's: every step of the flow is a [`MatchEvent`] it can
 //! read (the server's metrics).

@@ -130,7 +130,7 @@ from a config file: `SERVER_CONFIG=path`, else the official one built into the
 binary (`crates/server/config/official.toml`, five last-standing rounds at
 60 Hz, bots only up to three riders).
 `just play` uses `crates/server/config/local.toml` (five
-last-standing rounds, `docs/specs/match-rules.md`). Keys and the server's env vars (`PORT`,
+last-standing rounds, `docs/to_handle/match-rules.md`). Keys and the server's env vars (`PORT`,
 `WEB_PORT`, the lobby ones) are in `docs/guides/building.md`. `bots.roster`
 names a roster file (see § Ladder) to seat instead of the built-in one,
 `crates/bots/rosters/default.toml` (embedded at build time: four hard bots,
@@ -178,7 +178,7 @@ checked.
 
 **Audio tab**: tune the sound bank live and save it into `sounds.toml`
 (Save tab); `just audio-placeholders` regenerates the placeholder files (needs ffmpeg).
-See `docs/specs/audio.md` (Dev loop).
+See `docs/to_handle/audio.md` (Dev loop).
 
 **Match tab** (the hosted match's physics, arena, turn timing, match rules, fog):
 `just client`, menu "Host a server", join it, F10, tab "Match". Editing the
@@ -198,7 +198,7 @@ and `[fog]` keys bare under a `# add under [round]:` comment, since a config
 already has those tables. **Save tab** writes the physics, arena and net keys
 into their `shared` consts (every room's default: no config sets them) and the
 match, round and fog keys into `local.toml` (each config sets its own). After a
-const changes, update the numbers `docs/specs/core-gameplay-mechanics.md`
+const changes, update the numbers `docs/to_handle/core-gameplay-mechanics.md`
 quotes and re-bless the lab goldens (`just bless`).
 
 **Bots tab** (the hosted match's bot roster, `rosters/default.toml` as text):
@@ -362,7 +362,7 @@ It uses wall-clock timing and an unseeded conditioner, so a failure should be
 re-run alone before treating it as real. Under nextest each test is its own
 process, so `.config/nextest.toml` serializes the package with a test group
 and retries a failure once (a pass on retry is reported as `FLAKY`). Results and the contract it checks are
-in `docs/specs/netcode-design.md`.
+in `docs/to_handle/netcode-design.md`.
 
 ## Lab (headless scenarios)
 
