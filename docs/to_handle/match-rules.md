@@ -7,7 +7,7 @@ several last-standing rounds. Code: rules and state machine
 `shared::MatchRules` / `shared::MatchFlow` (`crates/shared/src/match_rules.rs`,
 also played by the lab), ECS runner `crates/game/src/round.rs` (the server counts its events in
 `crates/server/src/game.rs`), replicated
-state `shared::MatchStatus` and `shared::Score`, client overlays
+state `shared::MatchStatus` and `shared::Standing`, client overlays
 `crates/client/src/render/round.rs` and `scoreboard.rs`.
 
 ## Config
@@ -91,7 +91,7 @@ bots riding until the round ends.
   The winner scores one round win. The surviving riders are stopped (dead,
   trail cleared) so nothing happens during the break and no death of the break
   reaches the ranked reports.
-- **Scores** (`Score`): kills, deaths and round wins per rider, kept for the
+- **Scores** (`Standing::score`): kills, deaths and round wins per rider, kept for the
   match and reset when a new match begins. A death on another rider's trail is
   a death for the victim and a kill for the trail's owner; in a mutual crash
   both get one of each; a wall or one's own trail is a death only. A rider that
@@ -109,8 +109,9 @@ Server-authoritative display state; it does not enter the predicted simulation.
   second), `winner` (name of the last round's winner, `None` for a draw) and
   `respawn_now` (whether the server accepts a dead human's respawn request
   right now: the client shows the respawn prompt from it and never re-derives it).
-- `Score` on each rider (`replicate()`), and `RoundTrip` on each human: the
-  link's round-trip time in ms, measured by the server, updated once per second.
+- `Standing` on each rider (`replicate()`): its `Score`, and `round_trip` for
+  each human, the link's round-trip time in ms, measured by the server, updated
+  once per second.
 - `RespawnOutcome::WaitForNextRound` is the refusal reason of a respawn request.
 - `PROTOCOL_VERSION` 12.
 

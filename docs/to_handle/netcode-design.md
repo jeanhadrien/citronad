@@ -63,11 +63,10 @@ only for links that already have a `ReplicationSender`, so a link still waiting
 for its hello when another rider spawned would otherwise see that rider as its
 own (`Predicted` + `Controlled`). Covered by `nettest/tests/ownership.rs`.
 The hello messages are registered first in `register_protocol` so a mismatched
-build can still decode the rejection. `Profile` is plain `replicate()` (name, color and shape in one component; a look change replicates)
-because the name is final when the rider spawns.
-The rider look is not: `PlayerColor` and `RiderShape` are plain `replicate()`
-(neither predicted nor interpolated), so a change reaches every client, the
-owner's own predicted rider included (`nettest/tests/look.rs`). The client sends
+build can still decode the rejection. `Profile` (name, color and shape in one component) is plain `replicate()`,
+neither predicted nor interpolated: the name is final when the rider spawns, and
+a look change reaches every client, the owner's own predicted rider included
+(`nettest/tests/look.rs`). The client sends
 `SetLook { color, shape }` on `SessionChannel` right after its hello, then on
 every change (coalesced to a few per second). It is registered last, to keep the
 existing message ids stable. The server keeps the newest look per link
@@ -146,11 +145,11 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
   overwrite the local one). A client therefore reads a default `Drive` on any
   rider but its own. Covered by `nettest/tests/ownership.rs`.
 - `Trail(Vec<DVec2>)` is player-owned state holding only what a client cannot
-  infer: an anchor and the turn corners, oldest first. Corners and `Position`
+  infer: an anchor and the turn corners, oldest first. Corners and `Pose`'s position
   are `f64` (the rubber approach closes in by steps below `f32`'s
   resolution), so each costs 16 bytes on the wire instead of 8: twice the
   bytes of those two components. The head is the rider's
-  `Position` and the tail is the point `TRAIL_MAX_LENGTH` back from it along
+  `Pose` position and the tail is the point `TRAIL_MAX_LENGTH` back from it along
   the corners (`Trail::points(head, cap)` builds the geometry; walking back from the
   head makes it independent of corners behind the tail). Spawn stores one
   anchor, a turn pushes a corner, `step_riders` prunes corners wholly behind
@@ -181,10 +180,10 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
   mutations across messages and resends every change since the last ack). Opponents with
   unavailable history are omitted until history is available. Locally predicted
   obstacles use their live start-of-tick state.
-- Direction, alive state, `Position` and `Trail` corners use step
+- `Pose`, `Life` and `Trail` corners use step
   interpolation (the rendered head and the debug overlays read the render pose
   instead). The renderer rebuilds an opponent's trail from the confirmed
-  `(Trail, Position)` snapshots around the interpolation time and applies
+  `(Trail, Pose)` snapshots around the interpolation time and applies
   `shared::polyline::interpolate_trail`: the head slides along the newer trail
   from where the older head was; when the older head is not on it (death,
   respawn) the trail steps at `t = 1` like the other components.
@@ -429,8 +428,9 @@ buffer only has to hold one tick of traffic (the GCE deploy raises
 to one tick. The per-frame overhead of the 1 ms loop (every schedule and every
 link's transport work, ~1000 times a second) dominated server CPU.
 
-Evidence from the earlier 1 ms loop (`NETTEST_SERVER_WAIT_US` emulates a wait in
-`measure.rs`; set it to the tick in microseconds for the shipped behaviour; idle
+Evidence from the earlier 1 ms loop (`NETTEST_SERVER_WAIT_US` sets the harness
+server's wait; it defaults to one tick like the shipped loop, `0` gives the old
+1 ms behaviour; idle
 CPU is the release server binary with bots and no players on a Windows dev box,
 20 s sample; the VM's flat-out loop was 160%). The arrival margin counts server
 ticks, which catch up, so it barely moves with the wait:

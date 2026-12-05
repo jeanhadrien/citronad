@@ -309,7 +309,7 @@ pub fn add(app: &mut App, port: u16) {
             );
         }
         Err(error) => {
-            tracing::error!(port, %error, "Debug HTTP disabled");
+            tracing::warn!(port, %error, "Debug HTTP disabled");
         }
     }
 }

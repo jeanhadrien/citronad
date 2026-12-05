@@ -25,7 +25,7 @@ use bots::config::BotBuild;
 use bots::drive::{Seat, drive};
 use bots::plan::Action;
 use bots::schedule::SchedulerConfig;
-use bots::world::WorldSnapshotBuilder;
+use bots::world::{OwnDriveOnly, WorldSnapshotBuilder};
 use citronad_client::connection::ConnectionPhase;
 use lightyear::prelude::*;
 use serde_json::{Map, Value, json};
@@ -175,6 +175,17 @@ fn play_bot(human: &mut Human, now: f64) {
             human.client.press(RESPAWN);
         }
         return;
+    }
+    // The server sends `Drive` to its owner only: the bot knows its own.
+    let own = human
+        .client
+        .app
+        .world_mut()
+        .query_filtered::<Entity, (With<Player>, With<Predicted>, With<Controlled>)>()
+        .iter(human.client.app.world())
+        .next();
+    if let Some(own) = own {
+        human.client.app.insert_resource(OwnDriveOnly(own));
     }
     let decided = human
         .client

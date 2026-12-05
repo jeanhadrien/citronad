@@ -704,8 +704,8 @@ pub fn register_protocol(app: &mut App) {
         .add_interpolation_with(step);
     // What the next tick reads besides the pose: the rider's target speed,
     // rubber, brake tank and turn cooldown (a re-simulated turn must meet the
-    // same minimum interval). Changes with the rubber, nearly every tick. Sent to
-    // the owner only (server `replicate.rs`): a remote rider reads the default.
+    // same minimum interval). Changes with the rubber, nearly every tick. Meant for
+    // the owner only: a remote rider's copy is never sent and reads the default.
     app.component::<Drive>().replicate().predict();
     // Corners only: the head is `Pose` and the tail is derived, so this
     // changes on turns and prunes, not every tick. Sent as diffs (`TrailDiff`:

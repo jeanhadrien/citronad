@@ -34,6 +34,16 @@ const NAME_Y_OFFSET: f32 = 27.0;
 const NAME_CELL_H: f32 = 13.0;
 /// Fallback label when the name is empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
+
+/// The name to show for a rider: its own, or a fallback while it has not
+/// replicated.
+pub(super) fn shown_name(profile: &Profile) -> &str {
+    if profile.name.is_empty() {
+        FALLBACK_NAME
+    } else {
+        profile.name.as_str()
+    }
+}
 /// The brake light's colour (sRGB, 0 to 1 per channel): an unlit cube on the
 /// back of a braking rider.
 const BRAKE_RED: f32 = 1.0;
@@ -323,11 +333,7 @@ pub fn sync_name_labels(
     let face = face_at_most(look.tag_cell_h);
 
     for (rider, profile, rendered, life) in &riders {
-        let text = if profile.name.is_empty() {
-            FALLBACK_NAME
-        } else {
-            profile.name.as_str()
-        };
+        let text = shown_name(profile);
         if !rendered.is_finite() {
             if let Some(entity) = by_rider.remove(&rider)
                 && let Ok((.., mut vis)) = labels.get_mut(entity)

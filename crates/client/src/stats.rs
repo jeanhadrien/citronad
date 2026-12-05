@@ -173,7 +173,72 @@ pub struct GraphHistory {
     pub bytes_out_history: VecDeque<f32>,
 }
 
+/// Min, median, p95 and max of a history series, plus a peak-downsampled copy
+/// for a sparkline (the diagnostic bundle).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeriesSummary {
+    pub min: f32,
+    pub p50: f32,
+    pub p95: f32,
+    pub max: f32,
+    pub samples: Vec<f32>,
+}
+
+impl SeriesSummary {
+    /// Points in the downsampled `samples`.
+    pub const SPARKLINE_POINTS: usize = 20;
+
+    /// `None` for an empty series.
+    fn of<'a>(values: impl Iterator<Item = &'a f32>) -> Option<Self> {
+        let raw: Vec<f32> = values.copied().collect();
+        if raw.is_empty() {
+            return None;
+        }
+        let mut sorted = raw.clone();
+        sorted.sort_by(f32::total_cmp);
+        let pick = |q: f32| {
+            let rank = (q * sorted.len() as f32).ceil() as usize;
+            sorted[rank.clamp(1, sorted.len()) - 1]
+        };
+        let n = raw.len();
+        let bucket_count = n.min(Self::SPARKLINE_POINTS);
+        let samples = (0..bucket_count)
+            .map(|i| {
+                let start = i * n / bucket_count;
+                let end = ((i + 1) * n / bucket_count).max(start + 1);
+                raw[start..end]
+                    .iter()
+                    .copied()
+                    .fold(f32::NEG_INFINITY, f32::max)
+            })
+            .collect();
+        Some(Self {
+            min: sorted[0],
+            p50: pick(0.5),
+            p95: pick(0.95),
+            max: sorted[sorted.len() - 1],
+            samples,
+        })
+    }
+}
+
 impl GraphHistory {
+    /// The frame times (ms) summarized.
+    pub fn frame_summary(&self) -> Option<SeriesSummary> {
+        SeriesSummary::of(self.frame_ms.iter())
+    }
+
+    /// The pings (ms) summarized.
+    pub fn ping_summary(&self) -> Option<SeriesSummary> {
+        SeriesSummary::of(self.ping_ms.iter())
+    }
+
+    /// The server's outbound rate summarized, in kB/s.
+    pub fn server_out_kbs_summary(&self) -> Option<SeriesSummary> {
+        let kbs: Vec<f32> = self.bytes_out_history.iter().map(|&b| b / 1000.0).collect();
+        SeriesSummary::of(kbs.iter())
+    }
+
     fn push_capped(series: &mut VecDeque<f32>, value: f32, cap: usize) {
         if series.len() == cap {
             series.pop_front();

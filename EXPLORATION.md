@@ -45,7 +45,7 @@ it with an upstream-inspired version.
 **Do not overwrite the current feel by accident.** Upstream's rubber, speed
 units, acceleration curves, and trail lifecycle differ from Citronad's. Keep
 the existing rules as a default profile; introduce physics changes as explicit
-presets. In particular, upstream rubber tracks usage, whereas our `Rubber`
+presets. In particular, upstream rubber tracks usage, whereas our rubber
 tracks remaining capacity, so the meter conventions are opposite.
 
 ## Best candidates to pursue first

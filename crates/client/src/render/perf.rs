@@ -19,7 +19,7 @@ use crate::chat::ChatState;
 use crate::settings::RebindState;
 use crate::stats::{
     FRAME_PERCENTILE, FrameStats, GRAPH_SAMPLES, GraphHistory, HITCH_MS, NetStats,
-    ROLLBACK_WINDOW_SECS, RemoteServerStats,
+    ROLLBACK_WINDOW_SECS, RemoteServerStats, SeriesSummary,
 };
 use crate::theme::{Rgb, Theme};
 
@@ -43,8 +43,6 @@ const PING_GRAPH_FLOOR_MS: f32 = 50.0;
 const GRAPH_FILL_ALPHA: u8 = 48;
 /// How long the "copied diagnostics" toast stays visible (seconds).
 const COPY_TOAST_SECS: f64 = 2.0;
-/// Number of points in each downsampled sparkline in [`diagnostic_bundle`].
-const BUNDLE_SPARKLINE_POINTS: usize = 20;
 
 /// One-shot trigger and toast timer for `Shift+F3` diagnostic bundle copy.
 #[derive(Resource, Debug, Default)]
@@ -301,13 +299,26 @@ fn graph(
     ));
 }
 
+/// A series for the bundle: [`SeriesSummary`] rounded to a tenth.
 #[derive(Serialize)]
-struct SeriesSummary {
+struct SeriesJson {
     min: f64,
     p50: f64,
     p95: f64,
     max: f64,
     samples: Vec<f64>,
+}
+
+impl From<SeriesSummary> for SeriesJson {
+    fn from(summary: SeriesSummary) -> Self {
+        Self {
+            min: round1(summary.min),
+            p50: round1(summary.p50),
+            p95: round1(summary.p95),
+            max: round1(summary.max),
+            samples: summary.samples.into_iter().map(round1).collect(),
+        }
+    }
 }
 
 fn round1(v: f32) -> f64 {
@@ -316,39 +327,6 @@ fn round1(v: f32) -> f64 {
 
 fn round2(v: f32) -> f64 {
     (f64::from(v) * 100.0).round() / 100.0
-}
-
-fn summarize_series<'a>(values: impl Iterator<Item = &'a f32>) -> Option<SeriesSummary> {
-    let raw: Vec<f32> = values.copied().collect();
-    if raw.is_empty() {
-        return None;
-    }
-    let mut sorted = raw.clone();
-    sorted.sort_by(f32::total_cmp);
-    let pick = |q: f32| {
-        let rank = (q * sorted.len() as f32).ceil() as usize;
-        round1(sorted[rank.clamp(1, sorted.len()) - 1])
-    };
-    let n = raw.len();
-    let bucket_count = n.min(BUNDLE_SPARKLINE_POINTS);
-    let samples = (0..bucket_count)
-        .map(|i| {
-            let start = i * n / bucket_count;
-            let end = ((i + 1) * n / bucket_count).max(start + 1);
-            let peak = raw[start..end]
-                .iter()
-                .copied()
-                .fold(f32::NEG_INFINITY, f32::max);
-            round1(peak)
-        })
-        .collect();
-    Some(SeriesSummary {
-        min: round1(sorted[0]),
-        p50: pick(0.5),
-        p95: pick(0.95),
-        max: round1(sorted[sorted.len() - 1]),
-        samples,
-    })
 }
 
 /// Format a compact JSON diagnostic bundle for `Shift+F3` clipboard copy.
@@ -376,11 +354,6 @@ pub fn diagnostic_bundle(
             "fragments_out_per_sec": f.fragments_out_per_sec,
         })
     });
-    let server_out_kbs: Vec<f32> = history
-        .bytes_out_history
-        .iter()
-        .map(|&b| b / 1000.0)
-        .collect();
     let frame_json = serde_json::json!({
         "fps": round1(frame.fps as f32),
         "ms": round1(frame.frame_ms as f32),
@@ -408,7 +381,7 @@ pub fn diagnostic_bundle(
     });
     let s = |v: &serde_json::Value| serde_json::to_string(v).unwrap_or_else(|_| "null".to_owned());
     let opt_series = |ser: Option<SeriesSummary>| {
-        ser.and_then(|v| serde_json::to_string(&v).ok())
+        ser.and_then(|v| serde_json::to_string(&SeriesJson::from(v)).ok())
             .unwrap_or_else(|| "null".to_owned())
     };
     let mut lines = vec![
@@ -431,15 +404,15 @@ pub fn diagnostic_bundle(
     lines.push("  \"history\": {".to_owned());
     lines.push(format!(
         "    \"frame_ms\": {},",
-        opt_series(summarize_series(history.frame_ms.iter()))
+        opt_series(history.frame_summary())
     ));
     lines.push(format!(
         "    \"ping_ms\": {},",
-        opt_series(summarize_series(history.ping_ms.iter()))
+        opt_series(history.ping_summary())
     ));
     lines.push(format!(
         "    \"server_out_kbs\": {}",
-        opt_series(summarize_series(server_out_kbs.iter()))
+        opt_series(history.server_out_kbs_summary())
     ));
     lines.push("  }".to_owned());
     lines.push("}".to_owned());
@@ -721,6 +694,6 @@ mod tests {
         assert_eq!(parsed["net"]["local_trail_corners"], 14);
         assert!(parsed["server_note"].as_str().unwrap().contains("F3 Full"));
         let samples = parsed["history"]["frame_ms"]["samples"].as_array().unwrap();
-        assert_eq!(samples.len(), BUNDLE_SPARKLINE_POINTS);
+        assert_eq!(samples.len(), SeriesSummary::SPARKLINE_POINTS);
     }
 }

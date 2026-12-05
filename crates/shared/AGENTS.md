@@ -21,7 +21,7 @@ it, and what goes on the wire.
 - `params.rs` — `SimParams` (tunable physics), `NetParams` (turn timing), `TickParams` (what the physics reads, derived at the tick length).
 - `constants.rs` — every gameplay number: the defaults, fingerprinted in `PROTOCOL_ID`.
 - `tick_rate.rs` — `TickRate`: seconds to ticks at the session's rate.
-- `components/` — player, trail (rollbackable corners), arena, round (`MatchStatus`, `Score`, `FogRules`).
+- `components/` — player, trail (rollbackable corners), arena, round (`MatchStatus`, `Score` in `Standing`, `FogRules`).
 - `spawn.rs` — safe-spawn search and placement. `math.rs` — rotations, arena walls.
 - `match_rules.rs` — `MatchRules` and `MatchFlow`, the pure match state machine. Outside the sim and `PROTOCOL_ID`.
 - `visibility.rs` — fog of war query (render-only, not in `PROTOCOL_ID`). Spec: `docs/to_handle/fog.md`.

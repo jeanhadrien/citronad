@@ -113,21 +113,22 @@ pub struct Net {
     impairment: Impairment,
     last_step: Instant,
     /// The production server wakes once per tick (`run_per_tick`), so it
-    /// polls inbound packets less often than the clients' 1 ms frames. Zero
-    /// (the default) updates the server every frame, which is the harsher case
-    /// for latency checks; `NETTEST_SERVER_WAIT_US` emulates a loop with that
-    /// wait (the tick in microseconds for the shipped one).
+    /// polls inbound packets less often than the clients' 1 ms frames. The
+    /// default is one tick, like the shipped loop. Zero updates the server on
+    /// every frame, the gentler case for latency checks (commands are read
+    /// sooner); `NETTEST_SERVER_WAIT_US` overrides the wait.
     server_wait: Duration,
     last_server_update: Instant,
 }
 
 /// `NETTEST_SERVER_WAIT_US`: the server loop's wait between updates, in
-/// microseconds (default 0: update on every harness frame).
-fn server_wait_from_env() -> Duration {
+/// microseconds (default: one tick at `hz`, as the shipped server; 0 updates
+/// on every harness frame).
+fn server_wait_from_env(hz: f64) -> Duration {
     std::env::var("NETTEST_SERVER_WAIT_US")
         .ok()
         .and_then(|raw| raw.trim().parse().ok())
-        .map_or(Duration::ZERO, Duration::from_micros)
+        .map_or(Duration::from_secs_f64(1.0 / hz), Duration::from_micros)
 }
 
 impl Net {
@@ -141,7 +142,7 @@ impl Net {
             web: None,
             impairment,
             last_step: Instant::now(),
-            server_wait: server_wait_from_env(),
+            server_wait: server_wait_from_env(shared::TICK_HZ),
             last_server_update: Instant::now(),
         }
     }
@@ -156,7 +157,7 @@ impl Net {
             web: None,
             impairment: Impairment::NONE,
             last_step: Instant::now(),
-            server_wait: server_wait_from_env(),
+            server_wait: server_wait_from_env(hz),
             last_server_update: Instant::now(),
         }
     }
@@ -179,7 +180,7 @@ impl Net {
             web: None,
             impairment: Impairment::NONE,
             last_step: Instant::now(),
-            server_wait: server_wait_from_env(),
+            server_wait: server_wait_from_env(shared::TICK_HZ),
             last_server_update: Instant::now(),
         }
     }
@@ -197,7 +198,7 @@ impl Net {
             web: None,
             impairment: Impairment::NONE,
             last_step: Instant::now(),
-            server_wait: server_wait_from_env(),
+            server_wait: server_wait_from_env(shared::TICK_HZ),
             last_server_update: Instant::now(),
         }
     }
@@ -216,7 +217,7 @@ impl Net {
             web: Some((web_port, cert_hash)),
             impairment,
             last_step: Instant::now(),
-            server_wait: server_wait_from_env(),
+            server_wait: server_wait_from_env(shared::TICK_HZ),
             last_server_update: Instant::now(),
         }
     }

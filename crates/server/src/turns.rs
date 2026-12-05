@@ -17,8 +17,8 @@
 //!   a batch are processed in ascending seq regardless of wire order.
 //! - **schedules.** Execution tick = `max(intended, previous turn's tick +
 //!   interval)`: in order, never closer than the rider's `TurnInterval`,
-//!   early commands wait. A due turn whose rider is still in its
-//!   `TurnCooldown` (the previous one ran late) waits too, so the sim never
+//!   early commands wait. A due turn whose rider's `Drive::cooldown`
+//!   is still running (the previous turn ran late) waits too, so the sim never
 //!   drops a turn the server let through.
 //! - **rejects what cannot be spaced.** A command the interval would push
 //!   more than the late window (`NetParams::late_window_ticks`) past its stamp

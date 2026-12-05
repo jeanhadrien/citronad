@@ -8,6 +8,7 @@ use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
 use shared::{Life, MatchPhase, MatchStatus, Player, Profile};
 
+use super::player::shown_name;
 use super::scoreboard::{ScoreboardShown, draw_scoreboard};
 use super::spectate::Spectator;
 use crate::input::RespawnUi;
@@ -20,7 +21,6 @@ use crate::tui::widgets::{backed, stack, text};
 use crate::tui::{Tui, TuiSet};
 use crate::tutorial::TutorialView;
 
-/// Shown for a rider whose name has not replicated yet.
 /// Joins the parts of the hint line.
 const HINT_SEPARATOR: &str = "  |  ";
 
@@ -155,7 +155,7 @@ pub fn draw_death(
         let watching = spectator
             .target()
             .and_then(|target| watched.get(target).ok())
-            .map(|profile| (profile.name.as_str(), Rgb::from_u32(profile.color.0)));
+            .map(|profile| (shown_name(profile), Rgb::from_u32(profile.color.0)));
         spectate_lines(
             &theme,
             spectator.active(),

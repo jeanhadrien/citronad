@@ -117,6 +117,13 @@ impl WorldSnapshot {
     }
 }
 
+/// Set by a runner that only knows one rider's [`Drive`]: a networked client
+/// receives it for its own rider alone, the others carry the default. The
+/// builder then forecasts every other rider from its replicated [`SpeedMult`]
+/// and a full rubber instead of those defaults. Absent: every `Drive` is real.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct OwnDriveOnly(pub Entity);
+
 /// Builds a snapshot from the live ECS. Reads `Pose/Trail/Life/Drive/SpeedMult`
 /// of the riders and `WallSegments/SimParams/ArenaSize/TurnInterval` of the
 /// arena; the target multiplier is required so forecasting matches the sim's
@@ -125,6 +132,7 @@ impl WorldSnapshot {
 pub struct WorldSnapshotBuilder<'w, 's> {
     /// The session's tick rate; the compiled one when absent (lab, tests).
     rate: Option<Res<'w, shared::TickRate>>,
+    own_drive: Option<Res<'w, OwnDriveOnly>>,
     arena: Query<
         'w,
         's,
@@ -167,17 +175,27 @@ impl WorldSnapshotBuilder<'_, '_> {
         let riders = self
             .riders
             .iter()
-            .map(|(entity, pose, trail, life, drive, speed)| RiderSnapshot {
-                id: entity.to_bits(),
-                pos: pose.position,
-                dir: pose.heading,
-                trail: trail.clone(),
-                alive: life.alive,
-                rubber: drive.rubber,
-                speed_mult: speed.0,
-                target_speed_mult: drive.target_speed,
-                cooldown: drive.cooldown,
-                interval,
+            .map(|(entity, pose, trail, life, drive, speed)| {
+                let known = self.own_drive.as_ref().is_none_or(|own| own.0 == entity);
+                // Unknown `Drive`: cruise at the speed it shows, with full
+                // rubber and a turn ready.
+                let (rubber, target_speed_mult, cooldown) = if known {
+                    (drive.rubber, drive.target_speed, drive.cooldown)
+                } else {
+                    (physics.base_rubber, speed.0, 0)
+                };
+                RiderSnapshot {
+                    id: entity.to_bits(),
+                    pos: pose.position,
+                    dir: pose.heading,
+                    trail: trail.clone(),
+                    alive: life.alive,
+                    rubber,
+                    speed_mult: speed.0,
+                    target_speed_mult,
+                    cooldown,
+                    interval,
+                }
             })
             .collect();
         WorldSnapshot::new(walls, riders, tick).with_params(physics, size)
