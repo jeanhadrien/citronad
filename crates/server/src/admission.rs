@@ -225,6 +225,10 @@ pub(crate) fn handle_hello(
     mut admitted: Local<u64>,
     mut commands: Commands,
 ) {
+    // Runs every frame; the name lists below are built only for a waiting link.
+    if pending.is_empty() {
+        return;
+    }
     // What a hello must carry: the build, mixed with the session's rate.
     let expected =
         shared::protocol::session_protocol_id(rate.map_or(shared::TICK_HZ, |rate| rate.hz()));

@@ -55,6 +55,10 @@ write_files:
 
 runcmd:
   - mkdir -p /home/citronad
+  # The server reads its UDP socket once per tick (Lightyear's socket buffer is
+  # not configurable), so the kernel buffer must hold a tick of traffic from a
+  # full room; 1 MiB is 4x the usual 208 KiB default. Set before the rooms start.
+  - sysctl -w net.core.rmem_default=1048576
   - systemctl daemon-reload
   # One unit per room, 0..citronad-rooms-1. A missing or out-of-range count
   # starts nothing, so the deploy check fails instead of running a wrong fleet.

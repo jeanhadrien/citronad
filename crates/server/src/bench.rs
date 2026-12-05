@@ -9,7 +9,7 @@
 //! before `First` to one after `Last`, only while a round is being played.
 //! `update/*` are the iterations that ran at least one fixed tick; `busy` is
 //! the share of the wall time spent in iterations (the main thread's load,
-//! the 1 ms pause excluded); `tick/*` and `bots/tick/*` are the per-tick figures
+//! the wait for the next tick excluded); `tick/*` and `bots/tick/*` are the per-tick figures
 //! `stats` already collects (one fixed tick; the bots' `drive_with`).
 //!
 //! Wall-clock timing here measures the runner, never feeds the simulation.

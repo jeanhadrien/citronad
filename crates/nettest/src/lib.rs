@@ -112,10 +112,11 @@ pub struct Net {
     web: Option<(u16, String)>,
     impairment: Impairment,
     last_step: Instant,
-    /// The production server loop sleeps between updates (`main.rs`), so it
+    /// The production server wakes once per tick (`run_per_tick`), so it
     /// polls inbound packets less often than the clients' 1 ms frames. Zero
-    /// (the default) updates the server every frame; `NETTEST_SERVER_WAIT_US`
-    /// emulates a loop with that wait.
+    /// (the default) updates the server every frame, which is the harsher case
+    /// for latency checks; `NETTEST_SERVER_WAIT_US` emulates a loop with that
+    /// wait (the tick in microseconds for the shipped one).
     server_wait: Duration,
     last_server_update: Instant,
 }

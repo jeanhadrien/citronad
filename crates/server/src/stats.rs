@@ -97,8 +97,9 @@ pub const STATS_PERIOD_SECS: f64 = 1.0;
 /// buffers without bound.
 const SAMPLE_PERIODS: usize = 4;
 
-/// Main loop runs at ~1 kHz under `LOOP_WAIT = 1 ms`, so `post_ms` needs a
-/// higher sample cap than `tick_ms`.
+/// The main loop runs one frame per tick (`run_per_tick`), but a frame that
+/// ran no tick still posts, and a catch-up burst posts back to back: `post_ms`
+/// keeps a higher sample cap than `tick_ms`.
 const POST_SAMPLE_CAP: usize = 4_096;
 
 /// Number of recent anomaly events kept in [`ServerStats::recent_anomalies`].

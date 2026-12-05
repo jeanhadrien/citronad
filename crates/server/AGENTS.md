@@ -21,7 +21,7 @@ match, seat bots, announce to the lobby, report ranked results.
 
 ## Map
 
-- `lib.rs` — `new_app` and `add_game`, the one way to build a server (`main.rs` and `embedded`); `add_core` places each system in a `game::GameSet`.
+- `lib.rs` — `new_app` (its runner wakes once per fixed tick, `run_per_tick`) and `add_game`, the one way to build a server (`main.rs` and `embedded`); `add_core` places each system in a `game::GameSet`.
 - `main.rs` — telemetry, logging, env, announcer, web, ranked, signals.
 - `admission`, `session`, `turns` (sequenced commands, acks; timing from the Arena's `NetParams`), `budget` (per-link abuse limits).
 - `replicate` — observers adding the network to what `game` spawns (keyed on `Seated`, never on the absence of `Human`).

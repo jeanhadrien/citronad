@@ -411,24 +411,32 @@ late, 2 beyond the window and rejected (a second run: max +19, 1 rejected);
 rollbacks. The headline: a lost packet used to delay every later turn by about
 one resend round (13-23 ticks at 150 ms RTT); it now costs nothing visible.
 
-Server loop wait (`LOOP_WAIT` in `server/src/main.rs`; the table above is the
-harness updating the server every ~1 ms, which equals the shipped 1 ms wait).
-`NETTEST_SERVER_WAIT_US` emulates other waits in `measure.rs`; idle CPU is the
-release server binary with bots and no players on a Windows dev box (20 s
-sample; the VM's flat-out loop was 160%):
+Server loop wait. Decision: the server wakes once per fixed tick, at deadlines
+aligned to the fixed timestep (`run_per_tick` in `server/src/lib.rs`), so each
+frame runs one `FixedUpdate`. It no longer polls at 1 kHz. Reasons: turn
+commands are consumed only at the tick; the server sends nothing between ticks
+and never sends ack-only packets, so packet-ack RTT samples already include the
+wait for the next tick's outgoing packet; replication goes out on tick frames
+only; the UDP socket is drained until `WouldBlock` each frame, so the OS receive
+buffer only has to hold one tick of traffic (the GCE deploy raises
+`net.core.rmem_default`). Only a first reply (hello, chat, turn ack) can wait up
+to one tick. The per-frame overhead of the 1 ms loop (every schedule and every
+link's transport work, ~1000 times a second) dominated server CPU.
+
+Evidence from the earlier 1 ms loop (`NETTEST_SERVER_WAIT_US` emulates a wait in
+`measure.rs`; set it to the tick in microseconds for the shipped behaviour; idle
+CPU is the release server binary with bots and no players on a Windows dev box,
+20 s sample; the VM's flat-out loop was 160%). The arrival margin counts server
+ticks, which catch up, so it barely moves with the wait:
 
 | Wait | Idle CPU (% of a core) | 0 ms RTT arrival margin min / p50 | 250 ms RTT min / p50 |
 |------|------------------------|-----------------------------------|----------------------|
 | none (flat out) | 98 | same as 1 ms (the old harness) | same as 1 ms |
-| 1 ms (shipped) | 2.2 | -4 / -4 | -12 / -8 |
+| 1 ms (old) | 2.2 | -4 / -4 | -12 / -8 |
 | 2 ms | 2.7 | -4 / -4 | -11 / -8 |
 | 8.33 ms (1 tick) | 1.3 | -5 / -4 | -13 / -9 |
 
-The arrival margin barely moves (it counts server ticks, which catch up), but
-it does not capture the extra round-trip delay: a message waits up to one wait
-period before it is read and the reply up to one before it is sent, so a 1-tick
-wait costs up to ~8 ms of RTT while 1 ms costs up to ~2 ms. CPU differences
-between 1 ms and 8.33 ms are about 1% of a core, so 1 ms is the pick.
+The table above these rows is from the harness updating the server every ~1 ms.
 
 One run per row (three for the 3% profile), unseeded conditioner, so lossy and
 jittery rows vary from run to run; the conditioner drops packets independently,

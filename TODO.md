@@ -12,6 +12,7 @@ Free-to-edit list of things to do or keep in mind. Agents may write here.
 
 - JH: headless mode for profiling client
 - AGENT: micro-benchmark
+- AGENT: Server CPU: in a server profile (8 humans + 1 bot, 120 Hz, Windows), `RtlQueryPerformanceCounter` / `Instant::now` was the #1 self-time symbol, about 11% of active CPU. The known per-frame callers (Bevy time, the runner, Lightyear `TimerGauge` with the `metrics` feature, ping/pong, UDP receive, `stats.rs`) look too few to explain it. Find the real callers with samply's inverted call tree.
 
 ## Bots: design rules to keep
 

@@ -30,27 +30,79 @@ pub mod turns;
 pub mod web;
 
 use ::game::GameSet;
+use bevy::app::PluginsState;
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 use core::time::Duration;
 use lightyear::prelude::server::*;
 use lightyear::prelude::{LinkSystems, MessageSystems};
 use lightyear_transport::plugin::TransportSystems;
+use std::time::Instant;
 
-/// Pause between main-loop iterations. Packets are read (and replies sent)
-/// only once per iteration, so this bounds the polling latency added to every
-/// message: 1 ms is 0.12 of a tick, in exchange for an idle cost of about 1-2%
-/// of a core, where the flat-out loop burned 100%+ (measured in
-/// `docs/specs/netcode-design.md`). Waiting a full tick (8.3 ms) saves nothing
-/// measurable and adds up to a tick of latency each way.
-const LOOP_WAIT: Duration = Duration::from_millis(1);
+/// How many ticks the loop may be late before it stops catching up and drops
+/// the backlog (the game then runs slower than real time instead of spiralling).
+const MAX_CATCH_UP_TICKS: u32 = 4;
 
-/// A headless app that paces its main loop (`LOOP_WAIT`; the default runner
-/// spins flat out and burns a whole core doing nothing). Add logging to it
-/// before [`add_game`] when the caller owns the process.
+/// A headless app that wakes once per fixed tick (see [`run_per_tick`]; the
+/// default runner spins flat out and burns a whole core doing nothing). Add
+/// logging to it before [`add_game`] when the caller owns the process.
 pub fn new_app() -> App {
     let mut app = App::new();
-    app.add_plugins(MinimalPlugins.set(bevy::app::ScheduleRunnerPlugin::run_loop(LOOP_WAIT)));
+    app.add_plugins(
+        MinimalPlugins
+            .build()
+            .disable::<bevy::app::ScheduleRunnerPlugin>(),
+    );
+    app.set_runner(run_per_tick);
     app
+}
+
+/// The server's main loop: one frame per fixed tick, woken at the deadlines
+/// `start + k * tick`, so every frame runs exactly one `FixedUpdate`.
+///
+/// Why not poll faster: turn commands are consumed only at the tick, the
+/// server sends nothing between ticks (replication goes out on tick frames, and
+/// it never sends ack-only packets, so the acks that feed the RTT estimate
+/// already wait for the next tick), and a UDP socket is drained to the end on
+/// every frame, so an OS buffer holds one tick of traffic. Only a first reply
+/// (hello, chat, turn ack) may wait up to one tick. Polling at 1 kHz bought
+/// nothing and its per-frame overhead dominated the server's CPU.
+///
+/// The clock is fed by hand, one tick per frame, so scheduler jitter cannot
+/// make a frame run zero ticks and the next two. The tick is read from the
+/// app's `Time<Fixed>` each frame (the session's rate, not the compiled one).
+/// A late frame is followed by frames without a wait, up to
+/// [`MAX_CATCH_UP_TICKS`] behind; beyond that the backlog is dropped.
+fn run_per_tick(mut app: App) -> AppExit {
+    // The embedded host has built its plugins already (`listening`).
+    if app.plugins_state() != PluginsState::Cleaned {
+        while app.plugins_state() == PluginsState::Adding {
+            bevy::tasks::tick_global_task_pools_on_main_thread();
+        }
+        app.finish();
+        app.cleanup();
+    }
+
+    let mut deadline = Instant::now();
+    let mut fed = Duration::ZERO;
+    loop {
+        let tick = app.world().resource::<Time<Fixed>>().timestep();
+        if tick != fed {
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(tick));
+            fed = tick;
+        }
+        app.update();
+        if let Some(exit) = app.should_exit() {
+            return exit;
+        }
+        deadline += tick;
+        let now = Instant::now();
+        if let Some(wait) = deadline.checked_duration_since(now) {
+            std::thread::sleep(wait);
+        } else if now - deadline > tick * MAX_CATCH_UP_TICKS {
+            deadline = now;
+        }
+    }
 }
 
 /// The game a config describes, listening on `bind` over UDP: [`add_core`]
@@ -283,4 +335,41 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
 pub fn add_web(app: &mut App, endpoint: web::WebEndpoint) {
     web::add_observers(app);
     app.insert_resource(endpoint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// Every frame after the first runs exactly one fixed tick at the app's own rate, and the
+    /// loop ends on `AppExit`.
+    #[test]
+    fn runner_runs_one_tick_per_frame_and_exits() {
+        const FRAMES: u32 = 12;
+        let tick = Duration::from_millis(10);
+        let (frames, ticks) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+        let mut app = new_app();
+        app.insert_resource(Time::<Fixed>::from_duration(tick));
+        let counter = ticks.clone();
+        app.add_systems(FixedUpdate, move || {
+            counter.fetch_add(1, Relaxed);
+        });
+        let counter = frames.clone();
+        app.add_systems(Update, move |mut exit: MessageWriter<AppExit>| {
+            if counter.fetch_add(1, Relaxed) + 1 == FRAMES {
+                exit.write(AppExit::Success);
+            }
+        });
+        let started = Instant::now();
+        assert_eq!(app.run(), AppExit::Success);
+        assert_eq!(frames.load(Relaxed), FRAMES);
+        // Bevy's first frame only starts the clock.
+        assert_eq!(ticks.load(Relaxed), FRAMES - 1);
+        assert!(
+            started.elapsed() >= tick * (FRAMES - 1),
+            "frames are paced by the tick"
+        );
+    }
 }
