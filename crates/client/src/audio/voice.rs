@@ -455,6 +455,7 @@ struct Rider {
     speed: &'static SpeedMult,
     grinding: &'static Grinding,
     colliding: &'static IsColliding,
+    /// Only the own rider's is real; a remote rider's is the default.
     drive: &'static Drive,
     profile: &'static Profile,
     own: Has<LocalRider>,

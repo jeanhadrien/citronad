@@ -363,6 +363,21 @@ impl TestClient {
         self.app.world().get::<shared::Grinding>(rider).copied()
     }
 
+    /// The rider `player_id`'s [`shared::Drive`] as this client sees it. Only the
+    /// owner's server value reaches a client, so a remote rider reads the
+    /// default.
+    pub fn drive_of(&mut self, player_id: &str) -> Option<shared::Drive> {
+        let rider = self.rider_entity(player_id)?;
+        self.app.world().get::<shared::Drive>(rider).copied()
+    }
+
+    /// The rider `player_id`'s [`shared::SpeedMult`] as this client sees it:
+    /// predicted for its own rider, replicated for the others.
+    pub fn speed_of(&mut self, player_id: &str) -> Option<shared::SpeedMult> {
+        let rider = self.rider_entity(player_id)?;
+        self.app.world().get::<shared::SpeedMult>(rider).copied()
+    }
+
     pub fn rider_alive(&mut self) -> bool {
         let world = self.app.world_mut();
         let mut query = world.query_filtered::<&Life, (With<Predicted>, With<Controlled>)>();

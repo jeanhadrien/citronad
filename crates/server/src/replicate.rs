@@ -9,9 +9,57 @@
 //! in. The arena is replicated where `systems` spawns it.
 
 use bevy::prelude::*;
+use bevy_replicon::prelude::{AppVisibilityExt, SingleComponent, VisibilityFilter};
 use game::rider::Seated;
 use lightyear::prelude::*;
-use shared::MatchStatus;
+use shared::{Braking, Drive, Grinding, MatchStatus, SpeedMult};
+
+/// Stands in for the filters' client component: no link ever has it, so
+/// replicon asks the filters with `None` and they decide on the link alone.
+#[derive(Component)]
+#[component(immutable)]
+pub struct NoLinkComponent;
+
+/// Which links get a rider's [`Drive`]: only its owner, none for a bot
+/// (`None`). `Drive` is the owner's predicted state; nobody else reads it.
+/// Its `Entity` is the owner's link, the one `ControlledBy` names. Lightyear
+/// hides `Predicted`/`Interpolated`/`Controlled` per link by its own bits;
+/// replicon combines the bits, so the two do not clash.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[component(immutable)]
+pub struct DriveFor(pub Option<Entity>);
+
+impl VisibilityFilter for DriveFor {
+    type ClientComponent = NoLinkComponent;
+    type Scope = SingleComponent<Drive>;
+
+    fn is_visible(&self, client: Entity, _: Option<&NoLinkComponent>) -> bool {
+        self.0 == Some(client)
+    }
+}
+
+/// Which link does not get a human rider's tick outputs ([`Grinding`],
+/// [`Braking`], [`SpeedMult`]). Its owner recomputes them in its prediction;
+/// the server's value would overwrite that with a past one. A bot has no
+/// such link, so it carries no filter and everyone gets them.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[component(immutable)]
+pub struct OutputsNotFor(pub Entity);
+
+impl VisibilityFilter for OutputsNotFor {
+    type ClientComponent = NoLinkComponent;
+    type Scope = (Grinding, Braking, SpeedMult);
+
+    fn is_visible(&self, client: Entity, _: Option<&NoLinkComponent>) -> bool {
+        self.0 != client
+    }
+}
+
+/// Register the rider filters. Call after the protocol is registered.
+pub fn add_visibility_filters(app: &mut App) {
+    app.add_visibility_filter::<DriveFor>()
+        .add_visibility_filter::<OutputsNotFor>();
+}
 
 /// The match's status entity goes to every client.
 pub fn replicate_status(add: On<Add, MatchStatus>, mut commands: Commands) {
@@ -28,6 +76,8 @@ pub fn replicate_riders(add: On<Add, Seated>, mut commands: Commands) {
     commands.entity(add.entity).insert((
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),
+        // Nobody predicts a bot: no client needs its `Drive`.
+        DriveFor(None),
     ));
 }
 

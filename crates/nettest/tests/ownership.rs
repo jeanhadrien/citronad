@@ -135,6 +135,51 @@ fn grinding_names_the_trail_owner_in_each_clients_world() {
     assert!(seen, "Bob's grind as Ann and Bob see it: {views:?}");
 }
 
+/// A rider's `Drive` reaches its owner only; its tick outputs (here the speed
+/// multiplier) reach the others. Bob grinds Ann's trail, so his target speed
+/// and speed multiplier rise above the defaults; Cy joins late.
+#[test]
+fn drive_goes_to_the_owner_and_tick_outputs_to_the_others() {
+    let _guard = serial();
+    let mut net = Net::new(Impairment::NONE);
+    let a = net.add_client_with("Ann", |_| {});
+    let b = net.add_client_with("Bob", |_| {});
+    assert!(playing(&mut net, &[a, b]));
+    let ann = net.server.player_id_named("Ann").expect("Ann's rider");
+    let bob = net.server.player_id_named("Bob").expect("Bob's rider");
+    net.server.place_rider(&ann, Vec2::new(0.0, 0.0), Vec2::X);
+    net.server.set_trail(&ann, vec![Vec2::new(-700.0, 0.0)]);
+    net.server
+        .place_rider(&bob, Vec2::new(-600.0, 0.5 * shared::GRIND_RANGE), Vec2::X);
+
+    let fast = shared::Drive::default().target_speed;
+    let c = net.add_client_with("Cy", |_| {});
+    assert!(playing(&mut net, &[c]));
+    let sped_up = |net: &mut Net| {
+        net.clients[b]
+            .drive_of(&bob)
+            .is_some_and(|d| d.target_speed > fast)
+            && [a, c].iter().all(|&i| {
+                net.clients[i]
+                    .speed_of(&bob)
+                    .is_some_and(|s| s.0 > shared::SpeedMult::base().0)
+            })
+    };
+    assert!(
+        net.run_until(WAIT, sped_up),
+        "Bob's speed-up never showed on his client (Drive) and on the others (SpeedMult)"
+    );
+    // Settled: the others never got Bob's Drive, so they still read the default.
+    net.run_server_ticks(30);
+    for i in [a, c] {
+        assert_eq!(
+            net.clients[i].drive_of(&bob),
+            Some(shared::Drive::default()),
+            "client {i} must not receive Bob's Drive"
+        );
+    }
+}
+
 #[test]
 fn simultaneous_udp_joins_keep_ownership() {
     let _guard = serial();

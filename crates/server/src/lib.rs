@@ -195,6 +195,7 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     });
     // Register components + input type so protocol checksums match.
     shared::protocol::register_protocol(app);
+    replicate::add_visibility_filters(app);
 
     app.insert_resource(systems::UdpBind(bind));
     // New client observer — runs after RawConnectionPlugin sets up Connected + ClientOf.

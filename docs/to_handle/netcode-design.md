@@ -139,6 +139,12 @@ is a "connection" as soon as one packet arrives (see `NETWORK.md`). Lightyear
 - `SimulationRole::Server` advances all players; the client role advances only
   `Predicted` players. Owning human clients predict their rider; other humans and
   bots use interpolation.
+- Per-client components (`server/src/replicate.rs`, replicon visibility filters
+  keyed on the owner's link): `Drive` goes only to the rider's owner (a bot's
+  to nobody); `Grinding`, `Braking` and `SpeedMult` go to every client but the
+  owner, whose prediction recomputes them (the server's older value would
+  overwrite the local one). A client therefore reads a default `Drive` on any
+  rider but its own. Covered by `nettest/tests/ownership.rs`.
 - `Trail(Vec<DVec2>)` is player-owned state holding only what a client cannot
   infer: an anchor and the turn corners, oldest first. Corners and `Position`
   are `f64` (the rubber approach closes in by steps below `f32`'s

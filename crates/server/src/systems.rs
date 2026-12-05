@@ -144,6 +144,10 @@ pub(crate) fn spawn_human(
             PredictionTarget::to_clients(NetworkTarget::Single(peer)),
             // All other clients interpolate it.
             InterpolationTarget::to_clients(NetworkTarget::AllExceptSingle(peer)),
+            // Its `Drive` goes to the owner only; the owner's prediction
+            // computes the tick outputs itself, so those go to the others.
+            crate::replicate::DriveFor(Some(link)),
+            crate::replicate::OutputsNotFor(link),
             // Routes this client's inputs to this entity's ActionState.
             ControlledBy {
                 owner: link,
