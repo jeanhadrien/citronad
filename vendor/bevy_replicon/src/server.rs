@@ -12,7 +12,8 @@ use core::time::Duration;
 use bevy::{
     ecs::{
         archetype::Archetypes,
-        change_detection::{CheckChangeTicks, Tick},
+        change_detection::{CheckChangeTicks, ComponentTicks, Tick},
+        component::ComponentId,
         entity::{Entities, EntityHash, EntityHashMap},
         intern::Interned,
         schedule::ScheduleLabel,
@@ -30,7 +31,7 @@ use crate::{
     prelude::*,
     server::{
         replicated_archetypes::ReplicatedArchetypes,
-        replication_messages::{mutations::MutationsSplit, serialized_data::ErasedComponent},
+        replication_messages::{mutations::MutationsSplit, serialized_data::{CachedComponent, ErasedComponent}},
         visibility::registry::FilterRegistry,
     },
     shared::{
@@ -42,7 +43,7 @@ use crate::{
                 ComponentIndex, ReplicationRegistry, component_mask::ComponentMask,
                 ctx::SerializeCtx,
             },
-            rules::ReplicationRules,
+            rules::{ReplicationRules, component::ComponentRule},
             storage::ReplicationStorage,
             track_mutate_messages::TrackMutateMessages,
             visibility::VisibilityScope,
@@ -645,17 +646,26 @@ fn collect_changes(
 ) -> Result<()> {
     replicated_archetypes.update(archetypes, &rules);
 
+    // CITRONAD PATCH: per-entity client lookups (visibility, entity ticks, priority) are done once
+    // per (entity, client) instead of once per (entity, component, client), and unchanged or
+    // `Once` components bail out before any priority lookup. Component data is fetched once per
+    // entity and clients are collected once per run (upstream 0.45 "skip entities that didn't
+    // change early", "avoid priority lookups for ... unchanged, and Once mutations", "caching
+    // client component lookups").
+    let mut clients: Vec<_> = clients.iter_mut().collect();
+    let mut entity_components: Vec<EntityComponent> = Vec::new();
+    // Per client: whether the entity is hidden from it and whether it is new for it.
+    let mut client_flags: Vec<(bool, bool)> = Vec::new();
+
     for replicated_archetype in replicated_archetypes.iter() {
         // SAFETY: all IDs from replicated archetypes obtained from real archetypes.
         let archetype = unsafe { archetypes.get(replicated_archetype.id).unwrap_unchecked() };
 
         for entity in archetype.entities() {
+            let entity_id = entity.id();
             let mut entity_range = None;
-            for (_, mut updates, mut mutations, ..) in &mut clients {
-                updates.start_entity_changes();
-                mutations.start_entity();
-            }
 
+            entity_components.clear();
             for &(rule, storage) in &replicated_archetype.components {
                 let (component_index, component_id, fns) = registry.get(rule.fns_id);
 
@@ -669,64 +679,97 @@ fn collect_changes(
                     )
                 };
 
-                // SAFETY: `fns` and `ptr` were created for the same component type.
-                let mut component = unsafe { ErasedComponent::new(fns, ptr, rule.fns_id) };
-
-                let mut ctx = SerializeCtx {
-                    entity: entity.id(),
+                entity_components.push(EntityComponent {
+                    rule,
+                    component_index,
                     component_id,
-                    last_changed: ticks.changed,
-                    server_tick: **server_tick,
-                    diff_cursor: None,
-                    type_registry: &type_registry,
-                    storage: &mut replication_storage,
-                };
+                    ticks,
+                    // SAFETY: `fns` and `ptr` were created for the same component type.
+                    component: unsafe { ErasedComponent::new(fns, ptr, rule.fns_id) },
+                    cached: None,
+                });
+            }
 
-                let mut cached_component = None;
-                for (client, mut updates, mut mutations, client_ticks, priority, visibility) in
-                    &mut clients
-                {
-                    if visibility
-                        .get(entity.id())
-                        .is_component_hidden(&filter_registry, component_index)
+            client_flags.clear();
+            for (client, updates, mutations, client_ticks, priority, visibility) in
+                clients.iter_mut()
+            {
+                updates.start_entity_changes();
+                mutations.start_entity();
+
+                let hidden = visibility.get(entity_id);
+                let entity_hidden = !hidden.is_empty() && hidden.is_hidden(&filter_registry);
+                let entity_ticks = client_ticks.entities.get(&entity_id);
+                client_flags.push((entity_hidden, entity_ticks.is_none()));
+                if entity_hidden {
+                    // Entity filters hide every component.
+                    continue;
+                }
+
+                // Looked up on first use only.
+                let mut base_priority = None;
+
+                for component in entity_components.iter_mut() {
+                    let rule = component.rule;
+                    let component_index = component.component_index;
+                    if !hidden.is_empty()
+                        && hidden.is_component_hidden(&filter_registry, component_index)
                     {
                         continue;
                     }
 
-                    if let Some(entity_ticks) = client_ticks.entities.get(&entity.id())
+                    if let Some(entity_ticks) = entity_ticks
                         && entity_ticks.components.contains(component_index)
                     {
-                        let base_priority = priority.get(&entity.id()).copied().unwrap_or(1.0);
+                        // Cheap checks first: most components don't change in a given tick.
+                        if rule.mode == ReplicationMode::Once
+                            || !component
+                                .ticks
+                                .is_changed(entity_ticks.system_tick, **change_tick)
+                        {
+                            continue;
+                        }
+
+                        let base_priority = *base_priority.get_or_insert_with(|| {
+                            priority.get(&entity_id).copied().unwrap_or(1.0)
+                        });
 
                         let tick_diff = **server_tick - entity_ticks.server_tick;
-                        if rule.mode != ReplicationMode::Once
-                            && base_priority * tick_diff as f32 >= 1.0
-                            && ticks.is_changed(entity_ticks.system_tick, **change_tick)
-                        {
+                        if base_priority * tick_diff as f32 >= 1.0 {
                             trace!(
                                 "writing `{:?}` mutation for `{}` for client `{client}`",
                                 rule.fns_id,
-                                entity.id(),
+                                entity_id,
                             );
 
                             if !mutations.entity_added() {
-                                let graph_index = related_entities.graph_index(entity.id());
-                                let entity_range = serialized
-                                    .write_cached_entity(&mut entity_range, entity.id())?;
-                                mutations.add_entity(entity.id(), graph_index, entity_range);
+                                let graph_index = related_entities.graph_index(entity_id);
+                                let entity_range =
+                                    serialized.write_cached_entity(&mut entity_range, entity_id)?;
+                                mutations.add_entity(entity_id, graph_index, entity_range);
                             }
+
+                            let mut ctx = SerializeCtx {
+                                entity: entity_id,
+                                component_id: component.component_id,
+                                last_changed: component.ticks.changed,
+                                server_tick: **server_tick,
+                                diff_cursor: None,
+                                type_registry: &type_registry,
+                                storage: &mut replication_storage,
+                            };
 
                             let diff_cursor = entity_ticks.diff_cursor(component_index);
                             let component_range = if diff_cursor.is_none() {
                                 // Cache only full component snapshots.
                                 serialized.write_cached_component(
                                     &mut ctx,
-                                    &mut cached_component,
-                                    &mut component,
+                                    &mut component.cached,
+                                    &mut component.component,
                                 )?
                             } else {
                                 ctx.diff_cursor = diff_cursor;
-                                serialized.write_component(&mut ctx, &mut component)?
+                                serialized.write_component(&mut ctx, &mut component.component)?
                             };
                             // CITRONAD PATCH: record the cursor of snapshots too (upstream 5ee7397d).
                             if let Some(cursor) = ctx.diff_cursor.take() {
@@ -738,18 +781,28 @@ fn collect_changes(
                         trace!(
                             "writing `{:?}` insertion for `{}` for client `{client}`",
                             rule.fns_id,
-                            entity.id(),
+                            entity_id,
                         );
 
                         if !updates.changed_entity_added() {
                             let entity_range =
-                                serialized.write_cached_entity(&mut entity_range, entity.id())?;
+                                serialized.write_cached_entity(&mut entity_range, entity_id)?;
                             updates.add_changed_entity(entity_range);
                         }
+
+                        let mut ctx = SerializeCtx {
+                            entity: entity_id,
+                            component_id: component.component_id,
+                            last_changed: component.ticks.changed,
+                            server_tick: **server_tick,
+                            diff_cursor: None,
+                            type_registry: &type_registry,
+                            storage: &mut replication_storage,
+                        };
                         let component_range = serialized.write_cached_component(
                             &mut ctx,
-                            &mut cached_component,
-                            &mut component,
+                            &mut component.cached,
+                            &mut component.component,
                         )?;
                         updates.add_inserted_component(
                             component_range,
@@ -760,29 +813,26 @@ fn collect_changes(
                 }
             }
 
-            for (client, mut updates, mut mutations, mut ticks, _, visibility) in &mut clients {
-                if visibility.get(entity.id()).is_hidden(&filter_registry) {
+            let entity_removed = removal_buffer.contains_key(&entity_id);
+            for ((client, updates, mutations, ticks, ..), &(entity_hidden, new_for_client)) in
+                clients.iter_mut().zip(&client_flags)
+            {
+                if entity_hidden {
                     continue;
                 }
 
-                let entity_ticks = ticks.entities.entry(entity.id());
-                let new_for_client = matches!(entity_ticks, Entry::Vacant(_));
-                if new_for_client
-                    || updates.changed_entity_added()
-                    || removal_buffer.contains_key(&entity.id())
-                {
+                if new_for_client || updates.changed_entity_added() || entity_removed {
                     // If there is any insertion, removal, or it's a new entity for a client, include all mutations
                     // into update message and bump the last acknowledged tick to keep entity updates atomic.
                     if mutations.entity_added() {
                         trace!(
-                            "merging mutations for `{}` with updates for client `{client}`",
-                            entity.id()
+                            "merging mutations for `{entity_id}` with updates for client `{client}`"
                         );
-                        updates.take_added_entity(&mut mutations);
+                        updates.take_added_entity(mutations);
                     }
 
                     update_ticks(
-                        entity_ticks,
+                        ticks.entities.entry(entity_id),
                         **change_tick,
                         **server_tick,
                         updates.take_changed_components(),
@@ -791,11 +841,11 @@ fn collect_changes(
                 }
 
                 if new_for_client && !updates.changed_entity_added() {
-                    trace!("writing empty `{}` for client `{client}`", entity.id());
+                    trace!("writing empty `{entity_id}` for client `{client}`");
 
                     // Force-write new entity even if it doesn't have any components.
                     let entity_range =
-                        serialized.write_cached_entity(&mut entity_range, entity.id())?;
+                        serialized.write_cached_entity(&mut entity_range, entity_id)?;
                     updates.add_changed_entity(entity_range);
                 }
             }
@@ -805,6 +855,17 @@ fn collect_changes(
     removal_buffer.clear();
 
     Ok(())
+}
+
+/// Per-entity component data fetched once and shared by all clients.
+// CITRONAD PATCH: new type.
+struct EntityComponent<'a> {
+    rule: ComponentRule,
+    component_index: ComponentIndex,
+    component_id: ComponentId,
+    ticks: ComponentTicks,
+    component: ErasedComponent<'a>,
+    cached: Option<CachedComponent>,
 }
 
 fn update_ticks(
