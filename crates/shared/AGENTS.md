@@ -1,6 +1,6 @@
 # `shared/` — rules of the game and wire protocol
 
-Root rules: `../../AGENTS.md`. Gameplay rules: `docs/to_handle/core-gameplay-mechanics.md` (normative). Wire contract: `docs/to_handle/netcode-design.md`.
+Root rules: `../../AGENTS.md`. Gameplay rules: `docs/specs/gameplay/mechanics.md` (normative). Netcode spec: `docs/specs/netcode.md` (normative).
 
 ## Purpose
 
@@ -47,6 +47,9 @@ it, and what goes on the wire.
   per rider, so state that changes together lives together (`Pose`, `Life`,
   `Drive`, `Profile`, `Standing`). A new rider field joins the group with the
   same cadence and prediction need before it becomes a component of its own.
+- **Change detection is bandwidth:** replicon sends every component change
+  detection flags, so sim systems write replicated state with `set_if_neq`,
+  never an unconditional write through `Mut`.
 - **Trail diffs:** on the server, `simulate_players` changes a replicated rider's
   `Trail` only through `apply_diff` (`TrailDiff`). Any other write to it in the
   tick resets replicon's diff history and sends a snapshot: keep new writers to

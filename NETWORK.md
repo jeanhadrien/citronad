@@ -1,9 +1,9 @@
 # Netcode and operations backlog
 
-This file
-lists only what is **open**. What is implemented, how it works and the measured
-numbers are in `docs/to_handle/netcode-design.md`; the headless harness is
-`crates/nettest` (`cargo nextest run -p citronad-nettest`; arrival measurements with
+This file lists what is **open**, plus the measurements behind the current
+netcode (at the end). The rules are `docs/specs/netcode.md`; the headless
+harness is `crates/nettest` (`cargo nextest run -p citronad-nettest`; arrival
+measurements with
 `cargo test -p citronad-nettest --test measure -- --ignored --nocapture`).
 
 ## Needs a decision from JH
@@ -100,8 +100,8 @@ numbers are in `docs/to_handle/netcode-design.md`; the headless harness is
   turn verdicts, connect results, time to admission, session length,
   disconnect reasons; fields in `PRIVACY.md`). Still open: the structured
   tracing above.
-- [ ] Presentation and capacity: render smoothing exists (see
-  `docs/to_handle/netcode-design.md`), but its feel under real jitter and loss is
+- [ ] Presentation and capacity: render smoothing exists
+  (`crates/client/src/render/smooth.rs`), but its feel under real jitter and loss is
   unmeasured and opponent trail tails still step at snapshot rate. Still to do:
   rollback cost and brute-force collision
   scans at the intended player count; declared player cap, bandwidth and
@@ -133,3 +133,52 @@ Wireshark for packet shape, `proptest` for command sequences, and a CI
 workflow running the bounded nettest matrix. A broader scheduled matrix
 (RTT 30-250 ms, jitter 0-50 ms, loss 0-5%, outages 100-500 ms, 30-144 FPS)
 should be a small representative set, not the Cartesian product.
+
+## Measurements
+
+### Turn arrival margin
+
+Server tick at receipt minus the client's intended tick, for the first copy
+to arrive. A command is on time while this is <= -1 (the receipt tick is
+already simulated), so -4 means 4 ticks of slack. 40 presses per profile
+(`tests/measure.rs`, staircase of 16-tick steps), 120 Hz, real UDP loopback,
+Lightyear's receive-side conditioner on both ends (RTT split evenly, jitter
+uniform +/- per direction), redundant turn batches:
+
+| Profile (RTT / jitter / loss) | min | p50 | p95 | max | Late (>= 0) | Rejected | Rollbacks |
+|-------------------------------|-----|-----|-----|-----|-------------|----------|-----------|
+| 0 ms / 0 / 0%                 | -4  | -4  | -3  | -3  | 0 of 40     | 0        | 0         |
+| 0 ms / +-5 / 0%               | -4  | -4  | -3  | -3  | 0 of 40     | 0        | 0         |
+| 50 ms / +-10 / 0%             | -7  | -6  | -5  | -4  | 0 of 40     | 0        | 0         |
+| 150 ms / +-20 / 0%            | -9  | -7  | -5  | -4  | 0 of 40     | 0        | 0         |
+| 150 ms / +-20 / 3% (3 runs)   | -9  | -7  | -5  | -3..-4 | 0 of 40  | 0        | 0         |
+| 100 ms / +-30 / 5%            | -9  | -7  | -5  | -4  | 0 of 40     | 0        | 0         |
+| 250 ms / +-50 / 0%            | -11 | -8  | -5  | -3  | 0 of 40     | 0        | 0         |
+
+Every command ran exactly on its intended tick in every row. One run per row,
+unseeded conditioner, independent drops (no burst loss). The CI test
+`redundant_turns_keep_every_press_on_time_at_150ms_and_3_percent_loss`
+asserts no rejection and at most 2 late turns of 40 at that profile.
+
+Before redundant batches, the ordered-reliable channel gave at 150 ms / +-20 /
+3%: max +23 ticks, 4 late, 2 rejected `TooLate`. A lost packet delayed every
+later turn by one resend round (13-23 ticks at 150 ms RTT).
+
+### Server loop wait
+
+The server wakes once per fixed tick (`run_per_tick`). Release server, bots,
+no players, Windows dev box, 20 s sample (`NETTEST_SERVER_WAIT_US` sets the
+harness server's wait; `0` gives the old 1 ms loop):
+
+| Wait | Idle CPU (% of a core) | 0 ms RTT margin min / p50 | 250 ms RTT min / p50 |
+|------|------------------------|---------------------------|----------------------|
+| none (flat out) | 98 | as 1 ms | as 1 ms |
+| 1 ms (old) | 2.2 | -4 / -4 | -12 / -8 |
+| 2 ms | 2.7 | -4 / -4 | -11 / -8 |
+| 1 tick (8.33 ms) | 1.3 | -5 / -4 | -13 / -9 |
+
+### Bandwidth
+
+- `set_if_neq` on every sim write: 58 -> 13 KB/s per client downlink with two
+  staircasing riders (`measure.rs::downlink_bandwidth_with_long_trails`).
+- `Trail` as diffs, 7 riders at 120 Hz: 31 -> 0.55 kB/s for `Trail`.

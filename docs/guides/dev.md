@@ -100,8 +100,8 @@ Opens two windows on Windows (on Linux/macOS the server runs in the
 background of the same shell and stops with the client): the server (with
 its bot roster) and the client, which
 joins `127.0.0.1:5000` by itself and plays with a **simulated 20 ms round-trip
-ping**. The dev profile already builds dependencies at `opt-level = 3` and our
-crates at 1 (see `Cargo.toml`), so it is playable and shares `target/` with
+ping**. The dev profile already builds dependencies at `opt-level = 3` and the sim/server
+crates at 1 (`citronad-client` at 0 for faster incremental rebuilds; see `Cargo.toml`), so it is playable and shares `target/` with
 `bacon`; use `release` only if the frame rate disappoints.
 
 Environment variables (all opt-in, read by the client; `CITRONAD_BOT_DEBUG=1` is read by both server and client and enables the bot overlay):
@@ -198,8 +198,7 @@ and `[fog]` keys bare under a `# add under [round]:` comment, since a config
 already has those tables. **Save tab** writes the physics, arena and net keys
 into their `shared` consts (every room's default: no config sets them) and the
 match, round and fog keys into `local.toml` (each config sets its own). After a
-const changes, update the numbers `docs/to_handle/core-gameplay-mechanics.md`
-quotes and re-bless the lab goldens (`just bless`).
+const changes, re-bless the lab goldens (`just bless`).
 
 **Bots tab** (the hosted match's bot roster, `rosters/default.toml` as text):
 the roster is shown as a tree (numbers, booleans and strings; tables and the
@@ -361,8 +360,8 @@ cargo test -p citronad-nettest --test measure -- --ignored --nocapture   # arriv
 It uses wall-clock timing and an unseeded conditioner, so a failure should be
 re-run alone before treating it as real. Under nextest each test is its own
 process, so `.config/nextest.toml` serializes the package with a test group
-and retries a failure once (a pass on retry is reported as `FLAKY`). Results and the contract it checks are
-in `docs/to_handle/netcode-design.md`.
+and retries a failure once (a pass on retry is reported as `FLAKY`). The contract it checks is
+`docs/specs/netcode.md`; measurements are in `NETWORK.md`.
 
 ## Lab (headless scenarios)
 

@@ -25,7 +25,7 @@ The `[match]` and `[round]` tables of the server config file
 | `round.last_standing` | End the round when at most one rider is alive. Needs `next_round`. |
 | `round.end_without_humans` | Optional, `true` by default. End the round when no human is left in it. |
 | `round.end_without_humans_secs` | Optional, `4` by default. Seconds the bots keep riding after the last human is out, before the round ends; `0` ends it at once. |
-| `round.turn_interval_secs` | Optional, `0.03` by default, in (0, 1]. Shortest time between two executed turns of a rider, bots included (rounded up to whole ticks). A rule of the sim, not of the match: it is one room-wide value on the replicated Arena (`TurnInterval`), see `core-gameplay-mechanics.md` §2. |
+| `round.turn_interval_secs` | Optional, `0.03` by default, in (0, 1]. Shortest time between two executed turns of a rider, bots included (rounded up to whole ticks). A rule of the sim, not of the match: it is one room-wide value on the replicated Arena (`TurnInterval`), see `docs/specs/gameplay/mechanics.md` STEER. |
 
 A round may have no end condition (it lasts until the match is dropped), but
 only with `anytime` respawns: with `next_round` and no end condition the dead

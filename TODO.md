@@ -80,7 +80,7 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 
 ## Brake: follow-ups
 
-Spec: `docs/specs/brake.md`.
+Spec: `docs/specs/gameplay/brake.md`.
 
 - AGREED: Bots brake. Their copies of the cruise law (`bots/src/forecast.rs`, `bots/src/grind.rs`) lack the brake term and the minimum-speed floor, and the forecast assumes opponents never brake: read their `Braking`. Needs its own plan.
 - AGREED: Tutorial step that teaches the brake.

@@ -4,7 +4,7 @@
 continuously on a 2D arena and leave collidable trails behind them. They boost
 by grinding close to trails and survive on a "rubber" buffer that drains while
 they face an obstacle and regenerates in open space. Death clears the trail;
-humans respawn manually (Space). Rules: `docs/to_handle/core-gameplay-mechanics.md`.
+humans respawn manually (Space). Rules: `docs/specs/gameplay/mechanics.md`.
 
 ## Tech stack
 
@@ -69,7 +69,7 @@ one for the area you work in.
   derive from the constants (`BASE_SPEED * TICK_SECS`), so a retune breaks only
   the tests whose behaviour it changes. A contract with another program (JS key
   bindings, env defaults) is behaviour.
-- **Gameplay rules:** `docs/to_handle/core-gameplay-mechanics.md` is normative. A
+- **Gameplay rules:** `docs/specs/gameplay/` is normative. A
   rule change is JH's decision, never a side effect of bot or tooling work.
 - **Armagetron Advanced** is design inspiration, not a source. It is GPL;
   this repo is Apache-2.0. Take the ideas, never the code.
@@ -98,11 +98,10 @@ feeds every recipe). Add a recipe rather than a script. Details:
 
 ## Docs
 
-- Specs (`docs/specs/`): `menu.md` (normative), `brake.md` (normative),
-  `netcode.md` (normative).
-- Specs still to be rewritten (`docs/to_handle/`): `core-gameplay-mechanics.md`
-  (normative), `match-rules.md`, `netcode-design.md`, `matchmaking-elo.md`,
-  `fog.md`, `web.md`, `audio.md`.
+- Specs (`docs/specs/`, all normative): `gameplay/mechanics.md`,
+  `gameplay/brake.md`, `menu.md`, `netcode.md`.
+- Specs still to be rewritten (`docs/to_handle/`): `match-rules.md`,
+  `matchmaking-elo.md`, `fog.md`, `web.md`, `audio.md`.
 - Guides (`docs/guides/`): `run.md` (which commands for which setup; start
   here), `dev.md`, `building.md`, `release.md`. Also `server-manager/README.md`,
   `web/README.md`, `deploy/gce/`.

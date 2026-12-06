@@ -12,7 +12,7 @@ Client only. The server, the lab and `nettest` make no sound. Engine:
   from its color. A subtle doppler on fast passes. Riders grinding your trail
   get a voice first, then the riders on screen, then the nearest.
 - **Grinding:** a sizzle on the side you grind, louder in a tunnel (both ears).
-  Grind is in range or not (`core-gameplay-mechanics.md` §4), so the sizzle
+  Grind is in range or not (`docs/specs/gameplay/mechanics.md` GRIND), so the sizzle
   does not change with the distance to the trail. A wall sounds brighter than
   a trail. A rider grinding *your* trail hisses brighter, higher and louder.
 - **Rubber:** pushing into an obstacle squeals, louder as the rubber drains;

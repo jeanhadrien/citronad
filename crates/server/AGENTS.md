@@ -1,6 +1,6 @@
 # `server/` — headless authoritative server
 
-Root rules: `../../AGENTS.md`. Netcode contract: `docs/to_handle/netcode-design.md`. Matches: `docs/to_handle/match-rules.md`. Env and ports: `docs/guides/building.md`.
+Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative). Measurements and open work: `NETWORK.md`. Matches: `docs/to_handle/match-rules.md`. Env and ports: `docs/guides/building.md`.
 
 ## Purpose
 
@@ -37,6 +37,21 @@ match, seat bots, announce to the lobby, report ranked results.
 
 - A new `FixedUpdate` system joins a `game::GameSet` and a comment says why that set.
 - Every message a client can send freely gets a per-link budget in `budget.rs`.
+- **One Lightyear server entity** for both transports: `Replicate::to_clients`,
+  the prediction/interpolation targets and native input resolve through a
+  single started `Server`. WebTransport sessions join it as `LinkOf` children;
+  `web.rs` opens its own listener so a failure never takes UDP down.
+- **Message receivers:** Lightyear clears them in `Last`, even on frames with
+  no fixed tick. Drain after `MessageSystems::Receive` in `PreUpdate` into a
+  queue that `FixedUpdate` reads.
+- **Visibility:** Lightyear computes a link's Predicted/Interpolated/Controlled
+  bits only once it has a `ReplicationSender`; admission refreshes
+  `ClientVisibility`, or a late-admitted link sees another rider as its own.
+- **Native turns:** Lightyear repeats a human's last native input when none
+  arrived; the server overwrites every human's turn each tick (turns come only
+  from `TurnCommand`s). The brake keeps the repeat.
+- Native inputs beyond Lightyear's 64-tick lookahead (a private const) are
+  dropped; `max_lead_ticks` above it only gets a workbench hint.
 - Metrics: names and label keys only from `stats::metric`/`stats::label`. Label
   values are fixed vocabularies, never a player, an address or an unbounded
   client value. A figure the overlay shows goes into `ServerStats` first, and

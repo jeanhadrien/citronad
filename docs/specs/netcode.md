@@ -14,10 +14,10 @@ clients of its players: who decides what, how turns travel, what each client
 receives, and what holds under loss, late joins, deaths and abuse. It applies
 to every online room, desktop and browser. Out of scope: the simulation's own
 rules, collisions and what a respawn resets
-([core-gameplay-mechanics.md](core-gameplay-mechanics.md)), whether a respawn
+([mechanics.md](gameplay/mechanics.md)), whether a respawn
 is accepted, rounds, retirement and the scoreboard's content
 ([match-rules.md](match-rules.md)), the brake as a mechanic and its held state
-on the server ([brake.md](brake.md)), which riders a player sees
+on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 ([fog.md](fog.md)), the screens and how they show the connection
 ([menu.md](menu.md)), join tickets, accounts and the lobby's room list
 ([matchmaking-elo.md](matchmaking-elo.md)), the browser build and its hosting
@@ -27,7 +27,7 @@ on the server ([brake.md](brake.md)), which riders a player sees
 
 - **Player:** the person controlling a rider.
 - **Rider:** a lightcycle in the arena, played by a human or a bot
-  ([core-gameplay-mechanics.md](core-gameplay-mechanics.md)).
+  ([mechanics.md](gameplay/mechanics.md)).
 - **Server:** the program that runs a room's simulation and decides its state.
 - **Room:** one running server, as players find it and join it.
 - **Ranked room:** a room that admits only players with a join ticket
@@ -69,7 +69,7 @@ on the server ([brake.md](brake.md)), which riders a player sees
   death or retirement.
 - **Life mark:** the value that names one life of one rider.
 - **Turn key:** a key bound to a left or right turn.
-- **Keys taken:** as defined in [brake.md](brake.md).
+- **Keys taken:** as defined in [brake.md](gameplay/brake.md).
 - **Press:** one key-down of a turn key while the keys are taken.
 - **Turn command:** what travels for one press: its place in the order of the
   link's presses, its direction, its life mark and its intended tick.
@@ -84,7 +84,7 @@ on the server ([brake.md](brake.md)), which riders a player sees
   rejected on arrival.
 - **Turn report:** the server's message to a client about its turn commands.
 - **Turn interval:** the shortest time between two turns of one rider
-  ([core-gameplay-mechanics.md](core-gameplay-mechanics.md)).
+  ([mechanics.md](gameplay/mechanics.md)).
 - **Turn cooldown:** the part of the rider state that holds the turn interval
   after a turn.
 - **Late window:** a room setting: how long after its intended tick a turn may
@@ -94,7 +94,7 @@ on the server ([brake.md](brake.md)), which riders a player sees
 - **Repeat time:** a room setting: how long after its intended tick a client
   keeps sending a turn command.
 - **Respawn request:** the client's request to place its dead rider again,
-  made with a brake key ([brake.md](brake.md) BRK-21).
+  made with a brake key ([brake.md](gameplay/brake.md) BRK-21).
 - **Respawn outcome:** the server's answer to one respawn request.
 - **Trail change:** what one tick does to a trail: corners added at the head
   end, corners dropped at the tail end.
@@ -145,6 +145,8 @@ on the server ([brake.md](brake.md)), which riders a player sees
   predicted state at the start of that tick.
 - **AUTH-15** While the client has no confirmed state for an opponent, its
   prediction MUST ignore that opponent as an obstacle.
+- **AUTH-16** When a confirmed state equals the client's prediction of the
+  same tick, the client MUST NOT do a rollback.
 
 ### Timing
 
@@ -240,7 +242,7 @@ on the server ([brake.md](brake.md)), which riders a player sees
 - **TURN-35** The room's repeat time SHOULD be longer than its late window.
 - **TURN-36** If a room's repeat time is not longer than its late window, then
   the workbench MUST warn about it and MUST NOT refuse it.
-- **TURN-37** A held input (the brake, [brake.md](brake.md)) MUST travel with
+- **TURN-37** A held input (the brake, [brake.md](gameplay/brake.md)) MUST travel with
   each tick's input, and a later packet MUST repeat the held input of the
   ticks before it.
 
@@ -285,8 +287,6 @@ on the server ([brake.md](brake.md)), which riders a player sees
 
 ### Replication
 
-- **REP-1** The server MUST send every admitted client the state of every
-  rider, the arena with the room settings, and the match's status.
 - **REP-2** The server MUST send every rider to every admitted client, whether
   or not fog hides that rider from the client's player ([fog.md](fog.md)).
 - **REP-3** The server MUST send a piece of state to a client only when it
@@ -547,9 +547,6 @@ on the server ([brake.md](brake.md)), which riders a player sees
   corrected. Should the prediction extrapolate opponents? Touches AUTH-13.
 - REP-2 sends hidden riders to every client, so a modified client can see
   through fog. Is that accepted while fog is an experiment?
-- [core-gameplay-mechanics.md](core-gameplay-mechanics.md) §6 says the turn
-  queue is cleared on death and dead key presses are ignored. LIFE-8 says the
-  opposite for a death that only the prediction shows. Which one holds?
 - [matchmaking-elo.md](matchmaking-elo.md) says display names are not unique.
   JOIN-18 and JOIN-19 make an account's name unique in a room by adding a
   suffix. Which one holds?
@@ -599,5 +596,4 @@ How the rules are met today, for orientation:
   Session, respawn and chat ride ordered-reliable channels; turns, acks and
   figures ride unreliable ones.
 - End-to-end checks: `crates/nettest`. Measurements and open work:
-  `NETWORK.md`. The previous design narrative and its measurement tables:
-  `docs/to_handle/netcode-design.md`.
+  `NETWORK.md`.

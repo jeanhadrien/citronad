@@ -11,23 +11,22 @@
 
 The brake lets a player slow their rider down, paid from a brake tank. It is a
 core mechanic, the same in online matches and local games (see
-[menu.md](menu.md)). Out of scope: speed, grinding, rubber and the minimum
-speed ([core-gameplay-mechanics.md](core-gameplay-mechanics.md)), whether a
-respawn is accepted ([match-rules.md](match-rules.md)), how inputs travel and
-are predicted ([netcode-design.md](netcode-design.md)), which riders a player
-sees ([fog.md](fog.md)), the Settings screens ([menu.md](menu.md)), brake
+[menu.md](../menu.md)). Out of scope: speed, grinding, rubber and the minimum
+speed ([mechanics.md](mechanics.md)), whether a
+respawn is accepted ([match-rules.md](../../to_handle/match-rules.md)), how inputs travel and
+are predicted ([netcode.md](../netcode.md)), which riders a player
+sees ([fog.md](../../to_handle/fog.md)), the Settings screens ([menu.md](../menu.md)), brake
 sounds, and bots braking.
 
 ## Terms
 
 - **Player:** the person controlling a rider.
-- **Rider:** a lightcycle in the arena (see
-  [core-gameplay-mechanics.md](core-gameplay-mechanics.md)).
+- **Rider:** a lightcycle in the arena (see [mechanics.md](mechanics.md)).
 - **Cruise speed:** the rider's speed before the slowdown near an obstacle;
   grinding raises it and it returns toward base speed in open space
-  ([core-gameplay-mechanics.md](core-gameplay-mechanics.md) §4).
+  ([mechanics.md](mechanics.md) SPEED).
 - **Minimum speed:** the cruise speed below which no slowdown takes a rider
-  ([core-gameplay-mechanics.md](core-gameplay-mechanics.md) §4).
+  ([mechanics.md](mechanics.md) SPEED).
 - **Brake key:** a key bound to the brake. A player has one or more.
 - **Keys taken:** the game takes the player's keys: no menu is open, no text is
   being typed and the window has the keyboard focus.
@@ -38,7 +37,7 @@ sounds, and bots braking.
   brake tank is not empty.
 - **Brake strength, drain rate, refill rate:** the room's brake settings.
 - **HUD:** the in-game overlay that shows the player's own rider
-  ([menu.md](menu.md)).
+  ([menu.md](../menu.md)).
 - **Brake gauge:** the HUD display of the player's own brake tank.
 - **Brake light:** the visible mark on a rider that is braking.
 
@@ -74,7 +73,7 @@ sounds, and bots braking.
 
 - **BRK-12** The brake strength, the drain rate and the refill rate MUST be
   room settings, set and changed like the room's other gameplay numbers
-  ([core-gameplay-mechanics.md](core-gameplay-mechanics.md)).
+  ([mechanics.md](mechanics.md) ROOM-1).
 - **BRK-13** While the room's brake strength is zero, the brake MUST NOT
   change any rider's speed.
 - **BRK-14** While the room's brake strength is zero, the HUD MUST NOT show
@@ -94,7 +93,7 @@ sounds, and bots braking.
 - **BRK-20** A key MUST NOT be both a brake key and a turn key.
 - **BRK-21** While the player's rider is dead and the keys are taken, when the
   player presses a brake key, the app MUST request a respawn. The match rules
-  accept or refuse it ([match-rules.md](match-rules.md)).
+  accept or refuse it ([match-rules.md](../../to_handle/match-rules.md)).
 - **BRK-22** The respawn prompt MUST name the player's first brake key.
 
 ### Perception

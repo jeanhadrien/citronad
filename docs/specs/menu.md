@@ -14,7 +14,7 @@ settings. It is drawn on the terminal-style character grid, the same on desktop
 and in the browser. Out of scope: the in-game overlays themselves (see
 [match-rules.md](match-rules.md)), the menu's sounds and the meaning of audio
 settings ([audio.md](audio.md)), connecting and the room list's data
-([netcode-design.md](netcode-design.md), [web.md](web.md)), ranked rules and
+([netcode.md](netcode.md), [web.md](web.md)), ranked rules and
 the leaderboard's data ([matchmaking-elo.md](matchmaking-elo.md)), the content
 of the tutorial and of practice, and the content of the rider look, audio,
 server browser and leaderboard screens.
@@ -23,7 +23,7 @@ server browser and leaderboard screens.
 
 - **Player:** the person using the app.
 - **Rider:** the player's lightcycle (see
-  [core-gameplay-mechanics.md](core-gameplay-mechanics.md)).
+  [mechanics.md](gameplay/mechanics.md)).
 - **Online match:** a match on a server, with other players or bots.
 - **Local game:** a tutorial or a practice match, played by the app alone.
 - **Game on screen:** an online match the app has joined and shows, or a local

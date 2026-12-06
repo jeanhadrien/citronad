@@ -1,6 +1,6 @@
 # `nettest/` — real server and clients over loopback
 
-Root rules: `../../AGENTS.md`. Netcode contract and measurements: `docs/to_handle/netcode-design.md`.
+Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative). Measurements: `NETWORK.md`.
 
 ## Purpose
 

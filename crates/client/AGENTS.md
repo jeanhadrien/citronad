@@ -1,6 +1,6 @@
 # `client/` — desktop and browser client
 
-Root rules: `../../AGENTS.md`. Browser decisions: `docs/to_handle/web.md`; build and serve: `web/README.md`. Telemetry fields: `PRIVACY.md`.
+Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative). Browser decisions: `docs/to_handle/web.md`; build and serve: `web/README.md`. Telemetry fields: `PRIVACY.md`.
 
 ## Purpose
 
@@ -81,6 +81,11 @@ same code. It also plays the tutorial and a practice match as a local game
   without a netcode decision (`NETWORK.md`).
 - A held state (the brake) is a `PlayerInput` field; a one-shot player action
   is a message on a channel, never a `PlayerInput` field.
+- **Rollback:** systems that consume keys, send or stamp turns are
+  `Without<Rollback>`: replays reuse Lightyear's recorded inputs.
+- **Timeline resync** relabels ticks, it re-simulates nothing. Anything that
+  holds a tick stamp follows `SyncEvent<InputTimelineConfig>` (as the turn
+  outbox does), or it drifts from the prediction.
 - UI text states what the server said; it does not re-derive game state.
 - A figure (frame, network) is computed once, in `stats`; displays and
   exporters read the resource and compute nothing.
