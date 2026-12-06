@@ -2,7 +2,7 @@
 //! Persisted by `crate::config`.
 //!
 //! Defaults: left on Q/S/D/ArrowLeft, right on K/L/M/ArrowRight, brake on
-//! Space. Rules (`docs/specs/brake.md` BRK-18..20): min 1 key per list, max 5
+//! Space. Rules (`docs/specs/gameplay/brake.md` BRK-18..20): min 1 key per list, max 5
 //! per list, no key in two places, Escape never binds (it cancels capture
 //! instead). The one exception: a file saved before the brake existed loads an
 //! empty brake list when Space is already a turn key.

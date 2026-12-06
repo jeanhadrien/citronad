@@ -3,7 +3,7 @@
 //!
 //! Values come from the local predicted rider; the gauges show only while
 //! Playing, menu closed, local rider alive. The brake gauge only in a room with
-//! a brake (`docs/specs/brake.md` BRK-14, BRK-24).
+//! a brake (`docs/specs/gameplay/brake.md` BRK-14, BRK-24).
 
 use bevy::prelude::*;
 use ratatui::layout::{Alignment, Margin, Rect};

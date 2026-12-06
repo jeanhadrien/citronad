@@ -49,7 +49,7 @@ pub fn recolor(
 }
 
 /// The brake light every rider carries: one cube and one unlit material,
-/// shared (`docs/specs/brake.md` BRK-25, BRK-26).
+/// shared (`docs/specs/gameplay/brake.md` BRK-25, BRK-26).
 #[derive(Resource)]
 pub struct BrakeLight {
     pub mesh: Handle<Mesh>,

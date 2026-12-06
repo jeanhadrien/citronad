@@ -40,7 +40,8 @@ pub const SEED: u64 = 0;
 pub const SURVIVE_SECS: f64 = 1.5;
 const SURVIVE_TICKS: u32 = (SURVIVE_SECS * shared::TICK_HZ) as u32;
 
-/// The cruise speed grinding one wall at contact settles at (spec §4:
+/// The cruise speed grinding one wall at contact settles at (GRIND and SPEED
+/// in `docs/specs/gameplay/mechanics.md`:
 /// `1 + GRIND_ACCEL_PER_SEC / SPEED_DECAY_PER_SEC * grind`). A speed goal
 /// must be above it, or riding along the arena edge passes.
 const WALL_TERMINAL_SPEED: f32 =

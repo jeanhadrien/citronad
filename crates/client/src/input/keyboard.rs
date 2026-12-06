@@ -38,7 +38,7 @@
 //! generation tag on every press and command keeps anything from a previous
 //! life from ever firing in the next one.
 //!
-//! THE BRAKE IS HELD, NOT QUEUED (`docs/specs/brake.md` BRK-15..17, 21):
+//! THE BRAKE IS HELD, NOT QUEUED (`docs/specs/gameplay/brake.md` BRK-15..17, 21):
 //! [`BrakeHold`] keeps the brake keys that went down while the game had the
 //! keys; the menu, the chat box and a lost keyboard focus empty it. The writers
 //! copy it into every fresh tick's `PlayerInput::brake`; rollback replays the
