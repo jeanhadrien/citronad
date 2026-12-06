@@ -11,10 +11,20 @@ use super::smooth::{OwnRider, Rendered};
 use super::spectate::Spectator;
 use client_tui::UiCamera;
 
-/// World units visible vertically at the focus point of the follow camera.
-const VIEW_HEIGHT: f32 = 250.0;
-/// Angle of the view from straight down, in degrees (0 = top-down).
-const PITCH_DEG: f32 = 45.0;
+/// World units visible vertically at the focus point at low speed (`SPEED_MIN`).
+const VIEW_HEIGHT: f32 = 200.0;
+/// World units visible vertically at the focus point at high speed (`SPEED_MAX`).
+const VIEW_HEIGHT_MAX: f32 = 420.0;
+/// Angle of the view from straight down at low speed, in degrees (0 = top-down).
+const PITCH_DEG: f32 = 35.0;
+/// Angle of the view from straight down at high speed, in degrees.
+const PITCH_MAX_DEG: f32 = 60.0;
+/// Absolute world speed at or below which the low-speed camera view applies.
+const SPEED_MIN: f32 = 45.0;
+/// Absolute world speed at or above which the high-speed camera view applies.
+const SPEED_MAX: f32 = 450.0;
+/// Time constant of the camera's speed smoothing (height and pitch).
+const SPEED_SMOOTH_SECS: f32 = 0.5;
 /// Vertical field of view, in degrees.
 const FOV_DEG: f32 = 63.0;
 /// Far plane: the tilted view sees past the arena's edge, and the camera
@@ -51,10 +61,20 @@ const SPECTATE_DELAY_SECS: f32 = 2.0;
 /// The camera's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct CameraParams {
-    #[reflect(@200.0..=2000.0)]
+    #[reflect(@100.0..=2000.0)]
     pub view_height: f32,
+    #[reflect(@100.0..=2000.0)]
+    pub view_height_max: f32,
     #[reflect(@0.0..=80.0)]
     pub pitch_deg: f32,
+    #[reflect(@0.0..=80.0)]
+    pub pitch_max_deg: f32,
+    #[reflect(@0.0..=600.0)]
+    pub speed_min: f32,
+    #[reflect(@0.0..=1200.0)]
+    pub speed_max: f32,
+    #[reflect(@0.0..=2.0)]
+    pub speed_smooth_secs: f32,
     #[reflect(@20.0..=100.0)]
     pub fov_deg: f32,
     #[reflect(@0.0..=2.0)]
@@ -81,7 +101,12 @@ impl Default for CameraParams {
     fn default() -> Self {
         CameraParams {
             view_height: VIEW_HEIGHT,
+            view_height_max: VIEW_HEIGHT_MAX,
             pitch_deg: PITCH_DEG,
+            pitch_max_deg: PITCH_MAX_DEG,
+            speed_min: SPEED_MIN,
+            speed_max: SPEED_MAX,
+            speed_smooth_secs: SPEED_SMOOTH_SECS,
             fov_deg: FOV_DEG,
             respawn_ease_secs: RESPAWN_EASE_SECS,
             rotate_smooth_secs: ROTATE_SMOOTH_SECS,
@@ -98,20 +123,57 @@ impl Default for CameraParams {
 
 pub use client_core::settings::CameraSettings;
 
+/// Live camera view height (after speed scaling), read by world overlays so
+/// gizmo widths and the fog quad track the zoom.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct LiveViewHeight(pub f32);
+
+impl Default for LiveViewHeight {
+    fn default() -> Self {
+        Self(VIEW_HEIGHT)
+    }
+}
+
 impl CameraParams {
     /// Distance from the focus at which `view_height` fills the screen.
-    fn distance(&self) -> f32 {
-        self.view_height / (2.0 * (self.fov_deg.to_radians() / 2.0).tan())
+    fn distance_for(&self, view_height: f32) -> f32 {
+        view_height / (2.0 * (self.fov_deg.to_radians() / 2.0).tan())
     }
 
-    /// The camera's place for a view centred on `focus`, turned by `angle`.
+    /// `(view_height, pitch_deg)` for an absolute world `speed`.
+    pub(crate) fn view_for_speed(&self, speed: f32) -> (f32, f32) {
+        let span = self.speed_max - self.speed_min;
+        let t = if span > 0.0 {
+            ((speed - self.speed_min) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let view_height = self.view_height + (self.view_height_max - self.view_height) * t;
+        let pitch_deg = self.pitch_deg + (self.pitch_max_deg - self.pitch_deg) * t;
+        (view_height, pitch_deg)
+    }
+
+    /// The camera's place for a view centred on `focus`, turned by `angle`,
+    /// with an explicit `view_height` and `pitch_deg`.
     /// Its up is the view's screen-up on the plane, so pitch 0 stays valid.
-    pub(crate) fn place(&self, focus: Vec2, angle: f32) -> Transform {
+    pub(crate) fn place_view(
+        &self,
+        focus: Vec2,
+        angle: f32,
+        view_height: f32,
+        pitch_deg: f32,
+    ) -> Transform {
         let up = Vec3::new(-angle.sin(), angle.cos(), 0.0);
-        let pitch = self.pitch_deg.to_radians();
+        let pitch = pitch_deg.to_radians();
         let focus = focus.extend(0.0);
-        let eye = focus + (Vec3::Z * pitch.cos() - up * pitch.sin()) * self.distance();
+        let eye =
+            focus + (Vec3::Z * pitch.cos() - up * pitch.sin()) * self.distance_for(view_height);
         Transform::from_translation(eye).looking_at(focus, up)
+    }
+
+    /// The camera's place at the base `view_height` and `pitch_deg`.
+    pub(crate) fn place(&self, focus: Vec2, angle: f32) -> Transform {
+        self.place_view(focus, angle, self.view_height, self.pitch_deg)
     }
 }
 
@@ -120,6 +182,7 @@ pub use client_core::play::{CameraAngle, CameraFocus};
 /// Register [`CameraParams`], the camera spawn and the projection update.
 pub fn add_camera(app: &mut App) {
     app.init_resource::<CameraParams>();
+    app.init_resource::<LiveViewHeight>();
     app.init_resource::<CameraSettings>();
     app.init_resource::<CameraFocus>();
     app.init_resource::<CameraAngle>();
@@ -169,12 +232,16 @@ struct Chase {
     head: Vec2,
     /// The rider's velocity.
     vel: Vec2,
+    /// Absolute world speed the camera scales height and pitch against.
+    speed: f32,
 }
 
-/// The camera position: a critically damped spring chasing the aim (corners of
-/// the rider's path become curves, because position and velocity both ease).
-/// A glide is an offset on top that fades out: the spring runs underneath from
-/// its first frame, so the glide ends at the spring's speed, whatever it is.
+/// The camera position and speed: a critically damped spring chasing the aim
+/// (corners of the rider's path become curves, because position and velocity
+/// both ease), plus an exponentially smoothed speed for height and pitch.
+/// A glide is an offset on top that fades out: the spring and speed smoother
+/// run underneath from the first frame, so the glide ends at their current
+/// state.
 #[derive(Default)]
 pub struct Follow {
     /// Who the camera followed last frame.
@@ -183,7 +250,10 @@ pub struct Follow {
     vel: Vec2,
     /// The aim of the last frame.
     aim: Vec2,
+    /// Smoothed world speed of the followed rider.
+    speed: f32,
     glide_from: Vec2,
+    speed_glide_from: f32,
     /// Share of the glide still to go, from 1 down to 0.
     glide_left: f32,
 }
@@ -194,21 +264,27 @@ impl Follow {
         self.pos = to.aim - to.vel * params.follow_smooth_secs.max(0.0);
         self.vel = to.vel;
         self.aim = to.aim;
+        self.speed = to.speed;
+        self.glide_from = Vec2::ZERO;
+        self.speed_glide_from = 0.0;
         self.glide_left = 0.0;
         self.leash(to, params);
     }
 
-    /// Snap to `to`, and ease what is shown over from `shown`.
+    /// Snap to `to`, and ease what is shown over from `shown` and the current
+    /// displayed speed.
     fn glide(&mut self, shown: Vec2, to: Chase, params: &CameraParams) {
+        let shown_speed = self.speed + self.speed_glide_from * smoothstep(self.glide_left);
         self.snap(to, params);
         self.glide_from = shown - self.pos;
+        self.speed_glide_from = shown_speed - self.speed;
         self.glide_left = 1.0;
     }
 
-    /// One frame of the spring, solved exactly for an aim that moved at a
-    /// constant speed over the frame: the same path at any frame rate, and
-    /// stable for any smooth time. On a straight it settles speed x smooth
-    /// time behind the aim.
+    /// One frame of the spring and speed smoother, solved exactly for an aim
+    /// that moved at a constant speed over the frame: the same path at any
+    /// frame rate, and stable for any smooth time. On a straight it settles
+    /// speed x smooth time behind the aim.
     fn step(&mut self, to: Chase, dt: f32, params: &CameraParams) {
         if dt <= 0.0 {
             return;
@@ -230,6 +306,7 @@ impl Follow {
             self.vel = aim_vel + (drift - pull * omega) * decay;
         }
         self.aim = to.aim;
+        self.speed = approach_scalar(self.speed, to.speed, dt, params.speed_smooth_secs);
         self.leash(to, params);
     }
 
@@ -246,14 +323,28 @@ impl Follow {
         }
     }
 
-    /// Where the camera is shown, `dt` further into the glide if one runs.
-    fn position(&mut self, dt: f32, params: &CameraParams) -> Vec2 {
+    /// Where the camera is shown and what speed it displays, `dt` further into
+    /// the glide if one runs.
+    fn advance(&mut self, dt: f32, params: &CameraParams) -> (Vec2, f32) {
         self.glide_left = if params.respawn_ease_secs > 0.0 {
             (self.glide_left - dt / params.respawn_ease_secs).max(0.0)
         } else {
             0.0
         };
-        self.pos + self.glide_from * smoothstep(self.glide_left)
+        let ease = smoothstep(self.glide_left);
+        (
+            self.pos + self.glide_from * ease,
+            self.speed + self.speed_glide_from * ease,
+        )
+    }
+}
+
+/// `value` moved toward `target` exponentially with time constant `smooth_secs`.
+fn approach_scalar(value: f32, target: f32, dt: f32, smooth_secs: f32) -> f32 {
+    if smooth_secs <= 0.0 {
+        target
+    } else {
+        value + (target - value) * (1.0 - (-dt / smooth_secs).exp())
     }
 }
 
@@ -324,6 +415,7 @@ pub fn follow_player(
     spectator: Res<Spectator>,
     mut angle: ResMut<CameraAngle>,
     mut focus: ResMut<CameraFocus>,
+    mut live_view_height: ResMut<LiveViewHeight>,
     arena: Query<&SimParams, With<Arena>>,
     riders: Query<Followable, With<Player>>,
     mut camera: Query<&mut Transform, (With<Camera3d>, Without<UiCamera>)>,
@@ -338,40 +430,51 @@ pub fn follow_player(
 
     // Where to turn the view; `None` holds it as it is.
     let mut forward = None;
-    let at = if let Some((entity, rendered, pose, speed, life, own)) = watched.or(own) {
-        if !rendered.is_finite() {
-            return;
-        }
-        let heading = view_heading(
-            &rendered.trail,
-            rendered.heading(pose.heading),
-            params.rotate_window,
-            params.rotate_heading_mix,
-        );
-        // The dead have no trail, so no way to face: the crash is watched as is.
-        forward = life.alive.then_some(heading);
-        let base_speed = arena
-            .single()
-            .map_or(SimParams::DEFAULT.base_speed, |sim| sim.base_speed);
-        // The velocity comes from the sim: the drawn head's own jumps on
-        // rollback corrections, and the aim's swings with the lead.
-        let chase = Chase {
-            aim: rendered.head + heading * params.follow_lead,
-            head: rendered.head,
-            vel: pose.heading * speed.0 * base_speed,
-        };
-        match follow.focus.replace(entity) {
-            None => follow.snap(chase, &params),
-            Some(last) if last != entity || own.is_some_and(OwnRider::teleported) => {
-                follow.glide(shown, chase, &params);
+    let (at, view_height, pitch_deg) =
+        if let Some((entity, rendered, pose, speed, life, own)) = watched.or(own) {
+            if !rendered.is_finite() {
+                return;
             }
-            Some(_) => follow.step(chase, dt, &params),
-        }
-        follow.position(dt, &params)
-    } else {
-        *follow = Follow::default();
-        Vec2::ZERO
-    };
+            let heading = view_heading(
+                &rendered.trail,
+                rendered.heading(pose.heading),
+                params.rotate_window,
+                params.rotate_heading_mix,
+            );
+            // The dead have no trail, so no way to face: the crash is watched as is.
+            forward = life.alive.then_some(heading);
+            let base_speed = arena
+                .single()
+                .map_or(SimParams::DEFAULT.base_speed, |sim| sim.base_speed);
+            let world_speed = if life.alive {
+                speed.0 * base_speed
+            } else if follow.focus.is_some() {
+                follow.speed
+            } else {
+                base_speed
+            };
+            // The velocity comes from the sim: the drawn head's own jumps on
+            // rollback corrections, and the aim's swings with the lead.
+            let chase = Chase {
+                aim: rendered.head + heading * params.follow_lead,
+                head: rendered.head,
+                vel: pose.heading * speed.0 * base_speed,
+                speed: world_speed,
+            };
+            match follow.focus.replace(entity) {
+                None => follow.snap(chase, &params),
+                Some(last) if last != entity || own.is_some_and(OwnRider::teleported) => {
+                    follow.glide(shown, chase, &params);
+                }
+                Some(_) => follow.step(chase, dt, &params),
+            }
+            let (pos, shown_speed) = follow.advance(dt, &params);
+            let (view_height, pitch_deg) = params.view_for_speed(shown_speed);
+            (pos, view_height, pitch_deg)
+        } else {
+            *follow = Follow::default();
+            (Vec2::ZERO, params.view_height, params.pitch_deg)
+        };
 
     // The view turns to the heading when on; back to north when switched off.
     let goal = if settings.rotate {
@@ -394,7 +497,10 @@ pub fn follow_player(
     if focus.0 != at {
         focus.0 = at;
     }
-    let placed = params.place(at, angle.0);
+    if live_view_height.0 != view_height {
+        live_view_height.0 = view_height;
+    }
+    let placed = params.place_view(at, angle.0, view_height, pitch_deg);
     for mut transform in &mut camera {
         *transform = placed;
     }
@@ -451,6 +557,7 @@ mod tests {
             aim: at,
             head: at,
             vel: Vec2::ZERO,
+            speed: 0.0,
         };
         let mut follow = Follow::default();
         follow.snap(still(Vec2::ZERO), &params);
@@ -490,5 +597,61 @@ mod tests {
         // Smoothing alone moves part of the way.
         let part = approach_angle(0.0, 1.0, 0.1, 0.2, 100.0);
         assert!(part > 0.0 && part < 1.0);
+    }
+
+    #[test]
+    fn speed_scales_height_and_pitch_and_clamps_to_the_band() {
+        let p = CameraParams {
+            view_height: 200.0,
+            view_height_max: 400.0,
+            pitch_deg: 30.0,
+            pitch_max_deg: 60.0,
+            speed_min: 100.0,
+            speed_max: 300.0,
+            ..CameraParams::default()
+        };
+        assert_eq!(p.view_for_speed(0.0), (200.0, 30.0));
+        assert_eq!(p.view_for_speed(100.0), (200.0, 30.0));
+        assert_eq!(p.view_for_speed(200.0), (300.0, 45.0));
+        assert_eq!(p.view_for_speed(300.0), (400.0, 60.0));
+        assert_eq!(p.view_for_speed(900.0), (400.0, 60.0));
+        // Collapsed range falls back to the base view.
+        let flat = CameraParams {
+            speed_max: 100.0,
+            ..p
+        };
+        assert_eq!(flat.view_for_speed(200.0), (200.0, 30.0));
+    }
+
+    #[test]
+    fn camera_speed_snaps_smooths_and_glides_on_target_switch() {
+        let params = CameraParams {
+            speed_smooth_secs: 0.5,
+            respawn_ease_secs: 0.2,
+            ..CameraParams::default()
+        };
+        let at_speed = |speed: f32| Chase {
+            aim: Vec2::ZERO,
+            head: Vec2::ZERO,
+            vel: Vec2::ZERO,
+            speed,
+        };
+        let mut follow = Follow::default();
+        follow.snap(at_speed(150.0), &params);
+        assert_eq!(follow.advance(0.0, &params).1, 150.0);
+
+        // Smoothly approaches a higher speed without overshoot.
+        follow.step(at_speed(450.0), 0.1, &params);
+        let mid = follow.advance(0.1, &params).1;
+        assert!(mid > 150.0 && mid < 450.0, "{mid}");
+
+        // Glide eases from the current displayed speed to the new target's speed.
+        follow.glide(Vec2::ZERO, at_speed(150.0), &params);
+        let start = follow.advance(0.0, &params).1;
+        assert!((start - mid).abs() < 1e-4, "{start} vs {mid}");
+        let halfway = follow.advance(0.1, &params).1;
+        assert!(halfway < start && halfway > 150.0, "{halfway}");
+        let done = follow.advance(0.2, &params).1;
+        assert!((done - 150.0).abs() < 1e-4, "{done}");
     }
 }

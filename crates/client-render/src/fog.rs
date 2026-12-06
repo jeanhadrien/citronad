@@ -37,7 +37,7 @@ use shared::{
 };
 
 use super::arena::ArenaLookParams;
-use super::camera::CameraParams;
+use super::camera::LiveViewHeight;
 use super::player::RiderLookParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
 use client_core::play::{FogVisibility, TutorialView};
@@ -305,7 +305,7 @@ fn update_fog(
     view: Res<FogViewParams>,
     // A tuple: the system is at Bevy's 16-parameter limit.
     (look, rider_look): (Res<ArenaLookParams>, Res<RiderLookParams>),
-    camera: Res<CameraParams>,
+    view_height: Res<LiveViewHeight>,
     window: Query<&Window, With<PrimaryWindow>>,
     rules: Query<&FogRules>,
     own: Query<(Entity, &Rendered, &Pose, &Life), (With<Player>, With<OwnRider>)>,
@@ -339,7 +339,7 @@ fn update_fog(
         let _ = materials.get_mut(&scene.material);
     }
     let aspect = window.width() / window.height().max(1.0);
-    let scale = Vec3::new(camera.view_height * aspect, camera.view_height, 1.0);
+    let scale = Vec3::new(view_height.0 * aspect, view_height.0, 1.0);
     if quad_at.scale != scale {
         quad_at.scale = scale;
     }

@@ -13,7 +13,7 @@ use bevy::gizmos::config::{
 use bevy::prelude::*;
 use shared::{Arena, ArenaSize, WallSegments};
 
-use super::camera::CameraParams;
+use super::camera::LiveViewHeight;
 use super::fog::FogGizmos;
 use super::smooth::RenderSet;
 use super::wall;
@@ -132,7 +132,7 @@ fn draw_grid(
 /// inserted resource counts as changed); the line widths follow every frame.
 pub fn apply_world_theme(
     theme: Res<Theme>,
-    camera: Res<CameraParams>,
+    view_height: Res<LiveViewHeight>,
     look: Res<ArenaLookParams>,
     cameras: Query<&Camera, (With<Camera3d>, Without<UiCamera>)>,
     mut clear: ResMut<ClearColor>,
@@ -148,7 +148,7 @@ pub fn apply_world_theme(
     // (Bevy 0.19 applies `perspective` to the fragment shader only, not to the
     // vertex shader that sets the width), upgrade when Bevy shrinks line
     // vertices by depth, or draw these lines as meshes.
-    let px = |world: f32| world * pixels.y as f32 / camera.view_height;
+    let px = |world: f32| world * pixels.y as f32 / view_height.0;
     let width = px(theme.line_width);
     let grid_width = px(look.grid_thickness);
     let (config, _) = gizmo_config.config_mut::<DefaultGizmoConfigGroup>();
