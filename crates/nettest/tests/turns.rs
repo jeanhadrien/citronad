@@ -454,7 +454,7 @@ fn respawn_and_reconnect_never_leak_turns() {
     // Reconnect: a fresh session, fresh life, fresh queue.
     net.clients[0].disconnect();
     let offline = net.run_until(Duration::from_secs(10), |net| {
-        net.clients[0].phase() == citronad_client::connection::ConnectionPhase::Offline
+        net.clients[0].phase() == citronad_client_session::connection::ConnectionPhase::Offline
     });
     assert!(offline, "client finished disconnecting");
     let dropped = net.run_until(Duration::from_secs(5), |net| {

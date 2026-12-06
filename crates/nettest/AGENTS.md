@@ -10,8 +10,8 @@ end-to-end test of the netcode. Also the simulated humans of the benchmarks.
 
 ## Boundaries
 
-- Depends on the `server/` and `client/` libs (plus `shared/`, `game/`, and
-  `bots/` for the simulated humans only). Test code only: no game logic, no
+- Depends on `server/`, `client-session/`, and `client-core/` (plus `shared/`, `game/`, and
+  `bots/` for the simulated humans only) — never `citronad-client` (no GPU, audio, or UI crates). Test code only: no game logic, no
   helper the apps themselves would need.
 - Assert invariants, not exact numbers: wall-clock time, unseeded conditioner.
 

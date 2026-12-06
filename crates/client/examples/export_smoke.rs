@@ -70,7 +70,7 @@ fn main() {
         error!("Telemetry is off: set OTEL_EXPORTER_OTLP_ENDPOINT");
         return;
     }
-    info!(session = ::telemetry::session_id(), "Export smoke test");
+    info!(session = telemetry::session_id(), "Export smoke test");
 
     telemetry::connect_ended(ConnectResult::Admitted);
     telemetry::admitted_after(0.35);
@@ -94,8 +94,5 @@ fn main() {
     // default hook prints it as usual.
     let caught = std::panic::catch_unwind(|| panic!("Smoke test panic for Flynn"));
     info!(panicked = caught.is_err(), "Panic hook ran");
-    info!(
-        session = ::telemetry::session_id(),
-        "Export smoke test done"
-    );
+    info!(session = telemetry::session_id(), "Export smoke test done");
 }

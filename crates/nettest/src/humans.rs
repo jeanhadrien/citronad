@@ -26,7 +26,7 @@ use bots::drive::{Seat, drive};
 use bots::plan::Action;
 use bots::schedule::SchedulerConfig;
 use bots::world::{OwnDriveOnly, WorldSnapshotBuilder};
-use citronad_client::connection::ConnectionPhase;
+use citronad_client_session::connection::ConnectionPhase;
 use lightyear::prelude::*;
 use serde_json::{Map, Value, json};
 use shared::{Life, MatchPhase, Player};

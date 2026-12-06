@@ -5,11 +5,15 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
-# The game as ECS systems: a local game (tutorial, practice) runs in the client's own world.
-game = { path = "../game", package = "citronad-game" }
-# Rendering: a 3D world (Camera3d, bevy_pbr, gizmos); the UI is the ratatui
-# grid (`tui/`) and bevy_egui. Spelled out instead of the "2d" / "default_app"
-# bundles to leave out what they add:
+client-core = { path = "../client-core", package = "citronad-client-core" }
+client-audio = { path = "../client-audio", package = "citronad-client-audio" }
+client-tui = { path = "../client-tui", package = "citronad-client-tui" }
+client-render = { path = "../client-render", package = "citronad-client-render" }
+client-session = { path = "../client-session", package = "citronad-client-session" }
+client-lobby = { path = "../client-lobby", package = "citronad-client-lobby" }
+client-ui = { path = "../client-ui", package = "citronad-client-ui" }
+# Runtime Bevy plugin features wired by `DefaultPlugins` in `main.rs`. Spelled
+# out instead of the "2d" / "default_app" bundles to leave out what they add:
 # bevy_animation, hdr, png, post-processing, picking, scenes and
 # reflect_auto_register (which keeps every reflected type's code alive).
 bevy = { workspace = true, features = [
@@ -38,59 +42,20 @@ bevy = { workspace = true, features = [
     "bevy_gizmos",
     "bevy_gizmos_render",
 ] }
-lightyear = { workspace = true, features = ["raw_connection", "input_native"] }
-# Only for `TransportSystems` (ordering the simulated uplink delay); same version as lightyear.
-lightyear_transport.workspace = true
 bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_clipboard"] }
-# Opens PRIVACY.md from Settings ("What is sent").
-webbrowser = "1"
-# The client export (`telemetry.rs`), native and wasm alike.
-telemetry = { path = "../telemetry", package = "citronad-telemetry", features = ["pull"] }
-# The facade the figures are published to (same version as Lightyear's).
-metrics = "0.24"
-# Terminal-style UI (`tui/`): ratatui buffers drawn by a GPU glyph-atlas grid.
-# No crossterm; ratatui is only used for layout and widgets.
-ratatui = { version = "0.30", default-features = false }
-# Glyph masks of the atlas (`tui/atlas.rs`).
-ab_glyph = "0.2"
-ehttp = "0.7"
-# Join tickets arrive base64-encoded from the manager.
-base64 = "0.22"
-rand.workspace = true
 serde.workspace = true
 serde_json = "1"
-# The sound bank (`audio/bank.rs`) and the Bots tab's roster editor (`workbench/bots_tab.rs`).
-toml = "0.9"
-# The workbench's Save of `sounds.toml`: changed values only, comments kept.
-toml_edit = { version = "0.25", optional = true }
-# Audio (`audio/`), desktop and browser alike: Firewheel on cpal. `effects` for
-# the low-pass filters; `reflect` stays off, `diagnostics` is the workbench's.
-bevy_seedling = { version = "0.8", default-features = false, features = [
-    "cpal",
-    "wav",
-    "ogg",
-    "rand",
-    "effects",
-] }
-# The streamed music bed (`audio/stream.rs`): decoding a packet at a time and
-# the resampling channel to the audio thread; the versions bevy_seedling uses.
-symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis"] }
-fixed-resample = "0.12"
-tachyonfx = { version = "0.25", default-features = false, features = ["std", "wasm", "sendable"] }
 
-# Native: raw UDP and a config file in the platform config dir.
+# Native: embedded server hosting, optional workbench, config dir.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# Only `embedded`: the "Host a server" button (`host.rs`).
-server = { path = "../server", package = "citronad-server" }
-lightyear = { workspace = true, features = ["udp"] }
+client-host = { path = "../client-host", package = "citronad-client-host" }
+client-workbench = { path = "../client-workbench", package = "citronad-client-workbench", optional = true }
 bevy = { workspace = true, features = ["multi_threaded", "x11", "wayland"] }
 dirs = "6"
 
-# Web: WebTransport instead of UDP, WebGL2 rendering, localStorage preferences.
+# Web: WebGL2 rendering.
 [target.'cfg(target_family = "wasm")'.dependencies]
-lightyear = { workspace = true, features = ["webtransport"] }
 bevy = { workspace = true, features = ["web", "webgl2"] }
-web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "UrlSearchParams"] }
 # Pulled in transitively (rand, ...); the wasm_js backend is selected by
 # `--cfg getrandom_backend="wasm_js"` in .cargo/config.toml.
 getrandom = { version = "0.4", features = ["wasm_js"] }
@@ -102,10 +67,10 @@ workspace = true
 [features]
 # Dev only: link Bevy as a DLL so incremental rebuilds re-link only our code.
 dev = ["bevy/dynamic_linking"]
-# The live tuning panel (`workbench/`). Desktop only:
+# The live tuning panel (`crates/client-workbench/`). Desktop only:
 # the web build never enables it. Also hot reload of the assets (Bevy's
-# file watcher) and the Audio tab's Save into `sounds.toml` (`toml_edit`).
-workbench = ["dep:toml_edit", "bevy/file_watcher", "bevy_seedling/diagnostics"]
+# file watcher) and audio-thread diagnostics.
+workbench = ["dep:client-workbench", "bevy/file_watcher", "client-audio/diagnostics"]
 # Tracy profiling (`perf profile <bench> --with tracy`): a span per Bevy system
 # and schedule. Desktop only; the Tracy GUI must match `tracy-client`
 # (`docs/guides/dev.md` § Profiling).

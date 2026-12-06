@@ -23,22 +23,18 @@ same code. It also plays the tutorial and a practice match as a local game
 
 ## Map
 
-- `connection` — session lifecycle, readiness, autoconnect, quit. `sim` — latency simulator (`CITRONAD_SIM_*`).
-- `input/` — key queue (turns, one-shot), `BrakeHold` (the held brake), `TurnOutbox` (redundant turn delivery). `look` — rider color and shape.
-- `play` — what the in-game UI reads whatever feeds the game: `LocalRider`, `PlayMode`, `OnScreen` (a game is on screen), `LocalKind`, `GameView`.
-- `local/` — the local game (tutorial and practice): start, the human's input and respawns, kill feed, pause, `stop`.
-- `tutorial` — the menu's Tutorial and Practice buttons.
-- `host` — "Host a server" (desktop). `draft` — the match draft the workbench edits.
-- `settings`, `config` (bindings, room list, preferences), `browser` (server list), `local_scan`, `account` (manager account, ranked), `chat` (chat and kill feed).
-- `tui/` — the terminal grid, drawn on the GPU: `grid` (sizes), `raster` (a `Buffer` to a cells image), `atlas` (glyph masks), `material` and `grid*.wgsl` (the overlay quad and the name tags), `panel`, `widgets`, `focus`, `fx` (tachyonfx).
-- `menu` — every menu screen, built as rows from game state each frame. Spec: `docs/specs/menu.md`.
-- `render/` — 3D arena, trail and wall meshes (`wall`), the trail material and its shader (`trail`), rider meshes (`rider`), light, camera, spectate, smooth (render pose), fog, HUD, round bar, scoreboard, death panel, bot debug, F3 overlay (`perf`).
-- `stats` — `FrameStats`, `NetStats`, `GraphHistory`, `RemoteServerStats`.
-- `telemetry` — client export; `decide` documents whether and where it sends.
-- `workbench/` — feature `workbench`: F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs; `audio_tab` edits the live `Bank` and previews a voice through `VoicePreview`). Each tab's Save writes into the file its defaults come from, through `source` (const literals, `toml_edit` for TOML): the workbench's only write paths into the repository. The feature also turns on Bevy's file watcher (hot reload) and seedling's audio-thread diagnostics; a release build has neither.
-- `bench` — benchmark mode (`CITRONAD_BENCH_*`; `crates/perf`'s `client-frame`).
-- `theme` — design tokens; new UI uses them.
-- `audio/` — `bevy_seedling` graph (buses = pools; the music bus is two, stems through the music filter and stingers beside it), the sound bank (`assets/audio/sounds.toml`), cues, one-shot player, listener and rider voices (`voice`; `voice_params` is the one rider-to-sound mapping), music director and ducks (`music`; `music_state` is the state table), the streamed bed (`stream`: chunks through `platform::read_asset_range`, decoded per frame into a custom node; the only audio file never held whole). Spec: `docs/to_handle/audio.md`.
+The client is split across 9 focused subcrates plus this thin assembly shell (`main.rs`, `lib.rs`, `config.rs`, desktop `bench.rs`, `assets/`, `examples/export_smoke.rs`):
+
+- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `DebugOverlay`, `PlayThresholds`), `look::Look`.
+- `crates/client-audio/` — `bevy_seedling` graph, sound bank (`crates/client/assets/audio/sounds.toml`), cues, one-shot player, listener/rider voices, music director/ducks, streamed bed. Feature `diagnostics` forwards `bevy_seedling/diagnostics` and `CueLog`. Spec: `docs/to_handle/audio.md`.
+- `crates/client-tui/` — pure 2D terminal grid on GPU (no `bevy_pbr`, no `bevy_egui`): `grid`, `raster`, `atlas` (Terminus bitmap font), `material`/`grid*.wgsl`, `panel`, `widgets`, `focus` (`MenuParams`), `fx` (`tachyonfx`), `TuiDrawSet`.
+- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wgsl`), trail (`trail.wgsl` + `wall`), rider meshes, 3D name tags (`grid_3d.wgsl`), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `ratatui`).
+- `crates/client-session/` — headless client runtime (network, `connection`, `sim`, `input/`, `look`, `local/`, `stats`, headless `chat`; desktop + wasm32, zero GPU/audio/UI). Also drives `nettest` and `tests/local_tutorial.rs`.
+- `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
+- `crates/client-lobby/` — LAN discovery (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
+- `crates/client-ui/` — menus (`menu`, spec `docs/specs/menu.md`), tutorial/practice controls (`tutorial`), TUI overlays (`chat`, `hud`, `round`, `scoreboard`, `death`), and egui overlays (`perf`, `debug_panel`); desktop + wasm32 (zero `client-render`, `client-audio`, `client-host`).
+- `crates/client-workbench/` — desktop-only optional crate (feature `workbench` on `citronad-client`): F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs) and source/TOML savers (`source`). Client `*Params` structs are registered in `add_client_workbench` (`crates/client/src/lib.rs`).
+- `crates/client/src/` — `main.rs` (plugin & system wiring), `lib.rs` (re-exports + `add_client_workbench`), `config.rs` (persisted preferences), `bench.rs` (desktop `CITRONAD_BENCH_*` frame benchmark).
 
 ## Rules
 
@@ -94,7 +90,7 @@ same code. It also plays the tutorial and a practice match as a local game
   workbench. A field's const is its name in capitals, a plain literal, so the
   workbench can find and save it (a test checks every field has one). A slider
   range is `#[reflect(@lo..=hi)]` in `f64`: a hint, never a clamp. A new group
-  adds a struct plus one `Workbench::expose` line in `add_workbench`.
+  adds a struct plus one `Workbench::expose` line in `add_client_workbench` (`lib.rs`).
 - **egui input:** egui absorbs the clicks and keys it takes. A system that reads
   keys or mouse buttons in `PreUpdate` runs `.after(EguiPreUpdateSet::ProcessInput)`;
   the menu's hover checks `EguiWantsInput` (the absorb leaves the cursor).
@@ -124,8 +120,8 @@ same code. It also plays the tutorial and a practice match as a local game
 ## Test
 
 - `cargo check -p citronad-client` and clippy are the fast loop. Unit tests cover UI state, not pixels.
-- `tests/local_tutorial.rs` plays every shipped step's `solution` through real
-  key presses, and a short practice match. What an online client observes is
+- `crates/client-session/tests/local_tutorial.rs` plays every shipped step's `solution` through real
+  key presses, and a short practice match, headlessly. What an online client observes is
   tested through `nettest`.
 - Wasm: `web/build.ps1` / `web/build.sh`. Known gap: the wasm check fails
   under sccache on Windows (command line too long). Say so rather than skip silently.

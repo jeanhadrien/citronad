@@ -4,7 +4,7 @@ Citronad can send anonymous performance and reliability figures, so we can
 see how the game runs for real players (frame rate, ping, connection failures,
 crashes) and fix what breaks. It sends nothing until you turn it on. This page
 lists every field sent, from the code
-as it is (`crates/client/src/telemetry.rs`, `crates/telemetry/`). If this page
+as it is (`crates/client-lobby/src/telemetry.rs`, `crates/telemetry/`). If this page
 and the code ever disagree, the code is wrong.
 
 ## Turning it on and off

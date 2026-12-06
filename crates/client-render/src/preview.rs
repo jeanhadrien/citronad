@@ -1,0 +1,210 @@
+//! Look screen 3D preview: a rider shape and short trail riding a figure eight
+//! in its own camera viewport over the hole left by the Look menu screen.
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{ClearColorConfig, Viewport};
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::prelude::*;
+
+use super::camera::{CameraParams, projection};
+use super::player::RiderLookParams;
+use super::rider::{self, RiderMeshes};
+use super::trail::{self, TrailMaterial, TrailParams};
+use super::wall;
+use client_core::look::Look;
+use client_core::play::LookPreviewViewport;
+use client_core::theme::Rgb;
+use client_tui::focus::MenuParams;
+use client_tui::{LOOK_LAYER, TuiDrawSet, TuiSet, UiCamera};
+
+/// Marks everything of the look preview: its camera, rider and trail. They
+/// exist while [`LookPreviewViewport`] carries a non-empty rect.
+#[derive(Component)]
+struct LookPreview;
+#[derive(Component)]
+struct PreviewRider;
+#[derive(Component)]
+struct PreviewTrail;
+
+/// Position and unit heading of the preview rider at time `t` (seconds) in a
+/// y-up frame centred on the preview window: a figure eight of half-width and
+/// half-height `r`, so it turns both ways. Client render only, hence the trig.
+fn preview_pose(t: f32, r: Vec2) -> (Vec2, Vec2) {
+    let position = Vec2::new(r.x * t.sin(), r.y * (2.0 * t).sin());
+    // Derivative of the path; never zero (cos t and cos 2t share no root).
+    let heading = Vec2::new(r.x * t.cos(), 2.0 * r.y * (2.0 * t).cos()).normalize();
+    (position, heading)
+}
+
+/// Keep the preview's camera on the Look screen's empty window: spawn it (with
+/// the rider and the trail) when the window appears, follow its pixels, and
+/// despawn everything when it is gone.
+fn look_preview_scene(
+    mut commands: Commands,
+    viewport_rect: Res<LookPreviewViewport>,
+    params: Res<MenuParams>,
+    camera_params: Res<CameraParams>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut trails: ResMut<Assets<TrailMaterial>>,
+    style: Res<TrailParams>,
+    mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), With<LookPreview>>,
+    preview: Query<Entity, With<LookPreview>>,
+) {
+    let Some((position, size)) = viewport_rect.0 else {
+        for entity in &preview {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
+    let viewport = Viewport {
+        physical_position: position,
+        physical_size: size,
+        ..default()
+    };
+    // The game's camera, seen from the preview's height.
+    let view = CameraParams {
+        view_height: params.preview_view_height,
+        ..camera_params.clone()
+    };
+    if let Ok((mut camera, mut at, mut lens)) = cameras.single_mut() {
+        if params.is_changed() || camera_params.is_changed() {
+            *at = view.place(Vec2::ZERO, 0.0);
+            *lens = projection(&view);
+        }
+        let same = camera
+            .viewport
+            .as_ref()
+            .is_some_and(|v| v.physical_position == position && v.physical_size == size);
+        if !same {
+            camera.viewport = Some(viewport);
+        }
+        return;
+    }
+    let layer = RenderLayers::layer(LOOK_LAYER);
+    commands.spawn((
+        LookPreview,
+        UiCamera,
+        Camera3d::default(),
+        projection(&view),
+        Camera {
+            order: 2,
+            clear_color: ClearColorConfig::None,
+            viewport: Some(viewport),
+            ..default()
+        },
+        // Exact rider colors, as in the world.
+        Tonemapping::None,
+        view.place(Vec2::ZERO, 0.0),
+        layer.clone(),
+    ));
+    commands.spawn((
+        LookPreview,
+        PreviewRider,
+        Mesh3d(Handle::default()),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            perceptual_roughness: 1.0,
+            reflectance: 0.0,
+            ..default()
+        })),
+        layer.clone(),
+    ));
+    commands.spawn((
+        LookPreview,
+        PreviewTrail,
+        Mesh3d(meshes.add(wall::empty_mesh())),
+        MeshMaterial3d(trails.add(trail::material(Color::BLACK, &style))),
+        layer,
+    ));
+}
+
+/// The moving preview: the chosen shape on a short trail, in the preview's
+/// own frame (origin at the window centre, world units).
+fn animate_look_preview(
+    look: Res<Look>,
+    params: Res<MenuParams>,
+    rider_look: Res<RiderLookParams>,
+    shapes: Res<RiderMeshes>,
+    time: Res<Time<Real>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut trails: ResMut<Assets<TrailMaterial>>,
+    style: Res<TrailParams>,
+    cameras: Query<&Camera, With<LookPreview>>,
+    mut rider: Query<
+        (
+            &mut Mesh3d,
+            &MeshMaterial3d<StandardMaterial>,
+            &mut Transform,
+        ),
+        (With<PreviewRider>, Without<PreviewTrail>),
+    >,
+    trail: Query<
+        (&Mesh3d, &MeshMaterial3d<TrailMaterial>),
+        (With<PreviewTrail>, Without<PreviewRider>),
+    >,
+) {
+    let (Ok(camera), Ok((mut mesh, material, mut at)), Ok((trail_mesh, trail_material))) =
+        (cameras.single(), rider.single_mut(), trail.single())
+    else {
+        return;
+    };
+    let Some(size) = camera.physical_viewport_size() else {
+        return;
+    };
+    let aspect = size.x as f32 / size.y as f32;
+    let r = Vec2::new(0.4 * aspect, 0.3) * params.preview_view_height;
+    let color = Rgb::from_u32(look.color).bevy();
+    let t = time.elapsed_secs();
+
+    let shape = shapes.get(look.shape);
+    if mesh.0 != *shape {
+        mesh.0 = shape.clone();
+    }
+    rider::recolor(&mut materials, &material.0, color);
+    let (position, heading) = preview_pose(t, r);
+    *at = rider::placed(position, heading, &rider_look);
+
+    trail::restyle(&mut trails, &trail_material.0, color, &style);
+    let mut boxes = wall::Boxes::default();
+    boxes.polyline(
+        (0..params.preview_trail_points)
+            .map(|k| preview_pose(t - k as f32 * params.preview_trail_step, r).0),
+        0.0,
+        rider_look.trail_height,
+        rider_look.trail_thickness,
+    );
+    if let Some(mut mesh) = meshes.get_mut(&trail_mesh.0) {
+        boxes.write(&mut mesh);
+    }
+}
+
+pub fn add_look_preview(app: &mut App) {
+    app.init_resource::<LookPreviewViewport>();
+    app.add_systems(
+        Update,
+        (look_preview_scene, animate_look_preview)
+            .chain()
+            .in_set(TuiSet::Draw)
+            .after(TuiDrawSet::Menu),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_rider_stays_in_bounds_facing_its_direction_of_travel() {
+        let r = Vec2::new(140.0, 45.0);
+        let mut previous = preview_pose(0.0, r).0;
+        for i in 1..400 {
+            let t = i as f32 * 0.02;
+            let (position, heading) = preview_pose(t, r);
+            assert!((heading.length() - 1.0).abs() < 1e-4);
+            assert!(position.x.abs() <= r.x && position.y.abs() <= r.y);
+            assert!((position - previous).dot(heading) > 0.0, "t = {t}");
+            previous = position;
+        }
+    }
+}

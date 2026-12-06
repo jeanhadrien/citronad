@@ -4,13 +4,17 @@
 //! inputs, predicts the local lightcycle, and renders the arena + players.
 
 use bevy::asset::AssetMetaCheck;
+use bevy::camera::ClearColorConfig;
+use bevy::camera::visibility::RenderLayers;
 use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
 use bevy::window::WindowCloseRequested;
-use bevy_egui::{EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{
+    EguiGlobalSettings, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
+};
 use citronad_client::{
-    account, add_input_and_prediction, add_network, audio, browser, chat, config, connection, host,
-    input, local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial,
+    account, add_input_and_prediction, add_network, audio, browser, chat, config, connection,
+    input, local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial, ui,
 };
 
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
@@ -60,7 +64,17 @@ fn main() {
                 ..default()
             }),
     );
+    // The first camera would otherwise get egui, under the grid.
+    // Absorb: a click or key egui takes (workbench, debug panel) must not also
+    // reach the menu and the turns. Input systems run after
+    // `EguiPreUpdateSet::ProcessInput` for it to apply.
+    app.insert_resource(EguiGlobalSettings {
+        auto_create_primary_context: false,
+        enable_absorb_bevy_input_system: true,
+        ..default()
+    });
     app.add_plugins(EguiPlugin::default());
+    app.add_systems(Startup, spawn_egui_camera);
     add_network(&mut app);
 
     // Saved preferences (name, key bindings, manager URL); never fatal.
@@ -113,10 +127,13 @@ fn main() {
     app.init_resource::<menu::MenuState>();
     app.init_resource::<browser::BrowserState>();
     app.init_resource::<local_scan::LocalServers>();
-    host::add_host(&mut app);
+    app.init_resource::<local_scan::ScanParams>();
+    #[cfg(not(target_family = "wasm"))]
+    citronad_client::host::add_host(&mut app);
     tutorial::add_tutorial(&mut app);
     app.init_resource::<account::RankedJoin>();
     app.init_resource::<account::Standing>();
+    app.init_resource::<account::AccountParams>();
     app.add_systems(Startup, account::initial_standing);
     app.add_systems(
         PreUpdate,
@@ -142,11 +159,16 @@ fn main() {
     // Frame and network figures (FPS from Bevy's frame-time diagnostic) and
     // the F3 overlay that shows them.
     stats::add_stats(&mut app);
+    ui::add_perf(&mut app);
+    app.configure_sets(
+        PreUpdate,
+        input::ClientInputSet.after(EguiPreUpdateSet::ProcessInput),
+    );
     app.add_systems(
         PreUpdate,
         // Before the rebind capture: F3 pressed while capturing is bound,
         // and must not also cycle once the capture has closed.
-        render::cycle_overlay
+        ui::cycle_overlay
             .after(EguiPreUpdateSet::ProcessInput)
             .before(input::buffer_keyboard_input),
     );
@@ -155,18 +177,25 @@ fn main() {
     // panels); only the debug panel and the F3 overlay are egui, on a camera
     // above it.
     tui::add_tui(&mut app);
-    render::add_hud(&mut app);
-    render::add_round(&mut app);
-    render::add_scoreboard(&mut app);
-    render::add_death(&mut app);
+    ui::add_hud(&mut app);
+    ui::add_round(&mut app);
+    ui::add_scoreboard(&mut app);
+    ui::add_death(&mut app);
     chat::add_chat(&mut app);
     menu::add_menu(&mut app);
+    render::add_look_preview(&mut app);
     app.add_systems(
         EguiPrimaryContextPass,
-        (render::debug_panel_ui, render::perf_overlay_ui).chain(),
+        (ui::debug_panel_ui, ui::perf_overlay_ui).chain(),
     );
     #[cfg(feature = "workbench")]
-    citronad_client::workbench::add_workbench(&mut app);
+    {
+        citronad_client::add_client_workbench(&mut app);
+        app.configure_sets(
+            EguiPrimaryContextPass,
+            citronad_client::workbench::WorkbenchUiSet.after(ui::perf_overlay_ui),
+        );
+    }
 
     // Input: buffer key presses every frame, consume per fixed tick.
     add_input_and_prediction(&mut app);
@@ -198,6 +227,12 @@ fn main() {
             .in_set(render::RenderSet::Draw),
     );
     audio::add_audio(&mut app);
+    app.configure_sets(
+        Update,
+        audio::AudioSet::Cues
+            .after(render::RenderSet::Draw)
+            .after(tui::TuiSet::Draw),
+    );
 
     #[cfg(not(target_family = "wasm"))]
     if let Some(bench) = bench {
@@ -229,6 +264,22 @@ fn primary_window() -> Window {
     {
         Window::default()
     }
+}
+
+/// Order-3 egui camera above the terminal grid so the debug panel, F3 overlay
+/// and workbench stay on top. Kept in `main.rs` so `tui` has zero `bevy_egui`.
+fn spawn_egui_camera(mut commands: Commands) {
+    commands.spawn((
+        tui::UiCamera,
+        Camera2d,
+        Camera {
+            order: 3,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        RenderLayers::none(),
+        PrimaryEguiContext,
+    ));
 }
 
 /// Window close button: leave the server cleanly, then exit.

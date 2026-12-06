@@ -1,5 +1,5 @@
 //! Headless client for network tests: the production network, connection,
-//! input and prediction systems (`citronad_client`), with scripted
+//! input and prediction systems (`citronad_client_session`), with scripted
 //! `KeyboardInput` events instead of a window.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -8,7 +8,9 @@ use bevy::ecs::system::RunSystemOnce;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput, NativeKey};
 use bevy::prelude::*;
-use citronad_client as tc;
+use cc::play::MenuState;
+use citronad_client_core as cc;
+use citronad_client_session as tc;
 use glam::Vec2;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::*;
@@ -19,7 +21,6 @@ use shared::{
 };
 use tc::connection::{ConnectionPhase, Session};
 use tc::input::{PendingInput, TurnAckState};
-use tc::menu::MenuState;
 
 use crate::{Impairment, install_conditioner};
 
@@ -123,12 +124,12 @@ impl TestClient {
         tc::add_network(&mut app);
         app.init_resource::<Session>();
         app.init_resource::<MenuState>();
-        app.init_resource::<tc::settings::TurnBindings>();
-        app.init_resource::<tc::settings::RebindState>();
+        app.init_resource::<cc::settings::TurnBindings>();
+        app.init_resource::<cc::settings::RebindState>();
         // The real client's lifecycle wiring, minus the menu's screens (it
         // still closes over a game and opens when it leaves).
         tc::connection::add_lifecycle_systems(&mut app);
-        tc::menu::add_menu_follow(&mut app);
+        cc::play::add_menu_follow(&mut app);
         app.add_systems(
             PreUpdate,
             tc::chat::chat_controls
@@ -571,7 +572,7 @@ impl TestClient {
 
     /// Set the performance overlay level, as F3 or Settings do (`Full`
     /// subscribes to the server's figures).
-    pub fn set_overlay(&mut self, level: tc::render::OverlayLevel) {
+    pub fn set_overlay(&mut self, level: cc::settings::OverlayLevel) {
         self.app.world_mut().insert_resource(level);
     }
 

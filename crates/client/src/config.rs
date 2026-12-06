@@ -16,10 +16,10 @@ use shared::protocol::clean_name;
 use shared::{PlayerColor, RiderShape};
 
 use crate::account::{Accounts, SavedAccount};
-use crate::audio::AudioSettings;
 use crate::look::{Look, random_look};
-use crate::render::{CameraSettings, FxSettings, OverlayLevel};
-use crate::settings::{Binding, PlayerName, TurnBindings};
+use crate::settings::{
+    AudioSettings, Binding, CameraSettings, FxSettings, OverlayLevel, PlayerName, TurnBindings,
+};
 use crate::telemetry::TelemetryChoice;
 use crate::theme::{Theme, ThemeId};
 use crate::tui::grid::InterfaceScale;

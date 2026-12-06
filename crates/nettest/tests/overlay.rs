@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant};
 
-use citronad_client::render::OverlayLevel;
+use citronad_client_core::settings::OverlayLevel;
 use citronad_nettest::{Impairment, Net, serial};
 
 const WAIT: Duration = Duration::from_secs(15);

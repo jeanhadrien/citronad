@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/shared", "crates/bots", "crates/scene", "crates/game", "crates/server", "crates/telemetry", "crates/client", "crates/lab", "crates/nettest", "crates/perf"]
+members = ["crates/shared", "crates/bots", "crates/scene", "crates/game", "crates/server", "crates/telemetry", "crates/client-core", "crates/client-audio", "crates/client-tui", "crates/client-render", "crates/client-session", "crates/client-host", "crates/client-lobby", "crates/client-ui", "crates/client-workbench", "crates/client", "crates/lab", "crates/nettest", "crates/perf"]
 resolver = "2"
 
 # Code style checked by `cargo clippy --workspace --all-targets -- -D warnings`
@@ -47,6 +47,33 @@ opt-level = 1
 debug = "line-tables-only"
 
 [profile.dev.package.citronad-client]
+opt-level = 0
+
+[profile.dev.package.citronad-client-core]
+opt-level = 0
+
+[profile.dev.package.citronad-client-audio]
+opt-level = 0
+
+[profile.dev.package.citronad-client-tui]
+opt-level = 0
+
+[profile.dev.package.citronad-client-render]
+opt-level = 0
+
+[profile.dev.package.citronad-client-session]
+opt-level = 0
+
+[profile.dev.package.citronad-client-host]
+opt-level = 0
+
+[profile.dev.package.citronad-client-lobby]
+opt-level = 0
+
+[profile.dev.package.citronad-client-ui]
+opt-level = 0
+
+[profile.dev.package.citronad-client-workbench]
 opt-level = 0
 
 [profile.dev.package."*"]

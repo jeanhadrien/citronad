@@ -1,0 +1,16 @@
+[package]
+name = "citronad-client-host"
+version = "1.3.0"
+edition = "2024"
+
+[dependencies]
+shared = { path = "../shared", package = "citronad-shared" }
+# Only `embedded`: the "Host a server" button (`host.rs`) and match draft (`draft.rs`).
+server = { path = "../server", package = "citronad-server" }
+client-core = { path = "../client-core", package = "citronad-client-core" }
+client-session = { path = "../client-session", package = "citronad-client-session" }
+bevy = { workspace = true, features = ["std"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -254,7 +254,7 @@ impl Net {
     }
 
     /// Spawn a client behind the client-side simulation (`CITRONAD_SIM_*`).
-    pub fn add_simulated_client(&mut self, sim: citronad_client::sim::NetSim) -> usize {
+    pub fn add_simulated_client(&mut self, sim: citronad_client_session::sim::NetSim) -> usize {
         let mut client = TestClient::with_sim(self.impairment, sim);
         client.connect(self.port);
         self.clients.push(client);

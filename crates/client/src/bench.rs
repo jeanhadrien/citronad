@@ -22,9 +22,8 @@ use serde_json::{Map, Value, json};
 use shared::{Life, MatchPhase, MatchStatus};
 
 use crate::connection::{ConnectionPhase, Session};
-use crate::menu::MenuState;
-use crate::play::{GameView, LocalRider};
-use crate::render::perf::PerfParams;
+use crate::play::{GameView, LocalRider, MenuState};
+use crate::stats::StatsParams;
 
 /// Env var: where the BMF goes (sets benchmark mode).
 pub const BMF_ENV: &str = "CITRONAD_BENCH_BMF";
@@ -166,7 +165,7 @@ fn record_frame(
     bench: Res<Bench>,
     session: Res<Session>,
     menu: Res<MenuState>,
-    params: Res<PerfParams>,
+    params: Res<StatsParams>,
     view: GameView,
     status: Query<&MatchStatus>,
     riders: Query<&Life, With<LocalRider>>,

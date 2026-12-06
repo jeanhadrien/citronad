@@ -12,7 +12,8 @@ bots = { path = "../bots", package = "citronad-bots" }
 # `Human`, the marker the test server's riders carry.
 game = { path = "../game", package = "citronad-game" }
 citronad-server = { path = "../server" }
-citronad-client = { path = "../client" }
+citronad-client-core = { path = "../client-core" }
+citronad-client-session = { path = "../client-session" }
 bevy.workspace = true
 glam.workspace = true
 lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "webtransport"] }

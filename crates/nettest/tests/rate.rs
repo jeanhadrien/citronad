@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use citronad_client::connection::ConnectionPhase;
+use citronad_client_session::connection::ConnectionPhase;
 use citronad_nettest::{Net, serial, staircase};
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -94,7 +94,7 @@ fn a_client_switched_to_60_hz_before_connecting_joins_a_60_hz_room() {
     let mut net = Net::at_rate(SIXTY);
     // Built at the compiled rate, then switched as "Restart room" does.
     let client = net.add_client_with("Player", |client| {
-        let rate = citronad_client::set_tick_rate(client.app.world_mut(), SIXTY);
+        let rate = citronad_client_session::set_tick_rate(client.app.world_mut(), SIXTY);
         assert_eq!(rate.hz(), SIXTY);
     });
     let ids = net.join_and_settle();

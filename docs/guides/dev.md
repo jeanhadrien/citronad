@@ -272,7 +272,7 @@ The client (native and browser) exports through `telemetry::pull`: the same
 `metrics` recorder and SDK as the server, but on a manual reader that a Bevy
 system flushes (first export after 10 s, then every 30 s, plus a last one on
 quit, page hide or panic) as OTLP/JSON POSTs with `ehttp`. Every field sent:
-`PRIVACY.md`. Code: `crates/client/src/telemetry.rs` (decision, toggle,
+`PRIVACY.md`. Code: `crates/client-lobby/src/telemetry.rs` (decision, toggle,
 publish systems, metric names) and `crates/telemetry/src/pull.rs`.
 
 Whether a launch exports (`telemetry::decide`, first match wins):
