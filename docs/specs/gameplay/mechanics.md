@@ -76,6 +76,8 @@ these mechanics (HUD, death screen, sounds).
 - **Full rubber:** the most rubber a rider holds.
 - **Rubber cost:** the rubber a rider pays per unit of lost distance.
 - **Rubber regain:** the rate at which rubber comes back.
+- **Regain delay:** how long after losing distance a rider must go without
+  losing distance before its rubber starts coming back.
 - **Slowing gap:** the gap at which an obstacle ahead starts to slow a rider.
 - **Rubber zone:** the stretch ahead of a rider's head, at least as long as its
   slowing gap.
@@ -192,11 +194,12 @@ these mechanics (HUD, death screen, sounds).
 - **RUB-4** A rider with no lost distance in a tick MUST pay no rubber in that
   tick.
 - **RUB-5** While a rider is alive, its rubber MUST come back at the rubber
-  regain, whether or not the rider grinds or faces an obstacle.
-- **RUB-6** The more rubber a rider has left, the more rubber MUST come back
-  per second.
-- **RUB-7** However little rubber an alive rider has left, some rubber MUST
-  come back every tick.
+  regain once the regain delay has passed since its last tick with lost
+  distance, whether or not the rider grinds.
+- **RUB-6** While rubber is coming back, the less rubber a rider has left, the
+  more rubber MUST come back per second.
+- **RUB-7** While rubber is coming back, however close to full rubber a rider
+  is, some rubber MUST come back every tick until it reaches full rubber.
 - **RUB-8** A rider's rubber MUST NOT exceed full rubber.
 
 ### Death

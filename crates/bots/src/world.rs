@@ -49,6 +49,7 @@ impl RiderSnapshot {
             direction: self.dir,
             target_speed: self.target_speed_mult,
             rubber: self.rubber,
+            rubber_regen_cooldown: 0,
             cooldown: self.cooldown,
             interval: self.interval,
             // The forecast never brakes, so the tank is never read.

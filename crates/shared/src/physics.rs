@@ -288,11 +288,15 @@ fn approach(
     limit: f64,
     cruise: f32,
     rubber: f32,
-) -> (f64, Option<f32>) {
+    regen_cooldown: u16,
+) -> (f64, Option<(f32, u16)>) {
     let normal = normal_step(tick, cruise);
     let step = approach_step(tick, gap, normal).min(limit);
     let lost = (f64::from(normal) - step) as f32;
-    (step, settle_rubber(tick, rubber, cruise, lost))
+    (
+        step,
+        settle_rubber(tick, rubber, regen_cooldown, cruise, lost),
+    )
 }
 
 /// Distance a rider cruising at `cruise` covers in one unobstructed tick.
@@ -342,6 +346,8 @@ pub struct RiderState {
     pub direction: Vec2,
     pub target_speed: f32,
     pub rubber: f32,
+    /// Ticks before rubber may regenerate again (`Drive::rubber_regen_cooldown`); 0 = ready.
+    pub rubber_regen_cooldown: u16,
     /// Ticks before a turn may execute again (`Drive::cooldown`); 0 = ready.
     pub cooldown: u16,
     /// Shortest gap between two executed turns, in ticks (`TurnInterval`).
@@ -370,6 +376,8 @@ pub struct StepOutcome {
     pub target_speed: f32,
     pub speed: f32,
     pub rubber: f32,
+    /// Ticks before rubber may regenerate again ([`RiderState::rubber_regen_cooldown`]).
+    pub rubber_regen_cooldown: u16,
     /// Ticks before the next turn may execute ([`RiderState::cooldown`]).
     pub cooldown: u16,
     pub step: f64,
@@ -408,6 +416,7 @@ pub(crate) fn step_rider(
         mut direction,
         mut target_speed,
         rubber,
+        rubber_regen_cooldown,
         cooldown,
         brake_tank,
         ..
@@ -443,14 +452,22 @@ pub(crate) fn step_rider(
     // the distance it loses. Swept sensing: even arbitrarily high speeds
     // cannot tunnel. The zone only flags the contact (HUD, the judge).
     let colliding = front < f64::from(rubber_zone(tick, cruise));
-    let (step, rubber) = approach(tick, front, f64::INFINITY, cruise, rubber);
-    let Some(rubber) = rubber else {
+    let (step, settled) = approach(
+        tick,
+        front,
+        f64::INFINITY,
+        cruise,
+        rubber,
+        rubber_regen_cooldown,
+    );
+    let Some((rubber, rubber_regen_cooldown)) = settled else {
         return StepOutcome {
             position,
             direction,
             target_speed: 0.0,
             speed: 0.0,
             rubber: 0.0,
+            rubber_regen_cooldown: 0,
             cooldown,
             step: 0.0,
             grind: [None; 2],
@@ -489,6 +506,7 @@ pub(crate) fn step_rider(
         target_speed,
         speed,
         rubber,
+        rubber_regen_cooldown,
         cooldown,
         step,
         grind: [left_contact, right_contact],
@@ -676,6 +694,7 @@ mod tests {
                 direction: Vec2::X,
                 target_speed: 1.0,
                 rubber: params.base_rubber,
+                rubber_regen_cooldown: 0,
                 cooldown: 0,
                 interval: 1,
                 brake_tank: Drive::FULL_TANK,
@@ -715,6 +734,7 @@ mod tests {
                     direction: o.direction,
                     target_speed: o.target_speed,
                     rubber: o.rubber,
+                    rubber_regen_cooldown: o.rubber_regen_cooldown,
                     cooldown: o.cooldown,
                     ..self.state
                 };
@@ -891,8 +911,15 @@ pub fn step_riders_sensing<'a>(
         // or two riders tied at a crossing would wait there forever. The cost
         // is recomputed from the start-of-tick rubber so it is charged once.
         let (rider, outcome, m) = (&mut riders[i], &mut outcomes[i], moves[i]);
-        let (length, rubber) = approach(tick, meet, m.length, outcome.cruise, rider.state.rubber);
-        let Some(rubber) = rubber else {
+        let (length, settled) = approach(
+            tick,
+            meet,
+            m.length,
+            outcome.cruise,
+            rider.state.rubber,
+            rider.state.rubber_regen_cooldown,
+        );
+        let Some((rubber, rubber_regen_cooldown)) = settled else {
             outcome.died = true;
             continue;
         };
@@ -900,6 +927,7 @@ pub fn step_riders_sensing<'a>(
         outcome.step = length;
         outcome.speed = (length / f64::from(tick.base_step)) as f32;
         outcome.rubber = rubber;
+        outcome.rubber_regen_cooldown = rubber_regen_cooldown;
         outcome.grind = [None; 2];
         outcome.colliding = true;
     }
@@ -912,14 +940,31 @@ pub fn step_riders_sensing<'a>(
     }
 }
 
-/// Rubber after one tick that lost `lost` units of distance, or `None` when it
-/// runs out. Regen runs every tick, grinding included, before the drain: it is
-/// proportional to what is left (plus a floor), so heavily spent rubber
-/// recovers slowly.
-fn settle_rubber(tick: &TickParams, rubber: f32, cruise: f32, lost: f32) -> Option<f32> {
-    let regen = rubber + (rubber + tick.rubber_regen_floor) * tick.rubber_regen;
-    let left = regen - rubber_cost(tick, cruise, lost);
-    (left > 0.0).then_some(left.min(tick.base_rubber))
+/// Rubber and regen cooldown after one tick that lost `lost` units of distance,
+/// or `None` when rubber runs out.
+///
+/// Any lost distance pauses regeneration for `rubber_regen_delay_ticks` and
+/// drains without regenerating on that tick. Once the cooldown reaches zero,
+/// regen runs (grinding included) proportional to what is missing (plus a
+/// floor), so heavily spent rubber bounces back faster and small scrapes top
+/// off slowly.
+fn settle_rubber(
+    tick: &TickParams,
+    rubber: f32,
+    regen_cooldown: u16,
+    cruise: f32,
+    lost: f32,
+) -> Option<(f32, u16)> {
+    if lost > 0.0 {
+        let left = rubber - rubber_cost(tick, cruise, lost);
+        return (left > 0.0).then_some((left, tick.rubber_regen_delay_ticks));
+    }
+    if regen_cooldown > 0 {
+        return Some((rubber, regen_cooldown - 1));
+    }
+    let missing = (tick.base_rubber - rubber).max(0.0);
+    let regen = rubber + (missing + tick.rubber_regen_floor) * tick.rubber_regen;
+    Some((regen.min(tick.base_rubber), 0))
 }
 
 /// Rubber lost for `lost` units of distance not travelled at cruise

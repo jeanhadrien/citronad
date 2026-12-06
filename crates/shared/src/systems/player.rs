@@ -183,6 +183,7 @@ pub fn simulate_players(
                 direction: player.pose.heading,
                 target_speed: player.drive.target_speed,
                 rubber: player.drive.rubber,
+                rubber_regen_cooldown: player.drive.rubber_regen_cooldown,
                 cooldown: player.drive.cooldown,
                 interval,
                 brake_tank: player.drive.brake_tank,
@@ -258,6 +259,7 @@ pub fn simulate_players(
             rubber: outcome.rubber,
             brake_tank: outcome.brake_tank,
             cooldown: outcome.cooldown,
+            rubber_regen_cooldown: outcome.rubber_regen_cooldown,
         });
         player.speed.set_if_neq(SpeedMult(outcome.speed));
     }

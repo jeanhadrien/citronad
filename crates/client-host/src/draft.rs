@@ -213,6 +213,13 @@ pub const KEYS: &[Key] = &[
         50.0,
     ),
     key(
+        "physics.rubber_regen_delay_secs",
+        "RUBBER_REGEN_DELAY_SECS",
+        CONSTANTS,
+        0.0,
+        5.0,
+    ),
+    key(
         "physics.rubber_approach_per_sec",
         "RUBBER_APPROACH_PER_SEC",
         CONSTANTS,

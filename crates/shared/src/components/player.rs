@@ -268,6 +268,8 @@ pub struct Drive {
     /// Ticks before this rider may execute its next turn; 0 = ready. A turn
     /// inside it is not executed.
     pub cooldown: u16,
+    /// Ticks before rubber may regenerate again after losing distance; 0 = ready.
+    pub rubber_regen_cooldown: u16,
 }
 
 impl Drive {
@@ -282,6 +284,7 @@ impl Drive {
         rubber: 0.0,
         brake_tank: Self::EMPTY_TANK,
         cooldown: 0,
+        rubber_regen_cooldown: 0,
     };
 }
 
@@ -292,6 +295,7 @@ impl Default for Drive {
             rubber: BASE_RUBBER,
             brake_tank: Self::FULL_TANK,
             cooldown: 0,
+            rubber_regen_cooldown: 0,
         }
     }
 }

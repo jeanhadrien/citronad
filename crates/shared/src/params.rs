@@ -37,6 +37,7 @@ pub struct SimParams {
     pub rubber_cost: f32,
     pub rubber_regen_per_sec: f32,
     pub rubber_regen_floor: f32,
+    pub rubber_regen_delay_secs: f32,
     pub rubber_approach_per_sec: f32,
     pub slow_down_distance: f32,
     pub trail_max_length: f32,
@@ -65,6 +66,7 @@ impl SimParams {
         rubber_cost: RUBBER_COST,
         rubber_regen_per_sec: RUBBER_REGEN_PER_SEC,
         rubber_regen_floor: RUBBER_REGEN_FLOOR,
+        rubber_regen_delay_secs: RUBBER_REGEN_DELAY_SECS,
         rubber_approach_per_sec: RUBBER_APPROACH_PER_SEC,
         slow_down_distance: SLOW_DOWN_DISTANCE,
         trail_max_length: TRAIL_MAX_LENGTH,
@@ -157,6 +159,8 @@ pub struct TickParams {
     pub base_rubber: f32,
     pub rubber_cost: f32,
     pub rubber_regen_floor: f32,
+    /// Ticks without lost distance before rubber starts regenerating.
+    pub rubber_regen_delay_ticks: u16,
     /// `rubber_approach_per_sec * tick_secs`: the approach rate `k` times
     /// one tick (`physics::approach_step`).
     pub rubber_approach: f32,
@@ -198,6 +202,7 @@ impl TickParams {
             base_rubber: p.base_rubber,
             rubber_cost: p.rubber_cost,
             rubber_regen_floor: p.rubber_regen_floor,
+            rubber_regen_delay_ticks: secs_to_ticks(p.rubber_regen_delay_secs, tick_secs),
             rubber_approach: p.rubber_approach_per_sec * tick_secs,
             slow_down_distance: p.slow_down_distance,
             trail_max_length: p.trail_max_length,
@@ -218,6 +223,20 @@ impl TickParams {
 impl Default for TickParams {
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+/// Convert a duration in seconds to a tick count (rounded to nearest, clamped
+/// to `0..=u16::MAX`).
+const fn secs_to_ticks(secs: f32, tick_secs: f32) -> u16 {
+    if secs <= 0.0 || tick_secs <= 0.0 {
+        return 0;
+    }
+    let ticks = secs / tick_secs + 0.5;
+    if ticks >= u16::MAX as f32 {
+        u16::MAX
+    } else {
+        ticks as u16
     }
 }
 

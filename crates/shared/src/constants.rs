@@ -62,7 +62,7 @@ pub const ARENA_WALL_GRIND: f32 = 1.0;
 /// approach leg a double-tap U-turn rides back beside does pay.
 pub const OWN_GRIND_MIN_FROM_HEAD: usize = 2;
 /// Cruise speed gained per second per unit of grind (touching one trail = 1).
-pub const GRIND_ACCEL_PER_SEC: f32 = 0.9;
+pub const GRIND_ACCEL_PER_SEC: f32 = 0.5;
 /// Rate (per second) the cruise speed's excess over 1.0 fades.
 pub const SPEED_DECAY_PER_SEC: f32 = 0.8;
 /// Rate (per second) a cruise speed below 1.0 (turn penalty) recovers.
@@ -99,13 +99,16 @@ pub const RUBBER_APPROACH: f32 = RUBBER_APPROACH_PER_SEC * TICK_SECS;
 /// with regen (about 43), and 2/3 of that at the 3.0x cap (three times the
 /// step at half the price: about 28).
 pub const RUBBER_COST: f32 = 1.8;
-/// Rubber regained per second is `(rubber + RUBBER_REGEN_FLOOR) * this`,
-/// always (also while grinding): proportional to what is left, so a burned
-/// rider recovers slowly and a barely scratched one is topped up fast.
+/// Rubber regained per second is `(BASE_RUBBER - rubber + RUBBER_REGEN_FLOOR) * this`,
+/// once `RUBBER_REGEN_DELAY_SECS` has elapsed since the last tick with lost
+/// distance (grinding included): proportional to what is missing, so a burned
+/// rider bounces back quickly and small scrapes top off slowly.
 pub const RUBBER_REGEN_PER_SEC: f32 = 0.3;
-/// Keeps a near-empty rider recovering at all (regen is proportional to
-/// `rubber + floor`): 8 rubber is about 1.5 ticks of drain at the wall.
+/// Keeps a nearly full rider finishing its recovery (regen is proportional to
+/// `missing + floor`): 8 rubber is about 1.5 ticks of drain at the wall.
 pub const RUBBER_REGEN_FLOOR: f32 = 8.0;
+/// Seconds without losing distance before rubber starts regenerating again.
+pub const RUBBER_REGEN_DELAY_SECS: f32 = 0.15;
 pub const RUBBER_REGEN: f32 = RUBBER_REGEN_PER_SEC * TICK_SECS;
 
 // --- Brake: a held slowdown paid from a tank -------------------------------

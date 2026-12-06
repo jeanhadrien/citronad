@@ -383,6 +383,7 @@ impl Rollout {
                 direction: outcome.direction,
                 target_speed: outcome.target_speed,
                 rubber: outcome.rubber,
+                rubber_regen_cooldown: outcome.rubber_regen_cooldown,
                 cooldown: outcome.cooldown,
                 interval: step.state.interval,
                 brake_tank: outcome.brake_tank,

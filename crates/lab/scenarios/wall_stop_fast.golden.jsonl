@@ -1,4 +1,3 @@
 {"tick":0,"rider":"a","event":"sample","at":[900.0,0.0],"heading":"+x","speed":3.0,"target":3.0,"rubber":120.0,"sliding":false,"colliding":false,"trail":0.0}
-{"tick":60,"rider":"a","event":"sample","at":[1165.289,0.0],"heading":"+x","speed":2.348,"target":2.339,"rubber":120.0,"sliding":false,"colliding":false,"trail":265.289}
-{"tick":62,"rider":"a","event":"enter_rubber_zone","at":[1176.938,0.0],"rubber":120.0}
-{"tick":99,"rider":"a","event":"death","at":[1199.097,0.0],"cause":"wall"}
+{"tick":60,"rider":"a","event":"sample","at":[1098.966,0.0],"heading":"+x","speed":2.348,"target":2.339,"rubber":120.0,"sliding":false,"colliding":false,"trail":198.966}
+{"tick":86,"rider":"a","event":"enter_rubber_zone","at":[1174.195,0.0],"rubber":120.0}

@@ -228,9 +228,14 @@ fn wall_rubber_drains_then_death_clears_trail_once() {
     let tick = TickParams::DEFAULT;
     let normal = BASE_SPEED * TICK_SECS;
     let lost = normal - crate::physics::approach_step(&tick, 1.0, normal) as f32;
-    let expected = 10.0 + (10.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN - lost * RUBBER_COST;
+    let expected = 10.0 - lost * RUBBER_COST;
     near(world.get::<Drive>(entity).unwrap().rubber, expected);
-    for _ in 0..3 {
+    assert_eq!(
+        world.get::<Drive>(entity).unwrap().rubber_regen_cooldown,
+        tick.rubber_regen_delay_ticks
+    );
+    let ticks_to_die = (10.0 / (normal * RUBBER_COST)).ceil() as usize;
+    for _ in 0..ticks_to_die {
         schedule.run(&mut world);
     }
     assert!(!world.get::<Life>(entity).unwrap().alive);
@@ -278,17 +283,32 @@ fn escape_regenerates_rubber_and_keeps_the_speed() {
         .turn = Turn::Left;
     schedule.run(&mut world);
     assert!(!world.get::<IsColliding>(entity).unwrap().0);
-    assert!(world.get::<Drive>(entity).unwrap().rubber > rubber);
+    // Regen stays paused during the post-drain delay.
+    assert_eq!(world.get::<Drive>(entity).unwrap().rubber, rubber);
     // The turn costs 5% of the cruise speed.
     near(
         world.get::<SpeedMult>(entity).unwrap().0,
         target * TURN_SPEED_FACTOR,
     );
     assert!(world.get::<Grinding>(entity).unwrap().any());
+    // Clear the turn input and step through the remaining delay ticks, then
+    // verify the next tick regenerates rubber.
+    world
+        .get_mut::<ActionState<PlayerInput>>(entity)
+        .unwrap()
+        .0
+        .turn = Turn::None;
+    let delay = TickParams::DEFAULT.rubber_regen_delay_ticks;
+    for _ in 1..delay {
+        schedule.run(&mut world);
+        assert_eq!(world.get::<Drive>(entity).unwrap().rubber, rubber);
+    }
+    schedule.run(&mut world);
+    assert!(world.get::<Drive>(entity).unwrap().rubber > rubber);
 }
 
 #[test]
-fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_left() {
+fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_missing() {
     let (mut world, mut schedule) = setup();
     let entity = cycle(
         &mut world,
@@ -300,17 +320,20 @@ fn rubber_regen_runs_while_grinding_and_is_proportional_to_what_is_left() {
     // The top wall, on the left of a rider heading +X.
     let grinding = *world.get::<Grinding>(entity).unwrap();
     assert_eq!(grinding.left, Some(Contact::Wall));
+    let low_gain = world.get::<Drive>(entity).unwrap().rubber - 20.0;
     near(
-        world.get::<Drive>(entity).unwrap().rubber,
-        20.0 + (20.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN,
+        low_gain,
+        (BASE_RUBBER - 20.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN,
     );
-    // More left means faster, and the meter never exceeds its maximum.
+    // Less left means faster; more left tops off slower, and never exceeds max.
     world.get_mut::<Drive>(entity).unwrap().rubber = 100.0;
     schedule.run(&mut world);
+    let high_gain = world.get::<Drive>(entity).unwrap().rubber - 100.0;
     near(
-        world.get::<Drive>(entity).unwrap().rubber,
-        100.0 + (100.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN,
+        high_gain,
+        (BASE_RUBBER - 100.0 + RUBBER_REGEN_FLOOR) * RUBBER_REGEN,
     );
+    assert!(low_gain > high_gain);
     world.get_mut::<Drive>(entity).unwrap().rubber = BASE_RUBBER - 0.01;
     schedule.run(&mut world);
     assert_eq!(world.get::<Drive>(entity).unwrap().rubber, BASE_RUBBER);
@@ -510,12 +533,13 @@ fn exact_boundary_contact_blocks_outward_but_allows_escape_or_tangent() {
 
 #[test]
 fn opponent_active_and_completed_segments_both_collide() {
+    let gap = crate::physics::braking_gap(&TickParams::DEFAULT, BASE_SPEED * TICK_SECS) * 0.5;
     for points in [
-        vec![DVec2::new(5.0, -10.0), DVec2::new(5.0, 10.0)],
+        vec![DVec2::new(gap, -10.0), DVec2::new(gap, 10.0)],
         vec![
-            DVec2::new(5.0, -10.0),
-            DVec2::new(5.0, 10.0),
-            DVec2::new(20.0, 10.0),
+            DVec2::new(gap, -10.0),
+            DVec2::new(gap, 10.0),
+            DVec2::new(gap + 15.0, 10.0),
         ],
     ] {
         let (mut world, mut schedule) = setup();
@@ -525,7 +549,7 @@ fn opponent_active_and_completed_segments_both_collide() {
         *world.get_mut::<Trail>(other).unwrap() = Trail(points[..points.len() - 1].to_vec());
         schedule.run(&mut world);
         assert!(world.get::<IsColliding>(entity).unwrap().0);
-        assert!(world.get::<Pose>(entity).unwrap().position.x < 5.0);
+        assert!(world.get::<Pose>(entity).unwrap().position.x < gap);
         assert!(world.get::<Drive>(entity).unwrap().rubber < BASE_RUBBER);
     }
 }

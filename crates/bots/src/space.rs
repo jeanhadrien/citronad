@@ -1157,6 +1157,7 @@ mod tests {
                     direction: dir,
                     target_speed: 1.0,
                     rubber: BASE_RUBBER,
+                    rubber_regen_cooldown: 0,
                     cooldown: 0,
                     interval: 1,
                     brake_tank: shared::Drive::FULL_TANK,

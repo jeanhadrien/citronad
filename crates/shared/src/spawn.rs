@@ -231,6 +231,7 @@ pub fn placed_at(start: &Start, generation: Option<LifeGeneration>) -> impl Bund
             rubber: start.rubber,
             brake_tank: Drive::FULL_TANK,
             cooldown: 0,
+            rubber_regen_cooldown: 0,
         },
         Life::living(generation),
         trail,

@@ -67,7 +67,7 @@ pub const RIDER_HEIGHT: f32 = 11.0;
 /// Height of a trail above the plane, in world units.
 pub const TRAIL_HEIGHT: f32 = 10.0;
 /// Thickness of a trail, in world units: visible from a steep top view.
-pub const TRAIL_THICKNESS: f32 = 0.35;
+pub const TRAIL_THICKNESS: f32 = 0.5;
 /// How far a name label floats above the rider's head, in world units.
 const NAME_Y_OFFSET: f32 = 27.0;
 /// World height of a name tag's cell (its width follows the face); small
