@@ -22,7 +22,7 @@ const _: () = {
     );
 };
 
-pub const BASE_SPEED: f32 = 200.0;
+pub const BASE_SPEED: f32 = 150.0;
 pub const BASE_RUBBER: f32 = 120.0;
 /// Width of the rubber zone in front of a rider (the contact flag). Where the
 /// approach starts braking (about `v / k`, `physics::braking_gap`; widest at

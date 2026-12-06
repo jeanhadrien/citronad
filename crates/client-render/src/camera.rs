@@ -12,9 +12,9 @@ use super::spectate::Spectator;
 use client_tui::UiCamera;
 
 /// World units visible vertically at the focus point of the follow camera.
-const VIEW_HEIGHT: f32 = 400.0;
+const VIEW_HEIGHT: f32 = 250.0;
 /// Angle of the view from straight down, in degrees (0 = top-down).
-const PITCH_DEG: f32 = 51.0;
+const PITCH_DEG: f32 = 45.0;
 /// Vertical field of view, in degrees.
 const FOV_DEG: f32 = 63.0;
 /// Far plane: the tilted view sees past the arena's edge, and the camera

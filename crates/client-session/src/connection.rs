@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
+use lightyear::interpolation::timeline::InterpolationConfig;
 use lightyear::prelude::client::{Connect, Disconnect, InputDelayConfig, RawClient};
 use lightyear::prelude::input::native::NativeBuffer;
 use lightyear::prelude::*;
@@ -45,6 +46,10 @@ const QUIT_GRACE_SECS: f64 = 2.0;
 /// Pause between auto-connect attempts, so a server that is still starting
 /// up is picked up without hammering it.
 const AUTOCONNECT_RETRY_SECS: f64 = 1.5;
+/// Multiplier on measured jitter added to Lightyear's timeline sync margin.
+const SYNC_JITTER_MULTIPLE: u16 = 3;
+/// Fixed extra margin (in ticks) added to Lightyear's timeline sync margin.
+const SYNC_JITTER_MARGIN: f32 = 0.5;
 
 /// The client's session timings, as a resource so the workbench can edit them.
 /// Read where each is used, so a change applies at its next use.
@@ -56,6 +61,10 @@ pub struct SessionParams {
     pub quit_grace_secs: f64,
     #[reflect(@0.1..=10.0)]
     pub autoconnect_retry_secs: f64,
+    #[reflect(@0.0..=10.0)]
+    pub sync_jitter_multiple: u16,
+    #[reflect(@0.0..=5.0)]
+    pub sync_jitter_margin: f32,
 }
 
 impl Default for SessionParams {
@@ -64,7 +73,17 @@ impl Default for SessionParams {
             connect_timeout_secs: CONNECT_TIMEOUT_SECS,
             quit_grace_secs: QUIT_GRACE_SECS,
             autoconnect_retry_secs: AUTOCONNECT_RETRY_SECS,
+            sync_jitter_multiple: SYNC_JITTER_MULTIPLE,
+            sync_jitter_margin: SYNC_JITTER_MARGIN,
         }
+    }
+}
+
+fn sync_config(jitter_multiple: u16, jitter_margin: f32) -> SyncConfig {
+    SyncConfig {
+        jitter_multiple: jitter_multiple.min(u16::from(u8::MAX)) as u8,
+        jitter_margin,
+        ..SyncConfig::default()
     }
 }
 
@@ -464,12 +483,19 @@ impl Session {
         if !self.can_start() {
             return;
         }
+        let sync = sync_config(SYNC_JITTER_MULTIPLE, SYNC_JITTER_MARGIN);
         let client = commands
             .spawn((
                 RawClient,
                 io,
                 PredictionManager::default(),
-                InputTimelineConfig::default().with_input_delay(InputDelayConfig::no_input_delay()),
+                InputTimelineConfig::default()
+                    .with_input_delay(InputDelayConfig::no_input_delay())
+                    .with_sync_config(sync),
+                InterpolationConfig {
+                    sync,
+                    ..InterpolationConfig::default()
+                },
             ))
             .id();
         self.status = format!("Connecting to {address}...");
@@ -885,7 +911,7 @@ pub fn add_lifecycle_systems(app: &mut App) {
             .after(ReplicationSystems::Receive)
             .before(crate::input::buffer_keyboard_input),
     );
-    app.add_systems(Update, (send_leave, finish_disconnect));
+    app.add_systems(Update, (apply_sync_params, send_leave, finish_disconnect));
     // Mirror late-frame mutations (menu disconnect, window close, host stop)
     // before `Last` (telemetry) runs.
     app.add_systems(
@@ -896,6 +922,32 @@ pub fn add_lifecycle_systems(app: &mut App) {
     // Leave queued in Update only reaches the socket on the next frame: close
     // the link after that flush, or the Leave is lost.
     app.add_systems(PreUpdate, unlink_session.after(LinkSystems::Send));
+}
+
+/// Keep live timeline sync margins in step with [`SessionParams`] so edits
+/// in the workbench apply to the active connection as well as new ones.
+fn apply_sync_params(
+    params: Res<SessionParams>,
+    mut clients: Query<
+        (
+            &mut InputTimelineConfig,
+            &mut InterpolationConfig,
+            Ref<Client>,
+        ),
+        With<Client>,
+    >,
+) {
+    let params_changed = params.is_changed();
+    let sync = sync_config(params.sync_jitter_multiple, params.sync_jitter_margin);
+    for (mut input, mut interp, client) in &mut clients {
+        if !params_changed && !client.is_added() {
+            continue;
+        }
+        *input = InputTimelineConfig::default()
+            .with_input_delay(InputDelayConfig::no_input_delay())
+            .with_sync_config(sync);
+        interp.sync = sync;
+    }
 }
 
 /// Mirror `Session`'s read-only view into [`SessionSnapshot`].
