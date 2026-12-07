@@ -108,9 +108,10 @@ feeds every recipe). Add a recipe rather than a script. Details:
 ## Docs
 
 - Specs (`docs/specs/`, all normative): `gameplay/mechanics.md`,
-  `gameplay/brake.md`, `menu.md`, `netcode.md`.
-- Specs still to be rewritten (`docs/to_handle/`): `match-rules.md`,
-  `matchmaking-elo.md`, `fog.md`, `web.md`, `audio.md`.
+  `gameplay/brake.md`, `gameplay/match.md`, `gameplay/zones.md`, `menu.md`,
+  `netcode.md`.
+- Specs still to be rewritten (`docs/to_handle/`): `matchmaking-elo.md`,
+  `fog.md`, `web.md`, `audio.md`.
 - Guides (`docs/guides/`): `run.md` (which commands for which setup; start
   here), `dev.md`, `building.md`, `release.md`. Also `server-manager/README.md`,
   `web/README.md`, `deploy/gce/`.

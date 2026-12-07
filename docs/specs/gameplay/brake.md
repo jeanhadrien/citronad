@@ -13,7 +13,7 @@ The brake lets a player slow their rider down, paid from a brake tank. It is a
 core mechanic, the same in online matches and local games (see
 [menu.md](../menu.md)). Out of scope: speed, grinding, rubber and the minimum
 speed ([mechanics.md](mechanics.md)), whether a
-respawn is accepted ([match-rules.md](../../to_handle/match-rules.md)), how inputs travel and
+respawn is accepted ([match.md](match.md)), how inputs travel and
 are predicted ([netcode.md](../netcode.md)), which riders a player
 sees ([fog.md](../../to_handle/fog.md)), the Settings screens ([menu.md](../menu.md)), brake
 sounds, and bots braking.
@@ -93,7 +93,7 @@ sounds, and bots braking.
 - **BRK-20** A key MUST NOT be both a brake key and a turn key.
 - **BRK-21** While the player's rider is dead and the keys are taken, when the
   player presses a brake key, the app MUST request a respawn. The match rules
-  accept or refuse it ([match-rules.md](../../to_handle/match-rules.md)).
+  accept or refuse it ([match.md](match.md)).
 - **BRK-22** The respawn prompt MUST name the player's first brake key.
 
 ### Perception

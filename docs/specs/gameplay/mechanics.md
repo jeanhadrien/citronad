@@ -14,7 +14,7 @@ turns, the trail it leaves, how obstacles slow it, how grinding speeds it up,
 how rubber keeps it in play, how it dies and how it is placed. They are the
 same in online matches and local games. Out of scope: the brake
 ([brake.md](brake.md)), when riders are placed, retirement and whether a
-respawn is accepted ([match-rules.md](../../to_handle/match-rules.md)), how
+respawn is accepted ([match.md](match.md)), how
 inputs travel, prediction, what happens between two ticks and determinism
 across machines ([netcode.md](../netcode.md)), which riders a player sees
 ([fog.md](../../to_handle/fog.md)), and everything a player sees or hears of
