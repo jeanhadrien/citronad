@@ -123,6 +123,44 @@ pub fn spawn_is_safe(
     })
 }
 
+/// The next number of a seeded sequence (SplitMix64).
+pub(crate) fn split_mix(seed: &mut u64) -> u64 {
+    *seed = seed.wrapping_add(0x9e3779b97f4a7c15);
+    let mut value = *seed;
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
+    value ^ (value >> 31)
+}
+
+/// A rectangle of the arena, by its lower and upper corners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Region {
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
+/// One team's formation: a start per slot, all facing `heading`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Formation {
+    /// Where the riders beyond the slots are placed.
+    pub region: Region,
+    /// ±X or ±Y.
+    pub heading: Vec2,
+    pub slots: Vec<Vec2>,
+}
+
+/// How a round's riders are placed (LAYOUT-3). Teams are indexed by
+/// [`TeamId`](crate::TeamId).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum SpawnLayout {
+    /// A safe spot anywhere.
+    #[default]
+    RandomSafe,
+    /// A safe spot in the team's region.
+    TeamRegions(Vec<Region>),
+    Formation(Vec<Formation>),
+}
+
 /// Try seeded candidates, then a deterministic clearance-spaced grid. Failure
 /// means no safe candidate was found, never permission to use an unsafe fallback.
 pub fn find_safe_spawn(
@@ -130,22 +168,37 @@ pub fn find_safe_spawn(
     size: ArenaSize,
     segments: &[[Vec2; 2]],
     riders: &[Vec2],
+    seed: u64,
+) -> Option<SafeSpawn> {
+    let half = Vec2::new(size.width, size.height) * 0.5;
+    let arena = Region {
+        min: -half,
+        max: half,
+    };
+    find_safe_spawn_in(rules, size, arena, segments, riders, seed)
+}
+
+/// [`find_safe_spawn`] with the position inside `region`.
+pub fn find_safe_spawn_in(
+    rules: &SpawnRules,
+    size: ArenaSize,
+    region: Region,
+    segments: &[[Vec2; 2]],
+    riders: &[Vec2],
     mut seed: u64,
 ) -> Option<SafeSpawn> {
-    let extent = Vec2::new(size.width, size.height) - Vec2::splat(2.0 * rules.wall_margin);
-    if !extent.is_finite() || extent.min_element() < 0.0 {
+    let bound = Vec2::new(size.width, size.height) * 0.5 - Vec2::splat(rules.wall_margin);
+    let min = region.min.max(-bound);
+    let max = region.max.min(bound);
+    let extent = max - min;
+    let center = (min + max) * 0.5;
+    if !bound.is_finite() || !extent.is_finite() || extent.min_element() < 0.0 {
         return None;
     }
     let directions = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
-    let mut random = || {
-        seed = seed.wrapping_add(0x9e3779b97f4a7c15);
-        let mut value = seed;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
-        ((value ^ (value >> 31)) >> 40) as f32 / 16_777_216.0
-    };
+    let mut random = || (split_mix(&mut seed) >> 40) as f32 / 16_777_216.0;
     for _ in 0..128 {
-        let position = Vec2::new(random() - 0.5, random() - 0.5) * extent;
+        let position = center + Vec2::new(random() - 0.5, random() - 0.5) * extent;
         let first = (random() * 4.0) as usize;
         for offset in 0..4 {
             let spawn = SafeSpawn {
@@ -169,7 +222,7 @@ pub fn find_safe_spawn(
     let rows = ((extent.y / spacing.y).ceil() as u32).min(FALLBACK_GRID_SIDE_MAX);
     for y in 0..=rows {
         for x in 0..=columns {
-            let position = -extent * 0.5
+            let position = min
                 + Vec2::new(
                     (x as f32 * spacing.x).min(extent.x),
                     (y as f32 * spacing.y).min(extent.y),
@@ -314,6 +367,53 @@ impl SpawnField {
         Some(spawn)
     }
 
+    /// A spawn by the room's `layout` for a rider of `team` whose formation
+    /// slot would be `slot` (how many teammates were placed before it). A slot
+    /// that is missing or unsafe falls back to the team's region (LAYOUT-4);
+    /// a team the layout does not know spawns anywhere.
+    pub fn place_by(
+        &mut self,
+        layout: &SpawnLayout,
+        team: Option<crate::TeamId>,
+        slot: usize,
+        seed: u64,
+    ) -> Option<SafeSpawn> {
+        let team = team.map(|t| usize::from(t.0));
+        let region = match (layout, team) {
+            (SpawnLayout::TeamRegions(regions), Some(team)) => regions.get(team).copied(),
+            (SpawnLayout::Formation(formations), Some(team)) => {
+                let formation = formations.get(team);
+                if let Some(formation) = formation
+                    && let Some(&position) = formation.slots.get(slot)
+                {
+                    let spawn = SafeSpawn {
+                        position,
+                        direction: formation.heading,
+                    };
+                    if spawn_is_safe(&self.rules, spawn, self.size, &self.segments, &self.heads) {
+                        self.heads.push(position);
+                        return Some(spawn);
+                    }
+                }
+                formation.map(|f| f.region)
+            }
+            _ => None,
+        };
+        let Some(region) = region else {
+            return self.place(seed);
+        };
+        let spawn = find_safe_spawn_in(
+            &self.rules,
+            self.size,
+            region,
+            &self.segments,
+            &self.heads,
+            seed,
+        )?;
+        self.heads.push(spawn.position);
+        Some(spawn)
+    }
+
     /// The room's spawn inputs this field was gathered with.
     pub fn rules(&self) -> &SpawnRules {
         &self.rules
@@ -442,6 +542,48 @@ mod tests {
         assert!(world.get::<Life>(alive).unwrap().alive);
         // Walls only: living riders do not count.
         assert!(SpawnField::walls(&mut world).unwrap().heads.is_empty());
+    }
+
+    #[test]
+    fn a_formation_fills_its_slots_then_the_team_region() {
+        let mut world = World::new();
+        world.spawn((
+            Arena,
+            ArenaSize::default(),
+            WallSegments(crate::arena_walls(2000.0, 2000.0)),
+        ));
+        let region = |x0: f32, x1: f32| Region {
+            min: Vec2::new(x0, -450.0),
+            max: Vec2::new(x1, 450.0),
+        };
+        let side = |x: f32, heading, region| Formation {
+            region,
+            heading,
+            slots: vec![Vec2::new(x, -100.0), Vec2::new(x, 100.0)],
+        };
+        let layout = SpawnLayout::Formation(vec![
+            side(-500.0, Vec2::X, region(-450.0, -300.0)),
+            side(500.0, Vec2::NEG_X, region(300.0, 450.0)),
+        ]);
+        let mut field = SpawnField::walls(&mut world).unwrap();
+        let team = Some(crate::TeamId(1));
+        for (slot, y) in [-100.0, 100.0].into_iter().enumerate() {
+            let spawn = field.place_by(&layout, team, slot, 5).unwrap();
+            assert_eq!(spawn.position, Vec2::new(500.0, y));
+            assert_eq!(spawn.direction, Vec2::NEG_X);
+        }
+        let extra = field.place_by(&layout, team, 2, 5).unwrap();
+        assert!((300.0..=450.0).contains(&extra.position.x), "{extra:?}");
+        // A taken slot is never doubled up.
+        let taken = field.place_by(&layout, team, 0, 6).unwrap();
+        assert_ne!(taken.position, Vec2::new(500.0, -100.0));
+        let regions = SpawnLayout::TeamRegions(vec![region(-450.0, -300.0)]);
+        for seed in 0..4 {
+            let spawn = field
+                .place_by(&regions, Some(crate::TeamId(0)), 0, seed)
+                .unwrap();
+            assert!((-450.0..=-300.0).contains(&spawn.position.x), "{spawn:?}");
+        }
     }
 
     /// A clearance of zero or below must not make the fallback grid endless.

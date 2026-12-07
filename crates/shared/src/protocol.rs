@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 28;
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -758,6 +758,16 @@ pub fn register_protocol(app: &mut App) {
     app.component::<SimParams>().replicate();
     app.component::<NetParams>().replicate();
     app.component::<TurnInterval>().replicate();
+
+    // Appended last. Teams (on the match status entity) and announcements:
+    // server-decided display data changing on events only.
+    app.component::<Teams>().replicate();
+    app.component::<Announcement>().replicate();
+    // Zones: decided by the server alone (ZONE-27) and never read by the sim,
+    // so no prediction. `ZoneBehavior` and `ZoneMemory` stay local.
+    app.component::<Zone>().replicate();
+    app.component::<ZoneMeter>().replicate();
+    app.component::<ZoneStyle>().replicate();
 
     // ActionState is local per-tick state (written by input systems, read by
     // simulate_players). Not replicated — the lightyear input system handles

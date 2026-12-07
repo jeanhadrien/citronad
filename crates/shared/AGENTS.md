@@ -21,9 +21,10 @@ it, and what goes on the wire.
 - `params.rs` — `SimParams` (tunable physics), `NetParams` (turn timing), `TickParams` (what the physics reads, derived at the tick length).
 - `constants.rs` — every gameplay number: the defaults, fingerprinted in `PROTOCOL_ID`.
 - `tick_rate.rs` — `TickRate`: seconds to ticks at the session's rate.
-- `components/` — player, trail (rollbackable corners), arena, round (`MatchStatus`, `Score` in `Standing`, `FogRules`).
-- `spawn.rs` — safe-spawn search and placement. `math.rs` — rotations, arena walls.
-- `match_rules.rs` — `MatchRules` and `MatchFlow`, the pure match state machine. Outside the sim and `PROTOCOL_ID`.
+- `components/` — player, trail (rollbackable corners), arena, round (`MatchStatus`, `Score` in `Standing`, `Announcement`, `FogRules`), teams (`Teams`, balance helpers), zone (`Zone` state and `step_zone`; spec `docs/specs/gameplay/zones.md`).
+- `spawn.rs` — safe-spawn search, placement and `SpawnLayout`. `math.rs` — rotations, arena walls.
+- `match_rules.rs` — `MatchRules` and `MatchFlow`, the pure match state machine. Outside the sim and `PROTOCOL_ID`. Spec: `docs/specs/gameplay/match.md`.
+- `mode.rs` — mode rules: triggers and actions, evaluated before the flow advances.
 - `visibility.rs` — fog of war query (render-only, not in `PROTOCOL_ID`). Spec: `docs/to_handle/fog.md`.
 - `elimination.rs` — rated elimination events from the death log.
 - `protocol.rs` — components, messages, channels, `PROTOCOL_ID`. `probe.rs` — UDP discovery. `polyline.rs` — render helpers.

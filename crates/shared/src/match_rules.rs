@@ -1,18 +1,17 @@
-//! Match rules: how a match of one or more rounds is played and when it ends.
+//! Match rules: how a match of one or more rounds is played and when it ends
+//! (`docs/specs/gameplay/match.md`).
 //!
 //! Plain data and pure decisions, outside the simulation: nothing here is read
 //! by `simulate_players`, replicated or part of `PROTOCOL_ID`. [`MatchRules`]
-//! is the data, [`MatchFlow`] the state machine that plays a match by it
-//! (`docs/to_handle/match-rules.md`). Every way to play is a set of rules: one long
-//! round with respawns, or several last-standing rounds. Later rules (first to
-//! K kills, teams) are new fields of `EndRules` and new `RoundEnd` variants,
-//! not a new type.
+//! is the data, [`MatchFlow`] the state machine that plays a match by it.
+//! Rules of a mode (zones, scores) live in `mode` and reach the flow as a
+//! [`RoundCall`].
 
 use bevy_ecs::entity::Entity;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::TICK_HZ;
-use crate::{MatchPhase, Score};
+use crate::{MatchPhase, Score, Side, TeamId};
 
 /// What happens to a rider after its death.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +51,8 @@ pub struct EndRules {
     /// Round length in ticks; `None` for a round without a clock.
     #[serde(default)]
     pub time_limit: Option<u32>,
-    /// End when at most one rider is alive; the survivor wins the round.
+    /// End when at most one rider (or one team) is alive; the survivor wins
+    /// the round.
     #[serde(default)]
     pub last_standing: bool,
     /// End this many ticks after no human is left in the round (all of them
@@ -71,6 +71,46 @@ pub enum RoundEnd {
     TimeLimit,
     /// Every human is out of the round; the riders left are not humans.
     NoHumanLeft,
+    /// A mode rule ended it; its [`RoundCall`] says why.
+    Rule,
+}
+
+impl RoundEnd {
+    /// The round-end reason shown to players.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LastStanding => "Last standing",
+            Self::TimeLimit => "Time limit",
+            Self::NoHumanLeft => "No humans left",
+            Self::Rule => "Objective",
+        }
+    }
+}
+
+/// A mode rule's decision to end the round.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoundCall {
+    /// The sides that won on this tick, each once. Two opposing ones are a
+    /// draw (RULE-3).
+    pub winners: Vec<Side>,
+    pub reason: String,
+    /// This round is the match's last.
+    pub end_match: bool,
+}
+
+impl RoundCall {
+    pub fn claim(&mut self, side: Side) {
+        if !self.winners.contains(&side) {
+            self.winners.push(side);
+        }
+    }
+
+    pub fn winner(&self) -> Option<Side> {
+        match self.winners[..] {
+            [only] => Some(only),
+            _ => None,
+        }
+    }
 }
 
 /// One match: a respawn policy, an end condition and a number of rounds.
@@ -83,9 +123,12 @@ pub struct MatchRules {
     pub end: EndRules,
     #[serde(default = "one_round")]
     pub rounds: u32,
-    /// Ticks between two rounds; 0 chains them with no break.
+    /// Ticks of the `Countdown` before each round (at least one tick runs).
     #[serde(default = "default_intermission")]
     pub intermission: u32,
+    /// Ticks of the `WindDown` after a round (at least one tick runs).
+    #[serde(default)]
+    pub wind_down: u32,
     /// Ticks between the last round and the next match, showing the standings.
     #[serde(default = "default_final_intermission")]
     pub final_intermission: u32,
@@ -120,6 +163,7 @@ impl Default for MatchRules {
             end: EndRules::default(),
             rounds: one_round(),
             intermission: default_intermission(),
+            wind_down: 0,
             final_intermission: default_final_intermission(),
             needs_human: false,
         }
@@ -130,7 +174,7 @@ impl MatchRules {
     /// Whether a round that began `elapsed` ticks ago is over, and why.
     /// `humanless` counts the ticks, this one included, since no human rides.
     pub fn round_end(&self, elapsed: u32, humanless: u32, roster: &Roster) -> Option<RoundEnd> {
-        if self.end.last_standing && roster.alive.len() <= 1 {
+        if self.end.last_standing && roster.last_standing() {
             return Some(RoundEnd::LastStanding);
         }
         if let Some(delay) = self.end.no_human_left
@@ -152,9 +196,15 @@ impl MatchRules {
         if self.end.last_standing { 2 } else { 1 }
     }
 
-    /// Reject rules a round cannot be played by. A round with no end
-    /// condition is allowed: it lasts until the match is dropped.
+    /// Reject rules a round cannot be played by. A round with respawns and no
+    /// end condition is allowed: it lasts until the match is dropped.
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_with(false)
+    }
+
+    /// [`MatchRules::validate`] for a room whose mode rules can end a round
+    /// (`rule_ends`).
+    pub fn validate_with(&self, rule_ends: bool) -> Result<(), String> {
         if self.rounds == 0 {
             return Err("match: rounds must be at least 1".into());
         }
@@ -164,7 +214,8 @@ impl MatchRules {
         if self.end.last_standing && self.respawn != Respawn::Never {
             return Err("match: last_standing needs respawn = \"never\"".into());
         }
-        let ends = self.end.time_limit.is_some()
+        let ends = rule_ends
+            || self.end.time_limit.is_some()
             || self.end.last_standing
             || self.end.no_human_left.is_some();
         if self.respawn == Respawn::Never && !ends {
@@ -187,6 +238,10 @@ pub struct Roster<'a> {
     pub alive: &'a [Entity],
     /// Humans among `alive`.
     pub humans_alive: usize,
+    /// Riders of each team; empty without teams.
+    pub team_sizes: &'a [usize],
+    /// The teams with a rider alive, each once.
+    pub teams_alive: &'a [TeamId],
 }
 
 impl<'a> Roster<'a> {
@@ -197,6 +252,30 @@ impl<'a> Roster<'a> {
             humans: 0,
             alive,
             humans_alive: 0,
+            team_sizes: &[],
+            teams_alive: &[],
+        }
+    }
+
+    fn teams(&self) -> bool {
+        !self.team_sizes.is_empty()
+    }
+
+    /// At most one side still rides.
+    fn last_standing(&self) -> bool {
+        if self.teams() {
+            self.teams_alive.len() <= 1
+        } else {
+            self.alive.len() <= 1
+        }
+    }
+
+    /// The only side riding, if exactly one does.
+    fn survivor(&self) -> Option<Side> {
+        match (self.teams(), self.teams_alive, self.alive) {
+            (true, &[team], _) => Some(Side::Team(team)),
+            (false, _, &[rider]) => Some(Side::Rider(rider)),
+            _ => None,
         }
     }
 }
@@ -205,18 +284,25 @@ impl<'a> Roster<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum MatchStep {
     Idle,
-    /// Enough riders are here: stop everybody, count down to round 1.
-    Starting,
-    /// Place every rider and start a round; `new_match` resets the scores.
-    Begin {
+    /// Retire everybody and apply pending changes. `new_match`: reshuffle the
+    /// teams; otherwise rebalance them.
+    Break {
         new_match: bool,
     },
-    /// The round is over, for `reason`: `winner` is the last rider alive, if
-    /// there is one.
+    /// Place every rider, reset the zones, pause the sim; `new_match` resets
+    /// the scores.
+    Countdown {
+        new_match: bool,
+    },
+    /// Resume the sim: the round is on.
+    Go,
+    /// The round is decided, for `reason`; the flow is in `WindDown`.
     RoundOver {
         reason: RoundEnd,
-        winner: Option<Entity>,
+        winner: Option<Side>,
     },
+    /// The match is over: retire everybody.
+    MatchOver,
 }
 
 /// The state machine of a match: phases, round counter and clock, decided by
@@ -232,6 +318,8 @@ pub struct MatchFlow {
     ticks: u32,
     /// Ticks of this round with no human riding.
     humanless: u32,
+    /// The round being wound down is the match's last.
+    last_round: bool,
 }
 
 impl MatchFlow {
@@ -243,6 +331,7 @@ impl MatchFlow {
             round: 0,
             ticks: 0,
             humanless: 0,
+            last_round: false,
         }
     }
 
@@ -268,21 +357,18 @@ impl MatchFlow {
         &self.rules
     }
 
-    /// Replace the rules. Meant for a break that is not between two rounds of
-    /// the same match (the first `Starting`, `MatchOver`, `Free`): the clocks
-    /// keep counting, so a shorter break than the ticks already counted ends
-    /// at once.
+    /// Replace the rules. Meant for `Free` or a `Break` (MATCH-9); the clocks
+    /// keep counting.
     pub fn set_rules(&mut self, rules: MatchRules) {
         self.rules = rules;
     }
 
-    /// Ticks left of the current break (`Starting`, `Intermission` or
-    /// `MatchOver`), `None` while a round is on or the match waits. Counted
-    /// after the tick's `advance`.
+    /// Ticks left of a timed pause (`Countdown`, `WindDown` or `MatchOver`),
+    /// `None` otherwise. Counted after the tick's `advance`.
     pub fn break_ticks_left(&self) -> Option<u32> {
         match self.phase {
-            MatchPhase::Free | MatchPhase::Playing => None,
-            MatchPhase::Starting | MatchPhase::Intermission | MatchPhase::MatchOver => {
+            MatchPhase::Free | MatchPhase::Break | MatchPhase::Playing => None,
+            MatchPhase::Countdown | MatchPhase::WindDown | MatchPhase::MatchOver => {
                 self.clock_len().map(|len| len.saturating_sub(self.ticks))
             }
         }
@@ -293,26 +379,50 @@ impl MatchFlow {
         self.phase != MatchPhase::Free
     }
 
+    /// Whether the round clock runs out on the next `advance`.
+    pub fn time_up(&self) -> bool {
+        self.phase == MatchPhase::Playing
+            && self
+                .rules
+                .end
+                .time_limit
+                .is_some_and(|limit| self.ticks + 1 >= limit)
+    }
+
     /// Whether a dead rider may be placed now. While the match waits, humans
     /// ride free and nobody else rides, unless the match is about to start
     /// (it would retire them at once); during a round, respawns follow the
-    /// rules; between rounds nobody is placed.
+    /// rules; otherwise nobody is placed.
     pub fn may_spawn(&self, human: bool, roster: &Roster) -> bool {
         match self.phase {
             MatchPhase::Free => human && !self.can_start(roster),
             MatchPhase::Playing => self.rules.respawn != Respawn::Never,
-            MatchPhase::Starting | MatchPhase::Intermission | MatchPhase::MatchOver => false,
+            MatchPhase::Break
+            | MatchPhase::Countdown
+            | MatchPhase::WindDown
+            | MatchPhase::MatchOver => false,
         }
     }
 
-    /// The start condition of a match: enough riders, and a human when the
-    /// rules need one.
+    /// The start condition of a match: a rider on every team, or enough
+    /// riders without teams (MATCH-4..6); and a human when the rules need one.
     fn can_start(&self, roster: &Roster) -> bool {
-        roster.riders >= self.rules.min_riders() && (!self.rules.needs_human || roster.humans > 0)
+        let riders = if roster.teams() {
+            roster.team_sizes.iter().all(|&size| size > 0)
+        } else {
+            roster.riders >= self.rules.min_riders()
+        };
+        riders && (!self.rules.needs_human || roster.humans > 0)
     }
 
     /// Advance one fixed tick, after the tick's deaths.
     pub fn advance(&mut self, roster: &Roster) -> MatchStep {
+        self.advance_with(roster, None)
+    }
+
+    /// [`MatchFlow::advance`] with the mode rules' call of this tick, which
+    /// only counts while `Playing` (MATCH-13).
+    pub fn advance_with(&mut self, roster: &Roster, call: Option<&RoundCall>) -> MatchStep {
         if self.rules.needs_human && roster.humans == 0 {
             // Nobody to play for: drop the match, or keep waiting.
             self.enter(MatchPhase::Free, 0);
@@ -323,55 +433,78 @@ impl MatchFlow {
                 if !self.can_start(roster) {
                     return MatchStep::Idle;
                 }
-                self.enter(MatchPhase::Starting, 1);
-                MatchStep::Starting
+                self.enter(MatchPhase::Break, 1);
+                MatchStep::Break { new_match: true }
             }
-            MatchPhase::Starting => {
-                if !self.wait(roster.riders, self.rules.intermission) {
+            MatchPhase::Break => {
+                if !self.can_start(roster) {
+                    self.enter(MatchPhase::Free, 0);
                     return MatchStep::Idle;
                 }
-                self.enter(MatchPhase::Playing, 1);
-                MatchStep::Begin { new_match: true }
+                self.enter(MatchPhase::Countdown, self.round);
+                MatchStep::Countdown {
+                    new_match: self.round == 1,
+                }
             }
-            MatchPhase::Playing => {
-                self.ticks += 1;
-                self.humanless = match roster.humans_alive {
-                    0 => self.humanless + 1,
-                    _ => 0,
-                };
-                let Some(end) = self.rules.round_end(self.ticks, self.humanless, roster) else {
+            MatchPhase::Countdown => {
+                if !self.wait(self.rules.intermission) {
                     return MatchStep::Idle;
-                };
-                let winner = match (end, roster.alive) {
-                    (RoundEnd::LastStanding, &[only]) => Some(only),
-                    _ => None,
-                };
-                let phase = if self.round >= self.rules.rounds {
-                    MatchPhase::MatchOver
+                }
+                self.enter(MatchPhase::Playing, self.round);
+                MatchStep::Go
+            }
+            MatchPhase::Playing => self.play(roster, call),
+            MatchPhase::WindDown => {
+                if !self.wait(self.rules.wind_down) {
+                    return MatchStep::Idle;
+                }
+                if self.last_round {
+                    self.enter(MatchPhase::MatchOver, self.round);
+                    MatchStep::MatchOver
                 } else {
-                    MatchPhase::Intermission
-                };
-                self.enter(phase, self.round);
-                MatchStep::RoundOver {
-                    reason: end,
-                    winner,
+                    self.enter(MatchPhase::Break, self.round + 1);
+                    MatchStep::Break { new_match: false }
                 }
-            }
-            MatchPhase::Intermission => {
-                if !self.wait(roster.riders, self.rules.intermission) {
-                    return MatchStep::Idle;
-                }
-                self.enter(MatchPhase::Playing, self.round + 1);
-                MatchStep::Begin { new_match: false }
             }
             MatchPhase::MatchOver => {
-                if !self.wait(roster.riders, self.rules.final_intermission) {
+                if !self.can_start(roster) {
+                    self.enter(MatchPhase::Free, 0);
                     return MatchStep::Idle;
                 }
-                self.enter(MatchPhase::Playing, 1);
-                MatchStep::Begin { new_match: true }
+                if !self.wait(self.rules.final_intermission) {
+                    return MatchStep::Idle;
+                }
+                self.enter(MatchPhase::Break, 1);
+                MatchStep::Break { new_match: true }
             }
         }
+    }
+
+    fn play(&mut self, roster: &Roster, call: Option<&RoundCall>) -> MatchStep {
+        self.ticks += 1;
+        self.humanless = match roster.humans_alive {
+            0 => self.humanless + 1,
+            _ => 0,
+        };
+        let builtin = self.rules.round_end(self.ticks, self.humanless, roster);
+        let survivor = match builtin {
+            Some(RoundEnd::LastStanding) => roster.survivor(),
+            _ => None,
+        };
+        let (reason, winner) = match (builtin, call) {
+            (None, None) => return MatchStep::Idle,
+            (Some(end), None) => (end, survivor),
+            (builtin, Some(call)) => {
+                let mut merged = call.clone();
+                if let Some(side) = survivor {
+                    merged.claim(side);
+                }
+                (builtin.unwrap_or(RoundEnd::Rule), merged.winner())
+            }
+        };
+        self.last_round = self.round >= self.rules.rounds || call.is_some_and(|c| c.end_match);
+        self.enter(MatchPhase::WindDown, self.round);
+        MatchStep::RoundOver { reason, winner }
     }
 
     fn enter(&mut self, phase: MatchPhase, round: u32) {
@@ -381,17 +514,8 @@ impl MatchFlow {
         self.humanless = 0;
     }
 
-    /// Count a break tick; true once it has lasted `len` ticks. A break of 0
-    /// ticks is over at once, whoever is left. With too few riders left during
-    /// a real break the match is dropped and the riders play free.
-    fn wait(&mut self, riders: usize, len: u32) -> bool {
-        if len == 0 {
-            return true;
-        }
-        if riders < self.rules.min_riders() {
-            self.enter(MatchPhase::Free, 0);
-            return false;
-        }
+    /// Count a pause tick; true once it has lasted `len` ticks.
+    fn wait(&mut self, len: u32) -> bool {
         self.ticks += 1;
         self.ticks >= len
     }
@@ -399,9 +523,10 @@ impl MatchFlow {
     /// Ticks the current phase's clock lasts, `None` without a limit.
     fn clock_len(&self) -> Option<u32> {
         match self.phase {
-            MatchPhase::Free => None,
+            MatchPhase::Free | MatchPhase::Break => None,
+            MatchPhase::Countdown => Some(self.rules.intermission),
             MatchPhase::Playing => self.rules.end.time_limit,
-            MatchPhase::Starting | MatchPhase::Intermission => Some(self.rules.intermission),
+            MatchPhase::WindDown => Some(self.rules.wind_down),
             MatchPhase::MatchOver => Some(self.rules.final_intermission),
         }
     }
@@ -416,37 +541,56 @@ impl MatchFlow {
     }
 }
 
-/// The winner of a round that ran out of time: most kills, then fewest
-/// deaths, for a one-round match that ran out of time (with several rounds the
-/// scores span the match, not this round). Otherwise `last_alive`, the
-/// flow's winner. `scores` is called only when needed.
-pub fn round_winner(
+/// The winner of a round that ran out of time: the top scorer, for a
+/// one-round match (with several rounds the scores span the match, not this
+/// round). Otherwise `survivor`, the flow's winner. `scores` is called only
+/// when needed.
+pub fn round_winner<T: Copy>(
     rules: &MatchRules,
     reason: RoundEnd,
-    last_alive: Option<Entity>,
-    scores: impl FnOnce() -> Vec<(Entity, Score)>,
-) -> Option<Entity> {
-    if last_alive.is_some() || reason != RoundEnd::TimeLimit || rules.rounds != 1 {
-        return last_alive;
+    survivor: Option<T>,
+    scores: impl FnOnce() -> Vec<(T, Score)>,
+) -> Option<T> {
+    if survivor.is_some() || reason != RoundEnd::TimeLimit || rules.rounds != 1 {
+        return survivor;
     }
     top_scorer(&scores())
 }
 
-/// The top scorer: most kills, then fewest
-/// deaths. Without a kill nobody wins (a rider that never rode is not ahead of
-/// those who died), and a tie at the top has no winner.
-pub fn top_scorer(scores: &[(Entity, Score)]) -> Option<Entity> {
-    let rank = |score: &Score| (score.kills, std::cmp::Reverse(score.deaths));
-    let scorers: Vec<_> = scores.iter().filter(|(_, s)| s.kills > 0).collect();
-    let best = scorers.iter().map(|(_, score)| rank(score)).max()?;
-    match scorers
-        .iter()
-        .filter(|(_, s)| rank(s) == best)
-        .collect::<Vec<_>>()[..]
-    {
-        [(entity, _)] => Some(*entity),
-        _ => None,
+/// The top scorer: most points, then most kills, then fewest deaths. Without a
+/// point or a kill nobody wins (a rider that never rode is not ahead of those
+/// who died), and a tie at the top has no winner.
+pub fn top_scorer<T: Copy>(scores: &[(T, Score)]) -> Option<T> {
+    let rank = |s: &Score| (s.points, s.kills, std::cmp::Reverse(s.deaths));
+    unique_max(
+        scores
+            .iter()
+            .filter(|(_, s)| s.points > 0 || s.kills > 0)
+            .map(|(side, s)| (*side, rank(s))),
+    )
+}
+
+/// The winner of a match (RULE-5): the most points where the room awards
+/// them, the most round wins otherwise; a tie at the top has no winner.
+pub fn match_winner<T: Copy>(awards_points: bool, scores: &[(T, Score)]) -> Option<T> {
+    if awards_points {
+        unique_max(scores.iter().map(|(side, s)| (*side, s.points)))
+    } else {
+        let won = scores.iter().filter(|(_, s)| s.wins > 0);
+        unique_max(won.map(|(side, s)| (*side, s.wins)))
     }
+}
+
+fn unique_max<T, R: Ord>(ranked: impl Iterator<Item = (T, R)>) -> Option<T> {
+    let mut best: Option<(Option<T>, R)> = None;
+    for (item, rank) in ranked {
+        match &mut best {
+            Some((_, top)) if rank < *top => {}
+            Some((only, top)) if rank == *top => *only = None,
+            _ => best = Some((Some(item), rank)),
+        }
+    }
+    best.and_then(|(item, _)| item)
 }
 
 #[cfg(test)]
@@ -465,31 +609,116 @@ mod tests {
     }
 
     #[test]
-    fn a_break_counts_down_and_a_round_has_none() {
+    fn a_match_goes_through_break_countdown_and_wind_down() {
         let rules = MatchRules {
-            intermission: 5,
-            final_intermission: 7,
-            ..MatchRules::default()
+            wind_down: 2,
+            ..rounds_of(2, None)
         };
         let riders = entities(2);
-        let roster = Roster {
-            riders: 2,
-            humans: 1,
-            alive: &riders,
-            humans_alive: 1,
-        };
         let mut flow = MatchFlow::new(rules);
         assert_eq!(flow.break_ticks_left(), None);
-        assert_eq!(flow.advance(&roster), MatchStep::Starting);
-        assert_eq!(flow.break_ticks_left(), Some(5));
-        flow.advance(&roster);
-        flow.advance(&roster);
+        assert_eq!(
+            step(&mut flow, 2, &riders),
+            MatchStep::Break { new_match: true }
+        );
+        assert_eq!(
+            step(&mut flow, 2, &riders),
+            MatchStep::Countdown { new_match: true }
+        );
         assert_eq!(flow.break_ticks_left(), Some(3));
-        for _ in 0..3 {
-            flow.advance(&roster);
-        }
-        assert_eq!(flow.phase(), MatchPhase::Playing);
-        assert_eq!(flow.break_ticks_left(), None);
+        idle(&mut flow, &riders, 2);
+        assert!(!flow.may_spawn(true, &Roster::riders(2, &riders)));
+        assert_eq!(step(&mut flow, 2, &riders), MatchStep::Go);
+        assert!(matches!(
+            step(&mut flow, 2, &riders[..1]),
+            MatchStep::RoundOver { .. }
+        ));
+        assert_eq!(flow.phase(), MatchPhase::WindDown);
+        assert!(!flow.may_spawn(true, &Roster::riders(2, &riders)));
+        // The survivor dying now changes nothing.
+        assert_eq!(step(&mut flow, 2, &[]), MatchStep::Idle);
+        assert_eq!(
+            step(&mut flow, 2, &[]),
+            MatchStep::Break { new_match: false }
+        );
+        assert_eq!((flow.phase(), flow.round()), (MatchPhase::Break, 2));
+    }
+
+    #[test]
+    fn teams_need_a_rider_each_and_the_last_team_wins() {
+        let riders = entities(3);
+        let both = [TeamId(0), TeamId(1)];
+        let one = [TeamId(1)];
+        let mut flow = MatchFlow::new(rounds_of(2, None));
+        let empty_team = Roster {
+            team_sizes: &[3, 0],
+            teams_alive: &both,
+            ..Roster::riders(3, &riders)
+        };
+        assert_eq!(flow.advance(&empty_team), MatchStep::Idle);
+        assert!(!flow.is_running());
+        let mut flow = MatchFlow::in_round(rounds_of(2, None));
+        let full = Roster {
+            team_sizes: &[2, 1],
+            ..empty_team
+        };
+        assert_eq!(flow.advance(&full), MatchStep::Idle);
+        let wiped = Roster {
+            teams_alive: &one,
+            ..full
+        };
+        assert_eq!(
+            flow.advance(&wiped),
+            MatchStep::RoundOver {
+                reason: RoundEnd::LastStanding,
+                winner: Some(Side::Team(TeamId(1)))
+            }
+        );
+    }
+
+    #[test]
+    fn a_rule_call_ends_the_round_and_may_end_the_match() {
+        let riders = entities(2);
+        let roster = Roster::riders(2, &riders);
+        let side = Side::Rider(riders[0]);
+        let call = RoundCall {
+            winners: vec![side],
+            reason: "Score reached".into(),
+            end_match: true,
+        };
+        let mut flow = MatchFlow::in_round(rounds_of(5, None));
+        assert_eq!(
+            flow.advance_with(&roster, Some(&call)),
+            MatchStep::RoundOver {
+                reason: RoundEnd::Rule,
+                winner: Some(side)
+            }
+        );
+        assert_eq!(flow.advance(&roster), MatchStep::MatchOver);
+        // A call against the survivor of the same tick is a draw.
+        let mut flow = MatchFlow::in_round(rounds_of(5, None));
+        assert_eq!(
+            flow.advance_with(&Roster::riders(2, &riders[1..]), Some(&call)),
+            MatchStep::RoundOver {
+                reason: RoundEnd::LastStanding,
+                winner: None
+            }
+        );
+    }
+
+    #[test]
+    fn the_match_winner_has_the_points_or_else_the_round_wins() {
+        let score = |points, wins| Score {
+            points,
+            wins,
+            ..Score::default()
+        };
+        let table = [(1, score(5, 0)), (2, score(3, 2))];
+        assert_eq!(match_winner(true, &table), Some(1));
+        assert_eq!(match_winner(false, &table), Some(2));
+        let tied = [(1, score(5, 0)), (2, score(5, 1))];
+        assert_eq!(match_winner(true, &tied), None);
+        assert_eq!(match_winner(false, &[(1, score(5, 0))]), None);
     }
 
     #[test]
@@ -538,6 +767,7 @@ mod tests {
             humans: 1,
             alive: &bots,
             humans_alive,
+            ..Roster::riders(4, &bots)
         };
         assert_eq!(rules.round_end(5, 0, &roster(1)), None);
         // The bots ride on for the delay, then the round ends.
@@ -561,6 +791,7 @@ mod tests {
             },
             rounds,
             intermission: 3,
+            wind_down: 0,
             final_intermission: 5,
             needs_human: false,
         }
@@ -579,13 +810,31 @@ mod tests {
 
     /// Bring a fresh match to the first tick of round 1.
     fn playing(flow: &mut MatchFlow, riders: &[Entity]) {
-        assert_eq!(step(flow, riders.len(), riders), MatchStep::Starting);
-        idle(flow, riders, 2);
         assert_eq!(
             step(flow, riders.len(), riders),
-            MatchStep::Begin { new_match: true }
+            MatchStep::Break { new_match: true }
         );
+        begin(flow, riders, true);
+    }
+
+    /// From a `Break` to the first tick of the round.
+    fn begin(flow: &mut MatchFlow, riders: &[Entity], new_match: bool) {
+        assert_eq!(
+            step(flow, riders.len(), riders),
+            MatchStep::Countdown { new_match }
+        );
+        idle(flow, riders, flow.rules.intermission.max(1) - 1);
+        assert_eq!(step(flow, riders.len(), riders), MatchStep::Go);
         assert_eq!(flow.phase(), MatchPhase::Playing);
+    }
+
+    /// Out of a `WindDown` of no length into the next round.
+    fn next_round(flow: &mut MatchFlow, riders: &[Entity]) {
+        assert_eq!(
+            step(flow, riders.len(), riders),
+            MatchStep::Break { new_match: false }
+        );
+        begin(flow, riders, false);
     }
 
     #[test]
@@ -624,17 +873,17 @@ mod tests {
         assert!(!flow.is_running());
         // One human is enough without last standing.
         let with_human = Roster {
-            riders: 4,
             humans: 1,
-            alive: &riders,
-            humans_alive: 0,
+            ..Roster::riders(4, &riders)
         };
-        assert_eq!(flow.advance(&with_human), MatchStep::Starting);
-        flow.advance(&with_human);
         assert_eq!(
             flow.advance(&with_human),
-            MatchStep::Begin { new_match: true }
+            MatchStep::Break { new_match: true }
         );
+        for _ in 0..3 {
+            flow.advance(&with_human);
+        }
+        assert_eq!(flow.phase(), MatchPhase::Playing);
         assert!(flow.may_spawn(false, &with_human));
         // The human leaves mid-round: the match is dropped, and the bots wait.
         let bots = Roster::riders(3, &riders);
@@ -651,10 +900,8 @@ mod tests {
         };
         let flow = MatchFlow::new(rules);
         let alone = Roster {
-            riders: 1,
             humans: 1,
-            alive: &[],
-            humans_alive: 0,
+            ..Roster::riders(1, &[])
         };
         assert!(flow.may_spawn(true, &alone));
         assert!(!flow.may_spawn(false, &alone));
@@ -675,17 +922,12 @@ mod tests {
             step(&mut flow, 3, &riders[..1]),
             MatchStep::RoundOver {
                 reason: RoundEnd::LastStanding,
-                winner: Some(riders[0])
+                winner: Some(Side::Rider(riders[0]))
             }
         );
-        assert_eq!((flow.phase(), flow.round()), (MatchPhase::Intermission, 1));
-        // The break lasts `intermission` ticks, then round 2 begins.
-        idle(&mut flow, &riders, 2);
-        assert_eq!(
-            step(&mut flow, 3, &riders),
-            MatchStep::Begin { new_match: false }
-        );
-        assert_eq!((flow.phase(), flow.round()), (MatchPhase::Playing, 2));
+        assert_eq!((flow.phase(), flow.round()), (MatchPhase::WindDown, 1));
+        next_round(&mut flow, &riders);
+        assert_eq!(flow.round(), 2);
     }
 
     #[test]
@@ -700,11 +942,7 @@ mod tests {
                 winner: None
             }
         );
-        idle(&mut flow, &riders, 2);
-        assert_eq!(
-            step(&mut flow, 3, &riders),
-            MatchStep::Begin { new_match: false }
-        );
+        next_round(&mut flow, &riders);
         // Time limit with several alive: round 2 lasts exactly 10 ticks.
         idle(&mut flow, &riders, 9);
         assert_eq!(
@@ -725,16 +963,17 @@ mod tests {
             step(&mut flow, 2, &riders[1..]),
             MatchStep::RoundOver {
                 reason: RoundEnd::LastStanding,
-                winner: Some(riders[1])
+                winner: Some(Side::Rider(riders[1]))
             }
         );
-        assert_eq!(flow.phase(), MatchPhase::MatchOver);
+        assert_eq!(step(&mut flow, 2, &riders), MatchStep::MatchOver);
         idle(&mut flow, &riders, 4);
         assert_eq!(
             step(&mut flow, 2, &riders),
-            MatchStep::Begin { new_match: true }
+            MatchStep::Break { new_match: true }
         );
-        assert_eq!((flow.phase(), flow.round()), (MatchPhase::Playing, 1));
+        begin(&mut flow, &riders, true);
+        assert_eq!(flow.round(), 1);
     }
 
     #[test]
@@ -747,50 +986,14 @@ mod tests {
             step(&mut flow, 1, &riders[..1]),
             MatchStep::RoundOver {
                 reason: RoundEnd::LastStanding,
-                winner: Some(riders[0])
+                winner: Some(Side::Rider(riders[0]))
             }
         );
-        // Still alone after the break started: back to free riding.
+        // Still alone at the break: back to free riding.
+        step(&mut flow, 1, &riders[..1]);
         assert_eq!(step(&mut flow, 1, &riders[..1]), MatchStep::Idle);
         assert!(!flow.is_running());
         assert_eq!(flow.round(), 0);
-    }
-
-    #[test]
-    fn a_match_with_no_break_chains_its_rounds_from_round_one() {
-        let rules = MatchRules {
-            intermission: 0,
-            end: EndRules {
-                time_limit: Some(4),
-                ..EndRules::default()
-            },
-            ..rounds_of(2, None)
-        };
-        let mut flow = MatchFlow::in_round(rules);
-        // One rider is enough: a zero break never drops the match.
-        let riders = entities(1);
-        idle(&mut flow, &riders, 3);
-        assert_eq!(
-            step(&mut flow, 1, &riders),
-            MatchStep::RoundOver {
-                reason: RoundEnd::TimeLimit,
-                winner: None
-            }
-        );
-        assert_eq!(
-            step(&mut flow, 1, &riders),
-            MatchStep::Begin { new_match: false }
-        );
-        assert_eq!((flow.phase(), flow.round()), (MatchPhase::Playing, 2));
-        idle(&mut flow, &riders, 3);
-        assert_eq!(
-            step(&mut flow, 1, &riders),
-            MatchStep::RoundOver {
-                reason: RoundEnd::TimeLimit,
-                winner: None
-            }
-        );
-        assert_eq!(flow.phase(), MatchPhase::MatchOver);
     }
 
     #[test]
@@ -798,6 +1001,7 @@ mod tests {
         let mut flow = MatchFlow::new(rounds_of(2, Some(secs_to_ticks(90, TICK_HZ))));
         assert_eq!(flow.secs_left(TICK_HZ), None);
         let riders = entities(2);
+        step(&mut flow, 2, &riders);
         step(&mut flow, 2, &riders);
         assert_eq!(flow.secs_left(TICK_HZ), Some(1));
         flow.enter(MatchPhase::Free, 0);
@@ -815,7 +1019,7 @@ mod tests {
         let score = |kills, deaths| Score {
             kills,
             deaths,
-            wins: 0,
+            ..Score::default()
         };
         assert_eq!(
             top_scorer(&[(a, score(3, 5)), (b, score(4, 9)), (c, score(1, 0))]),
@@ -823,7 +1027,7 @@ mod tests {
         );
         assert_eq!(top_scorer(&[(a, score(3, 5)), (b, score(3, 2))]), Some(b));
         assert_eq!(top_scorer(&[(a, score(3, 2)), (b, score(3, 2))]), None);
-        assert_eq!(top_scorer(&[]), None);
+        assert_eq!(top_scorer::<Entity>(&[]), None);
         // A late joiner at 0/0 is not ahead of riders who died without a kill.
         assert_eq!(top_scorer(&[(a, score(0, 1)), (b, score(0, 0))]), None);
     }

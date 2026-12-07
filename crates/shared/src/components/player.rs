@@ -307,6 +307,8 @@ impl Default for Drive {
 )]
 pub struct Standing {
     pub score: crate::Score,
+    /// `None` in a room without teams.
+    pub team: Option<crate::TeamId>,
     /// Round-trip time of a human's link in milliseconds, as the server
     /// measures it (about once a second); `None` for a rider with no link
     /// (bots).
