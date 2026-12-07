@@ -1,0 +1,34 @@
+# Sumo: a ring closes on the riders. Leaving it retires you; the last one
+# inside wins the round.
+
+mode = "Sumo"
+
+[match]
+rounds = 5
+intermission_secs = 3
+end_screen_secs = 8
+
+[round]
+secs = 90
+respawn = "next_round"
+last_standing = true
+wind_down_secs = 2
+end_without_humans_secs = 2
+turn_interval_secs = 0.03
+
+[arena]
+width = 1200.0
+height = 1200.0
+
+# Starts around the whole arena (its half diagonal is 849), so every rider
+# begins inside.
+[[zone]]
+circle = { center = [0.0, 0.0], radius = 850.0 }
+shrink = { rate = 12.0, min_radius = 100.0 }
+
+[[rule]]
+on = "zone_exited"
+do = [{ retire = "actor" }]
+
+[bots]
+roster = "builtin"

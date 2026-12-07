@@ -1,0 +1,60 @@
+# Fortress: two teams, each with a base. A round goes to the team that
+# conquers the other base or outlives the other team.
+
+mode = "Fortress"
+
+[match]
+rounds = 5
+intermission_secs = 3
+end_screen_secs = 8
+
+[round]
+secs = 120
+respawn = "next_round"
+last_standing = true
+countdown_secs = 3
+wind_down_secs = 3
+end_without_humans_secs = 2
+turn_interval_secs = 0.03
+
+[[teams.team]]
+name = "Blue"
+hue = 215.0
+
+[[teams.team]]
+name = "Gold"
+hue = 45.0
+
+# Mirrored: each team starts behind its base and rides toward the other.
+[spawns]
+layout = "formation"
+
+[[spawns.team]]
+region = [-665.0, -465.0, -350.0, 465.0]
+heading = "right"
+slots = [[-600.0, 0.0], [-600.0, 100.0], [-600.0, -100.0], [-600.0, 200.0], [-600.0, -200.0]]
+
+[[spawns.team]]
+region = [350.0, -465.0, 665.0, 465.0]
+heading = "left"
+slots = [[600.0, 0.0], [600.0, 100.0], [600.0, -100.0], [600.0, 200.0], [600.0, -200.0]]
+
+[[zone]]
+circle = { center = [-500.0, 0.0], radius = 140.0 }
+owner = "Blue"
+conquest = { attack_rate = 0.2, defend_rate = 0.2, idle_regen_rate = 0.1, max_rate = 0.5 }
+
+[[zone]]
+circle = { center = [500.0, 0.0], radius = 140.0 }
+owner = "Gold"
+conquest = { attack_rate = 0.2, defend_rate = 0.2, idle_regen_rate = 0.1, max_rate = 0.5 }
+
+[[rule]]
+on = "zone_conquered"
+do = [
+    { announce = { text = "Fortress conquered!" } },
+    { end_round = { winner = "actor", reason = "Fortress conquered" } },
+]
+
+[bots]
+roster = "builtin"

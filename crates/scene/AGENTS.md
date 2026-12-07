@@ -26,8 +26,10 @@ plays the same file.
 - `Scene::check_limits` is for hosted scenes and checks authored files against
   `SimParams::DEFAULT`, never tuned values. The lab does not call it (custom arenas).
 - `room::GameConfig` owns a room config's game tables (`room::TABLES`:
-  `[match]`, `[round]`, `[physics]`, `[arena]`, `[bots]`). It takes them out of
-  the parsed file and refuses unknown keys; the runner checks what is left.
+  `[match]`, `[round]`, `[physics]`, `[arena]`, `[bots]`, and the optional mode
+  keys `mode`, `[teams]`, `[spawns]`, `[[zone]]`, `[scoring]`, `[[rule]]`). It
+  takes them out of the parsed file and refuses unknown keys; the runner checks
+  what is left.
   Never add a runner's table here.
 - The file formats become a public contract once community servers load them:
   keep keys stable, add rather than rename.
@@ -36,7 +38,8 @@ plays the same file.
 
 - `lib.rs` — `Scene`, `Rider`, `Time`, script parsing, `check_limits`.
 - `place.rs` — `Scene::place`, `rider_seed`, `brain_seed`.
-- `room.rs` — `GameConfig`, seconds/ticks conversion. `rooms/practice.toml` — the practice room (game tables only), embedded as `room::PRACTICE`.
+- `room.rs` — `GameConfig`, seconds/ticks conversion. `room/mode.rs` — the mode tables, their checks and the `shared` types they resolve to.
+- `rooms/` — the shipped rooms (game tables only), embedded and listed in `room::PRESETS`.
 - `step.rs` — the step file, `Goal`, `Fail`, `Judge`. `tutorials/basics.toml` — the shipped tutorial.
 - `fixtures/riders.toml` — test steps, not shipped; run by both the lab and the `game` tests.
 

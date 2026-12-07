@@ -1,0 +1,21 @@
+# Free for all: one timed match, riders come back after a crash, the most
+# kills wins.
+
+mode = "Free for all"
+
+[match]
+rounds = 1
+intermission_secs = 3
+end_screen_secs = 8
+
+[round]
+secs = 180
+respawn = "anytime"
+last_standing = false
+turn_interval_secs = 0.03
+
+[scoring]
+kill = 1
+
+[bots]
+roster = "builtin"

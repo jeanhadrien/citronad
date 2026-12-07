@@ -1,5 +1,5 @@
 //! The game part of a room's config file: the match and round rules, the
-//! physics, the arena and the bots. Whoever runs a room reads these tables
+//! physics, the arena, the bots and the optional mode tables ([`mode`]). Whoever runs a room reads these tables
 //! the same way; the rest of the file belongs to the runner (it takes the
 //! tables left over, see [`GameConfig::take`]).
 //!
@@ -19,6 +19,9 @@
 //!                             # rides again, with respawn = "anytime"
 //! turn_interval_secs = 0.04   # optional, 0.04 by default: shortest gap between
 //!                             # two turns of a rider, in (0, 1]
+//! countdown_secs = 3          # optional, `match.intermission_secs` by default:
+//!                             # riders placed and frozen before a round
+//! wind_down_secs = 0          # optional, 0 by default: riding on after a round
 //!
 //! [bots]
 //! roster = "builtin"          # or a roster file, relative to this file
@@ -30,6 +33,7 @@
 //! [arena]                     # optional table
 //! width = 2000.0              # optional, `ARENA_WIDTH` by default
 //! height = 2000.0             # optional, `ARENA_HEIGHT` by default
+//! walls = [[0.0, -100.0, 0.0, 100.0]]  # optional: inner walls, x1 y1 x2 y2
 //! ```
 //!
 //! Every key is required unless marked optional. `[physics]` and `[arena]`
@@ -38,20 +42,69 @@
 //! unknown key is a parse error. The checks that remain
 //! (`turn_interval_secs`, the rules) guard files only.
 
+pub mod mode;
+
 use std::path::{Path, PathBuf};
 
 use bots::config::BotBuild;
+pub use mode::ZoneSetup;
+use mode::{RuleEntry, ScoringTable, Spawns, TeamsTable, ZoneEntry};
 use serde::Deserialize;
 use shared::match_rules::{RESPAWN_DELAY_TICKS, secs_to_ticks};
 use shared::{ArenaSize, EndRules, MatchRules, Respawn, SimParams, TurnInterval};
 use toml::{Table, Value};
 
-/// The tables of a config file that are the game's.
-pub const TABLES: [&str; 5] = ["match", "round", "bots", "physics", "arena"];
+/// The top-level keys of a config file that are the game's.
+pub const TABLES: [&str; 11] = [
+    "match", "round", "bots", "physics", "arena", "mode", "teams", "spawns", "zone", "scoring",
+    "rule",
+];
 /// The practice room: the game tables a client plays against the roster's
 /// bots with no server. Parse it with [`GameConfig::parse`] (the builtin
 /// roster needs no directory).
 pub const PRACTICE: &str = include_str!("../rooms/practice.toml");
+pub const FFA: &str = include_str!("../rooms/ffa.toml");
+pub const ROUNDS: &str = include_str!("../rooms/rounds.toml");
+pub const FORTRESS: &str = include_str!("../rooms/fortress.toml");
+pub const SUMO: &str = include_str!("../rooms/sumo.toml");
+
+/// A shipped room, as a menu offers it.
+#[derive(Clone, Copy, Debug)]
+pub struct Preset {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// The room file: game tables only, the builtin roster.
+    pub text: &'static str,
+}
+
+/// Every shipped room, in menu order.
+pub const PRESETS: [Preset; 5] = [
+    Preset {
+        id: "practice",
+        label: "Practice",
+        text: PRACTICE,
+    },
+    Preset {
+        id: "ffa",
+        label: "Free for all",
+        text: FFA,
+    },
+    Preset {
+        id: "rounds",
+        label: "Rounds",
+        text: ROUNDS,
+    },
+    Preset {
+        id: "fortress",
+        label: "Fortress",
+        text: FORTRESS,
+    },
+    Preset {
+        id: "sumo",
+        label: "Sumo",
+        text: SUMO,
+    },
+];
 /// The `roster` value that names the roster embedded in the bots crate.
 pub const BUILTIN: &str = "builtin";
 /// Default of `round.end_without_humans_secs`.
@@ -69,20 +122,35 @@ pub struct GameConfig {
     /// The match physics; every key optional, no range checks.
     #[serde(default)]
     pub physics: SimParams,
-    /// The arena size; every key optional, no range checks.
+    /// The arena; every key optional, the size not range checked.
     #[serde(default)]
     pub arena: Arena,
+    /// The mode's display name.
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub teams: TeamsTable,
+    #[serde(default)]
+    pub spawns: Spawns,
+    #[serde(default, rename = "zone")]
+    pub zones: Vec<ZoneEntry>,
+    #[serde(default)]
+    pub scoring: ScoringTable,
+    #[serde(default, rename = "rule")]
+    pub rules: Vec<RuleEntry>,
     /// Directory relative paths resolve against: the file's.
     #[serde(skip)]
     dir: PathBuf,
 }
 
-/// The arena's size in world units.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+/// The arena's size in world units and its inner walls.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Arena {
     pub width: f32,
     pub height: f32,
+    /// `[x1, y1, x2, y2]`.
+    pub walls: Vec<[f32; 4]>,
 }
 
 impl Default for Arena {
@@ -91,6 +159,7 @@ impl Default for Arena {
         Self {
             width: size.width,
             height: size.height,
+            walls: Vec::new(),
         }
     }
 }
@@ -122,6 +191,11 @@ pub struct Round {
     /// Seconds a bot waits before it rides again (`respawn = "anytime"`).
     #[serde(default = "respawn_delay_secs")]
     pub respawn_delay_secs: f64,
+    /// Seconds of the countdown; `match.intermission_secs` without.
+    pub countdown_secs: Option<u32>,
+    /// Seconds the riders ride on after a round is decided.
+    #[serde(default)]
+    pub wind_down_secs: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -181,6 +255,7 @@ impl GameConfig {
             .try_into()
             .map_err(|e: toml::de::Error| e.to_string())?;
         config.dir = dir.to_path_buf();
+        config.check_mode()?;
         Ok(config)
     }
 
@@ -217,13 +292,21 @@ impl GameConfig {
                     .then(|| secs_to_ticks(self.round.end_without_humans_secs, hz)),
             },
             rounds: self.r#match.rounds,
-            intermission: secs_to_ticks(self.r#match.intermission_secs, hz),
+            intermission: secs_to_ticks(
+                self.round
+                    .countdown_secs
+                    .unwrap_or(self.r#match.intermission_secs),
+                hz,
+            ),
+            wind_down: secs_to_ticks(self.round.wind_down_secs, hz),
             final_intermission: secs_to_ticks(self.r#match.end_screen_secs, hz),
             needs_human,
         };
-        rules.validate()?;
+        rules.validate_with(self.mode_rules().can_end_round())?;
         if rules.intermission == 0 || rules.final_intermission == 0 {
-            return Err("intermission_secs and end_screen_secs must be at least 1".into());
+            return Err(
+                "intermission_secs, countdown_secs and end_screen_secs must be at least 1".into(),
+            );
         }
         Ok(rules)
     }
@@ -271,6 +354,8 @@ impl GameConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::ZoneOwner;
+    use shared::spawn::SpawnLayout;
 
     const MINIMAL: &str = "[match]
 rounds = 1
@@ -445,6 +530,143 @@ depth = 1.0",
                 "{bad} accepted"
             );
         }
+    }
+
+    #[test]
+    fn every_preset_parses_and_plays_without_a_filesystem() {
+        for preset in PRESETS {
+            let (config, rest) = GameConfig::parse(preset.text, Path::new(""))
+                .unwrap_or_else(|e| panic!("{}: {e}", preset.id));
+            assert!(rest.is_empty(), "{}: {rest:?}", preset.id);
+            config
+                .rules(shared::TICK_HZ, true)
+                .unwrap_or_else(|e| panic!("{}: {e}", preset.id));
+            assert!(config.turn_interval(shared::TICK_HZ).is_ok());
+            assert!(!config.roster().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_mode_tables_resolve_to_what_a_runner_plays() {
+        let load = |text| GameConfig::parse(text, Path::new("")).unwrap().0;
+        let fortress = load(FORTRESS);
+        let teams = fortress.teams().0;
+        assert_eq!(teams.len(), 2);
+        let owners: Vec<_> = fortress.zones().iter().map(|z| z.zone.owner).collect();
+        assert_eq!(
+            owners,
+            [ZoneOwner::Team(teams[0].id), ZoneOwner::Team(teams[1].id)]
+        );
+        let SpawnLayout::Formation(sides) = fortress.spawn_layout() else {
+            panic!("not a formation");
+        };
+        // Mirrored across the arena.
+        for (a, b) in sides[0].slots.iter().zip(&sides[1].slots) {
+            assert_eq!((-a.x, a.y), (b.x, b.y));
+        }
+        assert_eq!(sides[0].heading, -sides[1].heading);
+        assert!(fortress.mode_rules().can_end_round());
+        assert!(fortress.rules(shared::TICK_HZ, true).unwrap().wind_down > 0);
+
+        // Sumo's ring starts around every corner of its arena.
+        let sumo = load(SUMO);
+        let size = sumo.arena_size();
+        let corner = glam::DVec2::new(size.width.into(), size.height.into()) * 0.5;
+        assert!(sumo.zones()[0].zone.shape.contains(corner));
+        assert!(load(FFA).mode_rules().awards_points());
+    }
+
+    const TEAMS: &str = "[[teams.team]]\nname = \"a\"\nhue = 0.0\n\
+                         [[teams.team]]\nname = \"b\"\nhue = 90.0\n";
+    const CIRCLE: &str = "circle = { center = [0.0, 0.0], radius = 50.0 }";
+
+    #[test]
+    fn mode_tables_no_room_can_play_are_refused() {
+        let zone = |body: &str| format!("{TEAMS}[[zone]]\n{body}\n");
+        let spawns = |a: &str, b: &str| {
+            format!(
+                "{TEAMS}[spawns]\nlayout = \"formation\"\n\
+                 [[spawns.team]]\nregion = [-500.0, -400.0, -300.0, 400.0]\n{a}\n\
+                 [[spawns.team]]\nregion = [300.0, -400.0, 500.0, 400.0]\n{b}\n"
+            )
+        };
+        let side = "heading = \"right\"\nslots = [[-400.0, 0.0]]";
+        let other = "heading = \"left\"\nslots = [[400.0, 0.0]]";
+        assert!(file(&spawns(side, other)).is_ok());
+        assert!(file(&zone(&format!("{CIRCLE}\nowner = \"a\"\nconquest = {{}}"))).is_ok());
+        for (why, bad) in [
+            (
+                "one team",
+                "[[teams.team]]\nname = \"a\"\nhue = 0.0\n".into(),
+            ),
+            ("repeated name", TEAMS.replace("\"b\"", "\"a\"")),
+            (
+                "neutral conquest",
+                zone(&format!("{CIRCLE}\nconquest = {{}}")),
+            ),
+            ("unknown owner", zone(&format!("{CIRCLE}\nowner = \"c\""))),
+            ("no shape", zone("owner = \"a\"")),
+            (
+                "shrinking rect",
+                zone("rect = { from = [0.0, 0.0], to = [9.0, 9.0] }\nshrink = { rate = 1.0 }"),
+            ),
+            ("unknown zone key", zone(&format!("{CIRCLE}\ncolour = 1"))),
+            (
+                "wall outside",
+                "[arena]\nwalls = [[0.0, 0.0, 9000.0, 0.0]]".into(),
+            ),
+            (
+                "slot in a wall",
+                spawns("heading = \"left\"\nslots = [[-740.0, 0.0]]", other),
+            ),
+            ("no heading", spawns("slots = [[-400.0, 0.0]]", other)),
+            (
+                "layout without teams",
+                "[spawns]\nlayout = \"team_regions\"".into(),
+            ),
+            (
+                "rule on a missing zone",
+                "[[rule]]\non = \"zone_exited\"\ndo = [{ retire = \"actor\" }]".into(),
+            ),
+            (
+                "score target without a score",
+                "[[rule]]\non = \"score_target\"\ndo = [{ end_round = {} }]".into(),
+            ),
+            (
+                "team trigger without teams",
+                "[[rule]]\non = \"last_team\"\ndo = [{ end_round = {} }]".into(),
+            ),
+        ] {
+            assert!(file(&bad).is_err(), "{why} accepted");
+        }
+    }
+
+    #[test]
+    fn a_round_without_respawns_needs_something_to_end_it() {
+        let endless = "secs = 0\nrespawn = \"next_round\"\nlast_standing = false\n\
+                       end_without_humans = false";
+        let rules = |round: &str| rules_file(round).unwrap().rules(shared::TICK_HZ, true);
+        assert!(rules(endless).is_err());
+        let ending = format!("{endless}\n[scoring]\ntarget = 3\nkill = 1");
+        assert!(rules(&ending).is_ok());
+    }
+
+    #[test]
+    fn the_countdown_defaults_to_the_intermission() {
+        let rules = |extra: &str| {
+            rules_file(&format!(
+                "secs = 30\nrespawn = \"anytime\"\nlast_standing = false\n{extra}"
+            ))
+            .unwrap()
+            .rules(shared::TICK_HZ, true)
+        };
+        let plain = rules("").unwrap();
+        assert_eq!(plain.intermission, secs_to_ticks(3, shared::TICK_HZ));
+        assert_eq!(plain.wind_down, 0);
+        let own = rules("countdown_secs = 5\nwind_down_secs = 2").unwrap();
+        assert_eq!(own.intermission, secs_to_ticks(5, shared::TICK_HZ));
+        assert_eq!(own.wind_down, secs_to_ticks(2, shared::TICK_HZ));
+        assert!(rules("countdown_secs = 0").is_err());
     }
 
     #[test]
