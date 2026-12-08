@@ -11,6 +11,8 @@ use shared::{DeathLog, Elimination, Life, Player, resolve_eliminations};
 
 use crate::ranked::AccountId;
 use game::bot::BotBrain;
+use game::round::MatchState;
+use shared::MatchPhase;
 
 /// Identity the rating pool knows a rider by (`bot:<personality>:<skill>`, or a
 /// human id).
@@ -51,8 +53,11 @@ pub fn resolve_deaths(
     deaths: Res<DeathLog>,
     mut out: ResMut<Eliminations>,
     riders: RiderIdentities,
+    state: Option<Res<MatchState>>,
 ) {
-    if deaths.0.is_empty() {
+    // A wind-down death comes after the round was decided: it rates nothing.
+    let decided = state.is_some_and(|state| state.phase() == MatchPhase::WindDown);
+    if decided || deaths.0.is_empty() {
         return;
     }
     let rated_id = |entity: Entity| -> Option<RatedId> {

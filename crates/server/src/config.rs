@@ -13,7 +13,8 @@
 //!                             # and none without a human. Absent: the whole
 //!                             # roster is seated.
 //!
-//! # [match], [round], [bots], [physics], [arena]: the game's tables, read by
+//! # [match], [round], [bots], [physics], [arena] and the mode's (mode, [teams],
+//! # [spawns], [[zone]], [scoring], [[rule]]): the game's tables, read by
 //! # `scene::room::GameConfig` (keys and defaults there).
 //!
 //! [fog]                       # optional table: without it, no fog
@@ -73,7 +74,7 @@ pub struct ServerConfig {
     pub net: NetOverrides,
     /// Values of the session as a whole.
     pub session: Session,
-    /// `[match]`, `[round]`, `[physics]`, `[arena]` and `[bots]`.
+    /// The game's tables (`scene::room::TABLES`).
     pub game: GameConfig,
 }
 

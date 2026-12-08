@@ -29,7 +29,7 @@ pub mod tuning;
 pub mod turns;
 pub mod web;
 
-use ::game::GameSet;
+use ::game::{GameSet, MatchState, RoomMode, SessionTick};
 use bevy::app::PluginsState;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
@@ -158,9 +158,11 @@ pub fn add_game(
     let cell = source.state();
     tuning::install(app, source);
     add_core(app, bind, Director::Match(rules));
-    app.world_mut()
-        .resource_mut::<::game::round::MatchState>()
-        .fog = fog;
+    // The room's mode (teams, zones, walls, rules) lasts as long as the server.
+    if let Some(mut state) = app.world_mut().remove_resource::<MatchState>() {
+        state.fog = fog;
+        app.insert_resource(state.with_mode(RoomMode::of(&config.game)));
+    }
     tracing::info!(roster = %config.game.bots.roster, bots = roster.len(), "Bot roster");
     // The roster's text, for the workbench's Bots tab; none in a room without bots.
     if !roster.is_empty() {
@@ -260,6 +262,7 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     // and after, behind it).
     ::game::configure_sets(app);
     app.add_observer(replicate::replicate_status);
+    app.add_observer(replicate::replicate_zones);
     app.add_systems(
         FixedUpdate,
         (
@@ -270,9 +273,11 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
                 .before(::game::bot::respawn_bots),
             // Overwrites Lightyear's native-input fallback; humans' input
             // before the bots' (`BotDrive`), both before the sim.
+            // Not during a countdown: no sim tick would run the turn.
             turns::apply_turn_commands
                 .in_set(GameSet::Input)
-                .before(::game::bot::BotDrive),
+                .before(::game::bot::BotDrive)
+                .run_if(::game::sim_running),
             shared::simulate_players.in_set(GameSet::Simulate),
             // Everything that reads the death log, after `count_scores` of
             // `game` (a match): the log is drained only at the end of
@@ -301,6 +306,14 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
                 ::game::round::MatchState::new(rules).at_rate(rate.hz()),
             );
             app.init_resource::<game::RoundClock>();
+            // The tick a countdown ends on is told to the clients from it.
+            app.init_resource::<SessionTick>();
+            app.add_systems(
+                FixedUpdate,
+                stamp_session_tick
+                    .in_set(GameSet::Direct)
+                    .before(::game::round::advance_match),
+            );
             app.add_systems(
                 FixedUpdate,
                 // Counts what `advance_match` just reported, this tick.
@@ -325,6 +338,14 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     figures::add(app);
 
     app.add_systems(Startup, systems::spawn_server_arena_and_start);
+}
+
+/// Hand the match this tick's number.
+fn stamp_session_tick(
+    timeline: Res<lightyear::prelude::LocalTimeline>,
+    mut tick: ResMut<SessionTick>,
+) {
+    tick.0 = timeline.tick().0;
 }
 
 /// Also accept WebTransport sessions (browser players) on `endpoint.port`.

@@ -15,6 +15,7 @@ use toml::{Table, Value};
 use game::bot::{BotRoster, swap_roster};
 use game::round::MatchState;
 use scene::room::secs_of;
+use shared::MatchPhase;
 
 use crate::bot::fill::BotFill;
 use crate::tuning::{Tuning, hold_ticks, lock, rate_of};
@@ -175,8 +176,8 @@ fn diff(
 }
 
 /// Apply a proposed roster when the match is in a break that allows it (the
-/// same rule as the physics: not in a round, at least `TUNING_HOLD_SECS`
-/// left). Runs from `tuning::apply_pending`.
+/// same rule as the physics: a `Break` followed by a countdown of at least
+/// `TUNING_HOLD_SECS`). Runs from `tuning::apply_pending`.
 pub(crate) fn apply_roster(world: &mut World) {
     let Some(tuning) = world.get_resource::<Tuning>() else {
         return;
@@ -185,23 +186,18 @@ pub(crate) fn apply_roster(world: &mut World) {
     if lock(&cell).pending_roster.is_none() {
         return;
     }
-    let (left, len) = {
-        let state = world.resource::<MatchState>();
-        (state.break_ticks_left(), state.break_len())
-    };
-    let Some(left) = left else {
+    let state = world.resource::<MatchState>();
+    if state.phase() != MatchPhase::Break {
         return;
-    };
+    }
+    let countdown = state.rules().intermission;
     let hz = rate_of(world);
     let hold = hold_ticks(hz);
-    if len.is_some_and(|len| len < hold) {
+    if countdown < hold {
         lock(&cell).note(format!(
             "{SHORT_BREAK_NOTE} {:.1} s, so nothing can apply",
             secs_of(hold, hz)
         ));
-        return;
-    }
-    if left < hold {
         return;
     }
 

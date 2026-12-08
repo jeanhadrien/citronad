@@ -1,8 +1,8 @@
 //! Bot fill (`[server] min_riders`): the room seats only the bots needed to
 //! reach that many riders, the first builds of its roster first, and none
-//! while no human is here. Seats change only outside a round: a bot never
-//! vanishes from under the riders, and a joiner waits for the next round
-//! anyway.
+//! while no human is here. Seats change only while the match waits or at a
+//! break: a bot never vanishes from under the riders, and a joiner waits for
+//! the next round anyway.
 
 use bevy::prelude::*;
 use bots::config::BotBuild;
@@ -27,14 +27,15 @@ fn wanted(min_riders: u32, humans: usize) -> usize {
     }
 }
 
-/// Seat as many bots as the humans need, outside a round. In `GameSet::Break`,
-/// after the match moved on this tick.
+/// Seat as many bots as the humans need, in `Free` or a `Break` (MATCH-9). In
+/// `GameSet::Break`, after the match moved on this tick.
 pub(crate) fn fill_bots(world: &mut World) {
     let Some(fill) = world.get_resource::<BotFill>() else {
         return;
     };
     let (min_riders, len) = (fill.min_riders, fill.builds.len());
-    if world.resource::<MatchState>().phase() == MatchPhase::Playing {
+    let phase = world.resource::<MatchState>().phase();
+    if !matches!(phase, MatchPhase::Free | MatchPhase::Break) {
         return;
     }
     let humans = world

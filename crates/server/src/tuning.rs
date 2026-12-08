@@ -2,11 +2,11 @@
 //! turn interval, the match rules and the fog, changed while the server runs.
 //!
 //! A source of values ([`TuningSource`]) proposes a [`MatchTuning`]; the server
-//! applies it at a break ([`apply_pending`], in `GameSet::Break`, after `game::round::advance_match`):
-//! the phases `Starting`, `Intermission` and `MatchOver` with at least
-//! [`TUNING_HOLD_TICKS`] of the break left, when every rider is retired and no
-//! trail exists. Nothing is applied in `Free` or in a round. Match rules wait
-//! for `Starting` or `MatchOver` (a match is never played by two rule sets).
+//! applies it in a `Break` ([`apply_pending`], in `GameSet::Break`, after
+//! `game::round::advance_match`), when every rider is retired and no trail
+//! exists, if the countdown that follows lasts at least [`TUNING_HOLD_SECS`].
+//! Nothing is applied in any other phase. Match rules wait for the break that
+//! opens a match (a match is never played by two rule sets).
 //! Nothing here checks a value: it applies what it is given. The file checks of
 //! `config.rs` guard files only.
 //!
@@ -21,14 +21,14 @@ use bevy::reflect::structs::Struct;
 use shared::match_rules::RESPAWN_DELAY_TICKS;
 use shared::{
     Arena, ArenaSize, EndRules, FogRules, MatchPhase, MatchRules, NetParams, Respawn, SimParams,
-    TICK_HZ, TurnInterval, WallSegments, arena_walls,
+    TICK_HZ, TurnInterval,
 };
 
 use scene::room::{secs_of, ticks_of};
 
 use game::round::MatchState;
 
-/// Seconds of a break that must be left for a change to apply: the clients
+/// Shortest countdown after which a change applies: the clients
 /// must receive the new values before any rider is alive, which is longer than
 /// a rollback (60 ticks at 120 Hz).
 pub const TUNING_HOLD_SECS: f64 = 0.5;
@@ -64,7 +64,10 @@ pub struct MatchRulesDraft {
     pub last_standing: bool,
     pub end_without_humans: bool,
     pub end_without_humans_secs: f64,
+    /// The countdown before each round.
     pub intermission_secs: f64,
+    /// Riding on after a round is decided.
+    pub wind_down_secs: f64,
     pub end_screen_secs: f64,
 }
 
@@ -85,6 +88,7 @@ impl MatchRulesDraft {
                     secs_of(ticks, hz)
                 }),
             intermission_secs: secs_of(rules.intermission, hz),
+            wind_down_secs: secs_of(rules.wind_down, hz),
             end_screen_secs: secs_of(rules.final_intermission, hz),
         }
     }
@@ -106,6 +110,7 @@ impl MatchRulesDraft {
             },
             rounds: self.rounds,
             intermission: ticks_of(self.intermission_secs, hz),
+            wind_down: ticks_of(self.wind_down_secs, hz),
             final_intermission: ticks_of(self.end_screen_secs, hz),
             needs_human: true,
         }
@@ -119,7 +124,7 @@ pub struct MatchTuning {
     pub arena: ArenaSize,
     /// The room's minimum turn interval, seconds (`TurnInterval::from_secs`).
     pub turn_interval_secs: f64,
-    /// Applied at the next `Starting` or `MatchOver`.
+    /// Applied at the break that opens the next match.
     pub rules: MatchRulesDraft,
     /// `None`: no fog.
     pub fog: Option<FogRules>,
@@ -310,13 +315,9 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
     let mut changes = Vec::new();
     let mut reset_bots = false;
     {
-        let mut arena = world.query_filtered::<(
-            &mut SimParams,
-            &mut ArenaSize,
-            &mut NetParams,
-            &mut WallSegments,
-        ), With<Arena>>();
-        if let Ok((mut sim, mut size, mut net, mut walls)) = arena.single_mut(world) {
+        let mut arena =
+            world.query_filtered::<(&mut SimParams, &mut ArenaSize, &mut NetParams), With<Arena>>();
+        if let Ok((mut sim, mut size, mut net)) = arena.single_mut(world) {
             let before = changes.len();
             changed_keys("physics", &*sim, &tuning.physics, &mut changes);
             if changes.len() > before {
@@ -334,13 +335,15 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
                     size.width, size.height, tuning.arena.width, tuning.arena.height
                 ));
                 *size = tuning.arena;
-                walls.0 = arena_walls(tuning.arena.width, tuning.arena.height);
                 reset_bots = true;
             }
         } else {
             warn!("Tuning: no arena to tune");
         }
     }
+
+    // The boundary follows the size; the room's inner walls stay.
+    game::round::sync_walls(world);
 
     // The room's turn rule lives on the Arena, replicated with it.
     let hz = rate_of(world);
@@ -384,39 +387,46 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
     changes
 }
 
-/// Apply a pending proposal when the match is in a break that allows it. Runs
-/// in `GameSet::Break`, after the tick's `advance_match` (the riders of a round
-/// that just ended are retired by then) and before the status is published.
+/// Apply a pending proposal in a `Break` (MATCH-9). Runs in `GameSet::Break`,
+/// after the tick's `advance_match` (every rider is retired by then) and before
+/// the next tick's countdown places them.
 pub(crate) fn apply_pending(world: &mut World) {
     crate::roster::apply_roster(world);
     let Some(mut pending) = world.remove_resource::<Pending>() else {
         return;
     };
-    let Some(tuning) = pending.tuning.clone() else {
+    let (phase, round) = {
+        let state = world.resource::<MatchState>();
+        (state.phase(), state.round())
+    };
+    let Some(tuning) = pending
+        .tuning
+        .clone()
+        .filter(|_| phase == MatchPhase::Break)
+    else {
         world.insert_resource(pending);
         return;
     };
     let cell = world.resource::<Tuning>().0.state();
-    let (phase, left, len, flow_rules) = {
-        let state = world.resource::<MatchState>();
-        (
-            state.phase(),
-            state.break_ticks_left(),
-            state.break_len(),
-            *state.rules(),
-        )
-    };
-    let in_break = left.is_some();
     let hz = rate_of(world);
     let hold = hold_ticks(hz);
 
-    if !pending.parts_done && in_break {
-        if len.is_some_and(|len| len < hold) {
+    // The rules wait for the break that opens a match.
+    let rules = tuning.rules.to_rules(hz);
+    if round == 1 && rules != *world.resource::<MatchState>().rules() {
+        info!(?rules, "Tuning applied: match rules");
+        world.resource_mut::<MatchState>().set_rules(rules);
+        lock(&cell).applied.rules = tuning.rules;
+    }
+
+    if !pending.parts_done {
+        // The countdown that follows is the time the clients have.
+        if world.resource::<MatchState>().rules().intermission < hold {
             lock(&cell).note(format!(
                 "pending: breaks shorter than {:.1} s, so nothing can apply",
                 secs_of(hold, hz)
             ));
-        } else if left.is_some_and(|left| left >= hold) {
+        } else {
             let mut notes = Vec::new();
             guard_notes(&tuning, &mut notes);
             let changes = apply_parts(world, &tuning);
@@ -440,17 +450,7 @@ pub(crate) fn apply_pending(world: &mut World) {
         }
     }
 
-    // The rules wait for a break between two matches.
-    let rules = tuning.rules.to_rules(hz);
-    let rules_done = rules == flow_rules;
-    if !rules_done && matches!(phase, MatchPhase::Starting | MatchPhase::MatchOver) {
-        info!(?rules, "Tuning applied: match rules");
-        world.resource_mut::<MatchState>().set_rules(rules);
-        lock(&cell).applied.rules = tuning.rules;
-    }
-    let rules_done = rules == *world.resource::<MatchState>().rules();
-
-    if pending.parts_done && rules_done {
+    if pending.parts_done && rules == *world.resource::<MatchState>().rules() {
         pending.tuning = None;
         let mut state = lock(&cell);
         state.applied.rules = tuning.rules;
@@ -481,6 +481,7 @@ pub fn install(app: &mut App, source: TuningSource) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::{WallSegments, arena_walls};
 
     /// The hold at the compiled rate, which the test rooms run at.
     const TUNING_HOLD_TICKS: u32 = 60;
@@ -496,6 +497,7 @@ mod tests {
             },
             rounds: 5,
             intermission: 360,
+            wind_down: 240,
             final_intermission: 960,
             needs_human: true,
         };
@@ -563,6 +565,7 @@ mod tests {
             },
             rounds,
             intermission,
+            wind_down: 0,
             final_intermission: intermission,
             needs_human: true,
         }
@@ -645,9 +648,9 @@ mod tests {
             }
         }
 
-        /// Through the countdown into round 1.
+        /// Through the break and the countdown into round 1.
         fn start(&mut self) {
-            self.tick(BREAK + 1);
+            self.tick(BREAK + 2);
             assert_eq!(self.phase(), MatchPhase::Playing);
         }
 
@@ -678,19 +681,19 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_in_an_intermission_lands_before_that_intermissions_begin() {
+    fn a_proposal_lands_in_the_break_before_its_countdown() {
         let rules = rules(3, BREAK);
         let mut room = room(rules);
         room.start();
-        room.end_round();
-        assert_eq!(room.phase(), MatchPhase::Intermission);
-        room.tick(20);
         room.propose(tuned(&rules));
-        assert_eq!(room.params().0, SimParams::DEFAULT, "not before the tick");
+        room.tick(30);
+        room.end_round();
+        assert_eq!(room.phase(), MatchPhase::WindDown);
+        assert_eq!(room.params().0, SimParams::DEFAULT, "not before the break");
         room.tick(1);
+        assert_eq!(room.phase(), MatchPhase::Break);
         let want = tuned(&rules);
         assert_eq!(room.params(), (want.physics, want.arena, want.net));
-        assert_eq!(room.phase(), MatchPhase::Intermission);
         let walls = room
             .world
             .query_filtered::<&WallSegments, With<Arena>>()
@@ -712,7 +715,7 @@ mod tests {
             assert!(state.pending.is_none());
         }
         // The round that follows is placed inside the new arena.
-        room.tick(BREAK);
+        room.tick(BREAK + 1);
         assert_eq!(room.phase(), MatchPhase::Playing);
         for &rider in &room.riders {
             let head = room.world.get::<shared::Pose>(rider).unwrap().position;
@@ -721,43 +724,24 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_in_a_round_waits_for_its_break() {
-        let rules = rules(3, BREAK);
-        let mut room = room(rules);
-        room.start();
-        room.propose(tuned(&rules));
-        room.tick(30);
-        assert_eq!(room.params().0, SimParams::DEFAULT);
-        assert!(lock(&room.cell).pending.is_some());
-        room.end_round();
-        assert_eq!(room.params().0, tuned(&rules).physics);
-        assert!(lock(&room.cell).pending.is_none());
-    }
-
-    #[test]
-    fn a_proposal_in_the_last_hold_of_a_break_waits_a_round() {
+    fn a_proposal_during_a_countdown_waits_for_the_next_break() {
         let rules = rules(3, BREAK);
         let mut room = room(rules);
         room.start();
         room.end_round();
-        // 100 - 41 = 59 ticks left: under the hold.
-        room.tick(BREAK - TUNING_HOLD_TICKS + 1);
+        room.tick(2);
+        assert_eq!(room.phase(), MatchPhase::Countdown);
         room.propose(tuned(&rules));
-        room.tick(1);
-        assert_eq!(room.params().0, SimParams::DEFAULT);
         room.tick(BREAK);
         assert_eq!(room.phase(), MatchPhase::Playing);
-        assert_eq!(
-            room.params().0,
-            SimParams::DEFAULT,
-            "a round ran on the old values"
-        );
+        assert_eq!(room.params().0, SimParams::DEFAULT);
         room.end_round();
+        room.tick(1);
         assert_eq!(room.params().0, tuned(&rules).physics);
     }
 
     #[test]
-    fn a_break_shorter_than_the_hold_leaves_a_note_and_applies_nothing() {
+    fn a_countdown_shorter_than_the_hold_leaves_a_note_and_applies_nothing() {
         let rules = rules(3, TUNING_HOLD_TICKS - 10);
         let mut room = room(rules);
         room.propose(tuned(&rules));
@@ -773,7 +757,7 @@ mod tests {
     }
 
     #[test]
-    fn match_rules_wait_for_the_match_over_break_and_free_applies_nothing() {
+    fn match_rules_wait_for_the_next_match_and_free_applies_nothing() {
         let rules = rules(2, BREAK);
         let mut room = room(rules);
         let mut want = tuned(&rules);
@@ -782,28 +766,32 @@ mod tests {
         room.propose(want.clone());
         room.world.run_system_cached(poll_tuning).unwrap();
         assert_eq!(room.params().0, SimParams::DEFAULT);
-        // The countdown of the first match applies everything, rules too.
+        // The break of the first match applies everything, rules too.
         room.tick(1);
-        assert_eq!(room.phase(), MatchPhase::Starting);
+        assert_eq!(room.phase(), MatchPhase::Break);
         assert_eq!(room.params().0, want.physics);
         assert_eq!(room.world.resource::<MatchState>().rules().rounds, 4);
 
-        // A later proposal changes the rules only at the end of the match.
+        // A later proposal changes the rules only with the next match.
         let mut later = want.clone();
         later.rules.rounds = 1;
         later.physics.base_speed = 500.0;
-        room.tick(BREAK);
+        room.tick(BREAK + 1);
         room.propose(later);
         room.end_round();
-        assert_eq!(room.phase(), MatchPhase::Intermission);
+        room.tick(1);
         assert_eq!(room.params().0.base_speed, 500.0);
         assert_eq!(room.world.resource::<MatchState>().rules().rounds, 4);
         assert!(lock(&room.cell).pending.is_some());
         for _ in 0..3 {
-            room.tick(BREAK);
+            room.tick(BREAK + 1);
             room.end_round();
+            room.tick(1);
         }
         assert_eq!(room.phase(), MatchPhase::MatchOver);
+        assert_eq!(room.world.resource::<MatchState>().rules().rounds, 4);
+        room.tick(BREAK);
+        assert_eq!(room.phase(), MatchPhase::Break);
         assert_eq!(room.world.resource::<MatchState>().rules().rounds, 1);
         assert!(lock(&room.cell).pending.is_none());
     }
@@ -828,7 +816,7 @@ mod tests {
         room.tick(1);
         assert_eq!(room.world.resource::<MatchState>().fog, Some(fog));
         assert_eq!(lock(&room.cell).applied.fog, Some(fog));
-        room.tick(BREAK);
+        room.tick(BREAK + 1);
         room.end_round();
         room.propose(base(&rules));
         room.tick(1);
@@ -849,6 +837,7 @@ mod tests {
         };
         room.propose(nonsense.clone());
         room.end_round();
+        room.tick(1);
         let (sim, size, _) = room.params();
         assert_eq!(sim.rubber_approach_per_sec, 0.0);
         assert_eq!(size, nonsense.arena);
@@ -859,7 +848,7 @@ mod tests {
         );
         assert!(!notes.iter().any(|n| n.contains("blind")), "{notes:?}");
         // The next round still begins, with nobody placed in a 10-unit arena.
-        room.tick(BREAK);
+        room.tick(BREAK + 1);
         assert_eq!(room.phase(), MatchPhase::Playing);
     }
 
@@ -883,20 +872,25 @@ mod tests {
             ));
         }
         room.start();
-        let bots: Vec<Entity> = room
-            .world
-            .query_filtered::<Entity, With<BotBrain>>()
-            .iter(&room.world)
-            .collect();
-        for bot in bots {
-            room.world.get_mut::<Life>(bot).unwrap().alive = false;
-        }
-        room.end_round();
-        assert_eq!(room.phase(), MatchPhase::Intermission);
+        room.end_bot_round();
         room
     }
 
     impl Room {
+        /// Everybody but the human dies: the next tick is a break.
+        fn end_bot_round(&mut self) {
+            let bots: Vec<Entity> = self
+                .world
+                .query_filtered::<Entity, With<BotBrain>>()
+                .iter(&self.world)
+                .collect();
+            for bot in bots {
+                self.world.get_mut::<Life>(bot).unwrap().alive = false;
+            }
+            self.end_round();
+            assert_eq!(self.phase(), MatchPhase::WindDown);
+        }
+
         /// (seat, name, race_horizon) of every bot, by seat.
         fn bots(&mut self) -> Vec<(usize, String, u32)> {
             let mut bots: Vec<_> = self
@@ -993,6 +987,8 @@ need_cells = \"x\"
         let bots = room.bots();
         assert_eq!(bots.len(), 5);
         assert!(bots.iter().all(|b| !b.1.contains("Escher")), "{bots:?}");
+        room.tick(BREAK + 1);
+        room.end_bot_round();
         // Add one back under a new name: a sixth bot, dead, due at once.
         let last = &text[text.rfind("[[build]]").unwrap()..];
         let more = format!("{fewer}{}", last.replace("Escher (Artist)", "Newcomer"));

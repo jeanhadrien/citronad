@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy_replicon::prelude::{AppVisibilityExt, SingleComponent, VisibilityFilter};
 use game::rider::Seated;
 use lightyear::prelude::*;
-use shared::{Braking, Drive, Grinding, MatchStatus, SpeedMult};
+use shared::{Braking, Drive, Grinding, MatchStatus, SpeedMult, Zone};
 
 /// Stands in for the filters' client component: no link ever has it, so
 /// replicon asks the filters with `None` and they decide on the link alone.
@@ -61,8 +61,16 @@ pub fn add_visibility_filters(app: &mut App) {
         .add_visibility_filter::<OutputsNotFor>();
 }
 
-/// The match's status entity goes to every client.
+/// The match's status entity goes to every client, with whatever the match
+/// puts on it (teams, announcements, fog).
 pub fn replicate_status(add: On<Add, MatchStatus>, mut commands: Commands) {
+    commands
+        .entity(add.entity)
+        .insert(Replicate::to_clients(NetworkTarget::All));
+}
+
+/// Every zone goes to every client: its shape, owner, meter and style.
+pub fn replicate_zones(add: On<Add, Zone>, mut commands: Commands) {
     commands
         .entity(add.entity)
         .insert(Replicate::to_clients(NetworkTarget::All));
@@ -146,6 +154,26 @@ mod tests {
         let human = spawn_human(&mut app, PeerId::Raw(addr));
         let id = &app.world().get::<shared::PlayerId>(human).unwrap().0;
         assert!(!id.contains("203.0.113.9") && !id.contains("40123"), "{id}");
+    }
+
+    #[test]
+    fn a_zone_replicates_to_everyone() {
+        let mut app = App::new();
+        app.add_observer(replicate_zones);
+        let zone = app
+            .world_mut()
+            .spawn(Zone {
+                shape: shared::ZoneShape::Circle {
+                    center: Vec2::ZERO,
+                    radius: 1.0,
+                },
+                owner: shared::ZoneOwner::Neutral,
+            })
+            .id();
+        assert_eq!(
+            app.world().get::<Replicate>(zone),
+            Some(&Replicate::to_clients(NetworkTarget::All))
+        );
     }
 
     #[test]

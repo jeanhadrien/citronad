@@ -94,6 +94,7 @@ fn main() {
         std::process::exit(2);
     });
     let mut announce_cfg = announce::AnnounceConfig::from_env(&config.server);
+    announce_cfg.mode_name = config.game.mode_name().to_owned();
     // Browser players: a WebTransport listener beside the UDP one. A config
     // that cannot work (e.g. WEB_PORT == PORT) stops the server; a failure to
     // load WEB_CERT/WEB_KEY disables only the web side. The room is announced

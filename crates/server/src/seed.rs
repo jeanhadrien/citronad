@@ -115,8 +115,9 @@ mod replay {
         schedule.add_systems(
             (
                 game::bot::respawn_bots,
-                game::bot::bot_brain_input,
-                shared::simulate_players,
+                // Held during a countdown, as the app's sets hold them.
+                game::bot::bot_brain_input.run_if(game::round::sim_running),
+                shared::simulate_players.run_if(game::round::sim_running),
                 game::round::count_scores,
                 crate::elimination::resolve_deaths,
                 game::round::advance_match,

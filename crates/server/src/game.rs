@@ -1,7 +1,7 @@
 //! The server's side of the match. The match itself (`MatchState`,
 //! `advance_match`, the status entity) lives in `game::round`; this module turns
 //! what it reports ([`game::round::MatchEvent`]) and what the tick's deaths
-//! were into the server's metrics. Normative rules: `docs/to_handle/match-rules.md`.
+//! were into the server's metrics. Normative rules: `docs/specs/gameplay/match.md`.
 
 use bevy::prelude::*;
 use shared::{DeathCause, DeathLog, RoundEnd};
@@ -50,6 +50,7 @@ pub fn count_match_events(
                     RoundEnd::LastStanding => "last_standing",
                     RoundEnd::TimeLimit => "time_limit",
                     RoundEnd::NoHumanLeft => "no_human_left",
+                    RoundEnd::Rule => "rule",
                 };
                 metrics::counter!(metric::ROUND_END_TOTAL, label::REASON => reason).increment(1);
                 if let Some(started) = clock.0.take() {

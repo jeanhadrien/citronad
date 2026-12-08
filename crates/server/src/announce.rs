@@ -45,6 +45,8 @@ pub struct AnnounceConfig {
     pub advertised_port: u16,
     pub server_name: String,
     pub max_players: u32,
+    /// The room's mode label, set by `main` from the config; empty: none.
+    pub mode_name: String,
     pub advertised_secure: bool,
     /// `ALLOW_LOOPBACK_ANNOUNCE`: dev opt-in that downgrades the loopback
     /// refusal (see [`AnnounceConfig::announce_blocker`]) to a warning.
@@ -159,6 +161,7 @@ impl AnnounceConfig {
             advertised_port,
             server_name: room.name.clone(),
             max_players: room.max_players,
+            mode_name: String::new(),
             advertised_secure,
             allow_loopback_announce,
             web_port: None,
@@ -226,6 +229,7 @@ impl AnnounceConfig {
             secure: self.advertised_secure.then_some(true),
             display_name: self.server_name.clone(),
             max_players: self.max_players,
+            mode_name: Some(self.mode_name.clone()).filter(|name| !name.is_empty()),
             web_port,
             cert_hash,
             ranked_key: match &self.ranked {
@@ -292,6 +296,9 @@ pub struct RegisterPayload {
     pub display_name: String,
     #[serde(rename = "maxPlayers")]
     pub max_players: u32,
+    /// Additive like `botCount`: managers that predate it ignore the field.
+    #[serde(rename = "modeName", skip_serializing_if = "Option::is_none")]
+    pub mode_name: Option<String>,
     /// Additive like `botCount`: managers that predate it ignore the field.
     #[serde(rename = "webPort", skip_serializing_if = "Option::is_none")]
     pub web_port: Option<u16>,
@@ -936,6 +943,7 @@ mod tests {
             advertised_port: 5000,
             server_name: "Rust Arena".into(),
             max_players: 10,
+            mode_name: String::new(),
             advertised_secure: false,
             allow_loopback_announce: false,
             web_port: None,
@@ -955,6 +963,14 @@ mod tests {
         assert!(!obj.contains_key("display_name"));
         assert!(!obj.contains_key("max_players"));
         assert_eq!(obj["displayName"], Value::String("Rust Arena".into()));
+
+        // A named mode is listed.
+        let mode_cfg = AnnounceConfig {
+            mode_name: "Sumo".into(),
+            ..cfg.clone()
+        };
+        let mode_value = serde_json::to_value(mode_cfg.register_payload(false, None)).unwrap();
+        assert_eq!(mode_value["modeName"], Value::String("Sumo".into()));
 
         // secure=true serializes; never an explicit false.
         let secure_cfg = AnnounceConfig {
