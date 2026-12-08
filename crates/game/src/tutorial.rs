@@ -465,6 +465,7 @@ fn publish(world: &mut World) {
             secs_left: None,
             winner: None,
             respawn_now: false,
+            ..MatchStatus::default()
         };
         let entity = world.spawn(status).id();
         world.resource_mut::<Tutorial>().status = Some(entity);

@@ -4,8 +4,11 @@
 use bevy_ecs::prelude::*;
 use shared::{
     Braking, Drive, Grinding, IsColliding, Life, Player, Roster, ShouldHandleDeath, SpeedMult,
-    Trail,
+    Standing, TeamId, Trail,
 };
+
+use crate::bot::BotBrain;
+use crate::draws::{JoinOrder, RiderIndex};
 
 /// A rider a person drives (the others are bots or scripted riders). Its
 /// `Life` carries a generation (the runner spawns it so: `Life::unplaced(Some(..))`);
@@ -56,25 +59,46 @@ pub struct Riders {
     /// (rider, alive, human).
     pub all: Vec<(Entity, bool, bool)>,
     pub alive: Vec<Entity>,
+    /// Each rider's team, in the order of `all`.
+    pub teams: Vec<Option<TeamId>>,
 }
 
 impl Riders {
     pub fn of(world: &mut World) -> Self {
-        let mut all: Vec<(Entity, bool, bool)> = world
-            .query_filtered::<(Entity, &Life, Has<Human>), With<Player>>()
+        let mut found: Vec<(Entity, bool, bool, Option<TeamId>)> = world
+            .query_filtered::<(Entity, &Life, Has<Human>, Option<&Standing>), With<Player>>()
             .iter(world)
-            .map(|(entity, life, human)| (entity, life.alive, human))
+            .map(|(entity, life, human, standing)| {
+                let team = standing.and_then(|s| s.team);
+                (entity, life.alive, human, team)
+            })
             .collect();
-        all.sort_by_key(|(entity, ..)| *entity);
+        found.sort_by_key(|(entity, ..)| *entity);
+        let all: Vec<(Entity, bool, bool)> = found
+            .iter()
+            .map(|&(entity, alive, human, _)| (entity, alive, human))
+            .collect();
         let alive = all
             .iter()
             .filter(|(_, alive, _)| *alive)
             .map(|(entity, ..)| *entity)
             .collect();
-        Self { all, alive }
+        let teams = found.into_iter().map(|(.., team)| team).collect();
+        Self { all, alive, teams }
     }
 
-    /// What `shared::MatchFlow` reads of the riders.
+    /// Every rider in the stable order rules are judged in: bots by seat, then
+    /// humans by join order, so entity bits decide nothing in a real room.
+    pub fn ordered(&self, world: &World) -> Vec<Entity> {
+        let mut order: Vec<Entity> = self.all.iter().map(|&(entity, ..)| entity).collect();
+        order.sort_by_key(|&entity| {
+            let index = rider_index(world, entity);
+            (index.is_none(), index, entity)
+        });
+        order
+    }
+
+    /// What `shared::MatchFlow` reads of the riders, without teams.
     pub fn roster(&self) -> Roster<'_> {
         let humans = |alive_only: bool| {
             self.all
@@ -87,8 +111,22 @@ impl Riders {
             humans: humans(false),
             alive: &self.alive,
             humans_alive: humans(true),
+            team_sizes: &[],
+            teams_alive: &[],
         }
     }
+}
+
+/// The index a rider's seeded draws use: a bot's seat, a human's join
+/// order; `None` for a rider with neither (only in bare test worlds).
+pub(crate) fn rider_index(world: &World, entity: Entity) -> Option<RiderIndex> {
+    let rider = world.get_entity(entity).ok()?;
+    if let Some(bot) = rider.get::<BotBrain>() {
+        return Some(RiderIndex::Seat(bot.brain.slot()));
+    }
+    rider
+        .get::<JoinOrder>()
+        .map(|order| RiderIndex::Admitted(order.0))
 }
 
 /// Stop riders where they are: dead, trail gone, as after a crash. Used on the

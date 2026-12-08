@@ -19,8 +19,8 @@ metrics, entropy.
   vars, no `std::time::Instant` (use `bevy_platform::time::Instant`). Wasm-safe.
 - `game` spawns plain entities; the runner adds the network to them.
 - What a runner brings is a resource (`Draws`, `BotDebugConfig`, `BotFan`,
-  `BotValve`, `BotPin`, `BotLooks`, the `DeathLog`). A predicting client must
-  never hold a `DeathLog`.
+  `BotValve`, `BotPin`, `BotLooks`, `SessionTick`, the `DeathLog`). A
+  predicting client must never hold a `DeathLog`.
 - Runners name no `scene` type: what they need is re-exported here.
 - Determinism: the discriminants of `Draw` and the hash inputs of `draw` are
   the seeded replay contract (`server::seed::replay` guards it). Never change them.
@@ -31,7 +31,9 @@ metrics, entropy.
 - `arena.rs` — `spawn_arena`.
 - `rider.rs` — `Human`, `Seated` (every non-human rider), `InitialSpawn`, `Respawns`, `Riders`, `retire`.
 - `respawn.rs` — the rules half of a human's respawn and first spawn; the runner resolves who asks and replies.
-- `round.rs` — the match: `MatchState`, `advance_match`, `may_spawn`, scores, `MatchEvent`, `publish_status`, `drain_deaths`.
+- `round.rs` — the match: `MatchState`, `advance_match`, `may_spawn`, scores, walls, `sim_running` (countdown pause), `publish_status`, `drain_deaths`.
+- `director.rs` — `RoomMode` (a room's mode tables) and the `ModeDirector` seam: who judges a round. `DeclarativeDirector` runs the file's rules; scripting would be another implementation.
+- `zone.rs` — zone entities, reset at each countdown, stepped while `Playing`, `ZoneLog`. `team.rs` — team assignment and balance.
 - `bot/` — seats, the roster, `add_drive` (bot driving), `respawn_bots`, `place_bot`; `debug`, `valve` (`BotValve`, the load cap).
 - `draws.rs` — `Draw`, `Draws` (seeded or entropy), SplitMix64.
 - `script.rs` — a scene rider's scripted moves (tutorial and lab).
@@ -48,7 +50,8 @@ metrics, entropy.
   `end_*` forgets fails there.
 - `add_drive` is idempotent, so the tutorial's and the practice's registrations coexist.
 - Seeded order never depends on entity bits: humans by `JoinOrder`, bots by seat.
-- Nothing drains the `DeathLog` before `drain_deaths` at the end of `Publish`.
+- Nothing drains the `DeathLog` or the `ZoneLog` before `drain_deaths` at the end of `Publish`.
+- Sim systems go in `GameSet::Simulate`: that set is what a countdown pauses.
 - Walls change only while every rider is retired, followed by a countdown.
 
 ## Test

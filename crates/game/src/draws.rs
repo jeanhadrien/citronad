@@ -63,6 +63,8 @@ pub enum Draw {
     RoundSpot = 5,
     /// A human's spot on a respawn (or a first placement outside a round start).
     HumanSpot = 6,
+    /// The deal of the teams at a new match.
+    Teams = 7,
 }
 
 /// Who a draw is for: a bot by its seat, a human by its join order.

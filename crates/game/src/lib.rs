@@ -12,13 +12,16 @@
 
 pub mod arena;
 pub mod bot;
+pub mod director;
 pub mod draws;
 pub mod practice;
 pub mod respawn;
 pub mod rider;
 pub mod round;
 pub mod script;
+mod team;
 pub mod tutorial;
+pub mod zone;
 
 #[cfg(test)]
 mod testing;
@@ -27,9 +30,11 @@ use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 
 pub use arena::spawn_arena;
+pub use director::{DeclarativeDirector, DirectorAction, ModeDirector, RoomMode, TickSnapshot};
 pub use draws::{Draw, Draws, JoinOrder, RiderIndex, draw};
 pub use rider::{Human, InitialSpawn, Respawns, Riders, Seated, retire};
-pub use round::{MatchEvent, MatchState};
+pub use round::{MatchEvent, MatchState, SessionTick, sim_running};
+pub use zone::{ZoneIndex, ZoneLog};
 
 /// The phases of one fixed tick, in this order (`configure_sets` chains them).
 /// A new `FixedUpdate` system of the game goes in one of them and, when it must
@@ -41,9 +46,10 @@ pub enum GameSet {
     /// Every rider's input for this tick: the runner's humans, then scripts,
     /// then bots ([`bot::BotDrive`]).
     Input,
-    /// `shared::simulate_players`; the runner puts it here.
+    /// `shared::simulate_players`; the runner puts it here. A match pauses the
+    /// set during a countdown ([`round::sim_running`]).
     Simulate,
-    /// Whatever reads the tick's `DeathLog`: scores, the runner's kill feed,
+    /// Whatever reads the tick's result: zones, scores, the runner's kill feed,
     /// eliminations, its death counters. Nothing drains the log here.
     Observe,
     /// The director: `round::advance_match` (or the tutorial's).

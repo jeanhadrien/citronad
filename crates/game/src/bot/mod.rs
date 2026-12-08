@@ -165,7 +165,9 @@ pub fn add_drive(app: &mut App, debug: BotDebugConfig) {
         FixedUpdate,
         bot_brain_input
             .in_set(BotDrive)
-            .before(shared::simulate_players),
+            .before(shared::simulate_players)
+            // Bots do not think while a countdown holds the sim.
+            .run_if(crate::round::sim_running),
     );
 }
 

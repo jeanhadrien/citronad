@@ -147,6 +147,7 @@ mod tests {
             },
             rounds: 2,
             intermission: 3,
+            wind_down: 0,
             final_intermission: 5,
             needs_human: true,
         }
