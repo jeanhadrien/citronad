@@ -116,9 +116,17 @@ impl MatchState {
     /// long as the match state.
     #[must_use]
     pub fn with_mode(mut self, mode: RoomMode) -> Self {
+        if mode.director.needs_two_riders() {
+            self.flow.set_min_riders(2);
+        }
         self.teams = mode.teams.clone();
         self.mode = mode;
         self
+    }
+
+    /// The room's spawn layout, used by mid-round respawns (LAYOUT-3).
+    pub(crate) fn spawn_layout(&self) -> &shared::spawn::SpawnLayout {
+        &self.mode.layout
     }
 
     /// Already playing round 1, its riders placed by the runner (the lab's
@@ -322,7 +330,11 @@ pub fn count_scores(
     mut state: Option<ResMut<MatchState>>,
     mut scores: Query<&mut Standing, With<Player>>,
 ) {
-    if deaths.0.is_empty() {
+    if deaths.0.is_empty()
+        || state
+            .as_deref()
+            .is_some_and(|s| s.phase() == MatchPhase::WindDown)
+    {
         return;
     }
     let team_of = |rider| scores.get(rider).ok().and_then(|standing| standing.team);
@@ -382,6 +394,7 @@ pub fn advance_match(world: &mut World) {
     match step {
         MatchStep::Idle => {}
         MatchStep::Break { new_match } => {
+            world.resource_mut::<MatchState>().unfreeze_tick = None;
             if new_match {
                 info!(riders = riders.all.len(), "Match: starting");
                 emit(world, MatchEvent::Started);
@@ -389,7 +402,8 @@ pub fn advance_match(world: &mut World) {
             retire(world, &riders.alive);
         }
         MatchStep::Countdown { new_match } => begin_round(world, &riders, new_match),
-        MatchStep::Go => world.resource_mut::<MatchState>().unfreeze_tick = None,
+        // Keep `unfreeze_tick` through `Playing` so a rollback into countdown ticks stays frozen.
+        MatchStep::Go => {}
         MatchStep::RoundOver { reason, winner } => {
             round_over(world, reason, winner, call);
             if world.resource::<MatchState>().rules().wind_down == 0 {
@@ -509,11 +523,11 @@ fn direct(world: &mut World, riders: &Riders) -> Option<RoundCall> {
 
 fn add_points(world: &mut World, rider: Option<Entity>, team: Option<TeamId>, points: i32) {
     if let Some(mut standing) = rider.and_then(|r| world.get_mut::<Standing>(r)) {
-        standing.score.points += points;
+        standing.score.points = standing.score.points.saturating_add(points);
     }
     let mut state = world.resource_mut::<MatchState>();
     if let Some(info) = state.teams.0.iter_mut().find(|t| Some(t.id) == team) {
-        info.score.points += points;
+        info.score.points = info.score.points.saturating_add(points);
     }
 }
 
@@ -553,21 +567,27 @@ fn round_over(world: &mut World, end: RoundEnd, winner: Option<Side>, call: Opti
         .mode
         .director
         .round_win_points();
-    match winner {
-        Some(Side::Rider(rider)) => {
-            if let Some(mut standing) = world.get_mut::<Standing>(rider) {
-                standing.score.wins += 1;
-                standing.score.points += points;
-            }
-        }
+    let new_points = match winner {
+        Some(Side::Rider(rider)) => world.get_mut::<Standing>(rider).map(|mut standing| {
+            standing.score.wins += 1;
+            standing.score.points = standing.score.points.saturating_add(points);
+            standing.score.points
+        }),
         Some(Side::Team(team)) => {
             let mut state = world.resource_mut::<MatchState>();
-            if let Some(info) = state.teams.0.iter_mut().find(|t| t.id == team) {
+            state.teams.0.iter_mut().find(|t| t.id == team).map(|info| {
                 info.score.wins += 1;
-                info.score.points += points;
-            }
+                info.score.points = info.score.points.saturating_add(points);
+                info.score.points
+            })
         }
-        None => {}
+        None => None,
+    };
+    if let Some(total) = new_points {
+        let mut state = world.resource_mut::<MatchState>();
+        if state.mode.director.score_target_reached(total) {
+            state.flow.end_match_after_round();
+        }
     }
     let name = winner.and_then(|side| side_name(world, side));
     let reason = call.map_or_else(|| end.label().to_owned(), |call| call.reason);
@@ -918,7 +938,8 @@ mod tests {
         let ran = &app.world().resource::<Simulated>().0;
         let next = ran.iter().find(|&&t| t > placed_on).copied();
         assert_eq!(next, Some(resumes));
-        assert_eq!(status(&mut app).unfreeze_tick, None);
+        // Kept through Playing so client rollbacks into countdown ticks stay frozen.
+        assert_eq!(status(&mut app).unfreeze_tick, Some(resumes));
     }
 
     #[test]

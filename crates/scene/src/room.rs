@@ -302,7 +302,7 @@ impl GameConfig {
             final_intermission: secs_to_ticks(self.r#match.end_screen_secs, hz),
             needs_human,
         };
-        rules.validate_with(self.mode_rules().can_end_round())?;
+        rules.validate_with(self.mode_rules().can_end_round_with(&rules))?;
         if rules.intermission == 0 || rules.final_intermission == 0 {
             return Err(
                 "intermission_secs, countdown_secs and end_screen_secs must be at least 1".into(),

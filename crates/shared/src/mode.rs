@@ -123,6 +123,40 @@ impl ModeRules {
             .any(|a| matches!(a, ModeAction::EndRound { .. }))
     }
 
+    /// Whether some reachable rule can end a round under `rules` (MATCH-24).
+    pub fn can_end_round_with(&self, rules: &crate::MatchRules) -> bool {
+        self.rules.iter().any(|rule| {
+            let reachable = match rule.on {
+                Trigger::TimeLimit => rules.end.time_limit.is_some(),
+                Trigger::NoHumans => rules.respawn == crate::Respawn::Never,
+                _ => true,
+            };
+            reachable
+                && rule
+                    .then
+                    .iter()
+                    .any(|a| matches!(a, ModeAction::EndRound { .. }))
+        })
+    }
+
+    /// Whether `points` meets any `ScoreTarget` rule that ends the round.
+    pub fn score_target_reached(&self, points: i32) -> bool {
+        self.rules.iter().any(|rule| {
+            matches!(rule.on, Trigger::ScoreTarget(target) if points >= target)
+                && rule
+                    .then
+                    .iter()
+                    .any(|a| matches!(a, ModeAction::EndRound { .. }))
+        })
+    }
+
+    /// Whether a rule requires at least two riders to play (MATCH-5).
+    pub fn needs_two_riders(&self) -> bool {
+        self.rules
+            .iter()
+            .any(|rule| matches!(rule.on, Trigger::LastRider))
+    }
+
     fn actions(&self) -> impl Iterator<Item = &ModeAction> {
         self.rules.iter().flat_map(|r| &r.then)
     }

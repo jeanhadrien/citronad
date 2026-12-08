@@ -38,6 +38,16 @@ pub trait ModeDirector: Debug + Send + Sync {
     fn awards_points(&self) -> bool {
         false
     }
+
+    /// Whether `points` reaches a round-ending score target.
+    fn score_target_reached(&self, _points: i32) -> bool {
+        false
+    }
+
+    /// Whether a rule needs at least two riders to start (MATCH-5).
+    fn needs_two_riders(&self) -> bool {
+        false
+    }
 }
 
 /// The triggers and actions of a room file.
@@ -74,6 +84,14 @@ impl ModeDirector for DeclarativeDirector {
 
     fn awards_points(&self) -> bool {
         self.rules.awards_points()
+    }
+
+    fn score_target_reached(&self, points: i32) -> bool {
+        self.rules.score_target_reached(points)
+    }
+
+    fn needs_two_riders(&self) -> bool {
+        self.rules.needs_two_riders()
     }
 }
 

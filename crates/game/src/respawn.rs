@@ -120,7 +120,14 @@ pub fn place_human(
         }
         _ => fallback_base.wrapping_add(life),
     };
-    let Some(spawn) = field.place(spot) else {
+    let layout = world
+        .get_resource::<crate::round::MatchState>()
+        .map(|s| s.spawn_layout().clone())
+        .unwrap_or_default();
+    let team = world
+        .get::<shared::Standing>(entity)
+        .and_then(|standing| standing.team);
+    let Some(spawn) = field.place_by(&layout, team, usize::MAX, spot) else {
         return RespawnOutcome::NoSafeSpace;
     };
     world

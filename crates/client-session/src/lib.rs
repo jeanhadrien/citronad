@@ -165,11 +165,12 @@ pub fn add_input_and_prediction(app: &mut App) {
 /// (MATCH-11), and the sim resumes on the server's tick even while the status
 /// still says `Countdown` (MATCH-12).
 pub fn frozen(status: &shared::MatchStatus, tick: u32) -> bool {
-    status.phase == shared::MatchPhase::Countdown
-        && status
-            .unfreeze_tick
-            // Ticks wrap: "before" is a negative signed distance.
-            .is_none_or(|resume| (tick.wrapping_sub(resume) as i32) < 0)
+    // Ticks wrap: "before" is a negative signed distance. Keeping `unfreeze_tick`
+    // through `Playing` also guards rollbacks back into countdown ticks.
+    status
+        .unfreeze_tick
+        .is_some_and(|resume| (tick.wrapping_sub(resume) as i32) < 0)
+        || (status.phase == shared::MatchPhase::Countdown && status.unfreeze_tick.is_none())
 }
 
 /// The online gate of the simulation. A local game has its own (`game`).

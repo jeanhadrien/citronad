@@ -676,6 +676,9 @@ impl GameConfig {
             if rule.score.is_some() != (rule.on == TriggerName::ScoreTarget) {
                 return err("`score` goes with on = \"score_target\"");
             }
+            if rule.score.is_some_and(|s| s <= 0) {
+                return err("`score` must be above 0");
+            }
             if zone_trigger {
                 let watched: Vec<&ZoneEntry> = match rule.zone {
                     Some(z) => self.zones.get(usize::from(z)).into_iter().collect(),

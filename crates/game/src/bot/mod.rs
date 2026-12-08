@@ -520,8 +520,15 @@ pub fn respawn_bots(world: &mut World) {
 pub fn place_bot(world: &mut World, entity: Entity, slot: usize, lives: u64, draws: Draws) -> bool {
     let (life, rider) = (lives + 1, RiderIndex::Seat(slot));
     let spot = draws.pick(Draw::RespawnSpot, life, rider);
+    let layout = world
+        .get_resource::<crate::round::MatchState>()
+        .map(|s| s.spawn_layout().clone())
+        .unwrap_or_default();
+    let team = world
+        .get::<shared::Standing>(entity)
+        .and_then(|standing| standing.team);
     let spawn = SpawnField::with_living(world).and_then(|mut field| {
-        let spawn = field.place(spot)?;
+        let spawn = field.place_by(&layout, team, usize::MAX, spot)?;
         Some(field.placed(&spawn, None))
     });
     let Some(spawn) = spawn else {

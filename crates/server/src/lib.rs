@@ -337,7 +337,14 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     // Those figures, once per period, to the links that subscribed.
     figures::add(app);
 
-    app.add_systems(Startup, systems::spawn_server_arena_and_start);
+    app.add_systems(
+        Startup,
+        (
+            systems::spawn_server_arena_and_start,
+            ::game::round::sync_walls,
+        )
+            .chain(),
+    );
 }
 
 /// Hand the match this tick's number.
