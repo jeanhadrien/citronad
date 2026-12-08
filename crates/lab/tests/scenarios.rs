@@ -490,10 +490,9 @@ fn stand_in_humans_count_for_the_match_and_rounds_chain_with_no_break() {
         .tick;
     assert_eq!(first.end, died, "the round ends with its last human");
 
-    // No break: a round starts on the tick after the one the match used to
-    // place everybody, and the riders it placed are alive.
+    // No break: only the break, placement and countdown ticks between rounds.
     for pair in lab.rounds().windows(2) {
         assert!(pair[1].start > pair[0].end);
-        assert!(pair[1].start - pair[0].end <= 2);
+        assert!(pair[1].start - pair[0].end <= 4);
     }
 }

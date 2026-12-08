@@ -17,8 +17,11 @@ use game::bot::{
     respawn_bots,
 };
 use game::script::Script;
-use game::{Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, Seated, round};
+use game::{
+    Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, RoomMode, Seated, ZoneIndex, round,
+};
 use glam::Vec2;
+use scene::room::GameConfig;
 use serde::Serialize;
 use shared::spawn::{SpawnField, placed_at};
 use shared::*;
@@ -244,6 +247,10 @@ struct LabState {
     params: SimParams,
     walls: Vec<[f32; 4]>,
     tick: u32,
+    /// A countdown holds the sim this tick: no looks and nothing to trace.
+    paused: bool,
+    /// Ticks the bots' drive has run (`BotLooks::tick`): it skips the paused.
+    driven: u32,
     events: Vec<Event>,
     forced: Vec<ForcedDeath>,
     eliminations: Vec<Elimination<String>>,
@@ -297,6 +304,17 @@ impl Lab {
     /// (its respawns, bot driving and scripts in `Input`, the trace in
     /// `Observe`, the round log in `Break`).
     pub fn with_seed(scenario: &Scenario, seed: u64) -> Self {
+        Self::build(scenario, seed, None)
+    }
+
+    /// Like `new`, in the mode of `room` (teams, zones, inner walls, rules).
+    /// The match begins itself: the first tick rides free, then a countdown
+    /// places every rider by the room's layout. The scenario needs a `[match]`.
+    pub fn in_room(scenario: &Scenario, room: &GameConfig) -> Self {
+        Self::build(scenario, scenario.seed, Some(room))
+    }
+
+    fn build(scenario: &Scenario, seed: u64, room: Option<&GameConfig>) -> Self {
         let size = scenario
             .arena
             .map_or_else(ArenaSize::default, |[width, height]| ArenaSize {
@@ -305,6 +323,9 @@ impl Lab {
             });
         let mut walls = arena_walls(size.width, size.height);
         walls.extend(scenario.scene.walls.iter().copied());
+        if let Some(room) = room {
+            walls.extend_from_slice(room.walls());
+        }
 
         let mut app = App::new();
         app.edit_schedule(FixedUpdate, |schedule| {
@@ -420,7 +441,11 @@ impl Lab {
                 intermission: 0,
                 ..rules
             };
-            round::begin_match(world, MatchState::in_round(rules));
+            let state = match room {
+                Some(room) => MatchState::new(rules).with_mode(RoomMode::of(room)),
+                None => MatchState::in_round(rules),
+            };
+            round::begin_match(world, state);
         }
 
         let mut state = LabState {
@@ -431,6 +456,8 @@ impl Lab {
             params,
             walls,
             tick: 0,
+            paused: false,
+            driven: 0,
             events: Vec::new(),
             forced: Vec::new(),
             eliminations: Vec::new(),
@@ -446,7 +473,7 @@ impl Lab {
             sim_started: None,
             pre: Vec::new(),
         };
-        if matched {
+        if matched && room.is_none() {
             state.push_match(EventKind::RoundStart { round: 1 }, 0);
         }
         world.insert_resource(state);
@@ -513,6 +540,40 @@ impl Lab {
     /// `[match]` block.
     pub fn done(&self) -> bool {
         self.state().done
+    }
+
+    /// The match as clients would see it; `None` without a match.
+    pub fn status(&self) -> Option<&MatchStatus> {
+        self.on_status()
+    }
+
+    /// The room's latest announcement.
+    pub fn announcement(&self) -> Option<&Announcement> {
+        self.on_status()
+    }
+
+    /// The room's teams and their scores; `None` for a free for all.
+    pub fn teams(&self) -> Option<&Teams> {
+        self.on_status()
+    }
+
+    /// A component of the match status entity.
+    fn on_status<C: Component>(&self) -> Option<&C> {
+        let world = self.app.world();
+        let entity = world.get_resource::<MatchState>()?.status_entity()?;
+        world.get::<C>(entity)
+    }
+
+    /// The zones and their conquest levels, in the room's order.
+    pub fn zones(&mut self) -> Vec<(Zone, ZoneMeter)> {
+        let world = self.app.world_mut();
+        let mut query = world.query::<(&ZoneIndex, &Zone, &ZoneMeter)>();
+        let mut zones: Vec<_> = query.iter(world).collect();
+        zones.sort_by_key(|(index, ..)| **index);
+        zones
+            .into_iter()
+            .map(|(_, zone, meter)| (*zone, *meter))
+            .collect()
     }
 
     /// Finished rounds, in order.
@@ -867,6 +928,9 @@ impl LabState {
     /// The state the tick starts from. The scripted inputs (`game::script`)
     /// and the bots' (`game`'s `BotDrive`) are written by `game`.
     fn pre_tick(&mut self, world: &mut World) {
+        self.paused = world
+            .get_resource::<MatchState>()
+            .is_some_and(|state| state.phase() == MatchPhase::Countdown);
         // The views of last tick's start, refreshed in place: the trails keep
         // their buffers.
         let mut pre = std::mem::take(&mut self.pre);
@@ -883,9 +947,13 @@ impl LabState {
     /// The tick's looks (`BotLooks`): the decision hash, the looks per level
     /// and the per-rider counts and times, then the clock of the simulation.
     fn looks(&mut self, world: &World) {
+        if self.paused {
+            self.tick_nanos.push(0);
+            return;
+        }
         let record = world.resource::<BotLooks>();
         debug_assert_eq!(
-            record.tick, self.tick,
+            record.tick, self.driven,
             "the drive and the lab share a clock"
         );
         debug_assert!(
@@ -918,11 +986,16 @@ impl LabState {
             (true, _) => (f64::from(cost.ms) * 1e6) as u32,
             (false, _) => summed,
         });
+        self.driven += 1;
         self.sim_started = Some(Instant::now());
     }
 
     /// The tick's trace, between `simulate_players` and the match.
     fn observe(&mut self, world: &mut World) {
+        if self.paused {
+            self.sim_nanos.push(0);
+            return;
+        }
         if let Some(started) = self.sim_started.take() {
             self.sim_nanos
                 .push(u32::try_from(started.elapsed().as_nanos()).unwrap_or(u32::MAX));
@@ -1022,9 +1095,9 @@ impl LabState {
     }
 
     /// The match's steps of this tick, as the lab's rounds and events. A round
-    /// ends on the tick whose deaths decided it; its riders are placed for the
-    /// next one on the following tick (`game` never places and retires in the
-    /// same step), so the next round's first tick is two after the last.
+    /// ends on the tick whose deaths decided it. The next tick is the break,
+    /// the one after places the riders, then a one-tick countdown holds them,
+    /// so the next round's first tick is four after the last.
     fn flow(&mut self, world: &mut World) {
         let steps: Vec<MatchEvent> = world
             .get_resource_mut::<Messages<MatchEvent>>()
@@ -1042,6 +1115,10 @@ impl LabState {
             .iter()
             .map(|r| world.get::<Life>(r.entity).unwrap().alive)
             .collect();
+        // The last round may wind down before the match is over.
+        self.done |= world
+            .get_resource::<MatchState>()
+            .is_some_and(|state| state.phase() == MatchPhase::MatchOver);
     }
 
     fn round_over(&mut self, world: &World, reason: RoundEnd) {
@@ -1050,7 +1127,6 @@ impl LabState {
         let winner = state
             .winner()
             .and_then(|name| self.riders.iter().position(|r| r.name == name));
-        let finished = state.phase() == MatchPhase::MatchOver;
         let end = self.tick;
         for rider in &mut self.riders {
             if let Some(start) = rider.life_start.take() {
@@ -1072,12 +1148,11 @@ impl LabState {
             },
             end,
         );
-        self.done = finished;
     }
 
-    /// Every rider was reset and placed, ready for the next tick.
+    /// Every rider was reset and placed; they ride after the countdown's tick.
     fn round_begun(&mut self, world: &World, round: u32) {
-        let first = self.tick + 1;
+        let first = self.tick + 2;
         self.round_start = first;
         for rider in &mut self.riders {
             rider.respawn_at = None;

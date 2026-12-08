@@ -31,6 +31,7 @@ fn rules() -> MatchRules {
         },
         rounds: 2,
         intermission: 60,
+        wind_down: 0,
         final_intermission: 60,
         needs_human: true,
     }
@@ -79,7 +80,8 @@ fn a_match_runs_from_the_first_round_to_the_standings_and_a_new_match() {
     let won = net.run_until(WAIT, |net| {
         [ann, bob].iter().all(|&i| {
             net.clients[i].match_status().is_some_and(|s| {
-                s.phase == MatchPhase::Intermission && s.winner.as_deref() == Some("Ann")
+                matches!(s.phase, MatchPhase::Break | MatchPhase::Countdown)
+                    && s.winner.as_deref() == Some("Ann")
             }) && wins(net, i) == [("Ann".to_owned(), 1), ("Bob".to_owned(), 0)]
         })
     });
@@ -102,13 +104,13 @@ fn a_match_runs_from_the_first_round_to_the_standings_and_a_new_match() {
     assert!(second, "round 2 places both riders");
     assert!(net.clients[ann].rider_generation().unwrap() > life_before);
 
-    // Last round: Ann crashes, Bob takes it, the match is over with 1-1.
+    // Last round: Ann crashes, Bob takes it, the match is over: 1-1, no winner.
     let ann_id = net.clients[ann].player_id().unwrap();
     net.server.kill_rider(&ann_id);
     let over = net.run_until(WAIT, |net| {
         net.clients[bob]
             .match_status()
-            .is_some_and(|s| s.phase == MatchPhase::MatchOver && s.winner.as_deref() == Some("Bob"))
+            .is_some_and(|s| s.phase == MatchPhase::MatchOver && s.winner.is_none())
             && wins(net, bob).iter().all(|(_, wins)| *wins == 1)
     });
     assert!(over, "{:?}", net.clients[bob].match_status());
@@ -136,6 +138,7 @@ fn a_round_with_respawns_takes_riders_back_and_ends_on_its_clock() {
         },
         rounds: 1,
         intermission: 30,
+        wind_down: 0,
         final_intermission: 600,
         needs_human: true,
     });

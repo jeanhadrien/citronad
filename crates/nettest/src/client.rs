@@ -425,6 +425,34 @@ impl TestClient {
         query.iter(world).next().cloned()
     }
 
+    /// The zones this client has received with their conquest levels, from
+    /// left to right.
+    pub fn zones(&mut self) -> Vec<(shared::Zone, shared::ZoneMeter)> {
+        let world = self.app.world_mut();
+        let mut query = world.query::<(&shared::Zone, &shared::ZoneMeter)>();
+        let mut zones: Vec<_> = query.iter(world).map(|(z, m)| (*z, *m)).collect();
+        let x = |zone: &shared::Zone| match zone.shape {
+            shared::ZoneShape::Circle { center, .. } => center.x,
+            shared::ZoneShape::Rect { a, b } => a.x.min(b.x),
+        };
+        zones.sort_by(|a, b| x(&a.0).total_cmp(&x(&b.0)));
+        zones
+    }
+
+    /// The teams this client has received, once replicated.
+    pub fn teams(&mut self) -> Option<shared::Teams> {
+        let world = self.app.world_mut();
+        let mut query = world.query::<&shared::Teams>();
+        query.iter(world).next().cloned()
+    }
+
+    /// The room's latest announcement as this client has it.
+    pub fn announcement(&mut self) -> Option<shared::Announcement> {
+        let world = self.app.world_mut();
+        let mut query = world.query::<&shared::Announcement>();
+        query.iter(world).next().cloned()
+    }
+
     /// The scores this client sees, by rider name, sorted by name.
     pub fn scores(&mut self) -> Vec<(String, shared::Score)> {
         let world = self.app.world_mut();

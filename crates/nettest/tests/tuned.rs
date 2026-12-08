@@ -142,6 +142,7 @@ fn two_rounds() -> shared::MatchRules {
         },
         rounds: 2,
         intermission: 100,
+        wind_down: 0,
         final_intermission: 100,
         needs_human: true,
     }

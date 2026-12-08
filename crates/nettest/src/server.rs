@@ -75,6 +75,24 @@ impl TestServer {
         Self::build(port, Some(web), Self::endless(), impairment)
     }
 
+    /// A server of the room in `config` (a server config file's text), built
+    /// as the shipped server builds it (`add_game`), without bots.
+    pub fn in_room(port: u16, config: &str, impairment: Impairment) -> Self {
+        let config = ts::config::ServerConfig::parse(config, std::path::Path::new(""))
+            .expect("a server config");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let cell = ts::add_game(
+            &mut app,
+            &config,
+            ([0, 0, 0, 0], port).into(),
+            Vec::new(),
+            game::bot::BotDebugConfig::default(),
+        )
+        .expect("a playable room");
+        Self::instrument(app, Some(cell), impairment)
+    }
+
     /// The rules most tests play by: one endless round with respawns, which
     /// starts on the tick after the first human arrives (no countdown).
     pub fn endless() -> shared::MatchRules {
@@ -83,6 +101,7 @@ impl TestServer {
             end: shared::EndRules::default(),
             rounds: 1,
             intermission: 0,
+            wind_down: 0,
             final_intermission: 0,
             needs_human: true,
         }
@@ -133,6 +152,15 @@ impl TestServer {
         if let Some(web) = web {
             ts::add_web(&mut app, web);
         }
+        Self::instrument(app, cell, impairment)
+    }
+
+    /// The test's recorders and link conditioner, then the first update.
+    fn instrument(
+        mut app: App,
+        cell: Option<ts::tuning::TuningCell>,
+        impairment: Impairment,
+    ) -> Self {
         app.init_resource::<TurnLog>();
         app.init_resource::<ServerTrace>();
         app.add_systems(FixedLast, record_server_tick);
