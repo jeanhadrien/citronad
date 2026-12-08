@@ -130,6 +130,18 @@ pub fn menu_controls(
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PracticeMode(usize);
 
+/// The rules the hosted server plays: 0 is the local-play rules, else a
+/// [`MODES`] index (the practice room, at 0, is not offered).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostRoom(usize);
+
+impl HostRoom {
+    fn preset(self) -> Option<game::practice::Preset> {
+        let at = self.0 % MODES.len();
+        (at > 0).then(|| MODES[at])
+    }
+}
+
 // Deferred UI action so the screen's rows can be read while it is resolved.
 #[derive(Clone)]
 enum UiAction {
@@ -164,6 +176,8 @@ enum UiAction {
     Practice,
     /// The next shipped room for the practice match.
     NextPracticeMode,
+    /// The next rules for the hosted server.
+    NextHostRoom,
     /// End the local game.
     LeaveLocal,
     /// Stop waiting on the lobby for a ranked room.
@@ -202,7 +216,7 @@ impl UiAction {
             Back | BackToSettings | CancelConnect | LeaveQueue => Some(UiSound::Back),
             SetLookColor(_) | SetLookShape(_) | SetTheme(_) | SetEffects(_)
             | SetCameraRotation(_) | SetInterfaceScale(_) | SetOverlay(_) | SetTelemetry(_)
-            | SetMute(_) | NextPracticeMode => Some(UiSound::Toggle),
+            | SetMute(_) | NextPracticeMode | NextHostRoom => Some(UiSound::Toggle),
             _ => Some(UiSound::Confirm),
         }
     }
@@ -287,6 +301,7 @@ struct View<'a> {
     now: f64,
     params: MenuParams,
     practice: PracticeMode,
+    host_room: HostRoom,
 }
 
 /// A screen's rows and what each one does, built together.
@@ -395,6 +410,12 @@ fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
     );
     if client_core::platform::CAN_HOST {
         b.action_if(v.host.caption, v.host.action.map(UiAction::Host));
+        let rules = v.host_room.preset().map_or("Default", |p| p.label);
+        let stopped = v.host.action == Some(HostAction::Start);
+        b.action_if(
+            &format!("Host mode: {rules}"),
+            stopped.then_some(UiAction::NextHostRoom),
+        );
         let join = v.host.join_port.filter(|_| idle);
         b.action_if("Join my server", join.map(UiAction::JoinMine));
     }
@@ -854,6 +875,7 @@ pub struct Ctx<'w> {
     accounts: Res<'w, Accounts>,
     params: Res<'w, MenuParams>,
     practice: ResMut<'w, PracticeMode>,
+    host_room: ResMut<'w, HostRoom>,
 }
 
 /// What `menu_frame` remembers between frames.
@@ -913,6 +935,7 @@ impl Ctx<'_> {
             now,
             params: *self.params,
             practice: *self.practice,
+            host_room: *self.host_room,
         };
         build(screen, &view)
     }
@@ -1139,7 +1162,8 @@ fn apply(
                 .rate
                 .as_deref()
                 .map_or(shared::TICK_HZ, |rate| rate.hz());
-            ctx.host_cmd.write(HostCommand::Start { hz });
+            let room = ctx.host_room.preset().map(|p| p.text);
+            ctx.host_cmd.write(HostCommand::Start { hz, room });
         }
         UiAction::Host(HostAction::Stop) => {
             ctx.host_cmd.write(HostCommand::Stop);
@@ -1173,6 +1197,9 @@ fn apply(
         }
         UiAction::NextPracticeMode => {
             ctx.practice.0 = (ctx.practice.0 + 1) % MODES.len();
+        }
+        UiAction::NextHostRoom => {
+            ctx.host_room.0 = (ctx.host_room.0 + 1) % MODES.len();
         }
         UiAction::LeaveQueue => {
             ctx.ranked.cancel();
@@ -1328,6 +1355,7 @@ pub fn add_menu(app: &mut App) {
     app.init_resource::<Focus>();
     app.init_resource::<MenuParams>();
     app.init_resource::<PracticeMode>();
+    app.init_resource::<HostRoom>();
     app.init_resource::<HostView>();
     app.init_resource::<LookPreviewViewport>();
     app.add_message::<HostCommand>();
@@ -1556,6 +1584,7 @@ mod tests {
             now: 0.0,
             params: MenuParams::default(),
             practice: PracticeMode::default(),
+            host_room: HostRoom::default(),
         };
         build(screen, &view)
     }

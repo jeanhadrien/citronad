@@ -501,7 +501,11 @@ impl HostView {
 /// Menu-to-host commands so `menu` does not depend on `host::HostState`.
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub enum HostCommand {
-    Start { hz: f64 },
+    /// `room`: a preset's text; `None` for the local-play rules.
+    Start {
+        hz: f64,
+        room: Option<&'static str>,
+    },
     Stop,
     JoinedOwn,
 }

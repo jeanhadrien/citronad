@@ -8,6 +8,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -17,6 +18,7 @@ use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
 use bevy::prelude::*;
 use lightyear::prelude::Linked;
 use lightyear::prelude::server::RawServer;
+use scene::room::GameConfig;
 
 use crate::config::ServerConfig;
 use crate::tuning::TuningCell;
@@ -80,6 +82,9 @@ pub struct Carry {
 pub enum HostMode {
     /// A match with the local-play rules, the built-in bots if `bots`.
     Play { bots: bool },
+    /// Like `Play`, with the game tables of `room` (a `scene::room` preset's
+    /// text) instead of the local config's.
+    Preset { bots: bool, room: &'static str },
 }
 
 /// What a client tunes on the hosted match (`tuning`): the values, the state
@@ -290,35 +295,40 @@ fn build(config: &HostConfig, bind: SocketAddr, tuning: &TuningSlot) -> Result<A
     let mut app = crate::new_app();
     // A failed bind is an `Err` in an observer: log it, `listening` sees it.
     app.set_error_handler(bevy::ecs::error::warn);
-    match &config.mode {
-        &HostMode::Play { bots } => {
-            if let Some(hz) = config.tick_hz {
-                let (rate, taken) = shared::TickRate::DEFAULT.or_keep(hz);
-                if !taken {
-                    warn!(hz, "Host tick_hz is not a rate; keeping the default");
-                }
-                app.insert_resource(rate);
-            }
-            let server = ServerConfig::local()?;
-            let carried = config.carry.as_ref();
-            let roster = match carried.and_then(|c| c.roster.as_deref()) {
-                _ if !bots => Vec::new(),
-                Some(text) => bots::roster::parse(text).map_err(|e| format!("roster: {e}"))?,
-                None => server.game.roster()?,
-            };
-            if let Some(carry) = carried {
-                app.insert_resource(crate::tuning::InitialTuning(carry.tuning.clone()));
-            }
-            let debug = game::bot::BotDebugConfig::default();
-            let cell = crate::add_game(&mut app, &server, bind, roster, debug)?;
-            if let Some(text) = carried.and_then(|c| c.roster.as_ref())
-                && bots
-            {
-                crate::tuning::lock(&cell).roster = text.clone();
-            }
-            *lock(tuning) = Some(cell);
+    let (bots, room) = match config.mode {
+        HostMode::Play { bots } => (bots, None),
+        HostMode::Preset { bots, room } => (bots, Some(room)),
+    };
+    if let Some(hz) = config.tick_hz {
+        let (rate, taken) = shared::TickRate::DEFAULT.or_keep(hz);
+        if !taken {
+            warn!(hz, "Host tick_hz is not a rate; keeping the default");
         }
+        app.insert_resource(rate);
     }
+    let mut server = ServerConfig::local()?;
+    if let Some(room) = room {
+        server.game = GameConfig::parse(room, Path::new(""))
+            .map_err(|e| format!("room: {e}"))?
+            .0;
+    }
+    let carried = config.carry.as_ref();
+    let roster = match carried.and_then(|c| c.roster.as_deref()) {
+        _ if !bots => Vec::new(),
+        Some(text) => bots::roster::parse(text).map_err(|e| format!("roster: {e}"))?,
+        None => server.game.roster()?,
+    };
+    if let Some(carry) = carried {
+        app.insert_resource(crate::tuning::InitialTuning(carry.tuning.clone()));
+    }
+    let debug = game::bot::BotDebugConfig::default();
+    let cell = crate::add_game(&mut app, &server, bind, roster, debug)?;
+    if let Some(text) = carried.and_then(|c| c.roster.as_ref())
+        && bots
+    {
+        crate::tuning::lock(&cell).roster = text.clone();
+    }
+    *lock(tuning) = Some(cell);
     // Share the client's task pools without competing for its cores: like the
     // binary, run every schedule on this thread.
     for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
