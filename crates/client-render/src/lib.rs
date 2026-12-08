@@ -16,6 +16,7 @@ pub mod smooth;
 pub mod spectate;
 pub mod trail;
 pub(crate) mod wall;
+pub mod zone;
 
 pub use arena::apply_world_theme;
 pub use camera::{CameraSettings, follow_player, setup_camera};

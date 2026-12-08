@@ -6,11 +6,12 @@ use bevy::prelude::*;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::text::Line;
 use shared::protocol::RespawnOutcome;
-use shared::{Life, MatchPhase, MatchStatus, Player, Profile};
+use shared::{Life, MatchPhase, MatchStatus, Player, Profile, Standing};
 
 use super::scoreboard::ScoreboardShown;
 use client_core::play::{GameView, LocalRider, MenuState, SpectatorView, TutorialView, shown_name};
 use client_core::settings::{TurnBindings, key_label};
+use client_core::team::RiderColors;
 use client_core::theme::{Rgb, Theme};
 use client_session::input::RespawnUi;
 use client_tui::fx::{Effects, Slot};
@@ -119,7 +120,8 @@ pub fn draw_death(
     menu: Res<MenuState>,
     theme: Res<Theme>,
     players: Query<&Life, (With<Player>, With<LocalRider>)>,
-    watched: Query<&Profile, With<Player>>,
+    watched: Query<(&Profile, Option<&Standing>), With<Player>>,
+    colors: RiderColors,
     spectator: Res<SpectatorView>,
     respawn: Res<RespawnUi>,
     bindings: Res<TurnBindings>,
@@ -151,7 +153,10 @@ pub fn draw_death(
         let watching = spectator
             .target
             .and_then(|target| watched.get(target).ok())
-            .map(|profile| (shown_name(profile), Rgb::from_u32(profile.color.0)));
+            .map(|(profile, standing)| {
+                let color = Rgb::from_u32(colors.of(profile, standing));
+                (shown_name(profile), color)
+            });
         spectate_lines(
             &theme,
             spectator.active,
@@ -318,7 +323,7 @@ mod tests {
             )
         };
         assert!(text(MatchPhase::Playing, false).contains("next round"));
-        assert!(text(MatchPhase::Intermission, false).is_empty());
+        assert!(text(MatchPhase::Countdown, false).is_empty());
         assert!(text(MatchPhase::MatchOver, false).is_empty());
         // Waiting for players is free riding: the brake key respawns.
         assert!(text(MatchPhase::Free, true).contains("Press Space"));

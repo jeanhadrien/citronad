@@ -121,9 +121,9 @@ pub fn music_state(i: &MusicInputs, music: &Music) -> MusicState {
         Some(Playing) if i.duel => MusicState::Duel,
         Some(Playing) if i.final_round || within(music.heat_secs) => MusicState::Heat,
         Some(Playing) => MusicState::Round,
-        Some(Starting) => MusicState::Countdown,
-        Some(Intermission | MatchOver) if within(music.riser_secs.ceil()) => MusicState::Countdown,
-        Some(Intermission) => MusicState::Intermission,
+        Some(Countdown) => MusicState::Countdown,
+        Some(MatchOver) if within(music.riser_secs.ceil()) => MusicState::Countdown,
+        Some(Break | WindDown) => MusicState::Intermission,
         Some(MatchOver) => MusicState::Over,
         None | Some(Free) => MusicState::Waiting,
     }
@@ -581,21 +581,15 @@ mod tests {
         assert_eq!(state(final_round), MusicState::Heat);
         assert_eq!(state(playing(Some(heat + 1))), MusicState::Round);
         assert_eq!(state(playing(None)), MusicState::Round, "no clock, no heat");
-        assert_eq!(state(phase(Starting, Some(9))), MusicState::Countdown);
-        assert_eq!(
-            state(phase(Intermission, Some(riser))),
-            MusicState::Countdown
-        );
-        assert_eq!(
-            state(phase(Intermission, Some(riser + 1))),
-            MusicState::Intermission
-        );
+        assert_eq!(state(phase(Countdown, Some(9))), MusicState::Countdown);
+        assert_eq!(state(phase(WindDown, Some(1))), MusicState::Intermission);
+        assert_eq!(state(phase(Break, None)), MusicState::Intermission);
         assert_eq!(state(phase(MatchOver, Some(riser + 1))), MusicState::Over);
         assert_eq!(state(phase(MatchOver, Some(riser))), MusicState::Countdown);
         assert_eq!(state(phase(Free, None)), MusicState::Waiting);
         let break_out = MusicInputs {
             spectating: true,
-            ..phase(Intermission, Some(riser + 1))
+            ..phase(WindDown, Some(riser + 1))
         };
         assert_eq!(
             state(break_out),
@@ -654,7 +648,7 @@ mod tests {
         let clock = clock();
         let mut director = MusicDirector::default();
         let now = 10.0 + clock.bar * 3.0 + 0.1;
-        let starting = Some(MatchPhase::Starting);
+        let starting = Some(MatchPhase::Countdown);
         director.step(MusicState::Countdown, starting, false, &states, &clock, now);
         assert_eq!(director.fade.unwrap().at, now, "countdown lands at once");
 

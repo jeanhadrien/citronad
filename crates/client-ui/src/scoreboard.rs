@@ -1,6 +1,7 @@
-//! Scoreboard overlay: every rider's match record (kills, deaths, round wins)
-//! and humans' ping, as the server replicates them. Shown while Tab is held,
-//! and on its own on the end screen of a match. Drawn into the terminal grid.
+//! Scoreboard overlay: every rider's match record (kills, deaths, round wins,
+//! points) and humans' ping, as the server replicates them, grouped under
+//! their team's score in a room with teams. Shown while Tab is held, and on its
+//! own on the end screen of a match. Drawn into the terminal grid.
 
 use bevy::prelude::*;
 
@@ -9,10 +10,11 @@ use ratatui::layout::{Constraint, Margin};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row as TableRow, Table, Widget};
-use shared::{MatchPhase, MatchStatus, Player, Profile, Score, Standing};
+use shared::{MatchPhase, MatchStatus, Player, Profile, Score, Standing, TeamId};
 
 use super::round::PanelParams;
 use client_core::play::{ChatState, GameView, LocalRider, MenuState};
+use client_core::team::RiderColors;
 use client_core::theme::{Rgb, Theme};
 use client_tui::widgets::panel;
 use client_tui::{Tui, TuiDrawSet, rgb};
@@ -22,10 +24,11 @@ const KEY: KeyCode = KeyCode::Tab;
 
 /// Widest name column, in cells (longer names are cut).
 pub(super) const SCOREBOARD_NAME_MAX: u16 = 20;
-/// Fixed columns: kills, deaths, wins, ping.
+/// Fixed columns: kills, deaths, wins, points, ping.
 pub(super) const KILLS_W: u16 = 5;
 pub(super) const DEATHS_W: u16 = 6;
 pub(super) const WINS_W: u16 = 4;
+pub(super) const POINTS_W: u16 = 6;
 pub(super) const PING_W: u16 = 7;
 pub(super) const GAP: u16 = 2;
 
@@ -33,29 +36,56 @@ pub(super) const GAP: u16 = 2;
 #[derive(Resource, Default)]
 pub struct ScoreboardShown(pub bool);
 
-/// One line of the scoreboard.
+/// One line of the scoreboard: a rider, or the head of a team.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub name: String,
-    /// The rider's color (packed RGB), the name is drawn in it.
+    /// Packed RGB, the name is drawn in it.
     pub color: u32,
     pub score: Score,
     /// `None` for a bot.
     pub ping: Option<u16>,
     /// The local player's own rider.
     pub me: bool,
+    pub team: Option<TeamId>,
+    /// A team's own line.
+    pub head: bool,
 }
 
-/// Best first: round wins, then kills, then fewest deaths, then name.
-pub fn sort(rows: &mut [Row]) {
-    rows.sort_by(|a, b| {
-        (b.score.wins, b.score.kills, a.score.deaths, &a.name).cmp(&(
+/// Best first: points, round wins, kills, fewest deaths, then name. A room
+/// that awards no points has them all at zero.
+fn rank(a: &Row, b: &Row) -> std::cmp::Ordering {
+    (
+        b.score.points,
+        b.score.wins,
+        b.score.kills,
+        a.score.deaths,
+        &a.name,
+    )
+        .cmp(&(
+            a.score.points,
             a.score.wins,
             a.score.kills,
             b.score.deaths,
             &b.name,
         ))
-    });
+}
+
+/// The board's lines: the riders ranked, or the teams ranked with each team's
+/// riders ranked under it. A rider of no listed team comes last.
+pub fn arrange(mut teams: Vec<Row>, mut riders: Vec<Row>) -> Vec<Row> {
+    riders.sort_by(rank);
+    teams.sort_by(rank);
+    let mut rows = Vec::with_capacity(teams.len() + riders.len());
+    for head in teams {
+        let team = head.team;
+        rows.push(head);
+        let (own, rest): (Vec<Row>, Vec<Row>) = riders.into_iter().partition(|r| r.team == team);
+        rows.extend(own);
+        riders = rest;
+    }
+    rows.extend(riders);
+    rows
 }
 
 /// Up while in a game with the menu and the chat box closed, when the key is
@@ -80,6 +110,7 @@ pub fn draw_scoreboard(
     theme: Res<Theme>,
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
+    colors: RiderColors,
     riders: Query<(&Profile, Option<&Standing>, Has<LocalRider>), With<Player>>,
     mut shown: ResMut<ScoreboardShown>,
 ) {
@@ -94,27 +125,53 @@ pub fn draw_scoreboard(
     if !shown.0 {
         return;
     }
-    let mut rows: Vec<Row> = riders
+    let riders: Vec<Row> = riders
         .iter()
         .map(|(profile, standing, me)| Row {
             name: profile.name.clone(),
-            color: profile.color.0,
+            color: colors.of(profile, standing),
             score: standing.map(|s| s.score).unwrap_or_default(),
             // No sample yet reads 0: show nothing, like the HUD.
             ping: standing.and_then(|s| s.round_trip).filter(|ms| *ms > 0),
             me,
+            team: standing.and_then(|s| s.team),
+            head: false,
         })
         .collect();
-    sort(&mut rows);
+    let teams = colors
+        .teams()
+        .iter()
+        .map(|team| Row {
+            name: team.name.to_uppercase(),
+            color: colors.team(team.id).unwrap_or_default(),
+            score: team.score,
+            ping: None,
+            me: false,
+            team: Some(team.id),
+            head: true,
+        })
+        .collect();
+    let rows = arrange(teams, riders);
     let wins = status.is_some_and(|s| s.rounds > 1);
     draw_board(&mut tui.buf, &theme, &rows, wins, &params);
 }
 
-/// The boxed table, centred. Rows past the bottom of the grid are cut.
+/// The boxed table, centred. Rows past the bottom of the grid are cut. The
+/// points column shows once anybody has points.
 fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool, params: &PanelParams) {
+    let points = rows.iter().any(|r| r.score.points != 0);
+    // Riders sit one cell in under their team's line.
+    let grouped = rows.iter().any(|r| r.head);
+    let label = |r: &Row| {
+        if grouped && !r.head {
+            format!(" {}", r.name)
+        } else {
+            r.name.clone()
+        }
+    };
     let name_w = rows
         .iter()
-        .map(|r| r.name.chars().count() as u16)
+        .map(|r| label(r).chars().count() as u16)
         .max()
         .unwrap_or(0)
         // `max(6)` first: a name cap below 6 must not panic `clamp`.
@@ -123,6 +180,9 @@ fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool, params:
     let mut widths = vec![name_w, params.kills_w, params.deaths_w];
     if wins {
         widths.push(params.wins_w);
+    }
+    if points {
+        widths.push(params.points_w);
     }
     widths.push(params.ping_w);
     let inner_w = widths.iter().sum::<u16>() + params.gap * (widths.len() as u16 - 1);
@@ -141,11 +201,14 @@ fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool, params:
     if wins {
         head.push(right("WINS".into()));
     }
+    if points {
+        head.push(right("POINTS".into()));
+    }
     head.push(right("PING".into()));
     let body = rows.iter().map(|r| {
         let mut cells = vec![
             Cell::from(Span::styled(
-                r.name.clone(),
+                label(r),
                 Style::new().fg(rgb(Rgb::from_u32(r.color))),
             )),
             right(r.score.kills.to_string()),
@@ -154,8 +217,17 @@ fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool, params:
         if wins {
             cells.push(right(r.score.wins.to_string()));
         }
+        if points {
+            cells.push(right(r.score.points.to_string()));
+        }
         cells.push(right(r.ping.map_or(String::new(), |ms| format!("{ms} ms"))));
-        let color = if r.me { theme.accent } else { theme.body };
+        let color = if r.me {
+            theme.accent
+        } else if r.head {
+            theme.text
+        } else {
+            theme.body
+        };
         TableRow::new(cells).style(Style::new().fg(rgb(color)))
     });
     Table::new(body, widths.iter().map(|w| Constraint::Length(*w)))
@@ -185,10 +257,17 @@ mod tests {
                 kills,
                 deaths,
                 wins,
+                points: 0,
             },
             ping: None,
             me: false,
+            team: None,
+            head: false,
         }
+    }
+
+    fn names(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|r| r.name.as_str()).collect()
     }
 
     #[test]
@@ -211,6 +290,7 @@ mod tests {
             .unwrap();
         assert!((7..=8).contains(&top));
         assert!(row_text(&buf, top + 1).contains("WINS"));
+        assert!(!row_text(&buf, top + 1).contains("POINTS"));
         assert!(row_text(&buf, top + 2).contains("Ann"));
         assert!(row_text(&buf, top + 2).contains("31 ms"));
         assert!(row_text(&buf, top + 3).contains("Bob"));
@@ -224,17 +304,41 @@ mod tests {
     }
 
     #[test]
-    fn rows_rank_by_wins_then_kills_then_fewest_deaths_then_name() {
-        let mut rows = vec![
-            row("Eve", 0, 9, 0),
-            row("Bob", 1, 2, 5),
-            row("Cid", 1, 2, 3),
-            row("Ann", 1, 2, 3),
-            row("Dan", 1, 4, 9),
+    fn rows_rank_by_points_wins_kills_fewest_deaths_then_name() {
+        let mut scorer = row("Zed", 0, 0, 9);
+        scorer.score.points = 3;
+        let rows = arrange(
+            Vec::new(),
+            vec![
+                row("Eve", 0, 9, 0),
+                row("Bob", 1, 2, 5),
+                row("Cid", 1, 2, 3),
+                row("Ann", 1, 2, 3),
+                row("Dan", 1, 4, 9),
+                scorer,
+            ],
+        );
+        assert_eq!(names(&rows), ["Zed", "Dan", "Ann", "Cid", "Bob", "Eve"]);
+    }
+
+    #[test]
+    fn riders_are_listed_under_their_team_best_team_first() {
+        let of = |mut r: Row, team, head| {
+            r.team = Some(TeamId(team));
+            r.head = head;
+            r
+        };
+        let teams = vec![
+            of(row("BLUE", 0, 1, 0), 0, true),
+            of(row("GOLD", 2, 0, 0), 1, true),
         ];
-        sort(&mut rows);
-        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["Dan", "Ann", "Cid", "Bob", "Eve"]);
+        let riders = vec![
+            of(row("Ann", 0, 9, 0), 0, false),
+            of(row("Bob", 0, 1, 0), 1, false),
+            of(row("Cid", 0, 4, 0), 1, false),
+        ];
+        let rows = arrange(teams, riders);
+        assert_eq!(names(&rows), ["GOLD", "Cid", "Bob", "BLUE", "Ann"]);
     }
 
     #[test]

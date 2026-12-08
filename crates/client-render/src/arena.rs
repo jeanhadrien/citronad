@@ -17,7 +17,6 @@ use super::camera::LiveViewHeight;
 use super::fog::FogGizmos;
 use super::smooth::RenderSet;
 use super::wall;
-use client_core::play::TutorialGoal;
 use client_core::theme::Theme;
 use client_tui::UiCamera;
 
@@ -68,24 +67,14 @@ impl Default for ArenaLookParams {
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct GridGizmos;
 
-/// Register [`ArenaLookParams`], the grid draw and the tutorial goal outline.
+/// Register [`ArenaLookParams`], the grid and wall draws, and the zones.
 pub fn add_arena(app: &mut App) {
     app.init_resource::<ArenaLookParams>();
-    app.init_resource::<TutorialGoal>();
+    app.init_resource::<client_core::team::TeamTintParams>();
     app.init_gizmo_group::<GridGizmos>();
     app.add_systems(Startup, spawn_walls);
-    app.add_systems(
-        Update,
-        (draw_grid, sync_walls, draw_goal).in_set(RenderSet::Draw),
-    );
-}
-
-/// Outline the tutorial's active goal rectangle while an attempt runs.
-fn draw_goal(goal: Option<Res<TutorialGoal>>, theme: Res<Theme>, mut gizmos: Gizmos) {
-    let Some(area) = goal.and_then(|g| g.0) else {
-        return;
-    };
-    gizmos.rect_2d(area.center(), area.size(), theme.accent.bevy());
+    app.add_systems(Update, (draw_grid, sync_walls).in_set(RenderSet::Draw));
+    super::zone::add_zones(app);
 }
 
 /// The spacing of at most `GRID_LINES_MAX` lines over `extent`, at least `step`.

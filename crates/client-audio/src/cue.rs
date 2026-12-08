@@ -287,27 +287,25 @@ impl MatchEdges {
                         out.push(Sfx::FinalRound);
                     }
                 }
-                Intermission => out.push(match status.winner {
+                // The round just left play: its result, once. The break may be
+                // too short to be seen, so any of these can follow.
+                WindDown | Break | Countdown if was.1 == Playing => out.push(match status.winner {
                     None => Sfx::RoundDraw,
                     Some(_) if won => Sfx::RoundWin,
                     Some(_) => Sfx::RoundLose,
                 }),
-                // No match winner is replicated: the match ends on the final
-                // round's result, as the banner shows it.
                 MatchOver => out.push(if won { Sfx::MatchWin } else { Sfx::MatchOver }),
-                Free | Starting => {}
+                Free | Break | Countdown | WindDown => {}
             }
         }
-        let counting = matches!(status.phase, Starting | Intermission | MatchOver);
+        let counting = matches!(status.phase, Countdown | MatchOver);
         if counting && was != key && riser_at.is_some() && status.secs_left == riser_at {
             out.push(Sfx::Riser);
         }
         let secs = status.secs_left.unwrap_or(0);
         if was != key {
             match status.phase {
-                Starting | Intermission | MatchOver
-                    if (1..=music.countdown_secs).contains(&secs) =>
-                {
+                Countdown | MatchOver if (1..=music.countdown_secs).contains(&secs) => {
                     out.push(Sfx::Countdown);
                 }
                 Playing if (1..=music.last_secs).contains(&secs) => out.push(Sfx::LastSeconds),
@@ -996,7 +994,7 @@ mod tests {
 
         // One server tick: ann crashes, the round ends, you and bob are retired.
         let world = app.world_mut();
-        let over = status(1, MatchPhase::Intermission, 5, Some("me"));
+        let over = status(1, MatchPhase::WindDown, 5, Some("me"));
         world.entity_mut(game).insert(over);
         for rider in [own, crasher, survivor] {
             world.get_mut::<Life>(rider).unwrap().alive = false;
@@ -1142,7 +1140,7 @@ mod tests {
             phase,
             secs_left: Some(secs_left),
             winner: winner.map(str::to_owned),
-            respawn_now: false,
+            ..MatchStatus::default()
         }
     }
 
@@ -1163,13 +1161,13 @@ mod tests {
         let mut edges = MatchEdges::default();
         let mut step = |s: &MatchStatus, alive: usize| edges.step(s, Some("me"), alive, &music);
         let none: Vec<Sfx> = Vec::new();
-        assert_eq!(step(&status(1, Starting, 5, None), 0), none, "first sight");
-        assert_eq!(step(&status(1, Starting, 4, None), 0), none);
+        assert_eq!(step(&status(1, Countdown, 5, None), 0), none, "first sight");
+        assert_eq!(step(&status(1, Countdown, 4, None), 0), none);
         assert_eq!(
-            step(&status(1, Starting, 3, None), 0),
+            step(&status(1, Countdown, 3, None), 0),
             [Sfx::Riser, Sfx::Countdown]
         );
-        assert_eq!(step(&status(1, Starting, 3, None), 0), none);
+        assert_eq!(step(&status(1, Countdown, 3, None), 0), none);
         assert_eq!(step(&status(1, Playing, 90, None), 4), [Sfx::Go]);
         assert_eq!(step(&status(1, Playing, 90, None), 4), none);
         assert_eq!(step(&status(1, Playing, 80, None), 3), none);
@@ -1177,10 +1175,10 @@ mod tests {
         // A death taken back and predicted again: still one duel.
         assert_eq!(step(&status(1, Playing, 70, None), 3), none);
         assert_eq!(step(&status(1, Playing, 69, None), 2), none);
-        let won = status(1, Intermission, 5, Some("me"));
+        let won = status(1, WindDown, 5, Some("me"));
         assert_eq!(step(&won, 0), [Sfx::RoundWin]);
         assert_eq!(step(&won, 0), none);
-        let lost = status(2, Intermission, 5, Some("ann"));
+        let lost = status(2, WindDown, 5, Some("ann"));
         assert_eq!(step(&status(2, Playing, 90, None), 2), [Sfx::Go]);
         assert_eq!(
             step(&status(2, Playing, 90, None), 2),
@@ -1192,7 +1190,7 @@ mod tests {
             step(&status(3, Playing, 90, None), 3),
             [Sfx::Go, Sfx::FinalRound]
         );
-        assert_eq!(step(&status(3, Intermission, 5, None), 0), [Sfx::RoundDraw]);
+        assert_eq!(step(&status(3, WindDown, 5, None), 0), [Sfx::RoundDraw]);
         assert_eq!(
             step(&status(3, MatchOver, 5, Some("me")), 0),
             [Sfx::MatchWin],
@@ -1227,7 +1225,7 @@ mod tests {
         };
         let ticks = |n| vec![Sfx::Countdown; n];
         assert_eq!(
-            run(Starting, &[5, 4, 3, 2, 1]),
+            run(Countdown, &[5, 4, 3, 2, 1]),
             ticks(usize::from(music.countdown_secs))
         );
         assert_eq!(run(Playing, &[90, 6, 5, 4, 3, 2, 1]), {
@@ -1235,7 +1233,7 @@ mod tests {
             want.extend(vec![Sfx::LastSeconds; usize::from(music.last_secs)]);
             want
         });
-        assert_eq!(run(Intermission, &[5, 3]), [Sfx::RoundDraw, Sfx::Countdown]);
+        assert_eq!(run(Countdown, &[5, 3]), [Sfx::RoundDraw, Sfx::Countdown]);
     }
 
     fn tutorial_status(phase: Phase, ticks_left: u32) -> TutorialStatus {

@@ -317,7 +317,14 @@ pub const KEYS: &[Key] = &[
     key("rules.rounds", "[match] rounds", "", 1.0, 20.0),
     key(
         "rules.intermission_secs",
-        "[match] intermission_secs",
+        "[round] countdown_secs",
+        "",
+        0.0,
+        30.0,
+    ),
+    key(
+        "rules.wind_down_secs",
+        "[round] wind_down_secs",
         "",
         0.0,
         30.0,
@@ -421,9 +428,15 @@ const fn placed(table: &'static str, name: &'static str, path: &'static str, kin
 const PLACED: &[Placed] = &[
     placed("match", "rounds", "rules.rounds", Kind::Int),
     placed(
-        "match",
-        "intermission_secs",
+        "round",
+        "countdown_secs",
         "rules.intermission_secs",
+        Kind::WholeSecs,
+    ),
+    placed(
+        "round",
+        "wind_down_secs",
+        "rules.wind_down_secs",
         Kind::WholeSecs,
     ),
     placed(
@@ -935,7 +948,7 @@ mod tests {
     #[test]
     fn round_keys_print_bare_under_a_comment_never_a_second_header() {
         let mut draft = base();
-        draft.turn_interval_secs = 0.05;
+        draft.turn_interval_secs = 0.07;
         draft.rules = MatchRulesDraft {
             rounds: 3,
             respawn_anytime: true,
@@ -949,13 +962,13 @@ mod tests {
             text,
             "# add under [match]:\n\
              rounds = 3\n\
-             intermission_secs = 2.5  # this key takes whole seconds in a config file\n\
              \n\
              # add under [round]:\n\
+             countdown_secs = 2.5  # this key takes whole seconds in a config file\n\
              secs = 60\n\
              respawn = \"anytime\"\n\
              respawn_delay_secs = 3.5 # RESPAWN_DELAY_TICKS in shared/src/match_rules.rs\n\
-             turn_interval_secs = 0.05 # MIN_TURN_INTERVAL_SECS in shared/src/constants.rs"
+             turn_interval_secs = 0.07 # MIN_TURN_INTERVAL_SECS in shared/src/constants.rs"
         );
         assert!(!text.contains("[round]\n") && !text.contains("[match]\n"));
     }

@@ -542,6 +542,7 @@ pub fn read_keyboard(
     menu: Res<MenuState>,
     chat: Res<ChatState>,
     brake: Res<BrakeHold>,
+    status: Query<&shared::MatchStatus>,
     mut players: Query<
         (Entity, &mut ActionState<PlayerInput>, &Life, &Drive),
         (
@@ -574,14 +575,20 @@ pub fn read_keyboard(
         action.0.turn = Turn::None;
         return;
     };
-    action.0.turn = press.direction.to_turn(press.generation);
-    played.write(TurnPlayed);
-    let seq = turn_seq.0;
-    turn_seq.0 += 1;
     // Same tick (and delay) Lightyear's input buffering stamps this action with.
     let tick = timeline
         .map(|t| (t.tick() + input_timeline.input_delay() as i32).0)
         .unwrap_or(0);
+    // A press for a tick of the countdown turns nothing: the server runs no
+    // sim there and would refuse it as late.
+    if status.iter().any(|status| crate::frozen(status, tick)) {
+        action.0.turn = Turn::None;
+        return;
+    }
+    action.0.turn = press.direction.to_turn(press.generation);
+    played.write(TurnPlayed);
+    let seq = turn_seq.0;
+    turn_seq.0 += 1;
     outbox.push(TurnCommand {
         seq,
         direction: press.direction,

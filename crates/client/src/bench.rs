@@ -125,7 +125,7 @@ impl View {
             View::Connecting
         } else if phase == Some(MatchPhase::MatchOver) {
             View::MatchOver
-        } else if matches!(phase, Some(MatchPhase::Starting | MatchPhase::Intermission)) {
+        } else if matches!(phase, Some(MatchPhase::Break | MatchPhase::Countdown)) {
             View::Between
         } else if riding {
             View::Riding
@@ -284,11 +284,8 @@ mod tests {
             classify(false, true, Some(MatchOver), true),
             View::MatchOver
         );
-        assert_eq!(classify(false, true, Some(Starting), true), View::Between);
-        assert_eq!(
-            classify(false, true, Some(Intermission), false),
-            View::Between
-        );
+        assert_eq!(classify(false, true, Some(Countdown), true), View::Between);
+        assert_eq!(classify(false, true, Some(Break), false), View::Between);
         assert_eq!(classify(false, true, Some(Playing), true), View::Riding);
         assert_eq!(
             classify(false, true, Some(Playing), false),

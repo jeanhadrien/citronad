@@ -6,12 +6,13 @@ use bevy::asset::embedded_asset;
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
-use shared::{Braking, Life, Player, Pose, Profile};
+use shared::{Braking, Life, Player, Pose, Profile, Standing};
 
 use super::rider::{self, BrakeLight, RiderMeshes};
 use super::smooth::Rendered;
 use super::trail::{self, TrailMaterial, TrailParams};
 use super::wall;
+use client_core::team::RiderColors;
 use client_core::theme::{Rgb, Theme};
 use client_tui::UiCamera;
 use client_tui::atlas::{Atlases, face_at_most};
@@ -169,7 +170,8 @@ pub fn sync_trails(
     look: Res<RiderLookParams>,
     style: Res<TrailParams>,
     theme: Res<Theme>,
-    riders: Query<(Entity, &Rendered, &Profile, &Life), With<Player>>,
+    colors: RiderColors,
+    riders: Query<(Entity, &Rendered, &Profile, &Life, Option<&Standing>), With<Player>>,
     trails: Query<(Entity, &TrailMesh, &Mesh3d, &MeshMaterial3d<TrailMaterial>)>,
 ) {
     let mut by_rider = bevy::platform::collections::HashMap::new();
@@ -177,9 +179,9 @@ pub fn sync_trails(
         by_rider.insert(trail.rider, (entity, mesh.0.clone(), material.0.clone()));
     }
 
-    for (rider, rendered, profile, life) in &riders {
+    for (rider, rendered, profile, life, standing) in &riders {
         let color = if life.alive {
-            Color::srgb_u32(profile.color.0)
+            Color::srgb_u32(colors.of(profile, standing))
         } else {
             theme.dead_trail.bevy()
         };
@@ -239,7 +241,19 @@ pub fn sync_riders(
     brake: Res<BrakeLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     look: Res<RiderLookParams>,
-    riders: Query<(Entity, &Rendered, &Pose, &Profile, &Life, &Braking), With<Player>>,
+    colors: RiderColors,
+    riders: Query<
+        (
+            Entity,
+            &Rendered,
+            &Pose,
+            &Profile,
+            &Life,
+            &Braking,
+            Option<&Standing>,
+        ),
+        With<Player>,
+    >,
     mut bodies: Query<(
         Entity,
         &RiderBody,
@@ -257,7 +271,7 @@ pub fn sync_riders(
     rider::recolor(&mut materials, &brake.material, look.brake_color());
     let lamp_at = rider::brake_light_at(&look);
 
-    for (rider, rendered, pose, profile, life, braking) in &riders {
+    for (rider, rendered, pose, profile, life, braking, standing) in &riders {
         let lamp = if braking.0 {
             Visibility::Inherited
         } else {
@@ -271,7 +285,7 @@ pub fn sync_riders(
             }
             continue;
         }
-        let color = Color::srgb_u32(profile.color.0);
+        let color = Color::srgb_u32(colors.of(profile, standing));
         let mesh = shapes.get(profile.shape);
         let transform = rider::placed(rendered.head, rendered.heading(pose.heading), &look);
         let visibility = if life.alive {
@@ -346,7 +360,8 @@ pub fn sync_name_labels(
     look: Res<RiderLookParams>,
     raster: Res<RasterParams>,
     camera: Query<&Transform, (With<Camera3d>, Without<UiCamera>, Without<NameLabel>)>,
-    riders: Query<(Entity, &Profile, &Rendered, &Life), With<Player>>,
+    colors: RiderColors,
+    riders: Query<(Entity, &Profile, &Rendered, &Life, Option<&Standing>), With<Player>>,
     mut labels: Query<(
         Entity,
         &NameLabel,
@@ -365,7 +380,7 @@ pub fn sync_name_labels(
     let facing = camera.single().map_or(Quat::IDENTITY, |at| at.rotation);
     let face = face_at_most(look.tag_cell_h);
 
-    for (rider, profile, rendered, life) in &riders {
+    for (rider, profile, rendered, life, standing) in &riders {
         let text = shown_name(profile);
         if !rendered.is_finite() {
             if let Some(entity) = by_rider.remove(&rider)
@@ -375,7 +390,7 @@ pub fn sync_name_labels(
             }
             continue;
         }
-        let tint = Rgb::from_u32(profile.color.0);
+        let tint = Rgb::from_u32(colors.of(profile, standing));
         // Up on the screen, whatever the pitch: a world-Z lift vanishes at pitch 0.
         let translation = rendered.head.extend(0.0) + facing * Vec3::Y * look.name_y_offset;
         let visibility = if life.alive {

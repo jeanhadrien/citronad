@@ -53,6 +53,8 @@ pub fn add_client_workbench(app: &mut App) {
     Workbench::expose::<render::fx::WorldFxParams>(app);
     Workbench::expose::<render::fog::FogViewParams>(app);
     Workbench::expose::<ui::round::PanelParams>(app);
+    Workbench::expose::<render::zone::ZoneLookParams>(app);
+    Workbench::expose::<client_core::team::TeamTintParams>(app);
     Workbench::expose::<tui::focus::MenuParams>(app);
     Workbench::expose::<tui::raster::RasterParams>(app);
     Workbench::expose::<ui::perf::PerfParams>(app);
@@ -87,7 +89,7 @@ mod tests {
         {
             let mut draft = app.world_mut().resource_mut::<MatchDraft>();
             draft.physics.base_speed = 400.0;
-            draft.turn_interval_secs = 0.05;
+            draft.turn_interval_secs = 0.07;
         }
         let text = app.world().resource::<Workbench>().export(app.world());
         let kills = ui::round::PanelParams::default().kills_w;
@@ -99,7 +101,7 @@ mod tests {
                  [physics]\n\
                  base_speed = 400.0 # BASE_SPEED in shared/src/constants.rs\n\n\
                  # add under [round]:\n\
-                 turn_interval_secs = 0.05 # MIN_TURN_INTERVAL_SECS in shared/src/constants.rs"
+                 turn_interval_secs = 0.07 # MIN_TURN_INTERVAL_SECS in shared/src/constants.rs"
             )
         );
         // A dotted field is a path into the nested struct, and resets there.

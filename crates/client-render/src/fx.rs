@@ -14,11 +14,12 @@
 use bevy::color::Mix;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use shared::{Grinding, Life, Player, Pose, Profile, SpeedMult};
+use shared::{Grinding, Life, Player, Pose, Profile, SpeedMult, Standing};
 
 use super::player::RiderLookParams;
 use super::smooth::{RenderSet, Rendered};
 use client_core::play::PlayThresholds;
+use client_core::team::RiderColors;
 use client_core::theme::Theme;
 
 /// Hard cap so a pile-up of deaths can never flood the frame.
@@ -216,6 +217,7 @@ fn emit_fx(
     params: Res<WorldFxParams>,
     thresholds: Res<PlayThresholds>,
     look: Res<RiderLookParams>,
+    colors: RiderColors,
     riders: Query<
         (
             Entity,
@@ -225,6 +227,7 @@ fn emit_fx(
             &Life,
             &Grinding,
             &SpeedMult,
+            Option<&Standing>,
         ),
         With<Player>,
     >,
@@ -236,7 +239,7 @@ fn emit_fx(
     }
     let radius = look.rider_radius;
     let dt = time.delta_secs().min(params.max_step_secs);
-    for (entity, rendered, pose, profile, life, grinding, speed) in &riders {
+    for (entity, rendered, pose, profile, life, grinding, speed, standing) in &riders {
         let was_alive = fx.seen.insert(entity, life.alive);
         if !settings.enabled {
             continue;
@@ -244,7 +247,7 @@ fn emit_fx(
         if !rendered.is_finite() {
             continue;
         }
-        let color = Color::srgb_u32(profile.color.0);
+        let color = Color::srgb_u32(colors.of(profile, standing));
         match (was_alive, life.alive) {
             (Some(true), false) => fx.derez(rendered.head, color, theme.fx_scale, &params, radius),
             (Some(false), true) => fx.rezz(rendered.head, color, &params, radius),

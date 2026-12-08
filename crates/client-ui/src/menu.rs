@@ -45,6 +45,7 @@ use client_tui::fx::{Effects, Slot};
 use client_tui::grid::InterfaceScale;
 use client_tui::widgets::{dimmed, draw_screen, text};
 use client_tui::{Tui, TuiDrawSet};
+use game::practice::PRESETS as MODES;
 use shared::RiderShape;
 use shared::protocol::{MAX_NAME_CHARS, sanitize_name};
 use tracing::warn;
@@ -125,6 +126,10 @@ pub fn menu_controls(
     }
 }
 
+/// The shipped room picked for a practice match ([`MODES`] index).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PracticeMode(usize);
+
 // Deferred UI action so the screen's rows can be read while it is resolved.
 #[derive(Clone)]
 enum UiAction {
@@ -157,6 +162,8 @@ enum UiAction {
     Tutorial,
     /// Start a practice match against the roster's bots (a local game).
     Practice,
+    /// The next shipped room for the practice match.
+    NextPracticeMode,
     /// End the local game.
     LeaveLocal,
     /// Stop waiting on the lobby for a ranked room.
@@ -195,7 +202,7 @@ impl UiAction {
             Back | BackToSettings | CancelConnect | LeaveQueue => Some(UiSound::Back),
             SetLookColor(_) | SetLookShape(_) | SetTheme(_) | SetEffects(_)
             | SetCameraRotation(_) | SetInterfaceScale(_) | SetOverlay(_) | SetTelemetry(_)
-            | SetMute(_) => Some(UiSound::Toggle),
+            | SetMute(_) | NextPracticeMode => Some(UiSound::Toggle),
             _ => Some(UiSound::Confirm),
         }
     }
@@ -279,6 +286,7 @@ struct View<'a> {
     hsv: Hsva,
     now: f64,
     params: MenuParams,
+    practice: PracticeMode,
 }
 
 /// A screen's rows and what each one does, built together.
@@ -380,6 +388,11 @@ fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
     let local = a.can_play_local();
     b.action_if("Tutorial", local.then_some(UiAction::Tutorial));
     b.action_if("Practice", local.then_some(UiAction::Practice));
+    let mode = MODES[v.practice.0 % MODES.len()].label;
+    b.action_if(
+        &format!("Practice mode: {mode}"),
+        local.then_some(UiAction::NextPracticeMode),
+    );
     if client_core::platform::CAN_HOST {
         b.action_if(v.host.caption, v.host.action.map(UiAction::Host));
         let join = v.host.join_port.filter(|_| idle);
@@ -840,6 +853,7 @@ pub struct Ctx<'w> {
     standing: ResMut<'w, Standing>,
     accounts: Res<'w, Accounts>,
     params: Res<'w, MenuParams>,
+    practice: ResMut<'w, PracticeMode>,
 }
 
 /// What `menu_frame` remembers between frames.
@@ -898,6 +912,7 @@ impl Ctx<'_> {
             hsv: sync_hsv(hsv, self.look.color),
             now,
             params: *self.params,
+            practice: *self.practice,
         };
         build(screen, &view)
     }
@@ -1152,8 +1167,12 @@ fn apply(
                     .rate
                     .as_deref()
                     .map_or(shared::TICK_HZ, |rate| rate.hz());
-                TutorialState::start_practice(commands, hz);
+                let room = MODES[ctx.practice.0 % MODES.len()].text;
+                TutorialState::start_practice(commands, room, hz);
             }
+        }
+        UiAction::NextPracticeMode => {
+            ctx.practice.0 = (ctx.practice.0 + 1) % MODES.len();
         }
         UiAction::LeaveQueue => {
             ctx.ranked.cancel();
@@ -1308,6 +1327,7 @@ fn apply(
 pub fn add_menu(app: &mut App) {
     app.init_resource::<Focus>();
     app.init_resource::<MenuParams>();
+    app.init_resource::<PracticeMode>();
     app.init_resource::<HostView>();
     app.init_resource::<LookPreviewViewport>();
     app.add_message::<HostCommand>();
@@ -1535,6 +1555,7 @@ mod tests {
             hsv: Hsva::new(120.0, 1.0, 1.0, 1.0),
             now: 0.0,
             params: MenuParams::default(),
+            practice: PracticeMode::default(),
         };
         build(screen, &view)
     }

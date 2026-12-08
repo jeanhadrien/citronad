@@ -25,10 +25,10 @@ same code. It also plays the tutorial and a practice match as a local game
 
 The client is split across 9 focused subcrates plus this thin assembly shell (`main.rs`, `lib.rs`, `config.rs`, desktop `bench.rs`, `assets/`, `examples/export_smoke.rs`):
 
-- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `DebugOverlay`, `PlayThresholds`), `look::Look`.
+- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team` (the color every display draws a rider in).
 - `crates/client-audio/` — `bevy_seedling` graph, sound bank (`crates/client/assets/audio/sounds.toml`), cues, one-shot player, listener/rider voices, music director/ducks, streamed bed. Feature `diagnostics` forwards `bevy_seedling/diagnostics` and `CueLog`. Spec: `docs/to_handle/audio.md`.
 - `crates/client-tui/` — pure 2D terminal grid on GPU (no `bevy_pbr`, no `bevy_egui`): `grid`, `raster`, `atlas` (Terminus bitmap font), `material`/`grid*.wgsl`, `panel`, `widgets`, `focus` (`MenuParams`), `fx` (`tachyonfx`), `TuiDrawSet`.
-- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wgsl`), trail (`trail.wgsl` + `wall`), rider meshes, 3D name tags (`grid_3d.wgsl`), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `ratatui`).
+- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wgsl`), trail (`trail.wgsl` + `wall`), rider meshes, `zone` (zones and the tutorial goal), 3D name tags (`grid_3d.wgsl`), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `ratatui`).
 - `crates/client-session/` — headless client runtime (network, `connection`, `sim`, `input/`, `look`, `local/`, `stats`, headless `chat`; desktop + wasm32, zero GPU/audio/UI). Also drives `nettest` and `tests/local_tutorial.rs`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
 - `crates/client-lobby/` — LAN discovery (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.

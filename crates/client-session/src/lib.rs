@@ -155,8 +155,36 @@ pub fn add_input_and_prediction(app: &mut App) {
     // steps every rider in a local game (`local::start_*` sets the role).
     app.add_systems(
         FixedUpdate,
-        shared::simulate_players.in_set(game::GameSet::Simulate),
+        shared::simulate_players
+            .in_set(game::GameSet::Simulate)
+            .run_if(prediction_running),
     );
+}
+
+/// Whether an online client's countdown still holds `tick`: no sim runs for it
+/// (MATCH-11), and the sim resumes on the server's tick even while the status
+/// still says `Countdown` (MATCH-12).
+pub fn frozen(status: &shared::MatchStatus, tick: u32) -> bool {
+    status.phase == shared::MatchPhase::Countdown
+        && status
+            .unfreeze_tick
+            // Ticks wrap: "before" is a negative signed distance.
+            .is_none_or(|resume| (tick.wrapping_sub(resume) as i32) < 0)
+}
+
+/// The online gate of the simulation. A local game has its own (`game`).
+fn prediction_running(
+    role: Res<shared::SimulationRole>,
+    status: Query<&shared::MatchStatus>,
+    timeline: Option<Res<LocalTimeline>>,
+) -> bool {
+    if *role == shared::SimulationRole::Server {
+        return true;
+    }
+    let (Some(status), Some(timeline)) = (status.iter().next(), timeline) else {
+        return true;
+    };
+    !frozen(status, timeline.tick().0)
 }
 
 /// Reconcile after replication, regardless of Player/Controlled arrival order.
@@ -189,6 +217,25 @@ pub fn attach_local_input(
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn a_countdown_holds_the_prediction_until_the_servers_tick() {
+        let status = |phase, unfreeze_tick| shared::MatchStatus {
+            phase,
+            unfreeze_tick,
+            ..shared::MatchStatus::default()
+        };
+        let countdown = status(shared::MatchPhase::Countdown, Some(5));
+        assert!(frozen(&countdown, 4));
+        assert!(
+            !frozen(&countdown, 5),
+            "even before the status says Playing"
+        );
+        // Across the wrap of the tick counter.
+        assert!(frozen(&countdown, u32::MAX));
+        assert!(frozen(&status(shared::MatchPhase::Countdown, None), 9));
+        assert!(!frozen(&status(shared::MatchPhase::Playing, None), 0));
+    }
 
     #[test]
     fn local_input_setup_handles_both_replication_orders() {

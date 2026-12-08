@@ -39,9 +39,9 @@ impl TutorialState {
 
     /// Start a practice match on this client (the same menu feedback as
     /// [`TutorialState::start`]; the error line names the practice).
-    pub fn start_practice(commands: &mut Commands, hz: f64) {
+    pub fn start_practice(commands: &mut Commands, room: &'static str, hz: f64) {
         commands.queue(move |world: &mut World| {
-            let result = client_session::local::start_practice(world, hz);
+            let result = client_session::local::start_practice_with(world, room, hz);
             finish_start(world, "Practice", result);
         });
     }
