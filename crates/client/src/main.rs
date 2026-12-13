@@ -6,8 +6,10 @@
 use bevy::asset::AssetMetaCheck;
 use bevy::camera::ClearColorConfig;
 use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
 use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
+use bevy::render::RenderApp;
 use bevy::window::WindowCloseRequested;
 use bevy_egui::{
     EguiGlobalSettings, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
@@ -237,6 +239,12 @@ fn main() {
         citronad_client::bench::add(&mut app, bench);
     }
 
+    // Run every schedule single-threaded on both Main and RenderApp: the
+    // client has hundreds of microsecond-scale systems where cross-thread
+    // wake latency outweighs parallelism, while pipelined rendering still
+    // runs Main and RenderApp concurrently on two threads.
+    use_single_threaded_schedules(&mut app);
+
     app.run();
 
     // Native: the window closed and the session is torn down; send the last
@@ -283,6 +291,23 @@ fn spawn_egui_camera(mut commands: Commands) {
         RenderLayers::none(),
         PrimaryEguiContext,
     ));
+}
+
+/// Switch every registered schedule in `app` and its `RenderApp` to
+/// [`SingleThreadedExecutor`].
+fn use_single_threaded_schedules(app: &mut App) {
+    for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
+        schedule.set_executor(SingleThreadedExecutor::new());
+    }
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        for (_, schedule) in render_app
+            .world_mut()
+            .resource_mut::<Schedules>()
+            .iter_mut()
+        {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        }
+    }
 }
 
 /// Window close button: leave the server cleanly, then exit.
