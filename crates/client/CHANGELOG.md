@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.1](https://github.com/jeanhadrien/citronad/compare/client-v1.4.0...client-v1.4.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **client-session:** make automatic tick-rate rejoin transparent ([799d053](https://github.com/jeanhadrien/citronad/commit/799d0531e62cfd83ab1ef0bfea8aba5cf5ed71d0))
+* **vendor:** stop shifting server-tick HistoryDiffReceiver on timeline sync ([05235f6](https://github.com/jeanhadrien/citronad/commit/05235f6af5b83f37e850137ef4cf7e520976edd9))
+
+
+### Performance Improvements
+
+* **client:** run main and render schedules single-threaded ([b5e70cf](https://github.com/jeanhadrien/citronad/commit/b5e70cf0d158899b4841563881a4c98e18df2c26))
+
 ## [1.4.0](https://github.com/jeanhadrien/citronad/compare/client-v1.3.1...client-v1.4.0) (2026-12-13)
 
 
