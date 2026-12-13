@@ -144,27 +144,9 @@ pub(crate) fn handle_tick_event_prediction_history<C: Component>(
     }
 }
 
-pub(crate) fn handle_tick_event_history_diff_receiver<C: RepliconDiffable>(
-    trigger: On<SyncEvent<InputTimelineConfig>>,
-    mut storage: ResMut<ReplicationStorage>,
-) {
-    for (entity, entity_storage) in storage.entities.iter_mut() {
-        let Some(receiver) = entity_storage.get_mut::<HistoryDiffReceiver<C>>() else {
-            continue;
-        };
-        receiver.update_ticks(trigger.tick_delta);
-        trace!(
-            target: "lightyear_debug::prediction",
-            kind = "confirmed_history_diff_receiver_tick_delta",
-            schedule = "PostUpdate",
-            sample_point = "PostUpdate",
-            entity = ?entity,
-            component = ?DebugName::type_name::<C>(),
-            tick_delta = trigger.tick_delta,
-            "shifted confirmed history diff receiver ticks"
-        );
-    }
-}
+// CITRONAD PATCH: removed `handle_tick_event_history_diff_receiver`.
+// `HistoryDiffReceiver` tracks authoritative server ticks (matching
+// `ConfirmedHistory`), not `LocalTimeline` ticks, so `SyncEvent` must not shift it.
 
 /// Prune historical diff cursor state that is no longer needed for rollback.
 ///

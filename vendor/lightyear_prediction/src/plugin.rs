@@ -5,9 +5,8 @@ use crate::diagnostics::PredictionDiagnosticsPlugin;
 use crate::manager::PredictionManager;
 use crate::predicted_history::{
     PredictionHistory, add_history_diff_receiver, add_prediction_history,
-    apply_component_removal_predicted, handle_tick_event_history_diff_receiver,
-    handle_tick_event_prediction_history, prune_history_diff_receiver,
-    snap_to_confirmed_during_rollback, update_prediction_history,
+    apply_component_removal_predicted, handle_tick_event_prediction_history,
+    prune_history_diff_receiver, snap_to_confirmed_during_rollback, update_prediction_history,
 };
 use crate::registry::PredictionRegistry;
 use crate::rollback::DisabledDuringRollback;
@@ -181,7 +180,13 @@ pub(crate) fn add_prediction_systems<C: SyncComponent>(app: &mut App) {
 
 pub(crate) fn add_prediction_diff_systems<C: SyncComponent + RepliconDiffable>(app: &mut App) {
     app.add_observer(add_history_diff_receiver::<C>);
-    app.add_observer(handle_tick_event_history_diff_receiver::<C>);
+    // CITRONAD PATCH: do not register `handle_tick_event_history_diff_receiver`.
+    // `HistoryDiffReceiver` stores authoritative server ticks (from
+    // `ReplicationCheckpointMap`, matching `ConfirmedHistory`), never
+    // `LocalTimeline` ticks. Shifting it on `SyncEvent<InputTimelineConfig>`
+    // pushes its `base_tick` / `diff_ticks` into the future for every entity in
+    // `ReplicationStorage` (including `Interpolated` remote entities), causing
+    // subsequent diffs to fail `base_tick <= pending.tick` or revert `base_cursor`.
     app.add_systems(
         PreUpdate,
         prune_history_diff_receiver::<C>.in_set(RollbackSystems::Prepare),

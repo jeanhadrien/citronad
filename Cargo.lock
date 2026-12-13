@@ -5878,8 +5878,6 @@ dependencies = [
 [[package]]
 name = "lightyear_prediction"
 version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2054a4758b5a8a57532dbf48501a4a9bedb5121cc6a28fd6d3b5e089b1dee4c"
 dependencies = [
  "bevy_app",
  "bevy_derive",
