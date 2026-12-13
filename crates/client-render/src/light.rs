@@ -5,7 +5,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 
-use client_tui::LOOK_LAYER;
+use client_core::ui::LOOK_LAYER;
 
 /// Ambient brightness (cd/m^2); what a vertical face receives.
 pub const AMBIENT_BRIGHTNESS: f32 = 600.0;

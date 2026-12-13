@@ -7,7 +7,6 @@ edition = "2024"
 shared = { path = "../shared", package = "citronad-shared" }
 client-core = { path = "../client-core", package = "citronad-client-core" }
 client-audio = { path = "../client-audio", package = "citronad-client-audio" }
-client-tui = { path = "../client-tui", package = "citronad-client-tui" }
 client-render = { path = "../client-render", package = "citronad-client-render" }
 client-session = { path = "../client-session", package = "citronad-client-session" }
 client-lobby = { path = "../client-lobby", package = "citronad-client-lobby" }
@@ -32,6 +31,9 @@ bevy = { workspace = true, features = [
     # Not used by us, but lightyear's `metrics` (enabled by the server) pulls
     # bevy_text in, whose text2d systems then need TextPlugin's font assets.
     "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_picking",
     "bevy_window",
     "bevy_winit",
     "bevy_sprite",

@@ -23,7 +23,7 @@ pub use camera::{CameraSettings, follow_player, setup_camera};
 pub use debug::{DebugOverlay, draw_bot_debug};
 pub use fog::add_fog;
 pub use fx::{FxSettings, add_fx};
-pub use player::{sync_name_labels, sync_riders, sync_trails};
+pub use player::{sync_riders, sync_trails};
 pub use preview::add_look_preview;
 pub use smooth::{RenderSet, add_smoothing};
 pub use spectate::add_spectate;

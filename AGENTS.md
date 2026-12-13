@@ -15,9 +15,9 @@ humans respawn manually (Space). Rules: `docs/specs/gameplay/mechanics.md`.
   unencrypted) and WebTransport for browsers (`WEB_PORT`, default 5001;
   self-signed cert pinned by the `certHash` the server announces).
 - **Audio:** `bevy_seedling` (client only; the server and the lab are silent).
-- **Client UI:** a terminal-style character grid (`ratatui` drawn by an own
-  GPU glyph-atlas grid, `tachyonfx` effects). `bevy_egui` only for dev tools (debug
-  panel, F3 overlay, workbench).
+- **Client UI:** native `bevy_ui` styled with `bevy_flair` (`.css` stylesheets
+  in `crates/client/assets/ui/`, monospace + Lucide icon fonts). `bevy_egui`
+  only for dev tools (debug panel, F3 overlay, workbench).
 - **Lobby:** `server-manager/` (Bun + Express): servers register and
   heartbeat over HTTP with a per-room bearer token.
 - **Other:** `serde` + `postcard` (wire), `tracing` (logs), `metrics` facade
@@ -33,14 +33,13 @@ one for the area you work in.
 - `crates/scene/` — scenes, tutorial steps and a room's game tables, read from TOML.
 - `crates/game/` — the game as ECS systems for any runner (wasm-safe, no transport).
 - `crates/server/` — headless authoritative server: admission, turns, match, bots, lobby announce.
-- `crates/client-core/` — shared client foundation: `platform`, `theme`, `settings`, `play`, `look` (minimal Bevy, desktop + wasm32).
+- `crates/client-core/` — shared client foundation: `platform`, `theme`, `settings`, `play`, `look`, `ui` (minimal Bevy, desktop + wasm32).
 - `crates/client-audio/` — client audio (`bevy_seedling`, sound bank, cues, voices, music director, streamed bed).
-- `crates/client-tui/` — pure 2D terminal-style GPU character grid (`ratatui`, `ab_glyph`, `tachyonfx`, `grid*.wgsl`).
-- `crates/client-render/` — pure 3D world rendering, smoothing, camera, fog, look preview and bot-debug gizmos (no `bevy_egui`, no `ratatui`).
+- `crates/client-render/` — pure 3D world rendering, smoothing, camera, fog, look preview and bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
 - `crates/client-session/` — headless client runtime (connection, network, input/outbox, sim, look sync, local game, headless chat, stats; desktop + wasm32, no GPU/audio/UI). Used by `client` and `nettest`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
 - `crates/client-lobby/` — LAN server scan (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
-- `crates/client-ui/` — menus (`menu`), tutorial/practice controls (`tutorial`), TUI chat/HUD/round/scoreboard/death overlays, and egui overlays (`perf`, `debug_panel`); desktop + wasm32 (no 3D rendering, no audio, no server).
+- `crates/client-ui/` — `bevy_ui` + `bevy_flair` shell (`shell`, `icons`), Arena Command menus (`menu`, `host_configs`), tutorial/practice controls (`tutorial`), overlays (`chat`, `hud`, `round`, `scoreboard`, `death`, `nametags`), and egui overlays (`perf`, `debug_panel`); desktop + wasm32 (no 3D rendering, no audio, no server).
 - `crates/client-workbench/` — desktop-only optional F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs) and source/TOML savers.
 - `crates/client/` — thin desktop (UDP) and browser (wasm32, WebTransport) assembly shell (`main.rs`, `config.rs`, desktop `bench.rs`, `assets/`, `examples/export_smoke.rs`).
 - `crates/lab/` — headless deterministic runner: scenarios, goldens, bot measurement. How an agent "plays" the game.

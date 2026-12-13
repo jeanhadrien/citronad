@@ -333,11 +333,13 @@ pub enum MenuScreen {
     #[default]
     Main,
     Settings,
-    /// Color and shape of the player's rider, reached from Settings.
+    /// Color and shape of the player's rider.
     Look,
-    /// Volumes and mute, reached from Settings.
+    /// Volumes and mute (legacy Settings sub-screen).
     Audio,
     Rooms,
+    /// Desktop-only embedded server hosting (presets + local TOML configs).
+    Host,
     /// Ranked standings.
     Leaderboard,
 }
@@ -375,8 +377,12 @@ impl MenuState {
             return;
         }
         match self.screen {
-            MenuScreen::Look | MenuScreen::Audio => self.screen = MenuScreen::Settings,
-            MenuScreen::Settings | MenuScreen::Rooms | MenuScreen::Leaderboard => {
+            MenuScreen::Audio => self.screen = MenuScreen::Settings,
+            MenuScreen::Settings
+            | MenuScreen::Look
+            | MenuScreen::Rooms
+            | MenuScreen::Host
+            | MenuScreen::Leaderboard => {
                 self.screen = MenuScreen::Main;
             }
             MenuScreen::Main => self.open = !playing,
@@ -499,12 +505,12 @@ impl HostView {
 }
 
 /// Menu-to-host commands so `menu` does not depend on `host::HostState`.
-#[derive(Message, Clone, Copy, Debug, PartialEq)]
+#[derive(Message, Clone, Debug, PartialEq)]
 pub enum HostCommand {
-    /// `room`: a preset's text; `None` for the local-play rules.
+    /// `room`: a preset's or saved config's TOML text; `None` for the local-play rules.
     Start {
         hz: f64,
-        room: Option<&'static str>,
+        room: Option<String>,
     },
     Stop,
     JoinedOwn,

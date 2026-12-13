@@ -42,7 +42,7 @@ use super::player::RiderLookParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
 use client_core::play::{FogVisibility, TutorialView};
 use client_core::theme::Theme;
-use client_tui::UiCamera;
+use client_core::ui::UiCamera;
 
 /// Render layer of the mask camera and the shapes it draws.
 const MASK_LAYER: usize = 1;

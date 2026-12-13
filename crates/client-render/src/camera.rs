@@ -9,7 +9,7 @@ use shared::{Arena, Life, Player, Pose, SimParams, SpeedMult};
 
 use super::smooth::{OwnRider, Rendered};
 use super::spectate::Spectator;
-use client_tui::UiCamera;
+use client_core::ui::UiCamera;
 
 /// World units visible vertically at the focus point at low speed (`SPEED_MIN`).
 const VIEW_HEIGHT: f32 = 200.0;

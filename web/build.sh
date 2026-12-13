@@ -5,7 +5,7 @@
 #   1. cargo build --profile wasm-release --target wasm32-unknown-unknown
 #   2. wasm-bindgen --target web   (CLI version must equal the wasm-bindgen crate in Cargo.lock)
 #   3. wasm-opt -O3                (only with WASM_OPT=1; see web/README.md)
-#   4. copy web/index.html (and web/CNAME if present) and the sounds (crates/client/assets/audio)
+#   4. copy web/index.html (and web/CNAME if present) and the assets (crates/client/assets: audio, fonts, ui)
 #
 # One-time setup:
 #   rustup target add wasm32-unknown-unknown
@@ -48,8 +48,10 @@ if [ "${WASM_OPT:-0}" = 1 ]; then
 fi
 
 cp web/index.html "$dist/"
-# Bevy fetches `assets/audio/...` relative to the page.
+# Bevy fetches `assets/...` relative to the page.
 mkdir -p "$dist/assets"
 cp -r crates/client/assets/audio "$dist/assets/"
+cp -r crates/client/assets/fonts "$dist/assets/"
+cp -r crates/client/assets/ui "$dist/assets/"
 if [ -f web/CNAME ]; then cp web/CNAME "$dist/"; fi
 printf '%s: %s bytes\n' "$(basename "$wasm")" "$(wc -c < "$wasm")"

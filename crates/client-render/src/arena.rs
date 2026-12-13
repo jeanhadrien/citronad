@@ -18,7 +18,7 @@ use super::fog::FogGizmos;
 use super::smooth::RenderSet;
 use super::wall;
 use client_core::theme::Theme;
-use client_tui::UiCamera;
+use client_core::ui::UiCamera;
 
 /// Grid line spacing in world units.
 pub const GRID_STEP: f32 = 10.0;

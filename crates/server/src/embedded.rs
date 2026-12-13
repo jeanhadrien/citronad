@@ -82,9 +82,9 @@ pub struct Carry {
 pub enum HostMode {
     /// A match with the local-play rules, the built-in bots if `bots`.
     Play { bots: bool },
-    /// Like `Play`, with the game tables of `room` (a `scene::room` preset's
-    /// text) instead of the local config's.
-    Preset { bots: bool, room: &'static str },
+    /// Like `Play`, with the game tables of `room` (a `scene::room` preset or
+    /// user-saved TOML text) instead of the local config's.
+    Preset { bots: bool, room: String },
 }
 
 /// What a client tunes on the hosted match (`tuning`): the values, the state
@@ -295,9 +295,9 @@ fn build(config: &HostConfig, bind: SocketAddr, tuning: &TuningSlot) -> Result<A
     let mut app = crate::new_app();
     // A failed bind is an `Err` in an observer: log it, `listening` sees it.
     app.set_error_handler(bevy::ecs::error::warn);
-    let (bots, room) = match config.mode {
-        HostMode::Play { bots } => (bots, None),
-        HostMode::Preset { bots, room } => (bots, Some(room)),
+    let (bots, room) = match &config.mode {
+        HostMode::Play { bots } => (*bots, None),
+        HostMode::Preset { bots, room } => (*bots, Some(room.as_str())),
     };
     if let Some(hz) = config.tick_hz {
         let (rate, taken) = shared::TickRate::DEFAULT.or_keep(hz);

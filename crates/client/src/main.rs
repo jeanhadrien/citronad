@@ -14,7 +14,7 @@ use bevy_egui::{
 };
 use citronad_client::{
     account, add_input_and_prediction, add_network, audio, browser, chat, config, connection,
-    input, local_scan, menu, render, settings, sim, stats, telemetry, tui, tutorial, ui,
+    input, local_scan, menu, render, settings, sim, stats, telemetry, tutorial, ui, ui_core,
 };
 
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
@@ -172,17 +172,20 @@ fn main() {
             .after(EguiPreUpdateSet::ProcessInput)
             .before(input::buffer_keyboard_input),
     );
-    // The terminal grid (`tui/`) draws the HUD, round bar, tutorial panel,
-    // scoreboard, death panel, chat and the menu (menu.open hides the in-game
-    // panels); only the debug panel and the F3 overlay are egui, on a camera
-    // above it.
-    tui::add_tui(&mut app);
+    // Native `bevy_ui` + `bevy_flair` shell (on the world camera, order 0)
+    // draws the Arena Command menu, HUD, round bar, tutorial panel,
+    // scoreboard, death panel, chat and projected rider name tags; only the
+    // debug panel, F3 overlay and workbench use egui (camera order 3).
+    ui::add_ui_shell(&mut app);
+    app.insert_resource(ui::HostRoomsDir(config::host_rooms_dir()));
     ui::add_hud(&mut app);
     ui::add_round(&mut app);
     ui::add_scoreboard(&mut app);
     ui::add_death(&mut app);
+    ui::add_name_tags(&mut app);
     chat::add_chat(&mut app);
     menu::add_menu(&mut app);
+    ui::add_notices(&mut app);
     render::add_look_preview(&mut app);
     app.add_systems(
         EguiPrimaryContextPass,
@@ -221,18 +224,13 @@ fn main() {
             render::sync_trails,
             render::sync_riders,
             render::follow_player,
-            // The tags face this frame's camera.
-            render::sync_name_labels.after(render::follow_player),
+            // The tags follow this frame's camera and drawn heads.
+            ui::nametags::sync_name_tags.after(render::follow_player),
         )
             .in_set(render::RenderSet::Draw),
     );
     audio::add_audio(&mut app);
-    app.configure_sets(
-        Update,
-        audio::AudioSet::Cues
-            .after(render::RenderSet::Draw)
-            .after(tui::TuiSet::Draw),
-    );
+    app.configure_sets(Update, audio::AudioSet::Cues.after(render::RenderSet::Draw));
 
     #[cfg(not(target_family = "wasm"))]
     if let Some(bench) = bench {
@@ -266,15 +264,20 @@ fn primary_window() -> Window {
     }
 }
 
-/// Order-3 egui camera above the terminal grid so the debug panel, F3 overlay
-/// and workbench stay on top. Kept in `main.rs` so `tui` has zero `bevy_egui`.
+/// Order-3 egui camera above the UI so the debug panel, F3 overlay and
+/// workbench stay on top. `Msaa::Off` gives it a separate `main_texture_a`
+/// from the `Msaa::Sample4` world camera (so `Core2d` never resolves over
+/// `bevy_ui`), and `ClearColorConfig::Custom(Color::NONE)` clears that
+/// `Msaa::Off` texture to transparent each frame before `egui_pass` draws and
+/// `upscaling` alpha-blends onto the swapchain.
 fn spawn_egui_camera(mut commands: Commands) {
     commands.spawn((
-        tui::UiCamera,
+        ui_core::UiCamera,
         Camera2d,
+        Msaa::Off,
         Camera {
             order: 3,
-            clear_color: ClearColorConfig::None,
+            clear_color: ClearColorConfig::Custom(Color::NONE),
             ..default()
         },
         RenderLayers::none(),

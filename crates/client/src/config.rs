@@ -22,12 +22,30 @@ use crate::settings::{
 };
 use crate::telemetry::TelemetryChoice;
 use crate::theme::{Theme, ThemeId};
-use crate::tui::grid::InterfaceScale;
+use crate::ui_core::InterfaceScale;
 
 #[cfg(not(target_family = "wasm"))]
 const CONFIG_FILE_ENV: &str = "CITRONAD_CONFIG_FILE";
 const APP_DIR: &str = "citronad";
 const FILE_NAME: &str = "client.json";
+
+/// Directory for user-saved hosted server room `.toml` files (`<config_dir>/citronad/rooms`).
+pub fn host_rooms_dir() -> Option<PathBuf> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if let Ok(path) = std::env::var(CONFIG_FILE_ENV)
+            && !path.is_empty()
+            && let Some(parent) = Path::new(&path).parent()
+        {
+            return Some(parent.join("rooms"));
+        }
+        dirs::config_dir().map(|d| d.join(APP_DIR).join("rooms"))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        None
+    }
+}
 
 /// On-disk shape. Every field is optional so older or hand-trimmed files
 /// still load; unknown fields are ignored.

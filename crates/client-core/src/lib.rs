@@ -7,3 +7,4 @@ pub mod play;
 pub mod settings;
 pub mod team;
 pub mod theme;
+pub mod ui;

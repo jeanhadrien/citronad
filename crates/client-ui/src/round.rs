@@ -1,72 +1,35 @@
 //! Match overlay: the round bar (mode, round counter and clock), the banner of
 //! the phases that interrupt play (countdown, round winner, match result) and
-//! the room's announcements. Everything shown is what the server said
-//! (`docs/specs/gameplay/match.md` UI-1..4, RULE-4).
+//! the room's announcements (`docs/specs/gameplay/match.md` UI-1..4, RULE-4).
 
 use bevy::prelude::*;
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Margin, Rect};
-use ratatui::text::Line;
+use bevy_flair::prelude::ClassList;
 use shared::{Announcement, MatchPhase, MatchStatus};
 
+use crate::shell::{OverlayLayer, ink};
 use client_core::play::{GameView, MenuState, TutorialView};
-use client_core::theme::{Rgb, Theme};
-use client_tui::fx::{Effects, Slot};
-use client_tui::widgets::{backed, panel, stack, text};
-use client_tui::{Tui, TuiDrawSet};
+use client_core::theme::Rgb;
 
-/// Banner row: below the round bar, above the centered scoreboard of the end
-/// screen.
-const BANNER_TOP: u16 = 4;
-/// Narrowest banner, in cells.
-const BANNER_MIN_WIDTH: u16 = 40;
-/// Announcement row: below the tallest banner.
-const ANNOUNCE_TOP: u16 = 10;
 /// How long an announcement stays up, in seconds.
 const ANNOUNCE_SECS: f64 = 3.0;
 
-/// The in-game panels' numbers (round banner, announcement, scoreboard), as a
-/// resource so the workbench can edit them. Widths and rows are cells.
+/// The in-game panels' numbers (announcement, scoreboard), as a resource so
+/// the workbench can edit them. Sizes and places are the stylesheet's
+/// (`assets/ui/app.css`).
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct PanelParams {
-    #[reflect(@0.0..=20.0)]
-    pub banner_top: u16,
-    #[reflect(@10.0..=100.0)]
-    pub banner_min_width: u16,
-    #[reflect(@0.0..=40.0)]
-    pub announce_top: u16,
     #[reflect(@0.5..=15.0)]
     pub announce_secs: f64,
+    /// Longest name on the scoreboard, in characters (longer names are cut).
     #[reflect(@6.0..=40.0)]
     pub scoreboard_name_max: u16,
-    #[reflect(@1.0..=20.0)]
-    pub kills_w: u16,
-    #[reflect(@1.0..=20.0)]
-    pub deaths_w: u16,
-    #[reflect(@1.0..=20.0)]
-    pub wins_w: u16,
-    #[reflect(@1.0..=20.0)]
-    pub points_w: u16,
-    #[reflect(@1.0..=20.0)]
-    pub ping_w: u16,
-    #[reflect(@0.0..=8.0)]
-    pub gap: u16,
 }
 
 impl Default for PanelParams {
     fn default() -> Self {
         PanelParams {
-            banner_top: BANNER_TOP,
-            banner_min_width: BANNER_MIN_WIDTH,
-            announce_top: ANNOUNCE_TOP,
             announce_secs: ANNOUNCE_SECS,
             scoreboard_name_max: super::scoreboard::SCOREBOARD_NAME_MAX,
-            kills_w: super::scoreboard::KILLS_W,
-            deaths_w: super::scoreboard::DEATHS_W,
-            wins_w: super::scoreboard::WINS_W,
-            points_w: super::scoreboard::POINTS_W,
-            ping_w: super::scoreboard::PING_W,
-            gap: super::scoreboard::GAP,
         }
     }
 }
@@ -97,7 +60,6 @@ pub fn header(status: &MatchStatus) -> String {
 pub fn banner(status: &MatchStatus) -> Option<(String, Vec<String>)> {
     let secs = |text: &str| status.secs_left.map(|s| format!("{text} {s}"));
     let reason = status.round_end_reason.clone();
-    // Before a round, `status.round` is the upcoming one.
     let first = status.round <= 1;
     let (title, lines) = match status.phase {
         MatchPhase::Free | MatchPhase::Playing => return None,
@@ -159,88 +121,86 @@ impl Toast {
     }
 }
 
-pub fn draw_round(
-    mut tui: ResMut<Tui>,
+#[derive(Component)]
+struct RoundRoot;
+
+fn draw_round(
+    mut commands: Commands,
     view: GameView,
     menu: Res<MenuState>,
-    theme: Res<Theme>,
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
     announcement: Option<Single<&Announcement>>,
     tutorial: TutorialView,
     time: Res<Time<Real>>,
-    mut fx: ResMut<Effects>,
-    mut last: Local<Option<String>>,
+    layers: Query<Entity, With<OverlayLayer>>,
+    existing: Query<Entity, With<RoundRoot>>,
     mut toast: Local<Toast>,
+    mut last_sig: Local<Option<String>>,
 ) {
-    // Followed even while hidden, so a message from before is not news later.
-    let announcement = announcement.as_deref().copied();
-    let up = toast.shows(announcement, time.elapsed_secs_f64(), params.announce_secs);
-    // A tutorial has no rounds: its own panel takes the top of the screen.
-    if !view.live() || menu.open || tutorial.active() {
-        return;
-    }
-    let Some(status) = status else {
+    let Ok(layer) = layers.single() else {
         return;
     };
-    let area = draw_match(&mut tui.buf, &theme, &status, &params);
-    // The title alone: the countdown under it must not restart the effect.
-    let shown = banner(&status).map(|(title, _)| title);
-    if let Some(area) = area
-        && shown != *last
-    {
-        fx.start(Slot::Banner, area);
-    }
-    *last = shown;
-    if up && let Some(message) = announcement {
-        draw_announcement(&mut tui.buf, message, &params);
-    }
-}
+    let announcement = announcement.as_deref().copied();
+    let up = toast.shows(announcement, time.elapsed_secs_f64(), params.announce_secs);
+    let visible = view.live() && !menu.open && !tutorial.active();
+    let status = status.as_deref().copied();
 
-/// The room's message on its own row, in its color.
-fn draw_announcement(buf: &mut Buffer, message: &Announcement, params: &PanelParams) {
-    let area = buf.area.inner(Margin::new(1, 0));
-    let row = Rect::new(area.x, params.announce_top, area.width, 1).intersection(buf.area);
-    let line = backed(vec![text(
-        message.text.clone(),
-        Rgb::from_u32(message.color),
-    )]);
-    stack(buf, row, Alignment::Center, false, vec![line]);
-}
+    let head = status.filter(|_| visible).map(header).unwrap_or_default();
+    let ban = status.filter(|_| visible).and_then(banner);
+    let note = if visible && up {
+        announcement.map(|m| (m.text.clone(), m.color))
+    } else {
+        None
+    };
 
-/// The round bar and, between rounds, the banner box (its area).
-fn draw_match(
-    buf: &mut Buffer,
-    theme: &Theme,
-    status: &MatchStatus,
-    params: &PanelParams,
-) -> Option<Rect> {
-    let area = buf.area.inner(Margin::new(1, 1));
-    let head = header(status);
-    if !head.is_empty() {
-        let line = backed(vec![text(head, theme.body)]);
-        stack(buf, area, Alignment::Center, false, vec![line]);
+    let sig = format!("{head}|{ban:?}|{note:?}");
+    if last_sig.as_deref() == Some(sig.as_str()) {
+        return;
     }
-    let (title, under) = banner(status)?;
-    let mut lines: Vec<Line<'static>> = vec![Line::from(text(title, theme.accent))];
-    lines.extend(under.into_iter().map(|l| Line::from(text(l, theme.body))));
-    let wide = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
-    let w = wide.max(params.banner_min_width).min(area.width);
-    let box_area = Rect::new(
-        area.x + (area.width - w) / 2,
-        params.banner_top,
-        w,
-        lines.len() as u16 + 2,
-    )
-    .intersection(buf.area);
-    let inner = panel(buf, box_area, theme);
-    stack(buf, inner, Alignment::Center, false, lines);
-    Some(box_area)
+    *last_sig = Some(sig);
+
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    if head.is_empty() && ban.is_none() && note.is_none() {
+        return;
+    }
+
+    commands.entity(layer).with_children(|root| {
+        root.spawn((
+            RoundRoot,
+            Node::default(),
+            ClassList::new("round-banner"),
+            Pickable::IGNORE,
+        ))
+        .with_children(|col| {
+            if !head.is_empty() {
+                col.spawn((Node::default(), ClassList::new("hud-strip")))
+                    .with_children(|bar| {
+                        bar.spawn((Text::new(head), ClassList::new("text-accent bold")));
+                    });
+            }
+            if let Some((title, lines)) = ban {
+                col.spawn((Node::default(), ClassList::new("card card-accent-top")))
+                    .with_children(|card| {
+                        card.spawn((Text::new(title), ClassList::new("text-accent bold")));
+                        for l in lines {
+                            card.spawn((Text::new(l), ClassList::new("muted")));
+                        }
+                    });
+            }
+            if let Some((text, hex)) = note {
+                let c = Rgb::from_u32(hex);
+                col.spawn((Text::new(text), ink(c, 1.0), ClassList::new("bold")));
+            }
+        });
+    });
 }
 
 pub fn add_round(app: &mut App) {
     app.init_resource::<PanelParams>();
-    app.add_systems(Update, draw_round.in_set(TuiDrawSet::Round));
+    app.add_systems(Update, draw_round);
 }
 
 #[cfg(test)]
@@ -310,32 +270,5 @@ mod tests {
         assert!(!toast.shows(Some(&message(5)), 4.0, 3.0));
         assert!(toast.shows(Some(&message(6)), 5.0, 3.0));
         assert!(!toast.shows(None, 5.1, 3.0));
-    }
-
-    #[test]
-    fn the_bar_is_centred_and_the_banner_is_boxed_below_it() {
-        use client_tui::widgets::row_text;
-        let theme = Theme::default();
-        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
-        draw_match(
-            &mut buf,
-            &theme,
-            &status(5, MatchPhase::WindDown, Some("Ann")),
-            &PanelParams::default(),
-        );
-        assert_eq!(row_text(&buf, 1).trim(), "ROUND 2 / 5   1:12");
-        assert_eq!(buf[(40, BANNER_TOP)].symbol(), "\u{2500}");
-        assert!(row_text(&buf, BANNER_TOP + 1).contains("ROUND 2 WON BY ANN"));
-        assert!(row_text(&buf, BANNER_TOP + 2).contains("Round ends in 72"));
-
-        // No banner while playing.
-        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
-        draw_match(
-            &mut buf,
-            &theme,
-            &status(5, MatchPhase::Playing, None),
-            &PanelParams::default(),
-        );
-        assert_eq!(row_text(&buf, BANNER_TOP).trim(), "");
     }
 }

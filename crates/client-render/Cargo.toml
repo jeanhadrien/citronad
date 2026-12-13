@@ -6,8 +6,6 @@ edition = "2024"
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
 client-core = { path = "../client-core", package = "citronad-client-core" }
-# 3D world-space name tags share `client-tui`'s glyph atlas and `grid.wgsl`.
-client-tui = { path = "../client-tui", package = "citronad-client-tui" }
 bevy = { workspace = true, features = [
     "std",
     "bevy_asset",

@@ -25,9 +25,9 @@ pub struct HostState {
     joined: bool,
     /// Stop pressed while joined: stop once the session is offline.
     stop_when_offline: bool,
-    /// The preset the hosted room plays, kept for a restart.
+    /// The preset or custom TOML the hosted room plays, kept for a restart.
     #[cfg(not(target_family = "wasm"))]
-    room: Option<&'static str>,
+    room: Option<String>,
     /// The [`MatchDraft`] was filled from this server's applied values.
     #[cfg(not(target_family = "wasm"))]
     seeded: bool,
@@ -74,7 +74,7 @@ impl HostState {
 impl HostState {
     /// Start hosting at `hz` ticks per second (the client's own rate: the
     /// hello must match): bots on, all interfaces, first free local-scan port.
-    pub fn start(&mut self, hz: f64, room: Option<&'static str>) {
+    pub fn start(&mut self, hz: f64, room: Option<String>) {
         if self.handle.is_none() {
             self.room = room;
         }
@@ -89,8 +89,11 @@ impl HostState {
         self.stop_when_offline = false;
         self.handle = Some(server::embedded::spawn(server::embedded::HostConfig {
             transport: server::embedded::Transport::udp_any(LOCAL_PORTS),
-            mode: match self.room {
-                Some(room) => server::embedded::HostMode::Preset { bots: true, room },
+            mode: match &self.room {
+                Some(room) => server::embedded::HostMode::Preset {
+                    bots: true,
+                    room: room.clone(),
+                },
                 None => server::embedded::HostMode::Play { bots: true },
             },
             tick_hz: Some(hz),
@@ -180,7 +183,7 @@ impl HostState {
 
 #[cfg(target_family = "wasm")]
 impl HostState {
-    pub fn start(&mut self, _hz: f64, _room: Option<&'static str>) {}
+    pub fn start(&mut self, _hz: f64, _room: Option<String>) {}
 
     pub fn stop(&mut self, _session: &mut Session) {}
 
@@ -235,8 +238,8 @@ fn handle_host_commands(
     mut session: ResMut<Session>,
 ) {
     for cmd in commands.read() {
-        match *cmd {
-            HostCommand::Start { hz, room } => host.start(hz, room),
+        match cmd {
+            HostCommand::Start { hz, room } => host.start(*hz, room.clone()),
             HostCommand::Stop => host.stop(&mut session),
             HostCommand::JoinedOwn => host.joined_own(),
         }

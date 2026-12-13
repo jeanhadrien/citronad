@@ -10,7 +10,7 @@
 > when, they appear in all capitals.
 
 The menu is the player's way in and out of games, and where they change their
-settings. It is drawn on the terminal-style character grid, the same on desktop
+settings. It is drawn in a crisp terminal-styled interface, the same on desktop
 and in the browser. Out of scope: the in-game overlays themselves (see
 [match-rules.md](match-rules.md)), the menu's sounds and the meaning of audio
 settings ([audio.md](audio.md)), connecting and the room list's data
@@ -34,8 +34,8 @@ server browser and leaderboard screens.
   match is not on screen yet.
 - **Room:** an online server the player can try to join from the server
   browser.
-- **In-game overlay:** anything a game draws on the grid over the world: HUD,
-  chat, kill feed, scoreboard.
+- **In-game overlay:** anything a game draws over the world: HUD, chat, kill
+  feed, scoreboard, name tags.
 - **Menu:** the screens described here.
 - **Screen:** one page of the menu. The **main screen** is the first page.
   Every other screen is reached through an entry of its **parent screen**.
@@ -51,12 +51,7 @@ server browser and leaderboard screens.
 - **Text entry:** an entry that holds text the player types.
 - **Key entry:** an entry that waits for the next key the player presses.
 - **Setting:** a value the player changes in a settings screen.
-- **Interface size:** the setting that asks for a size of the menu's text.
-- **Text size:** one of the sizes at which the menu's characters are drawn
-  sharp.
-- **Menu area:** the area, counted in characters, that every screen is laid
-  out for. The window **fits** the menu at a text size when it shows the whole
-  menu area at that text size.
+- **Interface size:** the setting that scales the menu's text and controls.
 
 ## Rules
 
@@ -91,7 +86,8 @@ server browser and leaderboard screens.
   around the menu.
 - **GAME-3** While the menu is open over a game, the game MUST look dimmed.
 - **GAME-4** While no game is on screen, the menu MUST show over the arena
-  floor, with no riders and no walls.
+  floor, with no match riders and no walls (a rider look preview in the menu is
+  allowed).
 - **GAME-5** While the menu is open over an online match, the match MUST go on.
 - **GAME-6** A key pressed while the menu is open MUST NOT turn the rider, while
   the menu is open or after it closes.
@@ -226,21 +222,14 @@ server browser and leaderboard screens.
 - **SET-6** The default rider look MUST be a random look: its reset entry
   draws a new one.
 
-### Size and sharpness
+### Size and scaling
 
-- **SIZE-1** Every pixel of the menu's characters MUST be either fully covered
-  or not covered by the character's shape: no partly covered pixels.
-- **SIZE-2** The display's scaling MUST scale the menu's text the way the
-  interface size does.
-- **SIZE-3** While the window fits the menu at the text size that the interface
-  size and the display's scaling ask for, the menu MUST use the largest text
-  size that is not larger than that size.
-- **SIZE-4** If the window does not fit the menu at that text size, then the
-  menu MUST use the largest text size at which the window fits it.
-- **SIZE-5** If the window does not fit the menu at the smallest text size,
-  then the menu MUST use the smallest text size and show what fits.
-- **SIZE-6** Where the app runs in its own window, the window MUST NOT shrink
-  below the size that fits the menu at the smallest text size.
+- **SIZE-2** The display's scaling MUST scale the menu's text and controls the
+  way the interface size does.
+- **SIZE-3** The menu MUST adapt its layout to the window's size and aspect
+  ratio so its controls remain reachable without overlapping.
+- **SIZE-4** Where the app runs in its own window, the window MUST NOT shrink
+  below a usable minimum size.
 
 ## Open questions
 
@@ -251,4 +240,4 @@ server browser and leaderboard screens.
   it reset unavailable settings? (SET-4, SET-5)
 - What does a click, tap or drag do on a choice entry or a slider entry?
   (NAV-20, NAV-21)
-- Do lists longer than the menu area scroll, and how? (SIZE-4)
+- Do lists longer than the window scroll, and how? (SIZE-3)

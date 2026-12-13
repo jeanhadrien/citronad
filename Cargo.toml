@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/shared", "crates/bots", "crates/scene", "crates/game", "crates/server", "crates/telemetry", "crates/client-core", "crates/client-audio", "crates/client-tui", "crates/client-render", "crates/client-session", "crates/client-host", "crates/client-lobby", "crates/client-ui", "crates/client-workbench", "crates/client", "crates/lab", "crates/nettest", "crates/perf"]
+members = ["crates/shared", "crates/bots", "crates/scene", "crates/game", "crates/server", "crates/telemetry", "crates/client-core", "crates/client-audio", "crates/client-render", "crates/client-session", "crates/client-host", "crates/client-lobby", "crates/client-ui", "crates/client-workbench", "crates/client", "crates/lab", "crates/nettest", "crates/perf"]
 resolver = "2"
 
 # Code style checked by `cargo clippy --workspace --all-targets -- -D warnings`
@@ -30,6 +30,7 @@ bevy_replicon = "0.41"
 # Only for `TransportSystems`, which the lightyear facade does not re-export.
 lightyear_transport = "0.28"
 bevy_egui = { version = "0.41", default-features = false }
+bevy_flair = "0.8"
 glam = "0.32"
 serde = { version = "1", features = ["derive"] }
 postcard = "1.1"
@@ -53,9 +54,6 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package.citronad-client-audio]
-opt-level = 0
-
-[profile.dev.package.citronad-client-tui]
 opt-level = 0
 
 [profile.dev.package.citronad-client-render]

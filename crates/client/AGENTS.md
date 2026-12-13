@@ -23,42 +23,49 @@ same code. It also plays the tutorial and a practice match as a local game
 
 ## Map
 
-The client is split across 9 focused subcrates plus this thin assembly shell (`main.rs`, `lib.rs`, `config.rs`, desktop `bench.rs`, `assets/`, `examples/export_smoke.rs`):
+The client is split across 8 focused subcrates plus this thin assembly shell (`main.rs`, `lib.rs`, `config.rs`, desktop `bench.rs`, `assets/`, `examples/export_smoke.rs`):
 
-- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team` (the color every display draws a rider in).
+- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team`, `ui` (`UiCamera`, `LOOK_LAYER`, `InterfaceScale`, `PreviewParams`).
 - `crates/client-audio/` — `bevy_seedling` graph, sound bank (`crates/client/assets/audio/sounds.toml`), cues, one-shot player, listener/rider voices, music director/ducks, streamed bed. Feature `diagnostics` forwards `bevy_seedling/diagnostics` and `CueLog`. Spec: `docs/to_handle/audio.md`.
-- `crates/client-tui/` — pure 2D terminal grid on GPU (no `bevy_pbr`, no `bevy_egui`): `grid`, `raster`, `atlas` (Terminus bitmap font), `material`/`grid*.wgsl`, `panel`, `widgets`, `focus` (`MenuParams`), `fx` (`tachyonfx`), `TuiDrawSet`.
-- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wgsl`), trail (`trail.wgsl` + `wall`), rider meshes, `zone` (zones and the tutorial goal), 3D name tags (`grid_3d.wgsl`), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `ratatui`).
+- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wgsl`), trail (`trail.wgsl` + `wall`), rider meshes, `zone` (zones and the tutorial goal), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
 - `crates/client-session/` — headless client runtime (network, `connection`, `sim`, `input/`, `look`, `local/`, `stats`, headless `chat`; desktop + wasm32, zero GPU/audio/UI). Also drives `nettest` and `tests/local_tutorial.rs`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
 - `crates/client-lobby/` — LAN discovery (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
-- `crates/client-ui/` — menus (`menu`, spec `docs/specs/menu.md`), tutorial/practice controls (`tutorial`), TUI overlays (`chat`, `hud`, `round`, `scoreboard`, `death`), and egui overlays (`perf`, `debug_panel`); desktop + wasm32 (zero `client-render`, `client-audio`, `client-host`).
+- `crates/client-ui/` — `bevy_ui` + `bevy_flair` shell (`shell`, `icons`, `assets/ui/app.css`), Arena Command menus (`menu`, `host_configs`, spec `docs/specs/menu.md`), tutorial/practice controls (`tutorial`), overlays (`chat`, `hud`, `round`, `scoreboard`, `death`, `nametags`), and egui overlays (`perf`, `debug_panel`); desktop + wasm32 (zero `client-render`, `client-audio`, `client-host`).
 - `crates/client-workbench/` — desktop-only optional crate (feature `workbench` on `citronad-client`): F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs) and source/TOML savers (`source`). Client `*Params` structs are registered in `add_client_workbench` (`crates/client/src/lib.rs`).
 - `crates/client/src/` — `main.rs` (plugin & system wiring), `lib.rs` (re-exports + `add_client_workbench`), `config.rs` (persisted preferences), `bench.rs` (desktop `CITRONAD_BENCH_*` frame benchmark).
 
 ## Rules
 
-- **UI:** new UI draws into the terminal grid (a `TuiSet::Draw` system calling
-  a pure `draw_*` on a `Buffer`), never egui. egui is for the debug panel, the
-  F3 overlay and the workbench only.
+- **UI:** new UI builds on `bevy_ui` + `bevy_flair` (`crates/client/assets/ui/app.css`),
+  never egui. egui is for the debug panel, the F3 overlay and the workbench only.
+  Sizes, places and theme colors live in the stylesheet; layouts must hold at
+  every interface size (media widths are in UI units, after `UiScale`).
+- **Text colors from code:** `bevy_flair` owns `TextColor` (an inherited CSS
+  property) and overwrites one inserted by hand. A color chosen in code (a
+  rider's, a team's, a fade) is an inline style: `shell::ink`.
 - **Camera order:** fog mask -2 and fog scene -1 (both unused while fog is
-  inert), main 0, terminal UI 1, look preview 2, egui 3. The UI cameras and the
-  look preview are `UiCamera`: a world-camera query needs `Without<UiCamera>`.
+  inert), main 0 (also `IsDefaultUiCamera` for `bevy_ui`), look preview 2,
+  egui 3. Cameras drawn over the UI pass are `Msaa::Off`, so no MSAA resolve
+  runs over it. The look preview and egui cameras are `UiCamera`: a
+  world-camera query needs `Without<UiCamera>`.
 - **View centre:** the point the camera looks at is `CameraFocus`, never the
   camera transform (the camera sits behind and above it).
-- **Draw order:** draw systems that paint the same cells must be ordered.
-- **Sharp grid:** grid text stays pixel-sharp: glyphs come from the font's
-  bitmap strikes, enlarged by whole multiples (`atlas::ladder`). Never draw
-  outlines or resample. Cells need not be 1:2: read `Grid::cell`.
+- **UI over the world:** what follows a rider on screen (name tags) runs after
+  `render::follow_player` and reads the drawn `Rendered` head, never the sim
+  `Pose`. The look preview's viewport is measured after UI layout
+  (`client_core::ui::LookPreviewSet`).
 - **Menu opening:** only the player and the `OnScreen` transitions open or
   close the menu (`menu::add_menu_follow`); other modules never write
   `MenuState.open`. Main-screen entries never disappear: one that cannot act
   now is dimmed (`Activity` says which).
-- **Menu input:** the selection moves on hover only when the cursor moved. The
-  key that ends a rebind capture belongs to the capture. Never use
-  `Modifier::REVERSED` for a selection: invert with explicit colours. Cell
-  background sets alpha: `Reset` transparent, `Color::Black` translucent, `Rgb` opaque
-  (implemented in `grid.wgsl`).
+- **Menu rebuild:** the menu tree is rebuilt only when `menu::state_hash`
+  changes or an action marks it dirty: anything a screen shows goes into the
+  hash. In-game overlays that change every frame (HUD, name tags) are spawned
+  once and mutated in place.
+- **Menu input:** the key that ends a rebind capture belongs to the capture. A
+  text edit or capture ends when the menu closes, changes screen or a game
+  comes or goes.
 - **My rider:** every "my rider" query is `With<LocalRider>`. Draw systems use
   `GameView`/`PlayMode`, not `ConnectionPhase` or a Controlled match.
 - **Room values** (`SimParams`, `NetParams`, `ArenaSize`) are read from the

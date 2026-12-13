@@ -1,61 +1,65 @@
-//! The menu on the terminal grid: its state, the Esc rule, and the screens.
-//! Spec: `docs/specs/menu.md`. It closes when a game comes on screen and opens
-//! on Main when one leaves (`play::OnScreen`); nothing else opens or closes
-//! it but the player. Opening it captures controls and never pauses an online
-//! game; a local game's clock stops while it is open
-//! (`local::pause_with_menu`).
+//! Arena Command main menu on `bevy_ui` + `bevy_flair`.
+//! Spec: `docs/specs/menu.md`.
 //!
-//! Each frame `menu_frame` builds the open screen as a list of rows from the
-//! game state ([`build`]), feeds keys, mouse and touch to the shared selection
-//! (`tui::focus`), turns what they ask for into a [`UiAction`] and applies it,
-//! then draws the rebuilt screen. The look preview is a 3D camera whose
-//! viewport is the empty window the Look screen leaves in the grid.
+//! Persistent top navigation bar (`PLAY`, `SERVERS`, `HOST` [desktop], `BOARD`,
+//! `RIDER`, plus `Settings` and `Quit`) over the live 3D arena. When opened
+//! over a live game, collapses to a slim top bar + upper pause dock with no
+//! Resume button (`OPEN-9`: Escape is the only way back to the game).
+//!
+//! Rebuilds the menu subtree only when the visible state snapshot changes.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 use bevy::color::{Hsva, Srgba};
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::input::touch::Touches;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
-use ratatui::text::Line;
+use bevy_flair::prelude::ClassList;
 
+use crate::host_configs::{HostConfigStore, HostRoomsDir, HostSelection};
+use crate::icons::Icon;
+use crate::notice::Notices;
+use crate::shell::{MenuLayer, UiFonts};
 use crate::tutorial::TutorialState;
 use client_core::look::{Look, random_look};
 use client_core::play::{
-    ChatState, GameView, HostAction, HostCommand, HostPanel, HostView, LocalKind,
-    LookPreviewViewport, StopLocalGame,
+    ChatState, GameView, HostAction, HostCommand, HostView, LocalKind, LookPreviewViewport,
+    StopLocalGame,
 };
 pub use client_core::play::{MenuScreen, MenuState, UiSound, add_menu_follow, begin_input_frame};
 use client_core::settings::{
     AudioSettings, CameraSettings, Fader, FxSettings, KeyAction, MAX_KEYS_PER_ACTION, OverlayLevel,
     PlayerName, RebindState, TurnBindings, key_label,
 };
-use client_core::theme::{Rgb, Theme, ThemeId};
+use client_core::theme::{Theme, ThemeId};
+use client_core::ui::InterfaceScale;
 use client_lobby::account::{Accounts, RankedJoin, Standing};
 use client_lobby::browser::{self, BrowserRow, BrowserState, FetchStatus, ManagerConfig};
 use client_lobby::local_scan::LocalServers;
-use client_lobby::telemetry::{OffReason, PRIVACY_URL, TelemetryChoice, TelemetryExport};
+use client_lobby::telemetry::{PRIVACY_URL, TelemetryChoice, TelemetryExport};
 use client_session::connection::{AutoConnect, ConnectionPhase, Endpoint, IDLE_STATUS, Session};
 use client_session::input::PendingInput;
-pub use client_tui::focus::MenuParams;
-use client_tui::focus::{Act, Focus, Kind, Nav, Opt, Row, Screen};
-use client_tui::fx::{Effects, Slot};
-use client_tui::grid::InterfaceScale;
-use client_tui::widgets::{dimmed, draw_screen, text};
-use client_tui::{Tui, TuiDrawSet};
 use game::practice::PRESETS as MODES;
 use shared::RiderShape;
 use shared::protocol::{MAX_NAME_CHARS, sanitize_name};
 use tracing::warn;
 
+const COLOR_PRESETS: [u32; 9] = [
+    0x00_FF_CC, 0xFF_F4_4F, 0xFF_3C_78, 0x38_B6_FF, 0xA2_59_FF, 0xFF_8A_00, 0x52_FF_00, 0xFF_FF_FF,
+    0xFF_3C_28,
+];
+
 /// What the player is busy with, in the words of `docs/specs/menu.md`.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Activity {
     phase: ConnectionPhase,
     local: Option<LocalKind>,
-    /// Waiting on the lobby for a ranked room (`RankedJoin`).
     queued: bool,
 }
 
@@ -64,18 +68,14 @@ impl Activity {
         self.local.is_some() || self.phase == ConnectionPhase::Playing
     }
 
-    /// Nothing under way: an online start may begin (MAIN-19).
     fn idle(self) -> bool {
         self.phase == ConnectionPhase::Offline && self.local.is_none() && !self.queued
     }
 
-    /// Tutorial and practice may start: the queue allows them (MAIN-20).
     fn can_play_local(self) -> bool {
         self.phase == ConnectionPhase::Offline && self.local.is_none()
     }
 
-    /// What the leave entry does now (MAIN-7): the game first, then the
-    /// connection, then the queue. Nothing while a session is closing.
     fn leave(self) -> Option<UiAction> {
         if self.local.is_some() {
             return Some(UiAction::LeaveLocal);
@@ -91,8 +91,184 @@ impl Activity {
     }
 }
 
-// Escape only; the rest of the keys are `menu_frame`'s. A rebind capture or a
-// text edit in progress eats the Escape instead of leaving the screen.
+/// Active sub-tab inside `MenuScreen::Settings`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+enum SettingsTab {
+    #[default]
+    General,
+    Controls,
+    Audio,
+    Telemetry,
+}
+
+impl SettingsTab {
+    const ALL: [Self; 4] = [Self::General, Self::Controls, Self::Audio, Self::Telemetry];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::General => "GENERAL",
+            Self::Controls => "CONTROLS",
+            Self::Audio => "AUDIO",
+            Self::Telemetry => "TELEMETRY",
+        }
+    }
+}
+
+/// Which continuous value a [`MenuSlider`] controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SliderTarget {
+    /// Rider color HSV channel: 0 = Hue, 1 = Saturation, 2 = Brightness.
+    Hsv(u8),
+    /// Audio mixer fader.
+    Fader(Fader),
+}
+
+/// Interactive slider hit area in the menu.
+#[derive(Component, Clone, Copy)]
+struct MenuSlider(SliderTarget);
+
+/// UI-local menu state (not persisted).
+#[derive(Resource, Default)]
+pub struct MenuUiState {
+    settings_tab: SettingsTab,
+    practice_mode: usize,
+    selected_room: usize,
+    editing_name: bool,
+    hsv: Option<Hsva>,
+    active_slider: Option<SliderTarget>,
+    last_hash: Option<u64>,
+    dirty: bool,
+    /// Scroll offsets (UI units) of the [`Scroll`] areas, kept across rebuilds.
+    scroll: [f32; Scroll::COUNT],
+    /// What the editing flags were last reset for: menu open, screen, game on
+    /// screen.
+    seen: Option<(bool, MenuScreen, bool)>,
+}
+
+impl MenuUiState {
+    fn any_text_editing(&self, host: &HostConfigStore) -> bool {
+        self.editing_name || host.editing_toml || host.editing_save_name
+    }
+
+    fn stop_all_editing(&mut self, host: &mut HostConfigStore) {
+        self.editing_name = false;
+        host.editing_toml = false;
+        host.editing_save_name = false;
+    }
+}
+
+/// Marker on the transparent `.preview-slot` container so `sync_look_preview`
+/// writes its physical pixel rect into [`LookPreviewViewport`].
+#[derive(Component)]
+struct LookPreviewSlot;
+
+/// A scrollable menu area: the mouse wheel scrolls the innermost one under the
+/// cursor, and its offset survives the menu's rebuilds.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Scroll {
+    /// The whole stage under the top bar.
+    Stage,
+    /// The host tab's TOML editor.
+    Toml,
+}
+
+impl Scroll {
+    const COUNT: usize = 2;
+}
+
+/// The blinking caret at the end of the text being edited (INPUT-5).
+/// `on`: whether its inline style currently shows it.
+#[derive(Component, Default)]
+struct Caret {
+    on: bool,
+}
+
+/// Caret blink period, in seconds (on then off).
+const CARET_BLINK_SECS: f64 = 1.0;
+/// Pixels scrolled per mouse-wheel line.
+const SCROLL_LINE_PX: f32 = 40.0;
+
+/// Action bound to a clickable `bevy_ui` control.
+#[derive(Component, Clone)]
+struct MenuButtonAction {
+    action: UiAction,
+    enabled: bool,
+}
+
+#[derive(Clone)]
+enum UiAction {
+    None,
+    SwitchScreen(MenuScreen),
+    SwitchSettingsTab(SettingsTab),
+    PlayRanked,
+    LeaveQueue,
+    LeaveLocal,
+    CancelConnect,
+    Disconnect,
+    Quit,
+    Tutorial,
+    Practice,
+    SelectPracticeMode(usize),
+    ToggleEditName,
+    RefreshRooms,
+    SelectRoom(usize),
+    ConnectRoom(Endpoint),
+    ConnectRanked(Endpoint, String),
+    RefreshBoard,
+    // Host tab
+    SelectHostEntry(HostSelection),
+    HostStart,
+    HostStop,
+    JoinMine(u16),
+    ToggleEditToml,
+    ToggleEditSaveName,
+    SaveHostCopy,
+    DeleteHostSaved(String),
+    // Look tab
+    SetLookColor(u32),
+    SetLookShape(RiderShape),
+    RandomizeLook,
+    // Settings
+    SetTheme(ThemeId),
+    SetEffects(bool),
+    SetCameraRotation(bool),
+    StepInterfaceScale(i32),
+    StepOverlay(i32),
+    StartCapture(KeyAction, usize),
+    RemoveKey(KeyAction, usize),
+    SetMute(bool),
+    SetTelemetry(bool),
+    OpenPrivacy,
+    ResetSettingsTab,
+}
+
+impl UiAction {
+    fn sound(&self) -> Option<UiSound> {
+        match self {
+            Self::None => None,
+            Self::SwitchScreen(_)
+            | Self::SwitchSettingsTab(_)
+            | Self::SelectPracticeMode(_)
+            | Self::SelectRoom(_)
+            | Self::SelectHostEntry(_) => Some(UiSound::Move),
+            Self::SetTheme(_)
+            | Self::SetEffects(_)
+            | Self::SetCameraRotation(_)
+            | Self::StepInterfaceScale(_)
+            | Self::StepOverlay(_)
+            | Self::SetLookColor(_)
+            | Self::SetLookShape(_)
+            | Self::SetMute(_)
+            | Self::SetTelemetry(_) => Some(UiSound::Toggle),
+            Self::LeaveQueue | Self::LeaveLocal | Self::CancelConnect | Self::Disconnect => {
+                Some(UiSound::Back)
+            }
+            _ => Some(UiSound::Confirm),
+        }
+    }
+}
+
+/// Escape handling in `PreUpdate` (runs before rider input).
 pub fn menu_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut menu: ResMut<MenuState>,
@@ -100,24 +276,25 @@ pub fn menu_controls(
     mut rebind: ResMut<RebindState>,
     mut pending: ResMut<PendingInput>,
     chat: Res<ChatState>,
-    mut focus: ResMut<Focus>,
+    mut ui_state: ResMut<MenuUiState>,
+    mut host_store: ResMut<HostConfigStore>,
     mut sounds: MessageWriter<UiSound>,
 ) {
-    // Escape takes precedence over other same-frame actions, except that it
-    // cancels an open chat box instead (see `chat_controls`).
-    if keys.just_pressed(KeyCode::Escape) && !chat.typing {
+    if !menu.block_this_frame && keys.just_pressed(KeyCode::Escape) && !chat.typing {
         if rebind.capturing.is_some() {
             rebind.capturing = None;
             rebind.error = None;
-        } else if focus.editing {
-            focus.editing = false;
+            ui_state.dirty = true;
+        } else if ui_state.any_text_editing(&host_store) {
+            ui_state.stop_all_editing(&mut host_store);
+            ui_state.dirty = true;
         } else {
             let screen = menu.screen;
             menu.back(view.live());
-            // Closing the menu has its own cue.
             if menu.open && menu.screen != screen {
                 sounds.write(UiSound::Back);
             }
+            ui_state.dirty = true;
         }
         menu.block_this_frame = true;
     }
@@ -126,728 +303,226 @@ pub fn menu_controls(
     }
 }
 
-/// The shipped room picked for a practice match ([`MODES`] index).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PracticeMode(usize);
-
-/// The rules the hosted server plays: 0 is the local-play rules, else a
-/// [`MODES`] index (the practice room, at 0, is not offered).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct HostRoom(usize);
-
-impl HostRoom {
-    fn preset(self) -> Option<game::practice::Preset> {
-        let at = self.0 % MODES.len();
-        (at > 0).then(|| MODES[at])
-    }
+/// Register the Arena Command menu resources, messages, and systems.
+pub fn add_menu(app: &mut App) {
+    app.add_message::<UiSound>();
+    app.add_message::<HostCommand>();
+    app.init_resource::<MenuUiState>();
+    app.init_resource::<HostConfigStore>();
+    app.init_resource::<HostRoomsDir>();
+    add_menu_follow(app);
+    app.add_systems(First, begin_input_frame);
+    app.add_systems(Startup, load_saved_host_configs);
+    app.add_systems(
+        Update,
+        (
+            reset_editing_on_transitions,
+            menu_keyboard_and_clicks,
+            drag_sliders,
+            scroll_menu,
+            rebuild_menu_ui,
+            blink_carets,
+        )
+            .chain(),
+    );
+    // After layout, so the slot's rect is this frame's (no stale viewport for
+    // a frame when the screen changes), before the preview camera reads it.
+    app.add_systems(
+        PostUpdate,
+        sync_look_preview_viewport
+            .after(bevy::ui::UiSystems::Layout)
+            .before(client_core::ui::LookPreviewSet),
+    );
 }
 
-// Deferred UI action so the screen's rows can be read while it is resolved.
-#[derive(Clone)]
-enum UiAction {
-    None,
-    CancelConnect,
-    Disconnect,
-    Quit,
-    GotoSettings,
-    GotoRooms,
-    GotoLook,
-    GotoAudio,
-    GotoLeaderboard,
-    BackToSettings,
-    SetLookColor(u32),
-    SetLookHsv(Hsva),
-    SetLookShape(RiderShape),
-    RandomizeLook,
-    /// Re-fetch the leaderboard.
-    RefreshBoard,
-    /// Play now: the manager picks a ranked room.
-    PlayRanked,
-    Back,
-    Refresh,
-    ConnectRoom(Endpoint),
-    /// Start or stop the server this client hosts.
-    Host(HostAction),
-    /// Join the server this client hosts, on its port.
-    JoinMine(u16),
-    /// Start the tutorial (a local game, on this client).
-    Tutorial,
-    /// Start a practice match against the roster's bots (a local game).
-    Practice,
-    /// The next shipped room for the practice match.
-    NextPracticeMode,
-    /// The next rules for the hosted server.
-    NextHostRoom,
-    /// End the local game.
-    LeaveLocal,
-    /// Stop waiting on the lobby for a ranked room.
-    LeaveQueue,
-    /// A ranked room: sign in and fetch a join ticket first.
-    ConnectRanked(Endpoint, String),
-    StartCapture(KeyAction, usize),
-    RemoveKey(KeyAction, usize),
-    /// Every setting of the Settings screen to its default (SET-5).
-    ResetSettings,
-    /// Volumes and mute to their defaults.
-    ResetAudio,
-    SetTheme(ThemeId),
-    SetEffects(bool),
-    SetCameraRotation(bool),
-    SetInterfaceScale(InterfaceScale),
-    SetOverlay(OverlayLevel),
-    SetTelemetry(bool),
-    SetFader(Fader, f32),
-    SetMute(bool),
-    /// Open PRIVACY.md (what the telemetry sends) in the browser.
-    OpenPrivacy,
+/// End text edits and key captures when the menu closes, changes screen or a
+/// game comes on screen or leaves: an edit never carries over to another view.
+fn reset_editing_on_transitions(
+    menu: Res<MenuState>,
+    view: GameView,
+    mut ui: ResMut<MenuUiState>,
+    mut host: ResMut<HostConfigStore>,
+    mut rebind: ResMut<RebindState>,
+) {
+    let now = (menu.open, menu.screen, view.live());
+    if ui.seen == Some(now) {
+        return;
+    }
+    if ui.seen.is_some() {
+        ui.stop_all_editing(&mut host);
+        ui.active_slider = None;
+        if rebind.capturing.is_some() {
+            rebind.capturing = None;
+            rebind.error = None;
+        }
+        if ui.seen.is_some_and(|(_, screen, _)| screen != now.1) {
+            ui.scroll = [0.0; Scroll::COUNT];
+        }
+        ui.dirty = true;
+    }
+    ui.seen = Some(now);
 }
 
-impl UiAction {
-    fn is_none(&self) -> bool {
-        matches!(self, UiAction::None)
-    }
-
-    /// The sound of the action once applied. Sliders are silent (a drag is a
-    /// burst; the audio faders preview themselves).
-    fn sound(&self) -> Option<UiSound> {
-        use UiAction::*;
-        match self {
-            SetFader(..) | SetLookHsv(_) => Option::None,
-            Back | BackToSettings | CancelConnect | LeaveQueue => Some(UiSound::Back),
-            SetLookColor(_) | SetLookShape(_) | SetTheme(_) | SetEffects(_)
-            | SetCameraRotation(_) | SetInterfaceScale(_) | SetOverlay(_) | SetTelemetry(_)
-            | SetMute(_) | NextPracticeMode | NextHostRoom => Some(UiSound::Toggle),
-            _ => Some(UiSound::Confirm),
+/// The caret shows for the first half of each blink period, in the accent.
+/// Its color goes through an inline style (`shell::ink`): `bevy_flair`
+/// overwrites a `TextColor` set by hand.
+fn blink_carets(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    theme: Res<Theme>,
+    mut carets: Query<(Entity, &mut Caret)>,
+) {
+    let on = (time.elapsed_secs_f64() / CARET_BLINK_SECS).fract() < 0.5;
+    for (entity, mut caret) in &mut carets {
+        if caret.on != on {
+            caret.on = on;
+            let alpha = if on { 1.0 } else { 0.0 };
+            commands
+                .entity(entity)
+                .insert(crate::shell::ink(theme.accent, alpha));
         }
     }
 }
 
-/// What a row of the built screen stands for.
-enum Cmd {
-    /// Nothing happens (a list entry).
-    Inert,
-    Do(UiAction),
-    Name,
-    Theme,
-    Effects,
-    CameraRotation,
-    InterfaceScale,
-    Overlay,
-    Telemetry,
-    Fader(Fader),
-    Mute,
-    Keys(KeyAction),
-    /// Hue, saturation or value (0 to 2).
-    Hsv(usize),
-    Preset,
-    Shape,
-}
-
-/// Colour swatches of the Look screen.
-const PRESETS: [u32; 9] = [
-    0xFF2D2D, 0xFF8A1F, 0xFFE81F, 0x3CFF3C, 0x00FFCC, 0x2D8CFF, 0xB04BFF, 0xFF4BC8, 0xFFFFFF,
-];
-
-/// The main screen's title art, drawn cell for cell.
-const LOGO: &str = include_str!("../../client/assets/ui/logo.txt");
-/// The art's shadow cells, drawn in the `shade` colour.
-const LOGO_SHADE: char = '░';
-
-/// [`LOGO`] as centred lines padded to one width (so they stay aligned): the
-/// letters in `solid`, the shadow in `shade`.
-fn logo(solid: Rgb, shade: Rgb) -> Vec<Line<'static>> {
-    let rows: Vec<&str> = LOGO.trim_end().lines().map(str::trim_end).collect();
-    let width = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
-    rows.iter()
-        .map(|row| {
-            let cells: Vec<char> = format!("{row:<width$}").chars().collect();
-            let runs = cells.chunk_by(|a, b| (*a == LOGO_SHADE) == (*b == LOGO_SHADE));
-            let spans: Vec<_> = runs
-                .map(|run| {
-                    let color = if run[0] == LOGO_SHADE { shade } else { solid };
-                    text(run.iter().collect::<String>(), color)
-                })
-                .collect();
-            Line::from(spans).centered()
-        })
-        .collect()
-}
-
-/// Everything a screen shows, borrowed from the game state.
-struct View<'a> {
-    theme: &'a Theme,
-    activity: Activity,
-    status: &'a str,
-    name: &'a str,
-    host: &'a HostPanel,
-    tutorial_error: Option<&'a str>,
-    standing: &'a Standing,
-    browser: &'a BrowserState,
-    rooms: &'a [BrowserRow],
-    config: &'a ManagerConfig,
-    effects: bool,
-    /// The camera turns with the followed rider.
-    camera_rotation: bool,
-    interface: InterfaceScale,
-    overlay: OverlayLevel,
-    telemetry: bool,
-    audio: AudioSettings,
-    /// Set when this launch exports nothing whatever the toggle says.
-    telemetry_off: Option<&'static str>,
-    bindings: &'a TurnBindings,
-    rebind: &'a RebindState,
-    look: Look,
-    hsv: Hsva,
-    now: f64,
-    params: MenuParams,
-    practice: PracticeMode,
-    host_room: HostRoom,
-}
-
-/// A screen's rows and what each one does, built together.
-#[derive(Default)]
-struct Rows {
-    rows: Vec<Row>,
-    cmds: Vec<Cmd>,
-}
-
-impl Rows {
-    fn add(&mut self, row: Row, cmd: Cmd) {
-        self.rows.push(row);
-        self.cmds.push(cmd);
-    }
-
-    fn action(&mut self, label: &str, action: UiAction) {
-        self.add(Row::action(label), Cmd::Do(action));
-    }
-
-    /// An action entry, dimmed when there is nothing it can do now.
-    fn action_if(&mut self, label: &str, action: Option<UiAction>) {
-        let row = Row::action(label).enabled(action.is_some());
-        self.add(row, Cmd::Do(action.unwrap_or(UiAction::None)));
-    }
-
-    fn done(
-        self,
-        width: u16,
-        head: Vec<Line<'static>>,
-        hole: u16,
-        foot: Vec<Line<'static>>,
-        start: usize,
-    ) -> (Screen, Vec<Cmd>) {
-        let screen = Screen {
-            title: Vec::new(),
-            width,
-            head,
-            hole,
-            rows: self.rows,
-            foot,
-            start,
-        };
-        (screen, self.cmds)
-    }
-}
-
-fn centered(s: impl Into<String>, color: Rgb) -> Line<'static> {
-    Line::from(text(s, color)).centered()
-}
-
-fn build(screen: MenuScreen, v: &View) -> (Screen, Vec<Cmd>) {
-    match screen {
-        MenuScreen::Main => main_screen(v),
-        MenuScreen::Settings => settings_screen(v),
-        MenuScreen::Look => look_screen(v),
-        MenuScreen::Audio => audio_screen(v),
-        MenuScreen::Rooms => rooms_screen(v),
-        MenuScreen::Leaderboard => leaderboard_screen(v),
-    }
-}
-
-fn main_screen(v: &View) -> (Screen, Vec<Cmd>) {
-    let t = v.theme;
-    let mut head = vec![centered(v.status, t.body)];
-    if client_core::platform::CAN_HOST
-        && let Some(line) = &v.host.line
+/// Click or drag any [`MenuSlider`] track to set its continuous value.
+/// Tracking the active slider by [`SliderTarget`] in [`MenuUiState`] keeps the
+/// drag uninterrupted even as the menu tree rebuilds beneath the cursor.
+#[allow(clippy::too_many_arguments)]
+fn drag_sliders(
+    menu: Res<MenuState>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    egui: Option<Res<EguiWantsInput>>,
+    notices: Option<Res<Notices>>,
+    mut ui: ResMut<MenuUiState>,
+    mut look: ResMut<Look>,
+    mut audio: ResMut<AudioSettings>,
+    mut sounds: MessageWriter<UiSound>,
+    sliders: Query<(&MenuSlider, &ComputedNode, &UiGlobalTransform)>,
+) {
+    if !menu.open
+        || egui.is_some_and(|e| e.wants_pointer_input())
+        || notices.as_deref().is_some_and(Notices::has_alert)
     {
-        head.push(centered(line.as_str(), t.body));
+        if ui.active_slider.take().is_some() {
+            ui.dirty = true;
+        }
+        return;
     }
-    if let Some(error) = v.tutorial_error {
-        // The whole line ("Tutorial failed: ..." or "Practice failed: ...").
-        head.push(centered(error, t.danger));
+    if !mouse.pressed(MouseButton::Left) {
+        if ui.active_slider.take().is_some() {
+            ui.dirty = true;
+        }
+        return;
     }
-    head.push(Line::default());
-
-    // Every entry always shows; the ones that cannot act now are dimmed.
-    // Escape is the way back to a game: there is no Resume entry.
-    let a = v.activity;
-    let idle = a.idle();
-    let mut b = Rows::default();
-    b.add(
-        Row::new(
-            "Name",
-            Kind::Text {
-                value: v.name.to_owned(),
-                hint: "random name".to_owned(),
-            },
-        )
-        .enabled(idle),
-        Cmd::Name,
-    );
-    let play = b.rows.len();
-    b.action_if("Play (ranked)", idle.then_some(UiAction::PlayRanked));
-    let leave = b.rows.len();
-    b.action_if("Leave", a.leave());
-    let browse = b.rows.len();
-    b.action("Server browser", UiAction::GotoRooms);
-    b.action("Leaderboard", UiAction::GotoLeaderboard);
-    let local = a.can_play_local();
-    b.action_if("Tutorial", local.then_some(UiAction::Tutorial));
-    b.action_if("Practice", local.then_some(UiAction::Practice));
-    let mode = MODES[v.practice.0 % MODES.len()].label;
-    b.action_if(
-        &format!("Practice mode: {mode}"),
-        local.then_some(UiAction::NextPracticeMode),
-    );
-    if client_core::platform::CAN_HOST {
-        b.action_if(v.host.caption, v.host.action.map(UiAction::Host));
-        let rules = v.host_room.preset().map_or("Default", |p| p.label);
-        let stopped = v.host.action == Some(HostAction::Start);
-        b.action_if(
-            &format!("Host mode: {rules}"),
-            stopped.then_some(UiAction::NextHostRoom),
-        );
-        let join = v.host.join_port.filter(|_| idle);
-        b.action_if("Join my server", join.map(UiAction::JoinMine));
-    }
-    b.action("Settings", UiAction::GotoSettings);
-    if client_core::platform::CAN_QUIT {
-        b.action("Quit game", UiAction::Quit);
-    }
-    // Over a game, start away from Leave: Escape then Enter must not leave.
-    let start = match (a.game(), idle) {
-        (true, _) => browse,
-        (false, true) => play,
-        (false, false) => leave,
+    let Some(cursor) = windows
+        .single()
+        .ok()
+        .and_then(|w| w.physical_cursor_position())
+    else {
+        return;
     };
-    let (mut screen, cmds) = b.done(v.params.narrow, head, 0, vec![], start);
-    // Over the dimmed world: the shade is halfway to the world's background.
-    screen.title = logo(t.accent, dimmed(t.accent, t.background));
-    (screen, cmds)
-}
 
-fn keys_row(side: KeyAction, title: &str, v: &View) -> Row {
-    let keys = v.bindings.keys(side);
-    let capture = |index: usize, idle: &str| {
-        if v.rebind.capturing == Some((side, index)) {
-            Opt::new("press key...")
-        } else {
-            Opt::new(idle)
-        }
+    if mouse.just_pressed(MouseButton::Left)
+        && let Some((slider, ..)) = sliders
+            .iter()
+            .find(|(_, node, at)| node.contains_point(**at, cursor))
+    {
+        ui.active_slider = Some(slider.0);
+        ui.dirty = true;
+        sounds.write(UiSound::Toggle);
+    }
+
+    let Some(target) = ui.active_slider else {
+        return;
     };
-    let mut chips: Vec<Opt> = keys
-        .iter()
-        .enumerate()
-        .map(|(i, binding)| capture(i, key_label(binding)))
-        .collect();
-    if keys.len() < MAX_KEYS_PER_ACTION {
-        chips.push(capture(keys.len(), "+"));
-    }
-    Row::new(
-        format!("{title} keys"),
-        Kind::Chips {
-            chips,
-            keys: keys.len(),
-        },
-    )
-}
-
-fn settings_screen(v: &View) -> (Screen, Vec<Cmd>) {
-    let t = v.theme;
-    let mut b = Rows::default();
-    let themes = ThemeId::ALL.map(|id| Opt::new(id.label())).into();
-    let cur = ThemeId::ALL.iter().position(|id| *id == t.id).unwrap_or(0);
-    b.add(
-        Row::new("Theme", Kind::Choice { opts: themes, cur }),
-        Cmd::Theme,
-    );
-    b.add(
-        Row::new(
-            "Particle effects",
-            Kind::Choice {
-                opts: vec![Opt::new("Off"), Opt::new("On")],
-                cur: usize::from(v.effects),
-            },
-        ),
-        Cmd::Effects,
-    );
-    b.add(
-        Row::new(
-            "Camera rotation",
-            Kind::Choice {
-                opts: vec![Opt::new("Off"), Opt::new("On")],
-                cur: usize::from(v.camera_rotation),
-            },
-        ),
-        Cmd::CameraRotation,
-    );
-    let sizes = InterfaceScale::ALL.map(|s| Opt::new(s.label())).into();
-    let cur = InterfaceScale::ALL
-        .iter()
-        .position(|s| *s == v.interface)
-        .unwrap_or(0);
-    b.add(
-        Row::new("Interface size", Kind::Choice { opts: sizes, cur }),
-        Cmd::InterfaceScale,
-    );
-    let levels = OverlayLevel::ALL.map(|l| Opt::new(l.label())).into();
-    let cur = OverlayLevel::ALL
-        .iter()
-        .position(|l| *l == v.overlay)
-        .unwrap_or(0);
-    b.add(
-        Row::new(
-            "Performance overlay (F3)",
-            Kind::Choice { opts: levels, cur },
-        ),
-        Cmd::Overlay,
-    );
-    let telemetry = Row::new(
-        "Send helpful stats to devs",
-        Kind::Choice {
-            opts: vec![Opt::new("Off"), Opt::new("On")],
-            cur: usize::from(v.telemetry),
-        },
-    )
-    .enabled(v.telemetry_off.is_none());
-    b.add(telemetry, Cmd::Telemetry);
-    b.action("What is sent", UiAction::OpenPrivacy);
-    b.add(
-        keys_row(KeyAction::Left, "Left", v),
-        Cmd::Keys(KeyAction::Left),
-    );
-    b.add(
-        keys_row(KeyAction::Right, "Right", v),
-        Cmd::Keys(KeyAction::Right),
-    );
-    b.add(
-        keys_row(KeyAction::Brake, "Brake", v),
-        Cmd::Keys(KeyAction::Brake),
-    );
-    b.action("Rider look", UiAction::GotoLook);
-    b.action("Audio", UiAction::GotoAudio);
-    b.action("Reset defaults", UiAction::ResetSettings);
-    b.action("Back", UiAction::Back);
-    let head = vec![centered("SETTINGS", t.accent), Line::default()];
-    // Why the telemetry toggle does nothing in this launch, then a rebind error.
-    let foot = v
-        .telemetry_off
-        .iter()
-        .map(|n| Line::from(text(*n, t.body)))
-        .chain(
-            v.rebind
-                .error
-                .iter()
-                .map(|e| Line::from(text(e.as_str(), t.danger))),
-        )
-        .collect();
-    b.done(v.params.wide, head, 0, foot, 0)
-}
-
-fn audio_screen(v: &View) -> (Screen, Vec<Cmd>) {
-    let mut b = Rows::default();
-    for fader in Fader::ALL {
-        let level = v.audio.level(fader);
-        b.add(
-            Row::new(
-                fader.label(),
-                Kind::Slider {
-                    frac: level.clamp(0.0, 1.0),
-                    text: format!("{:.0}%", level * 100.0),
-                },
-            ),
-            Cmd::Fader(fader),
-        );
-    }
-    b.add(
-        Row::new(
-            "Mute (F8)",
-            Kind::Choice {
-                opts: vec![Opt::new("Off"), Opt::new("On")],
-                cur: usize::from(v.audio.muted),
-            },
-        ),
-        Cmd::Mute,
-    );
-    b.action("Reset defaults", UiAction::ResetAudio);
-    b.action("Back", UiAction::BackToSettings);
-    let head = vec![centered("AUDIO", v.theme.accent), Line::default()];
-    b.done(v.params.wide, head, 0, vec![], 0)
-}
-
-fn look_screen(v: &View) -> (Screen, Vec<Cmd>) {
-    let t = v.theme;
-    let mut b = Rows::default();
-    let hsv = v.hsv;
-    let slider = |label: &str, frac: f32, shown: f32, unit: &str| {
-        Row::new(
-            label,
-            Kind::Slider {
-                frac: frac.clamp(0.0, 1.0),
-                text: format!("{shown:.0}{unit}"),
-            },
-        )
+    let Some((_, node, at)) = sliders.iter().find(|(s, ..)| s.0 == target) else {
+        return;
     };
-    b.add(slider("Hue", hsv.hue / 360.0, hsv.hue, ""), Cmd::Hsv(0));
-    b.add(
-        slider("Saturation", hsv.saturation, hsv.saturation * 100.0, "%"),
-        Cmd::Hsv(1),
-    );
-    b.add(
-        slider("Value", hsv.value, hsv.value * 100.0, "%"),
-        Cmd::Hsv(2),
-    );
-    let swatches = PRESETS.map(|c| Opt::colored("██", Rgb::from_u32(c))).into();
-    // A colour that is no preset leaves no swatch marked (`cur` out of range).
-    let cur = PRESETS
-        .iter()
-        .position(|c| *c == v.look.color)
-        .unwrap_or(usize::MAX);
-    b.add(
-        Row::new(
-            "Colour",
-            Kind::Choice {
-                opts: swatches,
-                cur,
-            },
-        ),
-        Cmd::Preset,
-    );
-    let shapes = RiderShape::ALL.map(|s| Opt::new(s.label())).into();
-    let cur = RiderShape::ALL
-        .iter()
-        .position(|s| *s == v.look.shape)
-        .unwrap_or(0);
-    b.add(
-        Row::new("Shape", Kind::Choice { opts: shapes, cur }),
-        Cmd::Shape,
-    );
-    b.action("Randomize", UiAction::RandomizeLook);
-    b.action("Back", UiAction::BackToSettings);
-    let head = vec![centered("RIDER LOOK", t.accent), Line::default()];
-    b.done(v.params.wide, head, v.params.preview_rows, vec![], 0)
-}
+    let width = node.size().x;
+    if width <= 1.0 {
+        return;
+    }
+    let left = at.translation.x - width * 0.5;
+    let frac = ((cursor.x - left) / width).clamp(0.0, 1.0);
 
-fn rooms_screen(v: &View) -> (Screen, Vec<Cmd>) {
-    let t = v.theme;
-    let mut head = vec![
-        centered("SERVERS", t.accent),
-        centered(v.config.base_url.as_str(), t.body),
-    ];
-    match v.browser.status {
-        FetchStatus::Loading => head.push(centered("Loading rooms...", t.body)),
-        FetchStatus::Loaded => {
-            let count = v.browser.rows.len();
-            let noun = if count == 1 { "room" } else { "rooms" };
-            let line = match v.browser.last_updated {
-                Some(updated) => format!(
-                    "{count} {noun} - updated {:.0}s ago",
-                    (v.now - updated).max(0.0)
-                ),
-                None => format!("{count} {noun}"),
-            };
-            head.push(centered(line, t.body));
-        }
-        FetchStatus::Failed => head.push(centered(
-            v.browser.error.as_deref().unwrap_or("Room fetch failed."),
-            t.danger,
-        )),
-    }
-    if v.browser.status == FetchStatus::Loaded && v.rooms.iter().all(|row| row.is_local) {
-        // Local-only rows mean either an empty manager or one holding just our
-        // own server (deduped): say which, so registration reads as success.
-        let empty = if v.browser.manager_total == 0 {
-            "No rooms found. Start a server or check the manager URL."
-        } else {
-            "Your server is registered - it is listed below as Localhost."
-        };
-        head.push(centered(empty, t.body));
-    }
-    head.push(Line::default());
-
-    let mut b = Rows::default();
-    b.add(
-        Row::action("Refresh").enabled(v.browser.status != FetchStatus::Loading),
-        Cmd::Do(UiAction::Refresh),
-    );
-    b.action("Back", UiAction::Back);
-    let mut start = 0;
-    for row in v.rooms {
-        let room = &row.room;
-        let full = room.is_full();
-        let bots = match room.bot_count {
-            0 => String::new(),
-            n => format!("+{n} bots"),
-        };
-        let label = format!(
-            "{:<18.18} {:<6} {:>2}/{:<2} {:<9} {}:{}",
-            room.display_name,
-            if room.ranked { "RANKED" } else { "" },
-            room.player_count,
-            room.max_players,
-            bots,
-            room.host,
-            row.play_port()
-        );
-        // Pinned local row reads as the default; connecting still takes one
-        // explicit Enter. A room that cannot be joined stays selectable so its
-        // reason shows under the list, but does nothing.
-        let (reason, cmd) = match (&row.endpoint, &row.problem) {
-            (_, Some(problem)) => (Some(problem.as_str()), Cmd::Inert),
-            (None, None) => (Some("No address to connect to."), Cmd::Inert),
-            (Some(_), None) if full => (Some("Room is full."), Cmd::Inert),
-            (Some(_), None) if !v.activity.idle() => (Some("Not available now."), Cmd::Inert),
-            (Some(endpoint), None) => (
-                None,
-                Cmd::Do(if room.ranked {
-                    UiAction::ConnectRanked(endpoint.clone(), room.id.clone())
-                } else {
-                    UiAction::ConnectRoom(endpoint.clone())
-                }),
-            ),
-        };
-        let mut item = Row::action(label);
-        item = match reason {
-            Some(reason) => item.color(dimmed(t.body, t.panel_fill)).note(reason),
-            None if row.is_local => item.color(t.accent),
-            None => item,
-        };
-        if start == 0 && reason.is_none() {
-            start = b.rows.len();
-        }
-        b.add(item, cmd);
-    }
-    b.done(v.params.wide, head, 0, vec![], start)
-}
-
-fn leaderboard_screen(v: &View) -> (Screen, Vec<Cmd>) {
-    let t = v.theme;
-    let standing = v.standing;
-    let rating = standing.me.as_ref().map(|me| me.summary());
-    let mut head = vec![
-        centered("LEADERBOARD", t.accent),
-        centered(
-            rating
-                .as_deref()
-                .unwrap_or("Play a ranked server to get a rating."),
-            t.body,
-        ),
-    ];
-    if let Some(error) = &standing.error {
-        head.push(centered(error.as_str(), t.danger));
-    } else if standing.loading() {
-        head.push(centered("Loading...", t.body));
-    }
-    head.push(Line::default());
-    let mut b = Rows::default();
-    b.add(
-        Row::action("Refresh").enabled(!standing.loading()),
-        Cmd::Do(UiAction::RefreshBoard),
-    );
-    b.action("Back", UiAction::Back);
-    for row in &standing.board {
-        let bot = if row.kind == "bot" { " (bot)" } else { "" };
-        let label = format!(
-            "#{:<3} {:>5.0}  {}{bot}",
-            row.rank, row.rating, row.display_name
-        );
-        b.add(Row::action(label).color(t.body), Cmd::Inert);
-    }
-    b.done(v.params.narrow, head, 0, vec![], 0)
-}
-
-/// The change an [`Act`] on row `cmd` asks for.
-fn resolve(cmd: &Cmd, act: Act, hsv: Hsva) -> UiAction {
-    match (cmd, act) {
-        (Cmd::Do(action), Act::Press(..)) => action.clone(),
-        (Cmd::Keys(side), Act::Press(_, chip)) => UiAction::StartCapture(*side, chip),
-        (Cmd::Keys(side), Act::Remove(_, chip)) => UiAction::RemoveKey(*side, chip),
-        (Cmd::Theme, Act::Pick(_, k)) => UiAction::SetTheme(ThemeId::ALL[k]),
-        (Cmd::Effects, Act::Pick(_, k)) => UiAction::SetEffects(k == 1),
-        (Cmd::CameraRotation, Act::Pick(_, k)) => UiAction::SetCameraRotation(k == 1),
-        (Cmd::InterfaceScale, Act::Pick(_, k)) => {
-            UiAction::SetInterfaceScale(InterfaceScale::ALL[k])
-        }
-        (Cmd::Overlay, Act::Pick(_, k)) => UiAction::SetOverlay(OverlayLevel::ALL[k]),
-        (Cmd::Telemetry, Act::Pick(_, k)) => UiAction::SetTelemetry(k == 1),
-        (Cmd::Fader(fader), Act::Slide(_, f)) => UiAction::SetFader(*fader, f),
-        (Cmd::Mute, Act::Pick(_, k)) => UiAction::SetMute(k == 1),
-        (Cmd::Preset, Act::Pick(_, k)) => UiAction::SetLookColor(PRESETS[k]),
-        (Cmd::Shape, Act::Pick(_, k)) => UiAction::SetLookShape(RiderShape::ALL[k]),
-        (Cmd::Hsv(part), Act::Slide(_, f)) => {
-            let mut hsv = hsv;
-            match part {
-                0 => hsv.hue = f * 360.0,
-                1 => hsv.saturation = f,
-                _ => hsv.value = f,
+    match target {
+        SliderTarget::Hsv(channel) => {
+            let mut hsv = sync_hsv(&mut ui.hsv, look.color);
+            match channel {
+                0 => hsv.hue = (frac * 360.0).clamp(0.0, 360.0),
+                1 => hsv.saturation = frac,
+                _ => hsv.value = frac,
             }
-            UiAction::SetLookHsv(hsv)
+            ui.hsv = Some(hsv);
+            let color = pack_hsv(hsv);
+            look.set_if_neq(Look { color, ..*look });
         }
-        _ => UiAction::None,
-    }
-}
-
-fn pack(hsv: Hsva) -> u32 {
-    let [r, g, b, _] = Srgba::from(hsv).to_u8_array();
-    u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-}
-
-/// The colour as hue, saturation and value. The sliders keep their own copy,
-/// because a grey or black colour has no hue to give back: it is only taken
-/// from the colour when something else (a swatch, Randomize) changed it.
-fn sync_hsv(kept: &mut Option<Hsva>, color: u32) -> Hsva {
-    match kept {
-        Some(hsv) if pack(*hsv) == color => *hsv,
-        _ => {
-            let [r, g, b] = [16, 8, 0].map(|shift| (color >> shift & 0xFF) as u8);
-            *kept.insert(Hsva::from(Srgba::rgb_u8(r, g, b)))
-        }
-    }
-}
-
-/// A typed key into the name: `true` when it ends the edit.
-fn type_into(name: &mut String, key: &Key, typed: Option<&str>) -> bool {
-    match key {
-        Key::Enter => return true,
-        Key::Backspace => {
-            name.pop();
-        }
-        _ => {
-            for c in typed.unwrap_or_default().chars() {
-                if !c.is_control() && name.chars().count() < MAX_NAME_CHARS {
-                    name.push(c);
-                }
+        SliderTarget::Fader(fader) => {
+            if (audio.level(fader) - frac).abs() > 1e-4 {
+                audio.set_level(fader, frac);
             }
         }
     }
-    false
 }
 
-fn nav_of(key: &Key) -> Option<Nav> {
-    Some(match key {
-        Key::ArrowUp => Nav::Up,
-        Key::ArrowDown => Nav::Down,
-        Key::ArrowLeft => Nav::Left,
-        Key::ArrowRight => Nav::Right,
-        Key::Enter => Nav::Enter,
-        Key::Delete | Key::Backspace => Nav::Delete,
-        _ => return None,
-    })
+/// Mouse wheel: scroll the innermost [`Scroll`] area under the cursor, within
+/// its content.
+fn scroll_menu(
+    menu: Res<MenuState>,
+    mut wheel: MessageReader<MouseWheel>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    egui: Option<Res<EguiWantsInput>>,
+    mut ui: ResMut<MenuUiState>,
+    mut areas: Query<(
+        &Scroll,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &mut ScrollPosition,
+    )>,
+) {
+    let lines: f32 = wheel
+        .read()
+        .map(|ev| match ev.unit {
+            MouseScrollUnit::Line => ev.y * SCROLL_LINE_PX,
+            MouseScrollUnit::Pixel => ev.y,
+        })
+        .sum();
+    if lines == 0.0 || !menu.open || egui.is_some_and(|e| e.wants_pointer_input()) {
+        return;
+    }
+    let Some(cursor) = windows
+        .single()
+        .ok()
+        .and_then(|w| w.physical_cursor_position())
+    else {
+        return;
+    };
+    // The innermost area is the smallest one that holds the cursor.
+    let hit = areas
+        .iter_mut()
+        .filter(|(_, node, at, _)| node.contains_point(**at, cursor))
+        .min_by(|a, b| {
+            let area = |n: &ComputedNode| n.size().x * n.size().y;
+            area(a.1).total_cmp(&area(b.1))
+        });
+    let Some((area, node, _, mut position)) = hit else {
+        return;
+    };
+    let max = ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);
+    let next = (position.y - lines).clamp(0.0, max);
+    if position.y != next {
+        position.y = next;
+    }
+    ui.scroll[*area as usize] = next;
 }
 
-/// The state the menu reads and changes (grouped to stay under Bevy's system
-/// parameter limit).
+fn load_saved_host_configs(dir: Res<HostRoomsDir>, mut store: ResMut<HostConfigStore>) {
+    store.load_from_dir(dir.0.as_ref());
+}
+
 #[derive(SystemParam)]
-pub struct Ctx<'w> {
+struct Ctx<'w> {
     session: ResMut<'w, Session>,
     bindings: ResMut<'w, TurnBindings>,
     name: ResMut<'w, PlayerName>,
@@ -858,36 +533,22 @@ pub struct Ctx<'w> {
     interface: ResMut<'w, InterfaceScale>,
     overlay: ResMut<'w, OverlayLevel>,
     telemetry: ResMut<'w, TelemetryChoice>,
-    audio: ResMut<'w, AudioSettings>,
-    export: Option<Res<'w, TelemetryExport>>,
+    telemetry_export: Res<'w, TelemetryExport>,
     look: ResMut<'w, Look>,
+    audio: ResMut<'w, AudioSettings>,
     browser: ResMut<'w, BrowserState>,
     config: Res<'w, ManagerConfig>,
-    servers: Res<'w, LocalServers>,
-    host: Res<'w, HostView>,
+    local_servers: Res<'w, LocalServers>,
+    host: Option<Res<'w, HostView>>,
     host_cmd: MessageWriter<'w, HostCommand>,
-    preview_viewport: ResMut<'w, LookPreviewViewport>,
+    host_store: ResMut<'w, HostConfigStore>,
+    host_dir: Res<'w, HostRoomsDir>,
+    ranked: ResMut<'w, RankedJoin>,
+    accounts: Res<'w, Accounts>,
+    standing: ResMut<'w, Standing>,
+    local: Option<Res<'w, LocalKind>>,
     rate: Option<Res<'w, shared::TickRate>>,
     tutorial: Res<'w, TutorialState>,
-    local: Option<Res<'w, LocalKind>>,
-    ranked: ResMut<'w, RankedJoin>,
-    standing: ResMut<'w, Standing>,
-    accounts: Res<'w, Accounts>,
-    params: Res<'w, MenuParams>,
-    practice: ResMut<'w, PracticeMode>,
-    host_room: ResMut<'w, HostRoom>,
-}
-
-/// What `menu_frame` remembers between frames.
-#[derive(Default)]
-pub struct Memory {
-    /// The screen the selection belongs to; `None` while the menu is closed.
-    screen: Option<MenuScreen>,
-    hsv: Option<Hsva>,
-    /// A rebind capture was on last frame, so this frame's keys were its own.
-    capturing: bool,
-    /// Where the title effect runs; it restarts when the title moves.
-    title: Option<ratatui::layout::Rect>,
 }
 
 impl Ctx<'_> {
@@ -899,240 +560,262 @@ impl Ctx<'_> {
         }
     }
 
-    fn build(&self, screen: MenuScreen, hsv: &mut Option<Hsva>, now: f64) -> (Screen, Vec<Cmd>) {
-        let rooms = if screen == MenuScreen::Rooms {
-            browser::merge_rows(browser::local_rows(&self.servers), &self.browser.rows)
-        } else {
-            Vec::new()
-        };
-        let host = self.host.panel();
-        let view = View {
-            theme: &self.theme,
-            activity: self.activity(),
-            status: &self.session.status,
-            name: &self.name.0,
-            host: &host,
-            tutorial_error: self.tutorial.error(),
-            standing: &self.standing,
-            browser: &self.browser,
-            rooms: &rooms,
-            config: &self.config,
-            effects: self.fx.enabled,
-            camera_rotation: self.camera.rotate,
-            interface: *self.interface,
-            overlay: *self.overlay,
-            telemetry: self.telemetry.0,
-            audio: *self.audio,
-            telemetry_off: self
-                .export
-                .as_deref()
-                .and_then(TelemetryExport::off_reason)
-                .map(OffReason::note),
-            bindings: &self.bindings,
-            rebind: &self.rebind,
-            look: *self.look,
-            hsv: sync_hsv(hsv, self.look.color),
-            now,
-            params: *self.params,
-            practice: *self.practice,
-            host_room: *self.host_room,
-        };
-        build(screen, &view)
+    fn host_view(&self) -> HostView {
+        self.host.as_deref().cloned().unwrap_or_default()
     }
 }
 
-/// Keys, pointer and drawing of the open menu.
-// Bevy injects each resource as its own parameter; the count is structural.
-pub fn menu_frame(
+fn can_host() -> bool {
+    cfg!(not(target_family = "wasm"))
+}
+
+fn can_quit() -> bool {
+    cfg!(not(target_family = "wasm"))
+}
+
+fn top_tabs() -> Vec<MenuScreen> {
+    let mut tabs = vec![MenuScreen::Main, MenuScreen::Rooms];
+    if can_host() {
+        tabs.push(MenuScreen::Host);
+    }
+    tabs.push(MenuScreen::Leaderboard);
+    tabs.push(MenuScreen::Look);
+    tabs
+}
+
+/// Handle keyboard shortcuts, text/TOML editing, key-rebind capture, and
+/// `bevy_ui` button clicks.
+fn menu_keyboard_and_clicks(
     mut commands: Commands,
     mut menu: ResMut<MenuState>,
+    mut ui: ResMut<MenuUiState>,
     mut ctx: Ctx,
-    mut focus: ResMut<Focus>,
-    mut tui: ResMut<Tui>,
-    mut fx: ResMut<Effects>,
     mut key_events: MessageReader<KeyboardInput>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    touches: Res<Touches>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Query<(&Interaction, &MenuButtonAction), Changed<Interaction>>,
     egui: Option<Res<EguiWantsInput>>,
-    window: Query<&Window, With<PrimaryWindow>>,
-    time: Res<Time<Real>>,
+    notices: Option<Res<Notices>>,
     mut auto: Option<ResMut<AutoConnect>>,
-    mut memory: Local<Memory>,
     mut sounds: MessageWriter<UiSound>,
+    time: Res<Time>,
 ) {
-    // Read even when closed, so old keys do not pile up for the next opening.
-    let events: Vec<KeyboardInput> = key_events.read().cloned().collect();
-    // An edit that ended on a blank name (Enter, Escape, a click away, the
-    // menu closing) gets a new random one.
-    if !focus.editing && ctx.name.is_blank() {
-        *ctx.name = PlayerName::default();
-    }
-    focus.hole = None;
-    focus.params = *ctx.params;
-    if !menu.open {
-        if ctx.preview_viewport.0.is_some() {
-            ctx.preview_viewport.0 = None;
-        }
-        if memory.title.take().is_some() {
-            fx.stop(Slot::Title);
-        }
-        memory.screen = None;
-        memory.capturing = false;
-        focus.editing = false;
-        // Keep the cursor current, so the first open frame is not "movement".
-        focus.cursor = window
-            .single()
-            .ok()
-            .and_then(|w| w.cursor_position().map(|p| p * w.scale_factor()));
+    if !menu.open || notices.as_deref().is_some_and(Notices::has_alert) {
+        key_events.clear();
         return;
     }
-    let now = time.elapsed_secs_f64();
-    let Memory {
-        screen: seen,
-        hsv,
-        capturing,
-        title,
-    } = &mut *memory;
-    let (screen, cmds) = ctx.build(menu.screen, hsv, now);
-    if *seen != Some(menu.screen) {
-        focus.reset(screen.start);
-        *seen = Some(menu.screen);
-        fx.start(Slot::Screen, tui.area());
-    }
-    focus.settle(&screen.rows);
-    if !ctx.activity().idle() {
-        focus.editing = false;
-    }
-    let was = (focus.sel, focus.chip);
 
-    let mut acts = Vec::new();
-    // The key that ends a rebind capture is that capture's, not the menu's.
-    if !(ctx.rebind.capturing.is_some() || *capturing) {
-        for ev in events.iter().filter(|e| e.state.is_pressed()) {
-            if focus.editing {
-                let mut name = ctx.name.0.clone();
-                if type_into(&mut name, &ev.logical_key, ev.text.as_deref()) {
-                    focus.editing = false;
+    let now = time.elapsed_secs_f64();
+    let egui_keys = egui.as_deref().is_some_and(|e| e.wants_keyboard_input());
+    let egui_ptr = egui.as_deref().is_some_and(|e| e.wants_pointer_input());
+
+    // 1. Key-rebind capture takes priority over all other keys.
+    if let Some((side, idx)) = ctx.rebind.capturing {
+        if !egui_keys {
+            for ev in key_events.read() {
+                if !ev.state.is_pressed() || ev.repeat {
+                    continue;
                 }
-                if name != ctx.name.0 {
-                    ctx.name.0 = name;
+                if ev.key_code == KeyCode::Escape {
+                    continue;
                 }
-            } else if let Some(nav) = nav_of(&ev.logical_key) {
-                if !(ev.repeat && nav == Nav::Enter) {
-                    acts.push(focus.key(&screen.rows, nav));
-                }
-            } else if let Some(typed) = ev
-                .text
-                .as_deref()
-                .filter(|t| t.chars().all(|c| !c.is_control()))
-            {
-                // A printable key on the name field starts the edit.
-                let on_text = screen
-                    .rows
-                    .get(focus.sel)
-                    .is_some_and(|r| r.enabled && matches!(r.kind, Kind::Text { .. }));
-                if on_text && !typed.is_empty() {
-                    focus.editing = true;
-                    let mut name = ctx.name.0.clone();
-                    type_into(&mut name, &ev.logical_key, Some(typed));
-                    if name != ctx.name.0 {
-                        ctx.name.0 = name;
+                match ctx
+                    .bindings
+                    .apply_capture(side, idx, ev.key_code, &ev.logical_key)
+                {
+                    Ok(()) => {
+                        ctx.rebind.capturing = None;
+                        ctx.rebind.error = None;
+                        sounds.write(UiSound::Confirm);
                     }
+                    Err(err) => {
+                        ctx.rebind.error = Some(err.to_owned());
+                    }
+                }
+                ui.dirty = true;
+                break;
+            }
+        }
+        return;
+    }
+
+    // 2. Active text input (Player Name, Host Save Name, or Multiline TOML).
+    if ui.any_text_editing(&ctx.host_store) {
+        if !egui_keys {
+            for ev in key_events.read() {
+                if !ev.state.is_pressed() {
+                    continue;
+                }
+                if ui.editing_name {
+                    match &ev.logical_key {
+                        Key::Enter => ui.editing_name = false,
+                        Key::Backspace => {
+                            ctx.name.0.pop();
+                        }
+                        _ => {
+                            for ch in ev.text.as_deref().unwrap_or_default().chars() {
+                                if !ch.is_control() && ctx.name.0.chars().count() < MAX_NAME_CHARS {
+                                    ctx.name.0.push(ch);
+                                }
+                            }
+                        }
+                    }
+                    ui.dirty = true;
+                } else if ctx.host_store.editing_save_name {
+                    match &ev.logical_key {
+                        Key::Enter => ctx.host_store.editing_save_name = false,
+                        Key::Backspace => {
+                            ctx.host_store.save_name.pop();
+                        }
+                        _ => {
+                            for ch in ev.text.as_deref().unwrap_or_default().chars() {
+                                if !ch.is_control() && ctx.host_store.save_name.len() < 32 {
+                                    ctx.host_store.save_name.push(ch);
+                                }
+                            }
+                        }
+                    }
+                    ui.dirty = true;
+                } else if ctx.host_store.editing_toml {
+                    match &ev.logical_key {
+                        Key::Enter => {
+                            ctx.host_store.editor_text.push('\n');
+                            ctx.host_store.revalidate();
+                        }
+                        Key::Backspace => {
+                            ctx.host_store.editor_text.pop();
+                            ctx.host_store.revalidate();
+                        }
+                        Key::Tab => {
+                            ctx.host_store.editor_text.push_str("  ");
+                            ctx.host_store.revalidate();
+                        }
+                        _ => {
+                            for ch in ev.text.as_deref().unwrap_or_default().chars() {
+                                if !ch.is_control() {
+                                    ctx.host_store.editor_text.push(ch);
+                                }
+                            }
+                            ctx.host_store.revalidate();
+                        }
+                    }
+                    ui.dirty = true;
                 }
             }
         }
-    }
-
-    if let Ok(window) = window.single() {
-        let tap = touches.iter_just_pressed().next().map(|t| t.position());
-        let cursor = tap
-            .or(window.cursor_position())
-            .map(|p| p * window.scale_factor());
-        let moved = cursor != focus.cursor;
-        focus.cursor = cursor;
-        // The absorb clears clicks, not the cursor: hovering an egui window
-        // must not move the selection under it.
-        if !egui.is_some_and(|e| e.wants_pointer_input()) {
-            let click = mouse.just_pressed(MouseButton::Left) || tap.is_some();
-            let held = mouse.pressed(MouseButton::Left);
-            let cell = cursor.and_then(|px| tui.cell_at(px));
-            acts.push(focus.pointer(&screen.rows, cell, moved, click, held));
+    } else if !egui_keys {
+        // 3. Global tab navigation (`Q` / `E`) when not editing text.
+        key_events.clear();
+        let tabs = top_tabs();
+        if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
+            let dir = if keys.just_pressed(KeyCode::KeyE) {
+                1isize
+            } else {
+                -1isize
+            };
+            let cur = tabs.iter().position(|t| *t == menu.screen).unwrap_or(0) as isize;
+            let next = tabs[(cur + dir).rem_euclid(tabs.len() as isize) as usize];
+            apply_action(
+                UiAction::SwitchScreen(next),
+                &mut ctx,
+                &mut menu,
+                &mut ui,
+                &mut commands,
+                &mut sounds,
+                auto.as_deref_mut(),
+                now,
+            );
         }
     }
 
-    for act in acts {
-        let Some(cmd) = act.row().and_then(|row| cmds.get(row)) else {
-            continue;
-        };
-        let action = resolve(cmd, act, sync_hsv(hsv, ctx.look.color));
-        if action.is_none() {
-            continue;
-        }
-        // Whatever the player does by hand takes over from CITRONAD_AUTOCONNECT.
-        if let Some(auto) = auto.as_mut() {
-            auto.disarm();
-        }
-        let before = menu.screen;
-        sounds.write_batch(action.sound());
-        apply(action, &mut ctx, &mut menu, &mut commands, hsv, now);
-        if menu.screen != before || !menu.open {
-            break;
-        }
-    }
-
-    *capturing = ctx.rebind.capturing.is_some();
-    if !menu.open {
-        if ctx.preview_viewport.0.is_some() {
-            ctx.preview_viewport.0 = None;
-        }
-        return;
-    }
-    if (focus.sel, focus.chip) != was {
-        sounds.write(UiSound::Move);
-    }
-    let (screen, _) = ctx.build(menu.screen, hsv, now);
-    if *seen != Some(menu.screen) {
-        focus.reset(screen.start);
-        *seen = Some(menu.screen);
-        fx.start(Slot::Screen, tui.area());
-    }
-    focus.settle(&screen.rows);
-    let blink = ((now * 4.0) as u64).is_multiple_of(2);
-    draw_screen(&mut tui.buf, &ctx.theme, &screen, &mut focus, blink);
-    let hole = focus
-        .hole
-        .and_then(|hole| tui.pixel_rect(hole))
-        .filter(|(_, size)| size.x > 0 && size.y > 0);
-    if ctx.preview_viewport.0 != hole {
-        ctx.preview_viewport.0 = hole;
-    }
-    if focus.title != *title {
-        *title = focus.title;
-        match *title {
-            Some(at) => fx.start(Slot::Title, at),
-            None => fx.stop(Slot::Title),
+    // 4. Button clicks from `bevy_ui`.
+    if !egui_ptr {
+        for (interaction, btn) in &buttons {
+            if *interaction == Interaction::Pressed && btn.enabled {
+                apply_action(
+                    btn.action.clone(),
+                    &mut ctx,
+                    &mut menu,
+                    &mut ui,
+                    &mut commands,
+                    &mut sounds,
+                    auto.as_deref_mut(),
+                    now,
+                );
+                break;
+            }
         }
     }
 }
 
-fn apply(
+fn apply_action(
     action: UiAction,
     ctx: &mut Ctx,
     menu: &mut MenuState,
+    ui: &mut MenuUiState,
     commands: &mut Commands,
-    hsv: &mut Option<Hsva>,
+    sounds: &mut MessageWriter<UiSound>,
+    auto: Option<&mut AutoConnect>,
     now: f64,
 ) {
-    // The rows are off when these fail; the checks guard a same-frame change.
+    if matches!(action, UiAction::None) {
+        return;
+    }
+    if let Some(auto) = auto {
+        auto.disarm();
+    }
+    if let Some(sound) = action.sound() {
+        sounds.write(sound);
+    }
+    // Using any other control ends the text edit in progress.
+    if !matches!(
+        action,
+        UiAction::ToggleEditName | UiAction::ToggleEditToml | UiAction::ToggleEditSaveName
+    ) {
+        ui.stop_all_editing(&mut ctx.host_store);
+    }
+
     let activity = ctx.activity();
     let (idle, local_ok) = (activity.idle(), activity.can_play_local());
-    // An action taken while the field is still blank (a click on Play).
-    if ctx.name.is_blank() {
+    if ctx.name.is_blank() && !matches!(action, UiAction::ToggleEditName) {
         *ctx.name = PlayerName::default();
     }
     let join_name = sanitize_name(&ctx.name.0);
+
     match action {
         UiAction::None => {}
+        UiAction::SwitchScreen(target) => {
+            ui.stop_all_editing(&mut ctx.host_store);
+            menu.screen = target;
+            if target == MenuScreen::Rooms {
+                ctx.browser.request_refresh(&ctx.config);
+            } else if target == MenuScreen::Leaderboard {
+                ctx.standing.refresh(&ctx.config, &ctx.accounts);
+            }
+        }
+        UiAction::SwitchSettingsTab(tab) => {
+            ui.settings_tab = tab;
+        }
+        UiAction::PlayRanked => {
+            if idle {
+                menu.block_this_frame = true;
+                let exclude = if ctx.session.join_rejected() {
+                    ctx.ranked.last_placed.iter().cloned().collect()
+                } else {
+                    Vec::new()
+                };
+                ctx.session.status = "Finding a ranked server...".into();
+                ctx.ranked
+                    .start_play(exclude, join_name, &ctx.config, &ctx.accounts, now);
+            }
+        }
+        UiAction::LeaveQueue => {
+            ctx.ranked.cancel();
+            ctx.session.status = IDLE_STATUS.into();
+        }
+        UiAction::LeaveLocal => {
+            menu.screen = MenuScreen::Main;
+            commands.trigger(StopLocalGame);
+        }
         UiAction::CancelConnect => {
             menu.block_this_frame = true;
             ctx.session.disconnect(IDLE_STATUS);
@@ -1142,72 +825,36 @@ fn apply(
             ctx.session.disconnect("Disconnected from server.");
         }
         UiAction::Quit => ctx.session.request_quit(now),
-        UiAction::GotoSettings => menu.screen = MenuScreen::Settings,
-        UiAction::GotoRooms => {
-            menu.screen = MenuScreen::Rooms;
-            ctx.browser.request_refresh(&ctx.config);
-        }
-        UiAction::GotoLeaderboard => menu.screen = MenuScreen::Leaderboard,
-        UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
-        UiAction::Refresh => ctx.browser.request_refresh(&ctx.config),
-        UiAction::ConnectRoom(endpoint) => {
-            if idle {
-                menu.screen = MenuScreen::Main;
-                menu.block_this_frame = true;
-                ctx.session.connect(endpoint, &join_name, now, commands);
-            }
-        }
-        UiAction::Host(HostAction::Start) => {
-            let hz = ctx
-                .rate
-                .as_deref()
-                .map_or(shared::TICK_HZ, |rate| rate.hz());
-            let room = ctx.host_room.preset().map(|p| p.text);
-            ctx.host_cmd.write(HostCommand::Start { hz, room });
-        }
-        UiAction::Host(HostAction::Stop) => {
-            ctx.host_cmd.write(HostCommand::Stop);
-        }
-        UiAction::JoinMine(port) => {
-            if idle {
-                menu.screen = MenuScreen::Main;
-                menu.block_this_frame = true;
-                ctx.host_cmd.write(HostCommand::JoinedOwn);
-                let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
-                ctx.session.connect(addr, &join_name, now, commands);
-            }
-        }
         UiAction::Tutorial => {
             if local_ok {
                 menu.block_this_frame = true;
-                // Queued; the menu closes once the game is on screen.
                 TutorialState::start(commands);
             }
         }
         UiAction::Practice => {
             if local_ok {
                 menu.block_this_frame = true;
-                let hz = ctx
-                    .rate
-                    .as_deref()
-                    .map_or(shared::TICK_HZ, |rate| rate.hz());
-                let room = MODES[ctx.practice.0 % MODES.len()].text;
+                let hz = ctx.rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
+                let room = MODES[ui.practice_mode % MODES.len()].text;
                 TutorialState::start_practice(commands, room, hz);
             }
         }
-        UiAction::NextPracticeMode => {
-            ctx.practice.0 = (ctx.practice.0 + 1) % MODES.len();
+        UiAction::SelectPracticeMode(idx) => {
+            ui.practice_mode = idx % MODES.len();
         }
-        UiAction::NextHostRoom => {
-            ctx.host_room.0 = (ctx.host_room.0 + 1) % MODES.len();
+        UiAction::ToggleEditName => {
+            let next = !ui.editing_name;
+            ui.stop_all_editing(&mut ctx.host_store);
+            ui.editing_name = next;
         }
-        UiAction::LeaveQueue => {
-            ctx.ranked.cancel();
-            ctx.session.status = IDLE_STATUS.into();
-        }
-        UiAction::LeaveLocal => {
-            menu.screen = MenuScreen::Main;
-            commands.trigger(StopLocalGame);
+        UiAction::RefreshRooms => ctx.browser.request_refresh(&ctx.config),
+        UiAction::SelectRoom(idx) => ui.selected_room = idx,
+        UiAction::ConnectRoom(endpoint) => {
+            if idle {
+                menu.screen = MenuScreen::Main;
+                menu.block_this_frame = true;
+                ctx.session.connect(endpoint, &join_name, now, commands);
+            }
         }
         UiAction::ConnectRanked(endpoint, room_id) => {
             if idle {
@@ -1224,53 +871,67 @@ fn apply(
                 );
             }
         }
-        UiAction::PlayRanked => {
-            if idle {
-                menu.block_this_frame = true;
-                // After a refusal (full, bad ticket), ask for a different room.
-                let exclude = if ctx.session.join_rejected() {
-                    ctx.ranked.last_placed.iter().cloned().collect()
-                } else {
-                    Vec::new()
-                };
-                ctx.session.status = "Finding a ranked server...".into();
-                ctx.ranked
-                    .start_play(exclude, join_name, &ctx.config, &ctx.accounts, now);
+        UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
+        UiAction::SelectHostEntry(sel) => {
+            ui.editing_name = false;
+            ctx.host_store.select(sel);
+        }
+        UiAction::HostStart => {
+            let hz = ctx.rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
+            match ctx.host_store.room_for_start(hz) {
+                Ok(room) => {
+                    ctx.host_store.feedback = None;
+                    ctx.host_cmd.write(HostCommand::Start { hz, room });
+                }
+                Err(err) => {
+                    ctx.host_store.validation_error = Some(err);
+                }
             }
         }
-        UiAction::Back => menu.screen = MenuScreen::Main,
-        UiAction::GotoLook => menu.screen = MenuScreen::Look,
-        UiAction::GotoAudio => menu.screen = MenuScreen::Audio,
-        UiAction::BackToSettings => menu.screen = MenuScreen::Settings,
-        // Equality guards: a write marks `Look` changed, which sends and saves.
+        UiAction::HostStop => {
+            ctx.host_cmd.write(HostCommand::Stop);
+        }
+        UiAction::JoinMine(port) => {
+            if idle {
+                menu.screen = MenuScreen::Main;
+                menu.block_this_frame = true;
+                ctx.host_cmd.write(HostCommand::JoinedOwn);
+                let addr = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port));
+                ctx.session.connect(addr, &join_name, now, commands);
+            }
+        }
+        UiAction::ToggleEditToml => {
+            let next = !ctx.host_store.editing_toml;
+            ui.stop_all_editing(&mut ctx.host_store);
+            ctx.host_store.editing_toml = next;
+        }
+        UiAction::ToggleEditSaveName => {
+            let next = !ctx.host_store.editing_save_name;
+            ui.stop_all_editing(&mut ctx.host_store);
+            ctx.host_store.editing_save_name = next;
+        }
+        UiAction::SaveHostCopy => {
+            ui.stop_all_editing(&mut ctx.host_store);
+            if let Err(err) = ctx.host_store.save_copy(ctx.host_dir.0.as_ref()) {
+                ctx.host_store.feedback = Some(err);
+            }
+        }
+        UiAction::DeleteHostSaved(slug) => {
+            // The outcome, failure included, is in `host_store.feedback`.
+            let _ = ctx.host_store.delete_saved(&slug, ctx.host_dir.0.as_ref());
+        }
         UiAction::SetLookColor(color) => {
             ctx.look.set_if_neq(Look { color, ..*ctx.look });
-        }
-        UiAction::SetLookHsv(next) => {
-            *hsv = Some(next);
-            let color = pack(next);
-            ctx.look.set_if_neq(Look { color, ..*ctx.look });
+            ui.hsv = None;
         }
         UiAction::SetLookShape(shape) => {
             ctx.look.set_if_neq(Look { shape, ..*ctx.look });
         }
         UiAction::RandomizeLook => {
             ctx.look.set_if_neq(random_look());
-        }
-        UiAction::StartCapture(side, index) => {
-            ctx.rebind.capturing = Some((side, index));
-            ctx.rebind.error = None;
-        }
-        UiAction::RemoveKey(side, index) => {
-            ctx.rebind.error = ctx
-                .bindings
-                .remove_key(side, index)
-                .err()
-                .map(str::to_owned);
+            ui.hsv = None;
         }
         UiAction::SetTheme(id) => {
-            // Skip a re-pick of the active theme: replacing the resource would
-            // re-apply the world style and rewrite the config for nothing.
             if ctx.theme.id != id {
                 *ctx.theme = Theme::from_id(id);
             }
@@ -1285,592 +946,1719 @@ fn apply(
                 ctx.camera.rotate = rotate;
             }
         }
-        // A re-pick of the active value must not rewrite the config.
-        UiAction::SetInterfaceScale(scale) => {
-            ctx.interface.set_if_neq(scale);
+        UiAction::StepInterfaceScale(delta) => {
+            let cur = InterfaceScale::ALL
+                .iter()
+                .position(|s| *s == *ctx.interface)
+                .unwrap_or(2) as i32;
+            let next = (cur + delta).clamp(0, InterfaceScale::ALL.len() as i32 - 1) as usize;
+            *ctx.interface = InterfaceScale::ALL[next];
         }
-        UiAction::SetOverlay(level) => {
-            ctx.overlay.set_if_neq(level);
+        UiAction::StepOverlay(delta) => {
+            let cur = OverlayLevel::ALL
+                .iter()
+                .position(|o| *o == *ctx.overlay)
+                .unwrap_or(0) as i32;
+            let next = (cur + delta).clamp(0, OverlayLevel::ALL.len() as i32 - 1) as usize;
+            *ctx.overlay = OverlayLevel::ALL[next];
         }
-        UiAction::SetTelemetry(on) => {
-            ctx.telemetry.set_if_neq(TelemetryChoice(on));
+        UiAction::StartCapture(side, idx) => {
+            ctx.rebind.capturing = Some((side, idx));
+            ctx.rebind.error = None;
         }
-        UiAction::SetFader(fader, level) => {
-            if ctx.audio.level(fader) != level {
-                ctx.audio.set_level(fader, level);
-            }
+        UiAction::RemoveKey(side, idx) => {
+            ctx.rebind.error = ctx.bindings.remove_key(side, idx).err().map(str::to_owned);
         }
         UiAction::SetMute(muted) => {
             if ctx.audio.muted != muted {
                 ctx.audio.muted = muted;
             }
         }
+        UiAction::SetTelemetry(enabled) => {
+            if ctx.telemetry.0 != enabled {
+                ctx.telemetry.0 = enabled;
+            }
+        }
         UiAction::OpenPrivacy => {
-            if let Err(e) = webbrowser::open(PRIVACY_URL) {
-                warn!("could not open {PRIVACY_URL}: {e}");
+            if let Err(err) = webbrowser::open(PRIVACY_URL) {
+                warn!("Could not open {PRIVACY_URL}: {err}");
             }
         }
-        UiAction::ResetSettings => {
-            ctx.bindings.reset();
-            ctx.rebind.capturing = None;
-            ctx.rebind.error = None;
-            // Through the setters, so a value already at its default is not
-            // rewritten (and the config not saved for nothing).
-            for reset in [
-                UiAction::SetTheme(ThemeId::default()),
-                UiAction::SetEffects(FxSettings::default().enabled),
-                UiAction::SetCameraRotation(CameraSettings::default().rotate),
-                UiAction::SetInterfaceScale(InterfaceScale::default()),
-                UiAction::SetOverlay(OverlayLevel::default()),
-                UiAction::SetTelemetry(TelemetryChoice::default().0),
-            ] {
-                apply(reset, ctx, menu, commands, hsv, now);
+        UiAction::ResetSettingsTab => match ui.settings_tab {
+            SettingsTab::General => {
+                *ctx.theme = Theme::default();
+                *ctx.fx = FxSettings::default();
+                *ctx.camera = CameraSettings::default();
+                *ctx.interface = InterfaceScale::default();
+                *ctx.overlay = OverlayLevel::default();
             }
-        }
-        UiAction::ResetAudio => {
-            let defaults = AudioSettings::default();
-            for fader in Fader::ALL {
-                apply(
-                    UiAction::SetFader(fader, defaults.level(fader)),
-                    ctx,
-                    menu,
-                    commands,
-                    hsv,
-                    now,
-                );
+            SettingsTab::Controls => {
+                *ctx.bindings = TurnBindings::default();
+                ctx.rebind.capturing = None;
+                ctx.rebind.error = None;
             }
-            apply(
-                UiAction::SetMute(defaults.muted),
-                ctx,
-                menu,
-                commands,
-                hsv,
-                now,
-            );
+            SettingsTab::Audio => {
+                *ctx.audio = AudioSettings::default();
+            }
+            SettingsTab::Telemetry => {
+                *ctx.telemetry = TelemetryChoice::default();
+            }
+        },
+    }
+    ui.dirty = true;
+}
+
+/// Compute a fast hash of all state shown in the menu so we only rebuild the
+/// `bevy_ui` tree when something visible actually changes.
+fn state_hash(menu: &MenuState, ui: &MenuUiState, ctx: &Ctx, rooms: &[BrowserRow]) -> u64 {
+    let mut h = DefaultHasher::new();
+    menu.open.hash(&mut h);
+    (menu.screen as u8).hash(&mut h);
+    ui.settings_tab.hash(&mut h);
+    ui.practice_mode.hash(&mut h);
+    ui.selected_room.hash(&mut h);
+    ui.editing_name.hash(&mut h);
+    ui.active_slider
+        .map(|t| match t {
+            SliderTarget::Hsv(c) => (0u8, c),
+            SliderTarget::Fader(f) => (1u8, f as u8),
+        })
+        .hash(&mut h);
+    if let Some(hsv) = ui.hsv {
+        (
+            hsv.hue.round() as i32,
+            (hsv.saturation * 100.0).round() as i32,
+            (hsv.value * 100.0).round() as i32,
+        )
+            .hash(&mut h);
+    }
+    let act = ctx.activity();
+    (act.phase as u8).hash(&mut h);
+    act.local.map(|l| l as u8).hash(&mut h);
+    act.queued.hash(&mut h);
+    ctx.name.0.hash(&mut h);
+    ctx.session.status.hash(&mut h);
+    ctx.look.color.hash(&mut h);
+    (ctx.look.shape as u8).hash(&mut h);
+    (ctx.theme.id as u8).hash(&mut h);
+    ctx.fx.enabled.hash(&mut h);
+    ctx.camera.rotate.hash(&mut h);
+    ctx.interface.0.hash(&mut h);
+    (*ctx.overlay as u8).hash(&mut h);
+    ctx.telemetry.0.hash(&mut h);
+    ctx.audio.muted.hash(&mut h);
+    for f in Fader::ALL {
+        ((ctx.audio.level(f) * 100.0) as i32).hash(&mut h);
+    }
+    ctx.telemetry_export
+        .off_reason()
+        .map(|reason| reason.note())
+        .hash(&mut h);
+    format!("{:?}", ctx.rebind.capturing).hash(&mut h);
+    ctx.rebind.error.hash(&mut h);
+    for side in [KeyAction::Left, KeyAction::Right, KeyAction::Brake] {
+        for binding in ctx.bindings.keys(side) {
+            key_label(binding).hash(&mut h);
         }
+        usize::MAX.hash(&mut h);
+    }
+    ctx.tutorial.error().hash(&mut h);
+    format!("{:?}", ctx.host_view()).hash(&mut h);
+    for saved in &ctx.host_store.saved {
+        saved.slug.hash(&mut h);
+    }
+    ctx.host_store.selected.hash(&mut h);
+    ctx.host_store.editor_text.hash(&mut h);
+    ctx.host_store.editing_toml.hash(&mut h);
+    ctx.host_store.save_name.hash(&mut h);
+    ctx.host_store.editing_save_name.hash(&mut h);
+    ctx.host_store.validation_error.hash(&mut h);
+    ctx.host_store.feedback.hash(&mut h);
+    (ctx.browser.status as u8).hash(&mut h);
+    rooms.len().hash(&mut h);
+    for r in rooms {
+        let room = &r.room;
+        (&room.id, &room.display_name, &room.host).hash(&mut h);
+        (room.player_count, room.max_players, room.bot_count).hash(&mut h);
+        (room.ranked, r.is_local, r.play_port()).hash(&mut h);
+        (r.endpoint.is_some(), &r.problem).hash(&mut h);
+    }
+    ctx.standing.me.as_ref().map(|me| me.summary()).hash(&mut h);
+    for entry in &ctx.standing.board {
+        (entry.rank, &entry.display_name, &entry.kind).hash(&mut h);
+        entry.rating.to_bits().hash(&mut h);
+    }
+    ctx.standing.loading().hash(&mut h);
+    ctx.standing.error.hash(&mut h);
+    h.finish()
+}
+
+fn rebuild_menu_ui(
+    mut commands: Commands,
+    menu: Res<MenuState>,
+    mut ui: ResMut<MenuUiState>,
+    ctx: Ctx,
+    fonts: Option<Res<UiFonts>>,
+    layers: Query<Entity, With<MenuLayer>>,
+) {
+    let Ok(layer) = layers.single() else {
+        return;
+    };
+    let Some(fonts) = fonts else {
+        return;
+    };
+
+    let rooms = browser::merge_rows(browser::local_rows(&ctx.local_servers), &ctx.browser.rows);
+    let hash = state_hash(&menu, &ui, &ctx, &rooms);
+    if !ui.dirty && ui.last_hash == Some(hash) {
+        return;
+    }
+    ui.last_hash = Some(hash);
+    ui.dirty = false;
+
+    commands.entity(layer).despawn_children();
+    if !menu.open {
+        return;
+    }
+
+    let activity = ctx.activity();
+    let host_view = ctx.host_view();
+    let in_game = activity.game();
+
+    commands.entity(layer).with_children(|root| {
+        root.spawn((Node::default(), ClassList::new("menu-scrim")))
+            .with_children(|scrim| {
+                // ── Persistent Top Bar ──────────────────────────────────
+                spawn_top_bar(scrim, &menu, &fonts);
+
+                // ── Stage ───────────────────────────────────────────────
+                scrim
+                    .spawn((
+                        Node::default(),
+                        ClassList::new("menu-stage"),
+                        Scroll::Stage,
+                        ScrollPosition(Vec2::new(0.0, ui.scroll[Scroll::Stage as usize])),
+                    ))
+                    .with_children(|stage| {
+                        if in_game && menu.screen == MenuScreen::Main {
+                            // Live-game overlay: compact pause dock, NO Resume
+                            // button (`OPEN-9`: Escape returns to game).
+                            spawn_live_pause_dock(stage, activity, &ctx, &fonts);
+                        } else {
+                            match menu.screen {
+                                MenuScreen::Main => {
+                                    spawn_play_tab(stage, activity, &ui, &ctx, &fonts);
+                                }
+                                MenuScreen::Rooms => {
+                                    spawn_rooms_tab(stage, activity, &ui, &ctx, &rooms, &fonts);
+                                }
+                                MenuScreen::Host => {
+                                    spawn_host_tab(stage, activity, &host_view, &ui, &ctx, &fonts);
+                                }
+                                MenuScreen::Leaderboard => {
+                                    spawn_board_tab(stage, &ctx, &fonts);
+                                }
+                                MenuScreen::Look => {
+                                    spawn_rider_tab(stage, &mut ui, &ctx, &fonts);
+                                }
+                                MenuScreen::Settings | MenuScreen::Audio => {
+                                    spawn_settings_tab(stage, &ui, &ctx, &fonts);
+                                }
+                            }
+                        }
+                    });
+
+                // ── Footer Hints ────────────────────────────────────────
+                scrim
+                    .spawn((Node::default(), ClassList::new("footer-hints")))
+                    .with_children(|foot| {
+                        let left = if in_game {
+                            "[Esc] Return to Game   [Q/E] Switch Tab"
+                        } else {
+                            "[Q/E] Switch Tab   [Esc] Back"
+                        };
+                        foot.spawn(Text::new(left));
+                    });
+            });
+    });
+}
+
+fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, fonts: &UiFonts) {
+    parent
+        .spawn((Node::default(), ClassList::new("top-bar")))
+        .with_children(|bar| {
+            // Left: Brand + Tabs
+            bar.spawn((Node::default(), ClassList::new("brand-group")))
+                .with_children(|left| {
+                    left.spawn((Text::new("CITRONAD"), ClassList::new("brand-title")));
+                    left.spawn((Node::default(), ClassList::new("nav-tabs")))
+                        .with_children(|tabs| {
+                            let mut items = vec![
+                                (MenuScreen::Main, Icon::Play, "PLAY"),
+                                (MenuScreen::Rooms, Icon::Globe, "SERVERS"),
+                            ];
+                            if can_host() {
+                                items.push((MenuScreen::Host, Icon::Server, "HOST"));
+                            }
+                            items.push((MenuScreen::Leaderboard, Icon::Trophy, "BOARD"));
+                            items.push((MenuScreen::Look, Icon::User, "RIDER"));
+
+                            for (screen, icon, label) in items {
+                                let active = menu.screen == screen;
+                                let cls = if active { "nav-tab active" } else { "nav-tab" };
+                                tabs.spawn((
+                                    Button,
+                                    Node::default(),
+                                    ClassList::new(cls),
+                                    MenuButtonAction {
+                                        action: UiAction::SwitchScreen(screen),
+                                        enabled: true,
+                                    },
+                                ))
+                                .with_children(|tab| {
+                                    tab.spawn((
+                                        Text::new(icon.as_str()),
+                                        TextFont {
+                                            font: FontSource::Handle(fonts.icons.clone()),
+                                            ..default()
+                                        },
+                                        ClassList::new("icon-sm"),
+                                    ));
+                                    tab.spawn(Text::new(label));
+                                });
+                            }
+                        });
+                });
+
+            // Right: Settings + Quit
+            bar.spawn((Node::default(), ClassList::new("top-bar-right")))
+                .with_children(|right| {
+                    let settings_active =
+                        matches!(menu.screen, MenuScreen::Settings | MenuScreen::Audio);
+                    right
+                        .spawn((
+                            Button,
+                            Node::default(),
+                            ClassList::new(if settings_active {
+                                "icon-btn active"
+                            } else {
+                                "icon-btn"
+                            }),
+                            MenuButtonAction {
+                                action: UiAction::SwitchScreen(MenuScreen::Settings),
+                                enabled: true,
+                            },
+                        ))
+                        .with_children(|b| {
+                            b.spawn((
+                                Text::new(Icon::Settings.as_str()),
+                                TextFont {
+                                    font: FontSource::Handle(fonts.icons.clone()),
+                                    ..default()
+                                },
+                                ClassList::new("icon"),
+                            ));
+                        });
+
+                    if can_quit() {
+                        right
+                            .spawn((
+                                Button,
+                                Node::default(),
+                                ClassList::new("icon-btn danger"),
+                                MenuButtonAction {
+                                    action: UiAction::Quit,
+                                    enabled: true,
+                                },
+                            ))
+                            .with_children(|b| {
+                                b.spawn((
+                                    Text::new(Icon::Power.as_str()),
+                                    TextFont {
+                                        font: FontSource::Handle(fonts.icons.clone()),
+                                        ..default()
+                                    },
+                                    ClassList::new("icon"),
+                                ));
+                            });
+                    }
+                });
+        });
+}
+
+fn spawn_live_pause_dock(
+    parent: &mut ChildSpawnerCommands,
+    activity: Activity,
+    ctx: &Ctx,
+    fonts: &UiFonts,
+) {
+    let mode_label = if activity.local.is_some() {
+        "LOCAL MATCH PAUSED  ·  PRESS ESC TO RETURN"
+    } else {
+        "ONLINE MATCH LIVE  ·  PRESS ESC TO RETURN"
+    };
+    parent
+        .spawn((Node::default(), ClassList::new("pause-dock")))
+        .with_children(|dock| {
+            dock.spawn((Text::new(mode_label), ClassList::new("bold")));
+            spawn_leave_btn(dock, activity, fonts);
+            if !ctx.session.status.is_empty() && ctx.session.status != IDLE_STATUS {
+                dock.spawn((
+                    Text::new(ctx.session.status.clone()),
+                    ClassList::new("muted"),
+                ));
+            }
+        });
+}
+
+fn spawn_play_tab(
+    parent: &mut ChildSpawnerCommands,
+    activity: Activity,
+    ui: &MenuUiState,
+    ctx: &Ctx,
+    fonts: &UiFonts,
+) {
+    let idle = activity.idle();
+    let local_ok = activity.can_play_local();
+
+    // MAIN-3: why the last tutorial or practice start failed.
+    if let Some(error) = ctx.tutorial.error() {
+        parent.spawn((
+            Text::new(error.to_owned()),
+            ClassList::new("banner-error stage-banner"),
+        ));
+    }
+
+    parent
+        .spawn((Node::default(), ClassList::new("stage-container")))
+        .with_children(|row| {
+            // ── Column 1: Ranked Match + Tutorial ───────────────────────
+            row.spawn((Node::default(), ClassList::new("stage-column col-play-left")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card card-accent-top")))
+                        .with_children(|card| {
+                            let elo = ctx
+                                .standing
+                                .me
+                                .as_ref()
+                                .map_or_else(|| "UNRANKED".into(), |m| m.summary());
+                            spawn_card_header(card, Icon::Zap, "RANKED MATCH", &elo, fonts);
+                            card.spawn((
+                                Text::new(
+                                    "Auto-match into an official ranked arena. Climb the global leaderboard.",
+                                ),
+                                ClassList::new("muted"),
+                            ));
+                            // Both entries always show; the one that cannot act
+                            // now is dimmed (NAV-1, NAV-2, MAIN-21).
+                            card.spawn((Node::default(), ClassList::new("btn-row")))
+                                .with_children(|actions| {
+                                    spawn_btn(
+                                        actions,
+                                        Icon::Play,
+                                        "PLAY RANKED",
+                                        if idle { "btn btn-primary" } else { "btn disabled" },
+                                        UiAction::PlayRanked,
+                                        idle,
+                                        fonts,
+                                    );
+                                    spawn_leave_btn(actions, activity, fonts);
+                                });
+                            if !ctx.session.status.is_empty() && ctx.session.status != IDLE_STATUS {
+                                card.spawn((
+                                    Text::new(ctx.session.status.clone()),
+                                    ClassList::new("banner-info"),
+                                ));
+                            }
+                        });
+
+                    col.spawn((Node::default(), ClassList::new("card")))
+                        .with_children(|card| {
+                            spawn_card_header(card, Icon::BookOpen, "TUTORIAL", "LOCAL", fonts);
+                            card.spawn((
+                                Text::new("Learn grinding, rubber buffer, and braking in 2 minutes."),
+                                ClassList::new("muted"),
+                            ));
+                            spawn_btn(
+                                card,
+                                Icon::Play,
+                                "START TUTORIAL",
+                                if local_ok { "btn" } else { "btn disabled" },
+                                UiAction::Tutorial,
+                                local_ok,
+                                fonts,
+                            );
+                        });
+                });
+
+            // ── Column 2: Solo Practice ─────────────────────────────────
+            row.spawn((Node::default(), ClassList::new("stage-column col-play-mid")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card card-live-top")))
+                        .with_children(|card| {
+                            spawn_card_header(card, Icon::Swords, "SOLO PRACTICE", "BOTS", fonts);
+                            for (idx, preset) in MODES.iter().enumerate() {
+                                let selected = ui.practice_mode % MODES.len() == idx;
+                                let cls = if selected {
+                                    "row-item selected"
+                                } else {
+                                    "row-item"
+                                };
+                                card.spawn((
+                                    Button,
+                                    Node::default(),
+                                    ClassList::new(cls),
+                                    MenuButtonAction {
+                                        action: UiAction::SelectPracticeMode(idx),
+                                        enabled: true,
+                                    },
+                                ))
+                                .with_children(|r| {
+                                    r.spawn(Text::new(preset.label));
+                                    if selected {
+                                        r.spawn((
+                                            Text::new(Icon::Check.as_str()),
+                                            TextFont {
+                                            font: FontSource::Handle(fonts.icons.clone()),
+                                            ..default()
+                                        },
+                                            ClassList::new("icon-sm text-accent"),
+                                        ));
+                                    }
+                                });
+                            }
+                            spawn_btn(
+                                card,
+                                Icon::Play,
+                                "START PRACTICE",
+                                if local_ok { "btn btn-primary" } else { "btn disabled" },
+                                UiAction::Practice,
+                                local_ok,
+                                fonts,
+                            );
+                        });
+                });
+
+            // ── Column 3: Your Rider Pedestal (Live 3D Preview) ─────────
+            row.spawn((
+                Node::default(),
+                ClassList::new("stage-column col-play-right"),
+            ))
+            .with_children(|col| {
+                col.spawn((Node::default(), ClassList::new("card")))
+                    .with_children(|card| {
+                        spawn_card_header(
+                            card,
+                            Icon::User,
+                            "YOUR RIDER",
+                            ctx.look.shape.label(),
+                            fonts,
+                        );
+                        // Transparent slot rendered into by `LookPreview` (Camera order 2).
+                        card.spawn((
+                            LookPreviewSlot,
+                            Node::default(),
+                            ClassList::new("preview-slot"),
+                        ));
+
+                        card.spawn((Text::new("PLAYER NAME"), ClassList::new("muted")));
+                        let name_cls = match (ui.editing_name, idle) {
+                            (true, _) => "text-input editing",
+                            (false, true) => "text-input",
+                            (false, false) => "text-input disabled",
+                        };
+                        card.spawn((
+                            Button,
+                            Node::default(),
+                            ClassList::new(name_cls),
+                            MenuButtonAction {
+                                action: UiAction::ToggleEditName,
+                                enabled: idle,
+                            },
+                        ))
+                        .with_children(|inp| {
+                            spawn_edited_text(inp, ctx.name.0.clone(), ui.editing_name);
+                        });
+
+                        spawn_btn(
+                            card,
+                            Icon::Palette,
+                            "CUSTOMIZE RIDER",
+                            "btn",
+                            UiAction::SwitchScreen(MenuScreen::Look),
+                            true,
+                            fonts,
+                        );
+                    });
+            });
+        });
+}
+
+fn spawn_rooms_tab(
+    parent: &mut ChildSpawnerCommands,
+    activity: Activity,
+    ui: &MenuUiState,
+    ctx: &Ctx,
+    rooms: &[BrowserRow],
+    fonts: &UiFonts,
+) {
+    let selected_idx = ui.selected_room.min(rooms.len().saturating_sub(1));
+
+    parent
+        .spawn((Node::default(), ClassList::new("stage-container")))
+        .with_children(|row| {
+            // Left: Room table
+            row.spawn((Node::default(), ClassList::new("stage-column col-detail")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card")))
+                        .with_children(|card| {
+                            let status = match ctx.browser.status {
+                                FetchStatus::Loading => "LOADING...",
+                                FetchStatus::Loaded => "ONLINE",
+                                FetchStatus::Failed => "FAILED",
+                            };
+                            spawn_card_header(card, Icon::Globe, "SERVERS", status, fonts);
+                            spawn_btn(
+                                card,
+                                Icon::RefreshCw,
+                                "REFRESH",
+                                "btn",
+                                UiAction::RefreshRooms,
+                                ctx.browser.status != FetchStatus::Loading,
+                                fonts,
+                            );
+                            if rooms.is_empty() {
+                                card.spawn((
+                                    Text::new("No rooms found. Start a hosted server or refresh."),
+                                    ClassList::new("muted"),
+                                ));
+                            }
+                            for (idx, r) in rooms.iter().enumerate() {
+                                let is_sel = idx == selected_idx;
+                                let unjoinable = r.problem.is_some()
+                                    || r.endpoint.is_none()
+                                    || r.room.is_full()
+                                    || !activity.idle();
+                                let cls = if is_sel {
+                                    "row-item selected"
+                                } else if unjoinable {
+                                    "row-item disabled"
+                                } else {
+                                    "row-item"
+                                };
+                                card.spawn((
+                                    Button,
+                                    Node::default(),
+                                    ClassList::new(cls),
+                                    MenuButtonAction {
+                                        action: UiAction::SelectRoom(idx),
+                                        enabled: true,
+                                    },
+                                ))
+                                .with_children(|item| {
+                                    let tag = if r.is_local {
+                                        "[LAN] "
+                                    } else if r.room.ranked {
+                                        "[RANKED] "
+                                    } else {
+                                        ""
+                                    };
+                                    item.spawn(Text::new(format!("{tag}{}", r.room.display_name)));
+                                    item.spawn((
+                                        Text::new(format!(
+                                            "{}/{} (+{}b)",
+                                            r.room.player_count,
+                                            r.room.max_players,
+                                            r.room.bot_count
+                                        )),
+                                        ClassList::new("muted"),
+                                    ));
+                                });
+                            }
+                        });
+                });
+
+            // Right: Room Inspector (`NAV-4` unjoinable reason clearly shown)
+            row.spawn((Node::default(), ClassList::new("stage-column col-master")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card card-accent-top")))
+                        .with_children(|card| {
+                            spawn_card_header(card, Icon::Search, "ROOM INSPECTOR", "", fonts);
+                            if let Some(r) = rooms.get(selected_idx) {
+                                card.spawn((
+                                    Text::new(r.room.display_name.clone()),
+                                    ClassList::new("bold"),
+                                ));
+                                card.spawn((
+                                    Text::new(format!("Host: {}:{}", r.room.host, r.play_port())),
+                                    ClassList::new("muted"),
+                                ));
+                                card.spawn((
+                                    Text::new(format!(
+                                        "Players: {}/{} humans (+{} bots)",
+                                        r.room.player_count, r.room.max_players, r.room.bot_count
+                                    )),
+                                    ClassList::new("muted"),
+                                ));
+                                let reason: Option<&str> = match (&r.endpoint, &r.problem) {
+                                    (_, Some(p)) => Some(p.as_str()),
+                                    (None, None) => Some("No address to connect to."),
+                                    (Some(_), None) if r.room.is_full() => Some("Room is full."),
+                                    (Some(_), None) if !activity.idle() => {
+                                        Some("Not available while in a match or queue.")
+                                    }
+                                    (Some(_), None) => None,
+                                };
+                                if let Some(why) = reason {
+                                    card.spawn((
+                                        Text::new(format!("Cannot join: {why}")),
+                                        ClassList::new("banner-error"),
+                                    ));
+                                } else if let Some(ep) = &r.endpoint {
+                                    let join_action = if r.room.ranked {
+                                        UiAction::ConnectRanked(ep.clone(), r.room.id.clone())
+                                    } else {
+                                        UiAction::ConnectRoom(ep.clone())
+                                    };
+                                    spawn_btn(
+                                        card,
+                                        Icon::Play,
+                                        "JOIN ROOM",
+                                        "btn btn-primary",
+                                        join_action,
+                                        true,
+                                        fonts,
+                                    );
+                                }
+                            } else {
+                                card.spawn((
+                                    Text::new("Select a room to inspect details."),
+                                    ClassList::new("muted"),
+                                ));
+                            }
+                        });
+                });
+        });
+}
+
+fn spawn_host_tab(
+    parent: &mut ChildSpawnerCommands,
+    activity: Activity,
+    host_view: &HostView,
+    ui: &MenuUiState,
+    ctx: &Ctx,
+    fonts: &UiFonts,
+) {
+    let store = &ctx.host_store;
+    let panel = host_view.panel();
+    let running = matches!(host_view, HostView::Running { .. } | HostView::Starting);
+
+    parent
+        .spawn((Node::default(), ClassList::new("stage-container")))
+        .with_children(|row| {
+            // Left: Built-in Presets + Locally Saved User TOML Configs
+            row.spawn((Node::default(), ClassList::new("stage-column col-master")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card")))
+                        .with_children(|card| {
+                            spawn_card_header(card, Icon::Server, "BUILT-IN PRESETS", "", fonts);
+                            spawn_host_list_row(
+                                card,
+                                "Default (local rules)",
+                                store.selected == HostSelection::Default,
+                                HostSelection::Default,
+                                fonts,
+                            );
+                            for (idx, preset) in MODES.iter().enumerate().skip(1) {
+                                let sel = HostSelection::Preset(idx);
+                                spawn_host_list_row(
+                                    card,
+                                    preset.label,
+                                    store.selected == sel,
+                                    sel,
+                                    fonts,
+                                );
+                            }
+                        });
+
+                    col.spawn((Node::default(), ClassList::new("card")))
+                        .with_children(|card| {
+                            spawn_card_header(
+                                card,
+                                Icon::FileCode,
+                                "SAVED LOCAL CONFIGS",
+                                &format!("{}", store.saved.len()),
+                                fonts,
+                            );
+                            if store.saved.is_empty() {
+                                card.spawn((
+                                    Text::new("No saved configs yet. Edit TOML and Save Copy."),
+                                    ClassList::new("muted"),
+                                ));
+                            }
+                            for saved in &store.saved {
+                                let is_sel =
+                                    store.selected == HostSelection::Saved(saved.slug.clone());
+                                card.spawn((
+                                    Node::default(),
+                                    ClassList::new(if is_sel {
+                                        "row-item selected"
+                                    } else {
+                                        "row-item"
+                                    }),
+                                ))
+                                .with_children(|r| {
+                                    r.spawn((
+                                        Button,
+                                        Node::default(),
+                                        MenuButtonAction {
+                                            action: UiAction::SelectHostEntry(
+                                                HostSelection::Saved(saved.slug.clone()),
+                                            ),
+                                            enabled: true,
+                                        },
+                                    ))
+                                    .with_children(|b| {
+                                        b.spawn(Text::new(format!("{}.toml", saved.slug)));
+                                    });
+                                    r.spawn((
+                                        Button,
+                                        Node::default(),
+                                        ClassList::new("icon-btn danger"),
+                                        MenuButtonAction {
+                                            action: UiAction::DeleteHostSaved(saved.slug.clone()),
+                                            enabled: true,
+                                        },
+                                    ))
+                                    .with_children(|del| {
+                                        del.spawn((
+                                            Text::new(Icon::Trash.as_str()),
+                                            TextFont {
+                                                font: FontSource::Handle(fonts.icons.clone()),
+                                                ..default()
+                                            },
+                                            ClassList::new("icon-sm"),
+                                        ));
+                                    });
+                                });
+                            }
+                        });
+                });
+
+            // Right: Server Console + Inline Multiline TOML Editor + Save Copy
+            row.spawn((Node::default(), ClassList::new("stage-column col-detail")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card card-live-top")))
+                        .with_children(|card| {
+                            let badge = match host_view {
+                                HostView::Running { port } => format!("LIVE :{port}"),
+                                HostView::Starting => "STARTING".into(),
+                                HostView::Stopping => "STOPPING".into(),
+                                HostView::Failed(_) => "FAILED".into(),
+                                HostView::Stopped => "STOPPED".into(),
+                            };
+                            spawn_card_header(
+                                card,
+                                Icon::Terminal,
+                                &format!("SERVER CONSOLE · {}", store.active_label()),
+                                &badge,
+                                fonts,
+                            );
+
+                            if let Some(line) = &panel.line {
+                                let cls = if matches!(host_view, HostView::Failed(_)) {
+                                    "banner-error"
+                                } else {
+                                    "banner-info"
+                                };
+                                card.spawn((Text::new(line.clone()), ClassList::new(cls)));
+                            }
+
+                            // Action bar: Start/Stop + Join My Server
+                            card.spawn((Node::default(), ClassList::new("brand-group")))
+                                .with_children(|actions| {
+                                    let (icon, label, cls, act) = match panel.action {
+                                        Some(HostAction::Start) => (
+                                            Icon::Play,
+                                            "START SERVER",
+                                            "btn btn-primary",
+                                            UiAction::HostStart,
+                                        ),
+                                        Some(HostAction::Stop) => (
+                                            Icon::Square,
+                                            "STOP SERVER",
+                                            "btn btn-danger",
+                                            UiAction::HostStop,
+                                        ),
+                                        None => (
+                                            Icon::RefreshCw,
+                                            panel.caption,
+                                            "btn disabled",
+                                            UiAction::None,
+                                        ),
+                                    };
+                                    spawn_btn(
+                                        actions,
+                                        icon,
+                                        label,
+                                        cls,
+                                        act,
+                                        panel.action.is_some(),
+                                        fonts,
+                                    );
+                                    if let Some(port) = panel.join_port {
+                                        spawn_btn(
+                                            actions,
+                                            Icon::Zap,
+                                            "JOIN MY SERVER",
+                                            if activity.idle() {
+                                                "btn btn-primary"
+                                            } else {
+                                                "btn disabled"
+                                            },
+                                            UiAction::JoinMine(port),
+                                            activity.idle(),
+                                            fonts,
+                                        );
+                                    }
+                                });
+
+                            // Inline Multiline TOML Editor
+                            card.spawn((
+                                Text::new(if store.editing_toml {
+                                    "ROOM TOML (EDITING — ENTER NEWLINE, ESC DONE)"
+                                } else {
+                                    "ROOM TOML (CLICK TO EDIT)"
+                                }),
+                                ClassList::new("muted"),
+                            ));
+                            card.spawn((
+                                Button,
+                                Node::default(),
+                                ClassList::new(match (store.editing_toml, running) {
+                                    (true, _) => "toml-editor editing",
+                                    (false, false) => "toml-editor",
+                                    (false, true) => "toml-editor disabled",
+                                }),
+                                MenuButtonAction {
+                                    action: UiAction::ToggleEditToml,
+                                    enabled: !running,
+                                },
+                                Scroll::Toml,
+                                ScrollPosition(Vec2::new(0.0, ui.scroll[Scroll::Toml as usize])),
+                            ))
+                            .with_children(|ed| {
+                                spawn_edited_text(
+                                    ed,
+                                    store.editor_text.clone(),
+                                    store.editing_toml,
+                                );
+                            });
+
+                            if let Some(err) = &store.validation_error {
+                                card.spawn((
+                                    Text::new(format!("TOML error: {err}")),
+                                    ClassList::new("banner-error"),
+                                ));
+                            } else if let Some(msg) = &store.feedback {
+                                card.spawn((Text::new(msg.clone()), ClassList::new("banner-info")));
+                            }
+
+                            // Save Local Copy bar
+                            card.spawn((Node::default(), ClassList::new("brand-group")))
+                                .with_children(|save_row| {
+                                    save_row
+                                        .spawn((
+                                            Button,
+                                            Node::default(),
+                                            ClassList::new(if store.editing_save_name {
+                                                "text-input editing"
+                                            } else {
+                                                "text-input"
+                                            }),
+                                            MenuButtonAction {
+                                                action: UiAction::ToggleEditSaveName,
+                                                enabled: true,
+                                            },
+                                        ))
+                                        .with_children(|inp| {
+                                            spawn_edited_text(
+                                                inp,
+                                                store.save_name.clone(),
+                                                store.editing_save_name,
+                                            );
+                                            inp.spawn((
+                                                Text::new(".toml"),
+                                                ClassList::new("muted"),
+                                            ));
+                                        });
+                                    spawn_btn(
+                                        save_row,
+                                        Icon::Save,
+                                        "SAVE LOCAL COPY",
+                                        "btn",
+                                        UiAction::SaveHostCopy,
+                                        store.validation_error.is_none(),
+                                        fonts,
+                                    );
+                                });
+                        });
+                });
+        });
+}
+
+fn spawn_host_list_row(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    selected: bool,
+    target: HostSelection,
+    fonts: &UiFonts,
+) {
+    parent
+        .spawn((
+            Button,
+            Node::default(),
+            ClassList::new(if selected {
+                "row-item selected"
+            } else {
+                "row-item"
+            }),
+            MenuButtonAction {
+                action: UiAction::SelectHostEntry(target),
+                enabled: true,
+            },
+        ))
+        .with_children(|r| {
+            r.spawn(Text::new(label));
+            if selected {
+                r.spawn((
+                    Text::new(Icon::Check.as_str()),
+                    TextFont {
+                        font: FontSource::Handle(fonts.icons.clone()),
+                        ..default()
+                    },
+                    ClassList::new("icon-sm text-accent"),
+                ));
+            }
+        });
+}
+
+fn spawn_board_tab(parent: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
+    parent
+        .spawn((Node::default(), ClassList::new("stage-container")))
+        .with_children(|row| {
+            row.spawn((Node::default(), ClassList::new("stage-column col-detail")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card card-accent-top")))
+                        .with_children(|card| {
+                            let summary = ctx.standing.me.as_ref().map_or_else(
+                                || "Play ranked to get a rating".into(),
+                                |me| me.summary(),
+                            );
+                            spawn_card_header(card, Icon::Trophy, "LEADERBOARD", &summary, fonts);
+                            spawn_btn(
+                                card,
+                                Icon::RefreshCw,
+                                "REFRESH",
+                                "btn",
+                                UiAction::RefreshBoard,
+                                !ctx.standing.loading(),
+                                fonts,
+                            );
+                            if let Some(err) = &ctx.standing.error {
+                                card.spawn((
+                                    Text::new(err.clone()),
+                                    ClassList::new("banner-error"),
+                                ));
+                            }
+                            for entry in ctx.standing.board.iter().take(15) {
+                                let bot = if entry.kind == "bot" { " (bot)" } else { "" };
+                                card.spawn((Node::default(), ClassList::new("row-item")))
+                                    .with_children(|r| {
+                                        r.spawn(Text::new(format!(
+                                            "#{:<3} {}{bot}",
+                                            entry.rank, entry.display_name
+                                        )));
+                                        r.spawn((
+                                            Text::new(format!("{:.0} ELO", entry.rating)),
+                                            ClassList::new("text-accent"),
+                                        ));
+                                    });
+                            }
+                        });
+                });
+        });
+}
+
+fn spawn_rider_tab(
+    parent: &mut ChildSpawnerCommands,
+    ui: &mut MenuUiState,
+    ctx: &Ctx,
+    fonts: &UiFonts,
+) {
+    let hsv = sync_hsv(&mut ui.hsv, ctx.look.color);
+    parent
+        .spawn((Node::default(), ClassList::new("stage-container")))
+        .with_children(|row| {
+            // Left: Large 3D Preview
+            row.spawn((Node::default(), ClassList::new("stage-column col-master")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card")))
+                        .with_children(|card| {
+                            spawn_card_header(
+                                card,
+                                Icon::User,
+                                "3D PREVIEW",
+                                ctx.look.shape.label(),
+                                fonts,
+                            );
+                            card.spawn((
+                                LookPreviewSlot,
+                                Node::default(),
+                                ClassList::new("preview-slot-large"),
+                            ));
+                            spawn_btn(
+                                card,
+                                Icon::Shuffle,
+                                "RANDOMIZE",
+                                "btn",
+                                UiAction::RandomizeLook,
+                                true,
+                                fonts,
+                            );
+                        });
+                });
+
+            // Right: Color Swatches, HSV steppers, Shapes
+            row.spawn((Node::default(), ClassList::new("stage-column col-detail")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card card-accent-top")))
+                        .with_children(|card| {
+                            spawn_card_header(card, Icon::Palette, "RIDER LOOK", "", fonts);
+                            card.spawn((Text::new("COLOR PRESETS"), ClassList::new("muted")));
+                            card.spawn((Node::default(), ClassList::new("swatch-row")))
+                                .with_children(|sw| {
+                                    for &hex in &COLOR_PRESETS {
+                                        let [r, g, b] =
+                                            [16, 8, 0].map(|s| ((hex >> s) & 0xFF) as u8);
+                                        let cls = if ctx.look.color == hex {
+                                            "swatch selected"
+                                        } else {
+                                            "swatch"
+                                        };
+                                        sw.spawn((
+                                            Button,
+                                            Node::default(),
+                                            BackgroundColor(Color::srgb_u8(r, g, b)),
+                                            ClassList::new(cls),
+                                            MenuButtonAction {
+                                                action: UiAction::SetLookColor(hex),
+                                                enabled: true,
+                                            },
+                                        ));
+                                    }
+                                });
+
+                            spawn_slider_row(
+                                card,
+                                "Hue",
+                                &format!("{:.0}°", hsv.hue),
+                                hsv.hue / 360.0,
+                                SliderTarget::Hsv(0),
+                                ui.active_slider == Some(SliderTarget::Hsv(0)),
+                            );
+                            spawn_slider_row(
+                                card,
+                                "Saturation",
+                                &format!("{:.0}%", hsv.saturation * 100.0),
+                                hsv.saturation,
+                                SliderTarget::Hsv(1),
+                                ui.active_slider == Some(SliderTarget::Hsv(1)),
+                            );
+                            spawn_slider_row(
+                                card,
+                                "Brightness",
+                                &format!("{:.0}%", hsv.value * 100.0),
+                                hsv.value,
+                                SliderTarget::Hsv(2),
+                                ui.active_slider == Some(SliderTarget::Hsv(2)),
+                            );
+
+                            card.spawn((Text::new("CHASSIS SHAPE"), ClassList::new("muted")));
+                            card.spawn((Node::default(), ClassList::new("swatch-row")))
+                                .with_children(|shapes| {
+                                    for shape in RiderShape::ALL {
+                                        let active = ctx.look.shape == shape;
+                                        spawn_btn(
+                                            shapes,
+                                            Icon::Shield,
+                                            shape.label(),
+                                            if active { "btn btn-primary" } else { "btn" },
+                                            UiAction::SetLookShape(shape),
+                                            true,
+                                            fonts,
+                                        );
+                                    }
+                                });
+                        });
+                });
+        });
+}
+
+fn spawn_settings_tab(
+    parent: &mut ChildSpawnerCommands,
+    ui: &MenuUiState,
+    ctx: &Ctx,
+    fonts: &UiFonts,
+) {
+    parent
+        .spawn((Node::default(), ClassList::new("stage-container")))
+        .with_children(|row| {
+            row.spawn((Node::default(), ClassList::new("stage-column col-detail")))
+                .with_children(|col| {
+                    col.spawn((Node::default(), ClassList::new("card card-accent-top")))
+                        .with_children(|card| {
+                            spawn_card_header(card, Icon::Settings, "SETTINGS", "", fonts);
+                            // Sub-tabs
+                            card.spawn((Node::default(), ClassList::new("nav-tabs")))
+                                .with_children(|tabs| {
+                                    for tab in SettingsTab::ALL {
+                                        let active = ui.settings_tab == tab;
+                                        tabs.spawn((
+                                            Button,
+                                            Node::default(),
+                                            ClassList::new(if active {
+                                                "nav-tab active"
+                                            } else {
+                                                "nav-tab"
+                                            }),
+                                            MenuButtonAction {
+                                                action: UiAction::SwitchSettingsTab(tab),
+                                                enabled: true,
+                                            },
+                                        ))
+                                        .with_children(
+                                            |t| {
+                                                t.spawn(Text::new(tab.label()));
+                                            },
+                                        );
+                                    }
+                                });
+
+                            match ui.settings_tab {
+                                SettingsTab::General => {
+                                    let next_theme = if ctx.theme.id == ThemeId::Grid82 {
+                                        ThemeId::Arcade
+                                    } else {
+                                        ThemeId::Grid82
+                                    };
+                                    spawn_toggle_row(
+                                        card,
+                                        "Theme",
+                                        ctx.theme.id.label(),
+                                        UiAction::SetTheme(next_theme),
+                                    );
+                                    spawn_toggle_row(
+                                        card,
+                                        "Particle Effects",
+                                        if ctx.fx.enabled { "ON" } else { "OFF" },
+                                        UiAction::SetEffects(!ctx.fx.enabled),
+                                    );
+                                    spawn_toggle_row(
+                                        card,
+                                        "Camera Rotation",
+                                        if ctx.camera.rotate { "ON" } else { "OFF" },
+                                        UiAction::SetCameraRotation(!ctx.camera.rotate),
+                                    );
+                                    spawn_stepper_row(
+                                        card,
+                                        "Interface Scale",
+                                        &ctx.interface.label(),
+                                        UiAction::StepInterfaceScale(-1),
+                                        UiAction::StepInterfaceScale(1),
+                                        fonts,
+                                    );
+                                    spawn_stepper_row(
+                                        card,
+                                        "Perf Overlay (F3)",
+                                        ctx.overlay.label(),
+                                        UiAction::StepOverlay(-1),
+                                        UiAction::StepOverlay(1),
+                                        fonts,
+                                    );
+                                }
+                                SettingsTab::Controls => {
+                                    if let Some(err) = &ctx.rebind.error {
+                                        card.spawn((
+                                            Text::new(err.clone()),
+                                            ClassList::new("banner-error"),
+                                        ));
+                                    }
+                                    for side in
+                                        [KeyAction::Left, KeyAction::Right, KeyAction::Brake]
+                                    {
+                                        let label = match side {
+                                            KeyAction::Left => "Turn Left",
+                                            KeyAction::Right => "Turn Right",
+                                            KeyAction::Brake => "Brake",
+                                        };
+                                        card.spawn((Node::default(), ClassList::new("row-item")))
+                                            .with_children(|r| {
+                                                r.spawn(Text::new(label));
+                                                r.spawn((
+                                                    Node::default(),
+                                                    ClassList::new("brand-group"),
+                                                ))
+                                                .with_children(|chips| {
+                                                    let bound = ctx.bindings.keys(side);
+                                                    for (idx, b) in bound.iter().enumerate() {
+                                                        let waiting = ctx.rebind.capturing
+                                                            == Some((side, idx));
+                                                        let text = if waiting {
+                                                            "PRESS KEY...".to_owned()
+                                                        } else {
+                                                            key_label(b).to_owned()
+                                                        };
+                                                        spawn_btn(
+                                                            chips,
+                                                            Icon::Keyboard,
+                                                            &text,
+                                                            if waiting {
+                                                                "btn btn-primary"
+                                                            } else {
+                                                                "btn"
+                                                            },
+                                                            UiAction::StartCapture(side, idx),
+                                                            true,
+                                                            fonts,
+                                                        );
+                                                        if bound.len() > 1
+                                                            || side == KeyAction::Brake
+                                                        {
+                                                            chips
+                                                                .spawn((
+                                                                    Button,
+                                                                    Node::default(),
+                                                                    ClassList::new(
+                                                                        "icon-btn danger",
+                                                                    ),
+                                                                    MenuButtonAction {
+                                                                        action: UiAction::RemoveKey(
+                                                                            side, idx,
+                                                                        ),
+                                                                        enabled: true,
+                                                                    },
+                                                                ))
+                                                                .with_children(|x| {
+                                                                    x.spawn((
+                                                                        Text::new(Icon::X.as_str()),
+                                                                        TextFont {
+                                                                            font:
+                                                                                FontSource::Handle(
+                                                                                    fonts
+                                                                                        .icons
+                                                                                        .clone(),
+                                                                                ),
+                                                                            ..default()
+                                                                        },
+                                                                        ClassList::new("icon-sm"),
+                                                                    ));
+                                                                });
+                                                        }
+                                                    }
+                                                    if bound.len() < MAX_KEYS_PER_ACTION {
+                                                        spawn_btn(
+                                                            chips,
+                                                            Icon::Plus,
+                                                            "ADD",
+                                                            "btn",
+                                                            UiAction::StartCapture(
+                                                                side,
+                                                                bound.len(),
+                                                            ),
+                                                            true,
+                                                            fonts,
+                                                        );
+                                                    }
+                                                });
+                                            });
+                                    }
+                                }
+                                SettingsTab::Audio => {
+                                    spawn_toggle_row(
+                                        card,
+                                        "Mute All",
+                                        if ctx.audio.muted { "MUTED" } else { "ACTIVE" },
+                                        UiAction::SetMute(!ctx.audio.muted),
+                                    );
+                                    for fader in Fader::ALL {
+                                        let level = ctx.audio.level(fader);
+                                        let pct = (level * 100.0).round() as u32;
+                                        let target = SliderTarget::Fader(fader);
+                                        spawn_slider_row(
+                                            card,
+                                            fader.label(),
+                                            &format!("{pct}%"),
+                                            level,
+                                            target,
+                                            ui.active_slider == Some(target),
+                                        );
+                                    }
+                                }
+                                SettingsTab::Telemetry => {
+                                    let locked = ctx.telemetry_export.off_reason();
+                                    let state = match locked {
+                                        Some(reason) => reason.note(),
+                                        None if ctx.telemetry.0 => "ON",
+                                        None => "OFF",
+                                    };
+                                    spawn_toggle_row(
+                                        card,
+                                        "Anonymous Telemetry",
+                                        state,
+                                        if locked.is_none() {
+                                            UiAction::SetTelemetry(!ctx.telemetry.0)
+                                        } else {
+                                            UiAction::None
+                                        },
+                                    );
+                                    spawn_btn(
+                                        card,
+                                        Icon::Globe,
+                                        "WHAT IS SENT (PRIVACY.MD)",
+                                        "btn",
+                                        UiAction::OpenPrivacy,
+                                        true,
+                                        fonts,
+                                    );
+                                }
+                            }
+
+                            spawn_btn(
+                                card,
+                                Icon::RotateCcw,
+                                "RESET TAB TO DEFAULTS",
+                                "btn",
+                                UiAction::ResetSettingsTab,
+                                true,
+                                fonts,
+                            );
+                        });
+                });
+        });
+}
+
+fn spawn_card_header(
+    parent: &mut ChildSpawnerCommands,
+    icon: Icon,
+    title: &str,
+    badge: &str,
+    fonts: &UiFonts,
+) {
+    parent
+        .spawn((Node::default(), ClassList::new("card-header")))
+        .with_children(|hdr| {
+            hdr.spawn((Node::default(), ClassList::new("card-title")))
+                .with_children(|t| {
+                    t.spawn((
+                        Text::new(icon.as_str()),
+                        TextFont {
+                            font: FontSource::Handle(fonts.icons.clone()),
+                            ..default()
+                        },
+                        ClassList::new("icon-sm text-accent"),
+                    ));
+                    t.spawn(Text::new(title));
+                });
+            if !badge.is_empty() {
+                hdr.spawn((Text::new(badge), ClassList::new("muted")));
+            }
+        });
+}
+
+fn spawn_btn(
+    parent: &mut ChildSpawnerCommands,
+    icon: Icon,
+    label: &str,
+    class: &str,
+    action: UiAction,
+    enabled: bool,
+    fonts: &UiFonts,
+) {
+    parent
+        .spawn((
+            Button,
+            Node::default(),
+            ClassList::new(class),
+            MenuButtonAction { action, enabled },
+        ))
+        .with_children(|b| {
+            b.spawn((
+                Text::new(icon.as_str()),
+                TextFont {
+                    font: FontSource::Handle(fonts.icons.clone()),
+                    ..default()
+                },
+                ClassList::new("icon-sm"),
+            ));
+            b.spawn(Text::new(label));
+        });
+}
+
+/// The text of a text entry; while it is edited, a blinking [`Caret`] span
+/// follows the last character (INPUT-5).
+fn spawn_edited_text(parent: &mut ChildSpawnerCommands, text: String, editing: bool) {
+    let mut line = parent.spawn(Text::new(text));
+    if editing {
+        line.with_children(|t| {
+            t.spawn((
+                TextSpan::new("\u{258c}"),
+                crate::shell::ink(client_core::theme::Rgb(0, 0, 0), 0.0),
+                Caret::default(),
+            ));
+        });
     }
 }
 
-pub fn add_menu(app: &mut App) {
-    app.init_resource::<Focus>();
-    app.init_resource::<MenuParams>();
-    app.init_resource::<PracticeMode>();
-    app.init_resource::<HostRoom>();
-    app.init_resource::<HostView>();
-    app.init_resource::<LookPreviewViewport>();
-    app.add_message::<HostCommand>();
-    app.add_message::<UiSound>();
-    add_menu_follow(app);
-    app.add_systems(
-        Update,
-        // Last of the grid's draws: it wipes them while the menu is open.
-        menu_frame.in_set(TuiDrawSet::Menu),
+/// The one leave entry (MAIN-7): always shown, dimmed while there is nothing
+/// to leave (MAIN-21), named for what it leaves.
+fn spawn_leave_btn(parent: &mut ChildSpawnerCommands, activity: Activity, fonts: &UiFonts) {
+    let action = activity.leave();
+    let label = match action {
+        Some(UiAction::LeaveQueue) => "LEAVE QUEUE",
+        Some(UiAction::CancelConnect) => "CANCEL CONNECTION",
+        Some(UiAction::LeaveLocal | UiAction::Disconnect) => "LEAVE MATCH",
+        _ => "LEAVE",
+    };
+    let enabled = action.is_some();
+    spawn_btn(
+        parent,
+        Icon::X,
+        label,
+        if enabled {
+            "btn btn-danger"
+        } else {
+            "btn disabled"
+        },
+        action.unwrap_or(UiAction::None),
+        enabled,
+        fonts,
     );
+}
+
+fn spawn_toggle_row(parent: &mut ChildSpawnerCommands, label: &str, value: &str, action: UiAction) {
+    let enabled = !matches!(action, UiAction::None);
+    parent
+        .spawn((
+            Button,
+            Node::default(),
+            ClassList::new(if enabled {
+                "row-item"
+            } else {
+                "row-item disabled"
+            }),
+            MenuButtonAction { action, enabled },
+        ))
+        .with_children(|r| {
+            r.spawn(Text::new(label));
+            r.spawn((Text::new(value), ClassList::new("text-accent bold")));
+        });
+}
+
+fn spawn_slider_row(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    value: &str,
+    fraction: f32,
+    target: SliderTarget,
+    dragging: bool,
+) {
+    let pct = fraction.clamp(0.0, 1.0) * 100.0;
+    let hit_class = if dragging {
+        "slider-hit dragging"
+    } else {
+        "slider-hit"
+    };
+    parent
+        .spawn((Node::default(), ClassList::new("row-item")))
+        .with_children(|r| {
+            r.spawn(Text::new(label));
+            r.spawn((Node::default(), ClassList::new("slider-control")))
+                .with_children(|ctl| {
+                    ctl.spawn((
+                        MenuSlider(target),
+                        Node::default(),
+                        ClassList::new(hit_class),
+                    ))
+                    .with_children(|hit| {
+                        hit.spawn((Node::default(), ClassList::new("slider-track")))
+                            .with_children(|track| {
+                                track.spawn((
+                                    Node {
+                                        width: Val::Percent(pct),
+                                        ..default()
+                                    },
+                                    ClassList::new("slider-fill"),
+                                ));
+                                track.spawn((
+                                    Node {
+                                        left: Val::Percent(pct),
+                                        ..default()
+                                    },
+                                    ClassList::new("slider-thumb"),
+                                ));
+                            });
+                    });
+                    ctl.spawn((Text::new(value), ClassList::new("bold slider-value")));
+                });
+        });
+}
+
+fn spawn_stepper_row(
+    parent: &mut ChildSpawnerCommands,
+    label: &str,
+    value: &str,
+    dec: UiAction,
+    inc: UiAction,
+    fonts: &UiFonts,
+) {
+    parent
+        .spawn((Node::default(), ClassList::new("row-item")))
+        .with_children(|r| {
+            r.spawn(Text::new(label));
+            r.spawn((Node::default(), ClassList::new("brand-group")))
+                .with_children(|ctl| {
+                    ctl.spawn((
+                        Button,
+                        Node::default(),
+                        ClassList::new("icon-btn"),
+                        MenuButtonAction {
+                            action: dec,
+                            enabled: true,
+                        },
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(Icon::ChevronLeft.as_str()),
+                            TextFont {
+                                font: FontSource::Handle(fonts.icons.clone()),
+                                ..default()
+                            },
+                            ClassList::new("icon-sm"),
+                        ));
+                    });
+                    ctl.spawn((Text::new(value), ClassList::new("bold")));
+                    ctl.spawn((
+                        Button,
+                        Node::default(),
+                        ClassList::new("icon-btn"),
+                        MenuButtonAction {
+                            action: inc,
+                            enabled: true,
+                        },
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(Icon::ChevronRight.as_str()),
+                            TextFont {
+                                font: FontSource::Handle(fonts.icons.clone()),
+                                ..default()
+                            },
+                            ClassList::new("icon-sm"),
+                        ));
+                    });
+                });
+        });
+}
+
+/// Sync the physical pixel rect of [`LookPreviewSlot`] into
+/// [`LookPreviewViewport`] so `client-render::preview` renders the 3D rider
+/// cleanly inside the transparent UI slot.
+fn sync_look_preview_viewport(
+    menu: Res<MenuState>,
+    slots: Query<(&ComputedNode, &UiGlobalTransform), With<LookPreviewSlot>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut viewport: ResMut<LookPreviewViewport>,
+) {
+    if !menu.open {
+        if viewport.0.is_some() {
+            viewport.0 = None;
+        }
+        return;
+    }
+    let Some((computed, transform)) = slots.iter().next() else {
+        if viewport.0.is_some() {
+            viewport.0 = None;
+        }
+        return;
+    };
+    let size = computed.size();
+    if size.x <= 1.0 || size.y <= 1.0 {
+        return;
+    }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let win_w = window.physical_width();
+    let win_h = window.physical_height();
+    let center = transform.translation;
+    let min_x = (center.x - size.x * 0.5).max(0.0) as u32;
+    let min_y = (center.y - size.y * 0.5).max(0.0) as u32;
+    let w = (size.x as u32).min(win_w.saturating_sub(min_x));
+    let h = (size.y as u32).min(win_h.saturating_sub(min_y));
+    let next = (w > 0 && h > 0).then_some((UVec2::new(min_x, min_y), UVec2::new(w, h)));
+    if viewport.0 != next {
+        viewport.0 = next;
+    }
+}
+
+fn pack_hsv(hsv: Hsva) -> u32 {
+    let [r, g, b, _] = Srgba::from(hsv).to_u8_array();
+    u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+}
+
+fn sync_hsv(kept: &mut Option<Hsva>, color: u32) -> Hsva {
+    match kept {
+        Some(hsv) if pack_hsv(*hsv) == color => *hsv,
+        _ => {
+            let [r, g, b] = [16, 8, 0].map(|shift| (color >> shift & 0xFF) as u8);
+            *kept.insert(Hsva::from(Srgba::rgb_u8(r, g, b)))
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::ecs::system::RunSystemOnce;
-    use client_core::play::OnScreen;
 
-    fn test_world() -> World {
-        let mut world = World::new();
-        world.insert_resource(MenuState {
-            open: false,
-            block_this_frame: false,
-            screen: MenuScreen::Main,
-        });
-        world.init_resource::<Session>();
-        world.init_resource::<client_core::play::SessionSnapshot>();
-        world.init_resource::<RebindState>();
-        world.init_resource::<ChatState>();
-        world.init_resource::<Focus>();
-        world.init_resource::<Messages<UiSound>>();
-        world.init_resource::<Time<Real>>();
-        world.init_resource::<ButtonInput<KeyCode>>();
-        world.insert_resource(PendingInput(
-            [client_session::input::keyboard::PendingPress {
-                direction: shared::protocol::TurnDirection::Left,
-                generation: 0,
-            }]
-            .into(),
-        ));
-        world
-    }
-
-    /// Escape pressed in the given menu state and phase.
-    fn escape(open: bool, screen: MenuScreen, phase: ConnectionPhase) -> MenuState {
-        let mut world = test_world();
-        world.resource_mut::<Session>().force_phase(phase);
-        world
-            .resource_mut::<client_core::play::SessionSnapshot>()
-            .phase = phase;
-        *world.resource_mut::<MenuState>() = MenuState {
-            open,
-            block_this_frame: false,
-            screen,
+    #[test]
+    fn escape_back_respects_open_9_and_top_level_tabs() {
+        let mut menu = MenuState {
+            screen: MenuScreen::Host,
+            ..Default::default()
         };
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        world.run_system_once(menu_controls).unwrap();
-        world.remove_resource::<MenuState>().unwrap()
-    }
+        menu.back(false);
+        assert_eq!(menu.screen, MenuScreen::Main);
+        assert!(menu.open);
 
-    #[test]
-    fn escape_clears_queue_and_captures_the_closing_frame() {
-        let mut world = test_world();
-        world
-            .resource_mut::<Session>()
-            .force_phase(ConnectionPhase::Playing);
-        world
-            .resource_mut::<client_core::play::SessionSnapshot>()
-            .phase = ConnectionPhase::Playing;
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        world.run_system_once(menu_controls).unwrap();
-        assert!(world.resource::<MenuState>().open);
-        assert!(world.resource::<PendingInput>().0.is_empty());
-        world.run_system_once(begin_input_frame).unwrap();
-        world.run_system_once(menu_controls).unwrap();
-        assert!(!world.resource::<MenuState>().open);
-        assert!(world.resource::<MenuState>().captures_input());
-        world.run_system_once(begin_input_frame).unwrap();
-        assert!(!world.resource::<MenuState>().captures_input());
-    }
+        // OPEN-10: stays open when idle.
+        menu.back(false);
+        assert!(menu.open);
 
-    #[test]
-    fn escape_goes_back_one_screen_everywhere() {
-        for phase in [ConnectionPhase::Playing, ConnectionPhase::Offline] {
-            for screen in [
-                MenuScreen::Settings,
-                MenuScreen::Rooms,
-                MenuScreen::Leaderboard,
-            ] {
-                let menu = escape(true, screen, phase);
-                assert!(menu.open, "{screen:?} stays open");
-                assert_eq!(menu.screen, MenuScreen::Main);
-            }
-            for screen in [MenuScreen::Look, MenuScreen::Audio] {
-                let menu = escape(true, screen, phase);
-                assert!(menu.open, "stays open");
-                assert_eq!(menu.screen, MenuScreen::Settings);
-            }
-        }
-    }
-
-    #[test]
-    fn escape_at_the_main_screen_closes_the_menu_only_during_a_match() {
-        let menu = escape(true, MenuScreen::Main, ConnectionPhase::Playing);
+        // OPEN-9: closes over a live game.
+        menu.back(true);
         assert!(!menu.open);
-        assert!(menu.captures_input(), "the closing frame stays captured");
-        for phase in [ConnectionPhase::Offline, ConnectionPhase::Connecting] {
-            assert!(escape(true, MenuScreen::Main, phase).open);
-        }
     }
 
     #[test]
-    fn escape_opens_a_closed_menu_on_the_main_screen() {
-        let menu = escape(false, MenuScreen::Look, ConnectionPhase::Playing);
-        assert!(menu.open);
-        assert_eq!(menu.screen, MenuScreen::Main);
-    }
-
-    #[test]
-    fn escape_ends_a_text_edit_instead_of_leaving_the_screen() {
-        let mut world = test_world();
-        world.resource_mut::<MenuState>().open = true;
-        world.resource_mut::<MenuState>().screen = MenuScreen::Settings;
-        world.resource_mut::<Focus>().editing = true;
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        world.run_system_once(menu_controls).unwrap();
-        assert!(!world.resource::<Focus>().editing);
-        assert_eq!(world.resource::<MenuState>().screen, MenuScreen::Settings);
-    }
-
-    #[test]
-    fn escape_cannot_hide_disconnected_menu() {
-        let mut world = test_world();
-        world.insert_resource(MenuState::default());
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        world.run_system_once(menu_controls).unwrap();
-        assert!(world.resource::<MenuState>().open);
-        assert_eq!(
-            world.resource::<Session>().phase(),
-            ConnectionPhase::Offline
-        );
-    }
-
-    #[test]
-    fn escape_cancels_capture_instead_of_toggling() {
-        let mut world = test_world();
-        world
-            .resource_mut::<Session>()
-            .force_phase(ConnectionPhase::Playing);
-        world
-            .resource_mut::<client_core::play::SessionSnapshot>()
-            .phase = ConnectionPhase::Playing;
-        world.resource_mut::<RebindState>().capturing = Some((KeyAction::Left, 0));
-        world.resource_mut::<RebindState>().error = Some("Key is already bound".into());
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        world.run_system_once(menu_controls).unwrap();
-        assert!(world.resource::<RebindState>().capturing.is_none());
-        assert!(world.resource::<RebindState>().error.is_none());
-        assert!(!world.resource::<MenuState>().open);
-        assert!(world.resource::<MenuState>().captures_input());
-    }
-
-    /// A screen over default state, for the row tests.
-    fn built(
-        screen: MenuScreen,
-        phase: ConnectionPhase,
-        rebind: RebindState,
-    ) -> (Screen, Vec<Cmd>) {
-        let activity = Activity {
-            phase,
-            ..Activity::default()
-        };
-        built_with(screen, activity, rebind)
-    }
-
-    fn built_with(
-        screen: MenuScreen,
-        activity: Activity,
-        rebind: RebindState,
-    ) -> (Screen, Vec<Cmd>) {
-        let theme = Theme::default();
-        let host = HostPanel {
-            caption: "Host a server",
-            action: Some(HostAction::Start),
-            join_port: None,
-            line: None,
-        };
-        let (standing, browser, config) = (
-            Standing::default(),
-            BrowserState::default(),
-            ManagerConfig::new("http://manager"),
-        );
-        let bindings = TurnBindings::default();
-        let view = View {
-            theme: &theme,
-            activity,
-            status: "",
-            name: "jh",
-            host: &host,
-            tutorial_error: None,
-            standing: &standing,
-            browser: &browser,
-            rooms: &[],
-            config: &config,
-            effects: true,
-            camera_rotation: false,
-            interface: InterfaceScale::default(),
-            overlay: OverlayLevel::Off,
-            telemetry: true,
-            audio: AudioSettings::default(),
-            telemetry_off: None,
-            bindings: &bindings,
-            rebind: &rebind,
-            look: Look::default(),
-            hsv: Hsva::new(120.0, 1.0, 1.0, 1.0),
-            now: 0.0,
-            params: MenuParams::default(),
-            practice: PracticeMode::default(),
-            host_room: HostRoom::default(),
-        };
-        build(screen, &view)
-    }
-
-    fn labels(screen: &Screen) -> Vec<&str> {
-        screen.rows.iter().map(|r| r.label.as_str()).collect()
-    }
-
-    /// The main screen in `activity`: each entry's label, whether it is on,
-    /// and the entry the screen starts on.
-    fn main_in(activity: Activity) -> (Vec<(String, bool)>, Vec<Cmd>, String) {
-        let (screen, cmds) = built_with(MenuScreen::Main, activity, RebindState::default());
-        let rows: Vec<_> = screen
-            .rows
-            .iter()
-            .map(|r| (r.label.clone(), r.enabled))
-            .collect();
-        let start = rows[screen.start].0.clone();
-        (rows, cmds, start)
-    }
-
-    fn on(rows: &[(String, bool)], label: &str) -> bool {
-        rows.iter().find(|(l, _)| l == label).expect(label).1
-    }
-
-    #[test]
-    fn the_main_screen_shows_every_entry_and_dims_the_ones_that_cannot_act() {
-        let idle = Activity::default();
-        let playing = Activity {
-            phase: ConnectionPhase::Playing,
-            ..idle
-        };
-        let connecting = Activity {
-            phase: ConnectionPhase::Connecting,
-            ..idle
-        };
-        let closing = Activity {
-            phase: ConnectionPhase::Disconnecting,
-            ..idle
-        };
-        let practice = Activity {
-            local: Some(LocalKind::Practice),
-            ..idle
-        };
-        let queued = Activity {
+    fn queued_leaves_local_play_available_per_main_20() {
+        let a = Activity {
+            phase: ConnectionPhase::Offline,
+            local: None,
             queued: true,
-            ..idle
         };
-        let queued_in_practice = Activity {
-            queued: true,
-            ..practice
-        };
-        let all = [
-            idle,
-            playing,
-            connecting,
-            closing,
-            practice,
-            queued,
-            queued_in_practice,
-        ];
-        let (labels, ..) = main_in(idle);
-        for activity in all {
-            let (rows, ..) = main_in(activity);
-            let same: Vec<_> = rows.iter().map(|(l, _)| l).collect();
-            assert_eq!(same, labels.iter().map(|(l, _)| l).collect::<Vec<_>>());
-        }
-
-        // (activity, name and ranked on, tutorial and practice on, leave does)
-        let cases = [
-            (idle, true, true, None),
-            (playing, false, false, Some("Disconnect")),
-            (connecting, false, false, Some("CancelConnect")),
-            (closing, false, false, None),
-            (practice, false, false, Some("LeaveLocal")),
-            (queued, false, true, Some("LeaveQueue")),
-            (queued_in_practice, false, false, Some("LeaveLocal")),
-        ];
-        for (activity, online, local, leave) in cases {
-            let (rows, cmds, _) = main_in(activity);
-            assert_eq!(on(&rows, "Name"), online, "{activity:?}");
-            assert_eq!(on(&rows, "Play (ranked)"), online, "{activity:?}");
-            assert_eq!(on(&rows, "Tutorial"), local, "{activity:?}");
-            assert_eq!(on(&rows, "Practice"), local, "{activity:?}");
-            assert!(on(&rows, "Server browser"));
-            let at = rows.iter().position(|(l, _)| l == "Leave").unwrap();
-            assert_eq!(rows[at].1, leave.is_some(), "{activity:?}");
-            let does = match &cmds[at] {
-                Cmd::Do(UiAction::Disconnect) => Some("Disconnect"),
-                Cmd::Do(UiAction::CancelConnect) => Some("CancelConnect"),
-                Cmd::Do(UiAction::LeaveLocal) => Some("LeaveLocal"),
-                Cmd::Do(UiAction::LeaveQueue) => Some("LeaveQueue"),
-                _ => None,
-            };
-            assert_eq!(does, leave, "{activity:?}");
-        }
-        assert!(
-            on(&main_in(practice).0, "Host a server"),
-            "hosting does not wait for a local game"
-        );
-    }
-
-    #[test]
-    fn the_main_screen_starts_where_enter_is_safe() {
-        assert_eq!(main_in(Activity::default()).2, "Play (ranked)");
-        let queued = Activity {
-            queued: true,
-            ..Activity::default()
-        };
-        assert_eq!(main_in(queued).2, "Leave", "cancel is one key away");
-        let practice = Activity {
-            local: Some(LocalKind::Practice),
-            ..Activity::default()
-        };
-        assert_eq!(
-            main_in(practice).2,
-            "Server browser",
-            "over a game, Escape then Enter must not leave"
-        );
-    }
-
-    #[test]
-    fn the_menu_closes_when_a_game_comes_on_screen_and_opens_on_main_when_it_leaves() {
-        let mut app = App::new();
-        app.add_plugins(bevy::state::app::StatesPlugin);
-        app.init_state::<OnScreen>();
-        app.insert_resource(MenuState {
-            open: true,
-            block_this_frame: false,
-            screen: MenuScreen::Settings,
-        });
-        add_menu_follow(&mut app);
-        let show = |app: &mut App, state| {
-            app.world_mut()
-                .resource_mut::<NextState<OnScreen>>()
-                .set(state);
-            app.update();
-        };
-        show(&mut app, OnScreen::Game);
-        let menu = app.world().resource::<MenuState>();
-        assert!(!menu.open && menu.block_this_frame);
-        // The player opens the menu over the game and goes to Settings.
-        app.world_mut().resource_mut::<MenuState>().open = true;
-        show(&mut app, OnScreen::Nothing);
-        let menu = app.world().resource::<MenuState>();
-        assert!(menu.open);
-        assert_eq!(menu.screen, MenuScreen::Main);
-    }
-
-    #[test]
-    fn the_tutorial_row_is_offered_offline_on_every_target() {
-        let (offline, cmds) = built(
-            MenuScreen::Main,
-            ConnectionPhase::Offline,
-            RebindState::default(),
-        );
-        let at = labels(&offline)
-            .iter()
-            .position(|l| *l == "Tutorial")
-            .expect("a Tutorial row");
-        assert!(matches!(cmds[at], Cmd::Do(UiAction::Tutorial)));
-        let at = labels(&offline)
-            .iter()
-            .position(|l| *l == "Practice")
-            .expect("a Practice row");
-        assert!(matches!(cmds[at], Cmd::Do(UiAction::Practice)));
-    }
-
-    #[test]
-    fn escape_at_the_main_screen_closes_the_menu_in_local_play() {
-        let mut world = test_world();
-        world.insert_resource(State::new(client_core::play::PlayMode::Local));
-        world.resource_mut::<MenuState>().open = true;
-        world
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::Escape);
-        world.run_system_once(menu_controls).unwrap();
-        assert!(!world.resource::<MenuState>().open);
-        assert!(world.resource::<MenuState>().captures_input());
-    }
-
-    #[test]
-    fn key_chips_end_with_a_plus_until_the_side_is_full() {
-        let capturing = RebindState {
-            capturing: Some((KeyAction::Right, 1)),
-            error: None,
-        };
-        let (settings, cmds) = built(MenuScreen::Settings, ConnectionPhase::Offline, capturing);
-        let texts = |row: &Row| match &row.kind {
-            Kind::Chips { chips, keys } => (
-                chips.iter().map(|c| c.text.clone()).collect::<Vec<_>>(),
-                *keys,
-            ),
-            _ => panic!("a chip row"),
-        };
-        let row = |side| {
-            let at = cmds
-                .iter()
-                .position(|c| matches!(c, Cmd::Keys(s) if *s == side))
-                .unwrap();
-            texts(&settings.rows[at])
-        };
-        let (left, keys) = row(KeyAction::Left);
-        assert_eq!((left.len(), keys), (5, 4), "four keys and the +");
-        assert_eq!(left.last().unwrap(), "+");
-        let (right, _) = row(KeyAction::Right);
-        assert_eq!(right[1], "press key...");
-    }
-
-    #[test]
-    fn picks_and_slides_become_the_changes_they_name() {
-        let hsv = Hsva::new(120.0, 1.0, 0.5, 1.0);
-        assert!(matches!(
-            resolve(&Cmd::Theme, Act::Pick(0, 1), hsv),
-            UiAction::SetTheme(id) if id == ThemeId::ALL[1]
-        ));
-        assert!(matches!(
-            resolve(&Cmd::Effects, Act::Pick(1, 0), hsv),
-            UiAction::SetEffects(false)
-        ));
-        assert!(matches!(
-            resolve(&Cmd::Fader(Fader::Music), Act::Slide(1, 0.5), hsv),
-            UiAction::SetFader(Fader::Music, 0.5)
-        ));
-        assert!(matches!(
-            resolve(&Cmd::Mute, Act::Pick(5, 1), hsv),
-            UiAction::SetMute(true)
-        ));
-        assert!(matches!(
-            resolve(&Cmd::Keys(KeyAction::Left), Act::Remove(2, 1), hsv),
-            UiAction::RemoveKey(KeyAction::Left, 1)
-        ));
-        assert!(matches!(
-            resolve(&Cmd::Inert, Act::Press(0, 0), hsv),
-            UiAction::None
-        ));
-        let UiAction::SetLookHsv(next) = resolve(&Cmd::Hsv(2), Act::Slide(2, 1.0), hsv) else {
-            panic!("a slide sets the colour");
-        };
-        assert_eq!((next.hue, next.saturation, next.value), (120.0, 1.0, 1.0));
-        assert_eq!(pack(next), 0x00FF00);
-    }
-
-    #[test]
-    fn a_grey_keeps_its_hue_while_the_sliders_are_dragged() {
-        let mut kept = None;
-        let green = sync_hsv(&mut kept, 0x00FF00);
-        let grey = Hsva {
-            saturation: 0.0,
-            ..green
-        };
-        assert_eq!(pack(grey), 0xFFFFFF);
-        kept = Some(grey);
-        assert_eq!(sync_hsv(&mut kept, 0xFFFFFF).hue, green.hue);
-        // Another source (a swatch) changed the colour: take it from there.
-        assert_eq!(pack(sync_hsv(&mut kept, 0xFF0000)), 0xFF0000);
-    }
-
-    #[test]
-    fn the_name_takes_printable_text_up_to_the_limit() {
-        let mut name = String::from("ab");
-        assert!(!type_into(
-            &mut name,
-            &Key::Character("c".into()),
-            Some("c")
-        ));
-        assert!(
-            !type_into(&mut name, &Key::Tab, Some("\t")),
-            "control keys are ignored"
-        );
-        assert_eq!(name, "abc");
-        type_into(&mut name, &Key::Backspace, Some("\u{8}"));
-        assert_eq!(name, "ab");
-        type_into(
-            &mut name,
-            &Key::Character("x".into()),
-            Some(&"x".repeat(40)),
-        );
-        assert_eq!(name.chars().count(), MAX_NAME_CHARS);
-        assert!(type_into(&mut name, &Key::Enter, Some("\r")));
-    }
-
-    #[test]
-    fn the_logo_lines_share_one_width() {
-        let lines = logo(Rgb(255, 255, 255), Rgb(0, 0, 0));
-        assert!(!lines.is_empty() && lines[0].width() > 0);
-        assert!(lines.iter().all(|l| l.width() == lines[0].width()));
+        assert!(!a.idle());
+        assert!(a.can_play_local());
+        assert!(matches!(a.leave(), Some(UiAction::LeaveQueue)));
     }
 }

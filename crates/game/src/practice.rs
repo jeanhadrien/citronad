@@ -22,6 +22,24 @@ pub const PRACTICE: &str = scene::room::PRACTICE;
 /// The shipped rooms a runner can offer, [`PRACTICE`] first.
 pub use scene::room::{PRESETS, Preset};
 
+/// Check a room TOML string for a hosted match at `hz` ticks per second
+/// without starting it: the game tables parse, the rules can run (the match
+/// waits for a human), the turn interval is in range and the roster loads. A
+/// table that is not the game's is refused: a hosted room would ignore it.
+pub fn validate_room_toml(text: &str, hz: f64) -> Result<(), String> {
+    let (config, rest) = GameConfig::parse(text, Path::new(""))?;
+    if let Some(key) = rest.keys().next() {
+        return Err(format!(
+            "unknown table [{key}]: a room only has {}",
+            scene::room::TABLES.join(", ")
+        ));
+    }
+    config.rules(hz, true)?;
+    config.turn_interval(hz)?;
+    config.roster()?;
+    Ok(())
+}
+
 /// [`begin_practice`] with the shipped room named `id` ([`PRESETS`]).
 pub fn begin_preset(world: &mut World, id: &str, hz: f64) -> Result<(), String> {
     let preset = PRESETS
@@ -92,6 +110,22 @@ mod tests {
         assert!(begin_practice(&mut world, "[match]\nrounds = 0", shared::TICK_HZ).is_err());
         assert!(!world.contains_resource::<MatchState>());
         assert!(!world.contains_resource::<bot::BotRoster>());
+    }
+
+    #[test]
+    fn a_room_check_refuses_what_a_hosted_match_could_not_run() {
+        let hz = shared::TICK_HZ;
+        for preset in PRESETS {
+            assert_eq!(validate_room_toml(preset.text, hz), Ok(()), "{}", preset.id);
+        }
+        // Parses, but the rules cannot run.
+        let no_rounds = PRACTICE.replace("rounds = 5", "rounds = 0");
+        assert!(validate_room_toml(&no_rounds, hz).is_err());
+        let slow_turns = PRACTICE.replace("turn_interval_secs = 0.03", "turn_interval_secs = 5.0");
+        assert!(validate_room_toml(&slow_turns, hz).is_err());
+        // A runner's table would be ignored by the hosted room.
+        let fog = format!("{PRACTICE}\n[fog]\nenabled = true\n");
+        assert!(validate_room_toml(&fog, hz).unwrap_err().contains("[fog]"));
     }
 
     #[test]

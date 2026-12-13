@@ -14,8 +14,7 @@ use super::wall;
 use client_core::look::Look;
 use client_core::play::LookPreviewViewport;
 use client_core::theme::Rgb;
-use client_tui::focus::MenuParams;
-use client_tui::{LOOK_LAYER, TuiDrawSet, TuiSet, UiCamera};
+use client_core::ui::{LOOK_LAYER, LookPreviewSet, PreviewParams, UiCamera};
 
 /// Marks everything of the look preview: its camera, rider and trail. They
 /// exist while [`LookPreviewViewport`] carries a non-empty rect.
@@ -42,7 +41,7 @@ fn preview_pose(t: f32, r: Vec2) -> (Vec2, Vec2) {
 fn look_preview_scene(
     mut commands: Commands,
     viewport_rect: Res<LookPreviewViewport>,
-    params: Res<MenuParams>,
+    params: Res<PreviewParams>,
     camera_params: Res<CameraParams>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -72,6 +71,7 @@ fn look_preview_scene(
             *at = view.place(Vec2::ZERO, 0.0);
             *lens = projection(&view);
         }
+        // The rect is this frame's layout (`client_core::ui::LookPreviewSet`).
         let same = camera
             .viewport
             .as_ref()
@@ -82,6 +82,7 @@ fn look_preview_scene(
         return;
     }
     let layer = RenderLayers::layer(LOOK_LAYER);
+    let placed = view.place(Vec2::ZERO, 0.0);
     commands.spawn((
         LookPreview,
         UiCamera,
@@ -89,13 +90,22 @@ fn look_preview_scene(
         projection(&view),
         Camera {
             order: 2,
-            clear_color: ClearColorConfig::None,
+            // `Msaa::Off` uses a separate `main_texture_a` from the `Msaa::Sample4`
+            // world camera and alpha-blends onto the swapchain in `upscaling`.
+            // Clearing to transparent prevents stale/uninitialized VRAM pixels
+            // from freezing or ghosting over the UI.
+            clear_color: ClearColorConfig::Custom(Color::NONE),
             viewport: Some(viewport),
             ..default()
         },
+        // Drawn over the menu's UI pass: no MSAA resolve may run over it (the
+        // same reason as the egui camera's, `client/src/main.rs`).
+        Msaa::Off,
         // Exact rider colors, as in the world.
         Tonemapping::None,
-        view.place(Vec2::ZERO, 0.0),
+        placed,
+        // Spawned after this frame's transform propagation: placed already.
+        GlobalTransform::from(placed),
         layer.clone(),
     ));
     commands.spawn((
@@ -122,7 +132,7 @@ fn look_preview_scene(
 /// own frame (origin at the window centre, world units).
 fn animate_look_preview(
     look: Res<Look>,
-    params: Res<MenuParams>,
+    params: Res<PreviewParams>,
     rider_look: Res<RiderLookParams>,
     shapes: Res<RiderMeshes>,
     time: Res<Time<Real>>,
@@ -181,13 +191,11 @@ fn animate_look_preview(
 
 pub fn add_look_preview(app: &mut App) {
     app.init_resource::<LookPreviewViewport>();
-    app.add_systems(
-        Update,
-        (look_preview_scene, animate_look_preview)
-            .chain()
-            .in_set(TuiSet::Draw)
-            .after(TuiDrawSet::Menu),
-    );
+    app.init_resource::<PreviewParams>();
+    // The camera follows the slot in `PostUpdate`, once the menu has measured
+    // it after this frame's UI layout: it never sits where the slot was.
+    app.add_systems(PostUpdate, look_preview_scene.in_set(LookPreviewSet));
+    app.add_systems(Update, animate_look_preview);
 }
 
 #[cfg(test)]

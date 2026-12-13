@@ -1,13 +1,13 @@
 //! Citronad — client assembly shell.
 //!
-//! Wires the client subcrates (`client-core`, `client-audio`, `client-tui`,
+//! Wires the client subcrates (`client-core`, `client-audio`,
 //! `client-render`, `client-session`, `client-host`, `client-lobby`,
 //! `client-ui`, `client-workbench`) together with saved preferences (`config`)
 //! and desktop benchmark mode (`bench`). `main.rs` adds windowing and runs the
 //! app.
 
 pub use client_audio as audio;
-pub use client_core::{platform, play, settings, theme};
+pub use client_core::{platform, play, settings, theme, ui as ui_core};
 #[cfg(not(target_family = "wasm"))]
 pub use client_host::{draft, host};
 pub use client_lobby::{account, browser, local_scan, telemetry};
@@ -16,7 +16,6 @@ pub use client_session::{
     add_input_and_prediction, add_network, attach_local_input, connection, input, local, look,
     set_tick_rate, sim, stats,
 };
-pub use client_tui as tui;
 pub use client_ui as ui;
 pub use client_ui::{chat, menu, tutorial};
 #[cfg(all(feature = "workbench", target_family = "wasm"))]
@@ -34,13 +33,10 @@ use bevy::prelude::*;
 
 /// Register the workbench and expose every client `*Params` resource on the
 /// Client tab. Lives in the assembly shell so `client-workbench` stays generic
-/// and does not depend on `client-render`, `client-tui`, `client-ui` or
-/// `client-lobby`.
+/// and does not depend on `client-render`, `client-ui` or `client-lobby`.
 #[cfg(all(feature = "workbench", not(target_family = "wasm")))]
 pub fn add_client_workbench(app: &mut App) {
     use workbench::Workbench;
-    Workbench::expose::<tui::grid::GridParams>(app);
-    Workbench::expose::<tui::fx::FxParams>(app);
     Workbench::expose::<chat::ChatParams>(app);
     Workbench::expose::<ui::hud::HudParams>(app);
     Workbench::expose::<play::PlayThresholds>(app);
@@ -53,10 +49,10 @@ pub fn add_client_workbench(app: &mut App) {
     Workbench::expose::<render::fx::WorldFxParams>(app);
     Workbench::expose::<render::fog::FogViewParams>(app);
     Workbench::expose::<ui::round::PanelParams>(app);
+    Workbench::expose::<ui::nametags::NameTagParams>(app);
     Workbench::expose::<render::zone::ZoneLookParams>(app);
     Workbench::expose::<client_core::team::TeamTintParams>(app);
-    Workbench::expose::<tui::focus::MenuParams>(app);
-    Workbench::expose::<tui::raster::RasterParams>(app);
+    Workbench::expose::<ui_core::PreviewParams>(app);
     Workbench::expose::<ui::perf::PerfParams>(app);
     Workbench::expose::<stats::StatsParams>(app);
     Workbench::expose::<render::debug::DebugDrawParams>(app);
@@ -79,25 +75,21 @@ mod tests {
 
         let mut app = App::new();
         add_client_workbench(&mut app);
-        app.world_mut()
-            .resource_mut::<tui::grid::GridParams>()
-            .min_cols = 96;
         // A const that lives in another file than its struct is named there.
         app.world_mut()
             .resource_mut::<ui::round::PanelParams>()
-            .kills_w = 9;
+            .scoreboard_name_max = 9;
         {
             let mut draft = app.world_mut().resource_mut::<MatchDraft>();
             draft.physics.base_speed = 400.0;
             draft.turn_interval_secs = 0.07;
         }
         let text = app.world().resource::<Workbench>().export(app.world());
-        let kills = ui::round::PanelParams::default().kills_w;
+        let max = ui::round::PanelParams::default().scoreboard_name_max;
         assert_eq!(
             text,
             format!(
-                "client-tui/src/grid.rs: MIN_COLS 80 -> 96\n\
-                 client-ui/src/scoreboard.rs: KILLS_W {kills} -> 9\n\n\
+                "client-ui/src/scoreboard.rs: SCOREBOARD_NAME_MAX {max} -> 9\n\n\
                  [physics]\n\
                  base_speed = 400.0 # BASE_SPEED in shared/src/constants.rs\n\n\
                  # add under [round]:\n\

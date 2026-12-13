@@ -70,9 +70,7 @@ fn steps() -> Result<Vec<game::tutorial::Step>, String> {
 pub fn add_tutorial(app: &mut App) {
     app.init_resource::<TutorialState>();
     app.init_resource::<TutorialGoal>();
-    app.add_systems(Update, sync_goal);
-    // Same cells as the chat and the status badge: draw after them.
-    app.add_systems(Update, draw_panel.in_set(client_tui::TuiDrawSet::Tutorial));
+    app.add_systems(Update, (sync_goal, draw_panel));
 }
 
 /// Publish the active goal rectangle for `render` to outline.
@@ -143,27 +141,46 @@ mod panel {
     }
 }
 
-/// The tutorial lines at the top of the screen, hidden under the menu.
+#[derive(Component)]
+struct TutorialRoot;
+
+/// The tutorial card at the top-right of the screen, hidden under the menu.
 fn draw_panel(
-    mut tui: ResMut<client_tui::Tui>,
+    mut commands: Commands,
     status: Option<Res<TutorialStatus>>,
     menu: Res<MenuState>,
-    theme: Res<client_core::theme::Theme>,
+    layers: Query<Entity, With<crate::shell::OverlayLayer>>,
+    existing: Query<Entity, With<TutorialRoot>>,
+    mut last: Local<Option<(String, String)>>,
 ) {
-    use client_tui::widgets::{backed, stack, text};
-    use ratatui::layout::{Alignment, Margin};
-
-    let Some(status) = status else {
+    let Ok(layer) = layers.single() else {
         return;
     };
-    if menu.open {
+    let next = status.filter(|_| !menu.open).map(|s| panel::lines(&s));
+    if *last == next {
         return;
     }
-    let (title, detail) = panel::lines(&status);
-    let area = tui.area().inner(Margin::new(1, 1));
-    let lines = vec![
-        backed(vec![text(title, theme.accent)]),
-        backed(vec![text(detail, theme.body)]),
-    ];
-    stack(&mut tui.buf, area, Alignment::Center, false, lines);
+    *last = next.clone();
+
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    let Some((title, detail)) = next else {
+        return;
+    };
+    commands.entity(layer).with_children(|root| {
+        root.spawn((
+            TutorialRoot,
+            Node::default(),
+            bevy_flair::prelude::ClassList::new("tutorial-card"),
+            Pickable::IGNORE,
+        ))
+        .with_children(|card| {
+            card.spawn((
+                Text::new(title),
+                bevy_flair::prelude::ClassList::new("text-accent bold"),
+            ));
+            card.spawn(Text::new(detail));
+        });
+    });
 }

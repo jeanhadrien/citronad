@@ -1,0 +1,968 @@
+/* Citronad UI Stylesheet — Arena Command (Terminal / Neon CAD)
+ * Hot-reloads live in dev with `--features workbench`.
+ */
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Regular.ttf");
+}
+
+@font-face {
+  font-family: "JetBrains Mono Bold";
+  src: url("fonts/JetBrainsMono-Bold.ttf");
+}
+
+@font-face {
+  font-family: "Lucide";
+  src: url("fonts/lucide.ttf");
+}
+
+/* ── Semantic Theme Tokens ──────────────────────────────────────────────── */
+
+.theme-grid82 {
+  --surface-scrim: rgba(0, 0, 0, 0.56);
+  --surface-bar: rgba(0, 8, 14, 0.92);
+  --surface-panel: rgba(0, 10, 16, 0.88);
+  --surface-elevated: rgba(8, 26, 36, 0.94);
+  --surface-input: rgba(0, 16, 24, 0.95);
+  --border-subtle: rgba(0, 140, 175, 0.42);
+  --border-strong: rgba(0, 195, 235, 0.72);
+  --accent: #fff44f;
+  --accent-ink: #00060c;
+  --ink-primary: #d2f0ff;
+  --ink-muted: #7fa8be;
+  --intent-live: #00ffcc;
+  --intent-warn: #ffaa00;
+  --intent-danger: #ff3c28;
+}
+
+.theme-arcade {
+  --surface-scrim: rgba(14, 6, 28, 0.62);
+  --surface-bar: rgba(18, 6, 36, 0.92);
+  --surface-panel: rgba(22, 8, 44, 0.88);
+  --surface-elevated: rgba(40, 16, 68, 0.94);
+  --surface-input: rgba(26, 10, 50, 0.96);
+  --border-subtle: rgba(255, 64, 200, 0.42);
+  --border-strong: rgba(255, 110, 220, 0.78);
+  --accent: #ffe600;
+  --accent-ink: #140828;
+  --ink-primary: #f5ebff;
+  --ink-muted: #b8a2dc;
+  --intent-live: #00ffcc;
+  --intent-warn: #ffa000;
+  --intent-danger: #ff3c50;
+}
+
+/* ── Base Layout & Typography ───────────────────────────────────────────── */
+
+.ui-root {
+  width: 100%;
+  height: 100%;
+  font-family: "JetBrains Mono";
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.layer-full {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.icon {
+  font-family: "Lucide";
+  font-size: 16px;
+}
+
+.icon-sm {
+  font-family: "Lucide";
+  font-size: 14px;
+}
+
+.icon-lg {
+  font-family: "Lucide";
+  font-size: 20px;
+}
+
+.bold {
+  font-family: "JetBrains Mono Bold";
+}
+
+.muted {
+  color: var(--ink-muted);
+}
+
+.text-live {
+  color: var(--intent-live);
+}
+
+.text-warn {
+  color: var(--intent-warn);
+}
+
+.text-danger {
+  color: var(--intent-danger);
+}
+
+.text-accent {
+  color: var(--accent);
+}
+
+/* ── Keyframe Animations ────────────────────────────────────────────────── */
+
+@keyframes pulse-live {
+  0% { color: var(--intent-live); }
+  50% { color: var(--accent); }
+  100% { color: var(--intent-live); }
+}
+
+.pulsing {
+  animation: pulse-live 1.4s ease-in-out infinite;
+}
+
+/* ── Menu Shell (Arena Command) ─────────────────────────────────────────── */
+
+.menu-scrim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--surface-scrim);
+}
+
+/* The bar wraps onto a second line when the window (or a large interface
+ * size) leaves too little width: every tab stays reachable (SIZE-3). */
+.top-bar {
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 20px;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  row-gap: 6px;
+  column-gap: 12px;
+  background-color: var(--surface-bar);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.brand-group {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.btn-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-title {
+  font-family: "JetBrains Mono Bold";
+  font-size: 18px;
+  color: var(--accent);
+  letter-spacing: 3px;
+}
+
+.nav-tabs {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-tab {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+
+  &:hover {
+    color: var(--ink-primary);
+    background-color: var(--surface-elevated);
+    border-color: var(--border-subtle);
+  }
+}
+
+.nav-tab.active {
+  color: var(--accent-ink);
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.nav-tab.focused {
+  border-color: var(--accent);
+  color: var(--ink-primary);
+}
+
+.top-bar-right {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-panel);
+  color: var(--ink-primary);
+  transition: background-color 0.12s, border-color 0.12s;
+
+  &:hover {
+    border-color: var(--accent);
+    background-color: var(--surface-elevated);
+  }
+}
+
+.icon-btn.active {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.icon-btn.danger:hover {
+  border-color: var(--intent-danger);
+  color: var(--intent-danger);
+}
+
+/* ── Main Content Stage ─────────────────────────────────────────────────── */
+
+/* The stage scrolls (mouse wheel, `menu::scroll_menu`) when its screen is
+ * taller than the window: long server lists, leaderboards and a large
+ * interface size stay usable. Top-aligned, so an overflow never hides the
+ * top of a screen. */
+.menu-stage {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  width: 100%;
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  overflow-y: scroll;
+}
+
+.stage-banner {
+  max-width: 1320px;
+}
+
+/* Columns wrap under each other once they would get narrower than their
+ * minimum width. */
+.stage-container {
+  width: 100%;
+  max-width: 1320px;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 18px;
+  align-items: stretch;
+}
+
+.stage-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 260px;
+}
+
+.col-play-left {
+  flex-grow: 5;
+  flex-basis: 0;
+}
+
+.col-play-mid {
+  flex-grow: 4;
+  flex-basis: 0;
+}
+
+.col-play-right {
+  flex-grow: 3;
+  flex-basis: 0;
+}
+
+.col-master {
+  flex-grow: 4;
+  flex-basis: 0;
+}
+
+.col-detail {
+  flex-grow: 6;
+  flex-basis: 0;
+}
+
+/* ── Terminal Cards & Controls ──────────────────────────────────────────── */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.card-accent-top {
+  border-top: 2px solid var(--accent);
+}
+
+.card-live-top {
+  border-top: 2px solid var(--intent-live);
+}
+
+.card-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.card-title {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-family: "JetBrains Mono Bold";
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface-elevated);
+  color: var(--ink-primary);
+  font-family: "JetBrains Mono Bold";
+  font-size: 13px;
+  transition: background-color 0.1s, border-color 0.1s, color 0.1s;
+
+  &:hover {
+    border-color: var(--accent);
+    background-color: var(--surface-input);
+  }
+}
+
+.btn-primary {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+
+  &:hover {
+    border-color: var(--ink-primary);
+  }
+}
+
+.btn-danger {
+  border-color: var(--intent-danger);
+  color: var(--intent-danger);
+
+  &:hover {
+    background-color: var(--intent-danger);
+    color: var(--accent-ink);
+  }
+}
+
+.btn.focused {
+  border-color: var(--accent);
+  outline: 1px var(--accent);
+}
+
+.btn.disabled {
+  border-color: var(--border-subtle);
+  background-color: var(--surface-panel);
+  color: var(--ink-muted);
+}
+
+.row-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  transition: background-color 0.08s, border-color 0.08s;
+
+  &:hover {
+    background-color: var(--surface-elevated);
+    border-color: var(--border-subtle);
+  }
+}
+
+.row-item.selected {
+  background-color: var(--surface-elevated);
+  border-color: var(--accent);
+}
+
+.row-item.focused {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.row-item.disabled {
+  color: var(--ink-muted);
+}
+
+.text-input {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+}
+
+.text-input.editing {
+  border-color: var(--accent);
+}
+
+.text-input.disabled {
+  color: var(--ink-muted);
+}
+
+/* Scrolls with the mouse wheel when the room text is longer than the box. */
+.toml-editor {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 220px;
+  max-height: 320px;
+  padding: 10px 12px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  overflow-x: clip;
+  overflow-y: scroll;
+}
+
+.toml-editor.editing {
+  border-color: var(--accent);
+}
+
+.toml-editor.disabled {
+  color: var(--ink-muted);
+}
+
+.preview-slot {
+  width: 100%;
+  min-height: 180px;
+  border: 1px solid var(--border-subtle);
+  background-color: transparent;
+}
+
+.preview-slot-large {
+  width: 100%;
+  min-height: 260px;
+  border: 1px solid var(--border-subtle);
+  background-color: transparent;
+}
+
+.swatch-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.swatch {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-subtle);
+}
+
+.swatch.selected {
+  border: 2px solid var(--accent);
+}
+
+.slider-control {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.slider-hit {
+  width: 180px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+}
+
+.slider-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.slider-hit:hover .slider-track,
+.slider-hit.dragging .slider-track {
+  border-color: var(--accent);
+}
+
+.slider-fill {
+  height: 100%;
+  background-color: var(--accent);
+}
+
+.slider-thumb {
+  position: absolute;
+  top: -4px;
+  width: 10px;
+  height: 14px;
+  margin-left: -5px;
+  background-color: var(--accent);
+  border: 1px solid var(--accent-ink);
+}
+
+.slider-value {
+  min-width: 44px;
+}
+
+.footer-hints {
+  width: 100%;
+  height: 32px;
+  padding: 0 20px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  background-color: var(--surface-bar);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.banner-error {
+  padding: 8px 12px;
+  border: 1px solid var(--intent-danger);
+  background-color: var(--surface-elevated);
+  color: var(--intent-danger);
+  font-size: 12px;
+}
+
+.banner-info {
+  padding: 8px 12px;
+  border: 1px solid var(--intent-live);
+  background-color: var(--surface-elevated);
+  color: var(--intent-live);
+  font-size: 12px;
+}
+
+/* ── Live-Game Overlay (No Resume button — Esc returns per OPEN-9) ─────── */
+
+.pause-dock {
+  margin-top: 28px;
+  padding: 14px 20px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-strong);
+  border-top: 2px solid var(--accent);
+}
+
+/* ── In-Game Overlays (HUD, Chat, Round, Scoreboard, Death, Tutorial) ───── */
+
+.hud-top-left {
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-bottom-center {
+  position: absolute;
+  bottom: 18px;
+  left: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+}
+
+.hud-strip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.gauge-track {
+  width: 140px;
+  height: 10px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.gauge-bar {
+  height: 100%;
+}
+
+.gauge-fill {
+  background-color: var(--intent-live);
+}
+
+.hud-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+}
+
+.chat-box {
+  position: absolute;
+  left: 16px;
+  bottom: 18px;
+  width: 420px;
+  max-width: 45%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.scoreboard-modal {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scoreboard-card {
+  width: 640px;
+  max-width: 96%;
+  max-height: 90%;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-strong);
+  overflow-y: clip;
+}
+
+.score-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  color: var(--ink-muted);
+}
+
+.score-head {
+  color: var(--ink-primary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.score-team {
+  color: var(--ink-primary);
+  background-color: var(--surface-elevated);
+}
+
+.score-me {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.score-name {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+}
+
+.score-num {
+  width: 64px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.round-banner {
+  position: absolute;
+  top: 18%;
+  left: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.death-banner {
+  position: absolute;
+  bottom: 84px;
+  left: 0;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.tutorial-card {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 360px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-strong);
+}
+
+.name-tag {
+  position: absolute;
+  padding: 1px 6px;
+  background-color: rgba(0, 6, 12, 0.72);
+  font-size: 12px;
+  font-family: "JetBrains Mono Bold";
+}
+
+/* ── Global Notices: Alert Modal & Toast Stack ────────────────────────────── */
+
+.alert-scrim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: rgba(0, 0, 0, 0.72);
+}
+
+.alert-card {
+  width: 440px;
+  max-width: 92%;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+}
+
+.alert-card.notice-info {
+  border-color: var(--intent-live);
+}
+
+.alert-card.notice-warn {
+  border-color: var(--intent-warn);
+}
+
+.alert-card.notice-error {
+  border-color: var(--intent-danger);
+}
+
+.alert-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.alert-title {
+  font-family: "JetBrains Mono Bold";
+  font-size: 16px;
+  color: var(--ink-primary);
+}
+
+.alert-card.notice-info .alert-icon {
+  color: var(--intent-live);
+}
+
+.alert-card.notice-warn .alert-icon {
+  color: var(--intent-warn);
+}
+
+.alert-card.notice-error .alert-icon {
+  color: var(--intent-danger);
+}
+
+.alert-body {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.alert-actions {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.toast-stack {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 380px;
+}
+
+.toast {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--border-strong);
+  color: var(--ink-primary);
+  font-size: 13px;
+  transition: background-color 0.12s, border-color 0.12s;
+
+  &:hover {
+    background-color: var(--surface-panel);
+  }
+}
+
+.toast.notice-info {
+  border-color: var(--border-strong);
+  border-left: 3px solid var(--intent-live);
+}
+
+.toast.notice-info .toast-icon {
+  color: var(--intent-live);
+}
+
+.toast.notice-warn {
+  border-color: var(--intent-warn);
+  border-left: 3px solid var(--intent-warn);
+}
+
+.toast.notice-warn .toast-icon {
+  color: var(--intent-warn);
+}
+
+.toast.notice-error {
+  border-color: var(--intent-danger);
+  border-left: 3px solid var(--intent-danger);
+}
+
+.toast.notice-error .toast-icon {
+  color: var(--intent-danger);
+}
+
+.toast-text {
+  color: var(--ink-primary);
+}
+
+/* ── Narrow windows (in UI units: a 1280 px window at 200% is 640) ───────── */
+
+@media (max-width: 900px) {
+  .top-bar {
+    padding: 6px 10px;
+  }
+
+  .nav-tab {
+    padding: 0 8px;
+  }
+
+  .menu-stage {
+    padding: 12px 10px;
+  }
+
+  .card {
+    padding: 12px;
+  }
+
+  .tutorial-card {
+    width: 280px;
+  }
+}
+
+@media (max-width: 600px) {
+  .brand-title {
+    font-size: 14px;
+    letter-spacing: 1px;
+  }
+
+  .stage-column {
+    min-width: 200px;
+  }
+
+  .chat-box {
+    max-width: 70%;
+  }
+
+  .hud-strip {
+    gap: 8px;
+    padding: 6px 10px;
+  }
+
+  .gauge-track {
+    width: 80px;
+  }
+
+  .slider-hit {
+    width: 120px;
+  }
+}

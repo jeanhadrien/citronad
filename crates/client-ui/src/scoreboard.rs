@@ -1,36 +1,23 @@
 //! Scoreboard overlay: every rider's match record (kills, deaths, round wins,
 //! points) and humans' ping, as the server replicates them, grouped under
 //! their team's score in a room with teams. Shown while Tab is held, and on its
-//! own on the end screen of a match. Drawn into the terminal grid.
+//! own on the end screen of a match.
 
 use bevy::prelude::*;
-
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Margin};
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Row as TableRow, Table, Widget};
+use bevy_flair::prelude::ClassList;
 use shared::{MatchPhase, MatchStatus, Player, Profile, Score, Standing, TeamId};
 
 use super::round::PanelParams;
+use crate::shell::{OverlayLayer, ink};
 use client_core::play::{ChatState, GameView, LocalRider, MenuState};
 use client_core::team::RiderColors;
-use client_core::theme::{Rgb, Theme};
-use client_tui::widgets::panel;
-use client_tui::{Tui, TuiDrawSet, rgb};
+use client_core::theme::Rgb;
 
 /// Key held to show the scoreboard.
 const KEY: KeyCode = KeyCode::Tab;
 
-/// Widest name column, in cells (longer names are cut).
+/// Longest name shown, in characters (longer names are cut).
 pub(super) const SCOREBOARD_NAME_MAX: u16 = 20;
-/// Fixed columns: kills, deaths, wins, points, ping.
-pub(super) const KILLS_W: u16 = 5;
-pub(super) const DEATHS_W: u16 = 6;
-pub(super) const WINS_W: u16 = 4;
-pub(super) const POINTS_W: u16 = 6;
-pub(super) const PING_W: u16 = 7;
-pub(super) const GAP: u16 = 2;
 
 /// Whether the scoreboard is up this frame; the death panel stays out of its way.
 #[derive(Resource, Default)]
@@ -43,7 +30,7 @@ pub struct Row {
     /// Packed RGB, the name is drawn in it.
     pub color: u32,
     pub score: Score,
-    /// `None` for a bot.
+    /// `None` for a bot, and for a human with no sample yet.
     pub ping: Option<u16>,
     /// The local player's own rider.
     pub me: bool,
@@ -101,19 +88,75 @@ pub fn visible(
     live && !menu_open && !typing && (held || over)
 }
 
-pub fn draw_scoreboard(
-    mut tui: ResMut<Tui>,
+/// The board's optional columns: round wins with several rounds, points once
+/// anybody has points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Columns {
+    pub wins: bool,
+    pub points: bool,
+}
+
+impl Columns {
+    pub fn of(rows: &[Row], status: Option<&MatchStatus>) -> Self {
+        Self {
+            wins: status.is_some_and(|s| s.rounds > 1),
+            points: rows.iter().any(|r| r.score.points != 0),
+        }
+    }
+
+    /// The column titles, the name column first.
+    pub fn titles(self) -> Vec<&'static str> {
+        let mut titles = vec!["PLAYER", "KILLS", "DEATHS"];
+        if self.wins {
+            titles.push("WINS");
+        }
+        if self.points {
+            titles.push("POINTS");
+        }
+        titles.push("PING");
+        titles
+    }
+
+    /// A row's cells in [`Columns::titles`] order, after the name.
+    pub fn cells(self, row: &Row) -> Vec<String> {
+        let mut cells = vec![row.score.kills.to_string(), row.score.deaths.to_string()];
+        if self.wins {
+            cells.push(row.score.wins.to_string());
+        }
+        if self.points {
+            cells.push(row.score.points.to_string());
+        }
+        cells.push(row.ping.map_or(String::new(), |ms| format!("{ms} ms")));
+        cells
+    }
+}
+
+/// `name` cut to `max` characters.
+fn clipped(name: &str, max: u16) -> String {
+    name.chars().take(usize::from(max.max(1))).collect()
+}
+
+#[derive(Component)]
+struct ScoreboardRoot;
+
+fn draw_scoreboard(
+    mut commands: Commands,
     view: GameView,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
     keys: Res<ButtonInput<KeyCode>>,
-    theme: Res<Theme>,
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
     colors: RiderColors,
     riders: Query<(&Profile, Option<&Standing>, Has<LocalRider>), With<Player>>,
+    layers: Query<Entity, With<OverlayLayer>>,
+    existing: Query<Entity, With<ScoreboardRoot>>,
     mut shown: ResMut<ScoreboardShown>,
+    mut last: Local<Option<(Vec<Row>, Columns, u16)>>,
 ) {
+    let Ok(layer) = layers.single() else {
+        return;
+    };
     let status = status.as_deref().copied();
     shown.0 = visible(
         view.live(),
@@ -123,9 +166,16 @@ pub fn draw_scoreboard(
         status,
     );
     if !shown.0 {
+        if last.is_some() {
+            *last = None;
+            for e in &existing {
+                commands.entity(e).despawn();
+            }
+        }
         return;
     }
-    let riders: Vec<Row> = riders
+
+    let player_rows: Vec<Row> = riders
         .iter()
         .map(|(profile, standing, me)| Row {
             name: profile.name.clone(),
@@ -151,98 +201,79 @@ pub fn draw_scoreboard(
             head: true,
         })
         .collect();
-    let rows = arrange(teams, riders);
-    let wins = status.is_some_and(|s| s.rounds > 1);
-    draw_board(&mut tui.buf, &theme, &rows, wins, &params);
-}
+    let rows = arrange(teams, player_rows);
+    let columns = Columns::of(&rows, status);
+    let next = (rows, columns, params.scoreboard_name_max);
+    if last.as_ref() == Some(&next) {
+        return;
+    }
+    let (rows, columns, name_max) = next.clone();
+    *last = Some(next);
 
-/// The boxed table, centred. Rows past the bottom of the grid are cut. The
-/// points column shows once anybody has points.
-fn draw_board(buf: &mut Buffer, theme: &Theme, rows: &[Row], wins: bool, params: &PanelParams) {
-    let points = rows.iter().any(|r| r.score.points != 0);
-    // Riders sit one cell in under their team's line.
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+
+    // Riders sit indented under their team's line.
     let grouped = rows.iter().any(|r| r.head);
-    let label = |r: &Row| {
-        if grouped && !r.head {
-            format!(" {}", r.name)
-        } else {
-            r.name.clone()
-        }
-    };
-    let name_w = rows
-        .iter()
-        .map(|r| label(r).chars().count() as u16)
-        .max()
-        .unwrap_or(0)
-        // `max(6)` first: a name cap below 6 must not panic `clamp`.
-        .max(6)
-        .min(params.scoreboard_name_max.max(6));
-    let mut widths = vec![name_w, params.kills_w, params.deaths_w];
-    if wins {
-        widths.push(params.wins_w);
-    }
-    if points {
-        widths.push(params.points_w);
-    }
-    widths.push(params.ping_w);
-    let inner_w = widths.iter().sum::<u16>() + params.gap * (widths.len() as u16 - 1);
-    let area = buf.area.centered(
-        Constraint::Length(inner_w + 4),
-        Constraint::Length(rows.len() as u16 + 3),
-    );
-    let inner = panel(buf, area, theme).inner(Margin::new(1, 0));
-
-    let right = |s: String| Cell::from(Line::from(s).right_aligned());
-    let mut head = vec![
-        Cell::from("PLAYER"),
-        right("KILLS".into()),
-        right("DEATHS".into()),
-    ];
-    if wins {
-        head.push(right("WINS".into()));
-    }
-    if points {
-        head.push(right("POINTS".into()));
-    }
-    head.push(right("PING".into()));
-    let body = rows.iter().map(|r| {
-        let mut cells = vec![
-            Cell::from(Span::styled(
-                label(r),
-                Style::new().fg(rgb(Rgb::from_u32(r.color))),
-            )),
-            right(r.score.kills.to_string()),
-            right(r.score.deaths.to_string()),
-        ];
-        if wins {
-            cells.push(right(r.score.wins.to_string()));
-        }
-        if points {
-            cells.push(right(r.score.points.to_string()));
-        }
-        cells.push(right(r.ping.map_or(String::new(), |ms| format!("{ms} ms"))));
-        let color = if r.me {
-            theme.accent
-        } else if r.head {
-            theme.text
-        } else {
-            theme.body
-        };
-        TableRow::new(cells).style(Style::new().fg(rgb(color)))
+    commands.entity(layer).with_children(|root| {
+        root.spawn((
+            ScoreboardRoot,
+            Node::default(),
+            ClassList::new("scoreboard-modal"),
+            Pickable::IGNORE,
+        ))
+        .with_children(|modal| {
+            modal
+                .spawn((Node::default(), ClassList::new("scoreboard-card")))
+                .with_children(|card| {
+                    card.spawn((Text::new("SCOREBOARD"), ClassList::new("text-accent bold")));
+                    let titles = columns.titles();
+                    card.spawn((Node::default(), ClassList::new("score-row score-head")))
+                        .with_children(|line| {
+                            line.spawn((Text::new(titles[0]), ClassList::new("score-name")));
+                            for title in &titles[1..] {
+                                line.spawn((Node::default(), ClassList::new("score-num")))
+                                    .with_children(|cell| {
+                                        cell.spawn(Text::new(*title));
+                                    });
+                            }
+                        });
+                    for r in &rows {
+                        let c = Rgb::from_u32(r.color);
+                        let class = match (r.head, r.me) {
+                            (true, _) => "score-row score-team",
+                            (false, true) => "score-row score-me",
+                            (false, false) => "score-row",
+                        };
+                        let indent = if grouped && !r.head { "  " } else { "" };
+                        card.spawn((Node::default(), ClassList::new(class)))
+                            .with_children(|line| {
+                                line.spawn((
+                                    Text::new(format!("{indent}{}", clipped(&r.name, name_max))),
+                                    ink(c, 1.0),
+                                    ClassList::new(if r.head {
+                                        "score-name bold"
+                                    } else {
+                                        "score-name"
+                                    }),
+                                ));
+                                for value in columns.cells(r) {
+                                    line.spawn((Node::default(), ClassList::new("score-num")))
+                                        .with_children(|cell| {
+                                            cell.spawn(Text::new(value));
+                                        });
+                                }
+                            });
+                    }
+                });
+        });
     });
-    Table::new(body, widths.iter().map(|w| Constraint::Length(*w)))
-        .column_spacing(params.gap)
-        .header(TableRow::new(head).style(Style::new().fg(rgb(theme.text))))
-        .render(inner, buf);
 }
 
 pub fn add_scoreboard(app: &mut App) {
     app.init_resource::<ScoreboardShown>();
-    app.add_systems(
-        Update,
-        // Over the round banner of the end screen.
-        draw_scoreboard.in_set(TuiDrawSet::Scoreboard),
-    );
+    app.add_systems(Update, draw_scoreboard);
 }
 
 #[cfg(test)]
@@ -268,39 +299,6 @@ mod tests {
 
     fn names(rows: &[Row]) -> Vec<&str> {
         rows.iter().map(|r| r.name.as_str()).collect()
-    }
-
-    #[test]
-    fn the_board_is_a_centred_box_with_a_wins_column_only_for_several_rounds() {
-        use client_tui::widgets::row_text;
-        let theme = Theme::default();
-        let mut mine = row("Ann", 2, 5, 1);
-        mine.ping = Some(31);
-        mine.me = true;
-        let rows = [mine, row("Bob", 0, 1, 4)];
-        let draw = |wins| {
-            let mut buf = Buffer::empty(ratatui::layout::Rect::new(0, 0, 60, 20));
-            draw_board(&mut buf, &theme, &rows, wins, &PanelParams::default());
-            buf
-        };
-        let buf = draw(true);
-        // Header, two riders, borders: 5 rows around the middle.
-        let top = (0..20)
-            .find(|y| row_text(&buf, *y).contains('\u{250c}'))
-            .unwrap();
-        assert!((7..=8).contains(&top));
-        assert!(row_text(&buf, top + 1).contains("WINS"));
-        assert!(!row_text(&buf, top + 1).contains("POINTS"));
-        assert!(row_text(&buf, top + 2).contains("Ann"));
-        assert!(row_text(&buf, top + 2).contains("31 ms"));
-        assert!(row_text(&buf, top + 3).contains("Bob"));
-        assert!(!row_text(&draw(false), top + 1).contains("WINS"));
-        // Names in the rider's color, own row's figures in the accent colour.
-        let line: Vec<char> = row_text(&buf, top + 2).chars().collect();
-        let x = line.iter().position(|c| *c == 'A').unwrap() as u16;
-        assert_eq!(buf[(x, top + 2)].fg, rgb(Rgb::from_u32(0x10_20_30)));
-        let x = line.iter().position(|c| *c == '5').unwrap() as u16;
-        assert_eq!(buf[(x, top + 2)].fg, rgb(theme.accent));
     }
 
     #[test]
@@ -339,6 +337,29 @@ mod tests {
         ];
         let rows = arrange(teams, riders);
         assert_eq!(names(&rows), ["GOLD", "Cid", "Bob", "BLUE", "Ann"]);
+    }
+
+    #[test]
+    fn wins_show_only_for_several_rounds_and_points_once_anybody_scores() {
+        let single = MatchStatus {
+            rounds: 1,
+            ..MatchStatus::default()
+        };
+        let several = MatchStatus {
+            rounds: 5,
+            ..single.clone()
+        };
+        let mut ann = row("Ann", 2, 5, 1);
+        ann.ping = Some(31);
+        let rows = vec![ann.clone(), row("Bob", 0, 1, 4)];
+        let one = Columns::of(&rows, Some(&single));
+        assert_eq!(one.titles(), ["PLAYER", "KILLS", "DEATHS", "PING"]);
+        assert_eq!(one.cells(&ann), ["5", "1", "31 ms"]);
+        let many = Columns::of(&rows, Some(&several));
+        assert_eq!(many.titles(), ["PLAYER", "KILLS", "DEATHS", "WINS", "PING"]);
+        assert_eq!(many.cells(&rows[1]), ["1", "4", "0", ""]);
+        ann.score.points = 3;
+        assert!(Columns::of(&[ann], Some(&single)).points);
     }
 
     #[test]

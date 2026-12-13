@@ -8,17 +8,22 @@ shared = { path = "../shared", package = "citronad-shared" }
 # `TutorialStatus` for tutorial panel & controls.
 game = { path = "../game", package = "citronad-game" }
 client-core = { path = "../client-core", package = "citronad-client-core" }
-client-tui = { path = "../client-tui", package = "citronad-client-tui" }
 client-session = { path = "../client-session", package = "citronad-client-session" }
 client-lobby = { path = "../client-lobby", package = "citronad-client-lobby" }
 bevy = { workspace = true, features = [
     "std",
+    "bevy_asset",
+    "bevy_camera",
     "bevy_color",
+    "bevy_image",
+    "bevy_picking",
     "bevy_state",
+    "bevy_text",
+    "bevy_ui",
     "bevy_window",
 ] }
 bevy_egui = { workspace = true }
-ratatui = { version = "0.30", default-features = false }
+bevy_flair = { workspace = true }
 # Opens PRIVACY.md from Settings ("What is sent").
 webbrowser = "1"
 serde.workspace = true
