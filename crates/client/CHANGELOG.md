@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.4.0](https://github.com/jeanhadrien/citronad/compare/client-v1.3.1...client-v1.4.0) (2026-12-13)
+
+
+### Features
+
+* **client-render:** scale camera height and pitch with speed ([92df5ad](https://github.com/jeanhadrien/citronad/commit/92df5adeb9cb3f35c1258ef2d9811e86acff5bf0))
+* **client-ui:** migrate UI from ratatui to bevy_ui and bevy_flair ([e549063](https://github.com/jeanhadrien/citronad/commit/e5490639f4db5fb039b58557848ed7a4ffe5ef38))
+* **client:** render zones, team colors, team scoreboard, announcements, and mode picker ([a6dd71a](https://github.com/jeanhadrien/citronad/commit/a6dd71acd365bd85a8869129085cecdda29b4c0a))
+* **game:** add ModeDirector seam, zones, teams, and paused countdown ([b6f39c6](https://github.com/jeanhadrien/citronad/commit/b6f39c67ee644324f1351a2cc2ef40768888717d))
+* **host:** add mode preset selector to host menu ([df76240](https://github.com/jeanhadrien/citronad/commit/df762400a8ac4ae79d4bf89f6215987a0e7d625d))
+* **observability:** add /debug/stats endpoint, deeper server/client timings, and Shift+F3 diagnostic bundle ([82c57b2](https://github.com/jeanhadrien/citronad/commit/82c57b284997c1bbf1e157db96a52cc0d8d105e8))
+* **scene:** support inline mode tables, inner walls, and presets ([18c4aad](https://github.com/jeanhadrien/citronad/commit/18c4aad4501bf512262d2f22333fd2f1e77b4a47))
+* **server:** replicate zones, teams, announcements, and mode name ([e42fb8b](https://github.com/jeanhadrien/citronad/commit/e42fb8b9274b9711c7cdbffb69b9c4af3eda298b))
+* **shared:** add teams, zones, spawn layouts, and mode rules ([e4b8c9c](https://github.com/jeanhadrien/citronad/commit/e4b8c9c0e55bbce501d03c616a5b43876309780d))
+* **shared:** invert rubber regen with post-drain delay and tuning updates ([f0d71a6](https://github.com/jeanhadrien/citronad/commit/f0d71a64831958e6cd1b176ec61bf8941dbb2471))
+
+
+### Bug Fixes
+
+* address code-review nits ([1c1957b](https://github.com/jeanhadrien/citronad/commit/1c1957b2ee6aaf4a95db38d9f0f6ba0efb43dfb0))
+* address Opus review findings on mode validation, rollback freeze, and respawns ([bac0ef8](https://github.com/jeanhadrien/citronad/commit/bac0ef8626522d27a296aef60bd6a91ca5e888ee))
+* **observability:** harden /debug/stats, fix post/traffic/resync accuracy, and compact Shift+F3 bundle ([8237415](https://github.com/jeanhadrien/citronad/commit/823741519d87be921a84575d22933406c080074e))
+* **server:** stop sending player addresses to clients; repoint moved spec paths ([8457553](https://github.com/jeanhadrien/citronad/commit/8457553150250fbe73055f7227333b518b76ec94))
+
+
+### Performance Improvements
+
+* **protocol:** merge rider components and stop replicating derived state ([7a221af](https://github.com/jeanhadrien/citronad/commit/7a221af4b3c843349678460fa19241962d0307a8))
+* **server:** run the main loop once per tick instead of every 1 ms ([4719e64](https://github.com/jeanhadrien/citronad/commit/4719e648a0095e3d5108fcf7e7c0c911213078b6))
+* **server:** send Drive only to its owner and tick outputs to the others ([1d56f25](https://github.com/jeanhadrien/citronad/commit/1d56f258b018d134e95aae21ec09e64701fa2182))
+* **vendor:** backport replicon change-collection speedups ([bb75e74](https://github.com/jeanhadrien/citronad/commit/bb75e74f34782890d9a0e6419af994603f9bf021))
+
 ## [1.3.1](https://github.com/jeanhadrien/citronad/compare/client-v1.3.0...client-v1.3.1) (2026-12-04)
 
 
