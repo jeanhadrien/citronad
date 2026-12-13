@@ -7,6 +7,7 @@ use bevy_flair::prelude::ClassList;
 use shared::{Life, Player, Profile, Standing};
 
 use crate::shell::{OverlayLayer, ink};
+use crate::widgets::set_visible;
 use client_core::play::{GameView, MenuState, Rendered, shown_name};
 use client_core::team::RiderColors;
 use client_core::theme::Rgb;
@@ -146,11 +147,9 @@ pub fn sync_name_tags(
             Some(at) => {
                 node.left = Val::Px(at.x);
                 node.top = Val::Px(at.y);
-                vis.set_if_neq(Visibility::Inherited);
+                set_visible(&mut vis, true);
             }
-            None => {
-                vis.set_if_neq(Visibility::Hidden);
-            }
+            None => set_visible(&mut vis, false),
         }
     }
 

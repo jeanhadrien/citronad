@@ -124,6 +124,13 @@ impl Toast {
 #[derive(Component)]
 struct RoundRoot;
 
+#[derive(PartialEq, Eq)]
+struct RoundView {
+    head: String,
+    ban: Option<(String, Vec<String>)>,
+    note: Option<(String, u32)>,
+}
+
 fn draw_round(
     mut commands: Commands,
     view: GameView,
@@ -136,7 +143,7 @@ fn draw_round(
     layers: Query<Entity, With<OverlayLayer>>,
     existing: Query<Entity, With<RoundRoot>>,
     mut toast: Local<Toast>,
-    mut last_sig: Local<Option<String>>,
+    mut last: Local<Option<RoundView>>,
 ) {
     let Ok(layer) = layers.single() else {
         return;
@@ -146,24 +153,25 @@ fn draw_round(
     let visible = view.live() && !menu.open && !tutorial.active();
     let status = status.as_deref().copied();
 
-    let head = status.filter(|_| visible).map(header).unwrap_or_default();
-    let ban = status.filter(|_| visible).and_then(banner);
-    let note = if visible && up {
-        announcement.map(|m| (m.text.clone(), m.color))
-    } else {
-        None
+    let next = RoundView {
+        head: status.filter(|_| visible).map(header).unwrap_or_default(),
+        ban: status.filter(|_| visible).and_then(banner),
+        note: if visible && up {
+            announcement.map(|m| (m.text.clone(), m.color))
+        } else {
+            None
+        },
     };
-
-    let sig = format!("{head}|{ban:?}|{note:?}");
-    if last_sig.as_deref() == Some(sig.as_str()) {
+    if last.as_ref() == Some(&next) {
         return;
     }
-    *last_sig = Some(sig);
 
     for e in &existing {
         commands.entity(e).despawn();
     }
-    if head.is_empty() && ban.is_none() && note.is_none() {
+    let empty = next.head.is_empty() && next.ban.is_none() && next.note.is_none();
+    let view = last.insert(next);
+    if empty {
         return;
     }
 
@@ -175,24 +183,27 @@ fn draw_round(
             Pickable::IGNORE,
         ))
         .with_children(|col| {
-            if !head.is_empty() {
+            if !view.head.is_empty() {
                 col.spawn((Node::default(), ClassList::new("hud-strip")))
                     .with_children(|bar| {
-                        bar.spawn((Text::new(head), ClassList::new("text-accent bold")));
+                        bar.spawn((
+                            Text::new(view.head.clone()),
+                            ClassList::new("text-accent bold"),
+                        ));
                     });
             }
-            if let Some((title, lines)) = ban {
+            if let Some((title, lines)) = &view.ban {
                 col.spawn((Node::default(), ClassList::new("card card-accent-top")))
                     .with_children(|card| {
-                        card.spawn((Text::new(title), ClassList::new("text-accent bold")));
+                        card.spawn((Text::new(title.clone()), ClassList::new("text-accent bold")));
                         for l in lines {
-                            card.spawn((Text::new(l), ClassList::new("muted")));
+                            card.spawn((Text::new(l.clone()), ClassList::new("muted")));
                         }
                     });
             }
-            if let Some((text, hex)) = note {
-                let c = Rgb::from_u32(hex);
-                col.spawn((Text::new(text), ink(c, 1.0), ClassList::new("bold")));
+            if let Some((text, hex)) = &view.note {
+                let c = Rgb::from_u32(*hex);
+                col.spawn((Text::new(text.clone()), ink(c, 1.0), ClassList::new("bold")));
             }
         });
     });

@@ -13,6 +13,7 @@ use bevy_flair::prelude::ClassList;
 use shared::{Arena, Drive, Life, Player, SimParams, SpeedMult};
 
 use crate::shell::{OverlayLayer, ink};
+use crate::widgets::set_visible;
 use client_core::play::{GameView, LocalRider, MenuState, PlayThresholds};
 pub use client_core::play::{room_physics, rubber_fraction};
 use client_core::settings::AudioSettings;
@@ -180,11 +181,7 @@ fn draw_status_badge(
     let line = badge_text(label.as_deref(), audio.is_some_and(|a| a.muted));
     let visible = shown && !line.is_empty();
     for mut vis in &mut root {
-        vis.set_if_neq(if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        set_visible(&mut vis, visible);
     }
     if visible {
         for mut text in &mut text {
@@ -219,11 +216,7 @@ fn draw_hud(
     let local = players.iter().next();
     let visible = hud_visible(view.live(), menu.open, local.map(|(.., life)| life.alive));
     for mut vis in &mut root {
-        vis.set_if_neq(if visible {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        set_visible(&mut vis, visible);
     }
     let Some((drive, speed, _)) = local.filter(|_| visible) else {
         return;

@@ -5,9 +5,11 @@ Native `bevy_ui` + `bevy_flair` client UI (desktop + `wasm32`) and egui dev over
 ## Layering & rendering invariants
 
 - `UiRoot` (`shell.rs`) mounts on the main 3D world camera (`order: 0`, `IsDefaultUiCamera`, `Msaa::Sample4`) with three stacked full-screen layers in paint order:
-  1. `OverlayLayer` — in-game HUD, chat, round bar, scoreboard, death card, tutorial, projected rider name tags.
-  2. `MenuLayer` — Arena Command menu (`menu.rs`).
+  1. `OverlayLayer` — in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `tutorial`).
+  2. `MenuLayer` — Arena Command menu (`menu/`: `mod`, `state`, `actions`, `input`, `play`, `rooms`, `host`, `host_configs`, `board`, `rider`, `settings`).
   3. `NoticeLayer` — global blocking `Alert` modals and corner `Toast` stack (`notice.rs`).
+- Shared UI primitives live in `widgets.rs` (`spawn_box`, `spawn_icon`, `spawn_button`, `spawn_icon_button`, `spawn_text_button`, `spawn_card_header`, `spawn_selectable_row`, `spawn_toggle_row`, `spawn_slider_row`, `spawn_stepper_row`, `spawn_edited_text`, `blink_carets`, `set_visible`) alongside `icons.rs`.
+- Developer egui overlays live in `dev/` (`perf`, `debug_panel`).
 - Overlay cameras above `order: 0` (`LookPreview` at `order: 2`, egui at `order: 3`) use `Msaa::Off` and `ClearColorConfig::Custom(Color::NONE)` so they render to a clean transparent offscreen target and alpha-blend over the swapchain without resolving MSAA over `bevy_ui`.
 
 ## Design system & UX rules
@@ -21,7 +23,7 @@ Fonts: `JetBrains Mono` / `JetBrains Mono Bold` + `Lucide` icon font (`icons.rs`
 - **Alert modal (`notice::Notices::push_alert` / `alert_ok`):** use when something breaks the user's flow (connection failure, unexpected disconnect) or requires an explicit choice (confirmations). Supports single `OK` or multiple `AlertButton`s with `AlertResolved`. Traps `Escape` and menu input while open.
 - **Toast (`Notices::toast_info` / `toast_warn` / `toast_error`):** use for non-blocking, auto-dismissing feedback (`Info`, `Warning`, `Error`) in the bottom-right corner.
 - **No idle status chrome:** do not display persistent "Offline" / "Not connected" pills or footer status lines when idle. Surface connection problems via an `Alert` when an attempt actually fails.
-- **Continuous vs. discrete controls:** use click-and-drag sliders (`spawn_slider_row` / `drag_sliders`) for continuous ranges (Audio mixer faders, Rider HSV), and `-` / `+` steppers (`spawn_stepper_row`) only for small discrete lists (Interface Scale, Perf Overlay).
+- **Continuous vs. discrete controls:** use click-and-drag sliders (`widgets::spawn_slider_row` / `menu::input::drag_sliders`) for continuous ranges (Audio mixer faders, Rider HSV), and `-` / `+` steppers (`widgets::spawn_stepper_row`) only for small discrete lists (Interface Scale, Perf Overlay).
 - **Dynamic text colors:** `bevy_flair` treats `TextColor` as inherited CSS and overwrites hand-set `TextColor`. Always use `shell::ink(rgb, alpha)` (`InlineStyle`) for code-chosen text colors.
 - **Flexbox layout gotcha (Taffy):** never combine `justify-content: space-between` on a flex row with `margin-left: auto` on a child (double-offsets the child off-screen when wide).
 

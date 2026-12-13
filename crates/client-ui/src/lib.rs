@@ -1,36 +1,34 @@
-//! Client UI: the menu, the in-game overlays (`bevy_ui` + `bevy_flair`) and
-//! the egui dev overlays.
+//! Client UI: shared shell & widgets, the Arena Command menu, in-game
+//! overlays (`bevy_ui` + `bevy_flair`), global notices, and egui dev overlays.
 //!
 //! Target-neutral (desktop + wasm32) with no 3D rendering (`client-render`,
 //! `bevy_pbr`), no audio (`client-audio`), and no embedded server (`client-host`).
 
-pub mod chat;
-pub mod death;
-pub mod debug_panel;
-pub mod host_configs;
-pub mod hud;
+pub mod dev;
 pub mod icons;
 pub mod menu;
-pub mod nametags;
 pub mod notice;
-pub mod perf;
-pub mod round;
-pub mod scoreboard;
+pub mod overlay;
 pub mod shell;
-pub mod tutorial;
+pub mod widgets;
 
-pub use chat::add_chat;
-pub use death::add_death;
-pub use debug_panel::debug_panel_ui;
-pub use host_configs::{HostConfigStore, HostRoomsDir};
-pub use hud::add_hud;
+// Module aliases preserving flat paths used by `client`.
+pub use dev::{debug_panel, perf};
+pub use menu::host_configs;
+pub use overlay::{chat, death, hud, nametags, round, scoreboard, tutorial};
+
+pub use dev::debug_panel::debug_panel_ui;
+pub use dev::perf::{OverlayLevel, add_perf, cycle_overlay, perf_overlay_ui};
+pub use menu::host_configs::{HostConfigStore, HostRoomsDir};
 pub use menu::{add_menu, add_menu_follow};
-pub use nametags::add_name_tags;
 pub use notice::{
     Alert, AlertButton, AlertButtonStyle, AlertResolved, NoticeLevel, Notices, add_notices,
 };
-pub use perf::{OverlayLevel, add_perf, cycle_overlay, perf_overlay_ui};
-pub use round::add_round;
-pub use scoreboard::add_scoreboard;
+pub use overlay::chat::add_chat;
+pub use overlay::death::add_death;
+pub use overlay::hud::add_hud;
+pub use overlay::nametags::add_name_tags;
+pub use overlay::round::add_round;
+pub use overlay::scoreboard::add_scoreboard;
+pub use overlay::tutorial::add_tutorial;
 pub use shell::add_ui_shell;
-pub use tutorial::add_tutorial;

@@ -89,7 +89,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "client-ui/src/scoreboard.rs: SCOREBOARD_NAME_MAX {max} -> 9\n\n\
+                "client-ui/src/overlay/scoreboard.rs: SCOREBOARD_NAME_MAX {max} -> 9\n\n\
                  [physics]\n\
                  base_speed = 400.0 # BASE_SPEED in shared/src/constants.rs\n\n\
                  # add under [round]:\n\

@@ -18,6 +18,7 @@ use client_session::connection::{
 
 use crate::icons::Icon;
 use crate::shell::{NoticeLayer, UiFonts};
+use crate::widgets::{spawn_box, spawn_icon, spawn_text_button};
 
 /// How long a toast stays visible before auto-dismissing (seconds).
 const TOAST_LIFETIME_SECS: f32 = 4.0;
@@ -412,14 +413,7 @@ fn rebuild_notices_ui(
                             ToastDismissButton(toast.id),
                         ))
                         .with_children(|item| {
-                            item.spawn((
-                                Text::new(toast.level.icon().as_str()),
-                                TextFont {
-                                    font: FontSource::Handle(fonts.icons.clone()),
-                                    ..default()
-                                },
-                                ClassList::new("icon-sm toast-icon"),
-                            ));
+                            spawn_icon(item, toast.level.icon(), "icon-sm toast-icon", &fonts);
                             item.spawn((
                                 Text::new(toast.message.clone()),
                                 ClassList::new("toast-text"),
@@ -438,41 +432,26 @@ fn rebuild_notices_ui(
                 Interaction::default(),
             ))
             .with_children(|scrim| {
-                scrim
-                    .spawn((Node::default(), ClassList::new(&card_cls)))
-                    .with_children(|card| {
-                        card.spawn((Node::default(), ClassList::new("alert-header")))
-                            .with_children(|hdr| {
-                                hdr.spawn((
-                                    Text::new(alert.level.icon().as_str()),
-                                    TextFont {
-                                        font: FontSource::Handle(fonts.icons.clone()),
-                                        ..default()
-                                    },
-                                    ClassList::new("icon alert-icon"),
-                                ));
-                                hdr.spawn((
-                                    Text::new(alert.title.clone()),
-                                    ClassList::new("alert-title"),
-                                ));
-                            });
-                        card.spawn((Text::new(alert.body.clone()), ClassList::new("alert-body")));
-                        card.spawn((Node::default(), ClassList::new("alert-actions")))
-                            .with_children(|actions| {
-                                for (idx, button) in alert.buttons.iter().enumerate() {
-                                    actions
-                                        .spawn((
-                                            Button,
-                                            Node::default(),
-                                            ClassList::new(button.style.class()),
-                                            AlertChoiceButton(idx),
-                                        ))
-                                        .with_children(|b| {
-                                            b.spawn(Text::new(button.label.clone()));
-                                        });
-                                }
-                            });
+                spawn_box(scrim, &card_cls, |card| {
+                    spawn_box(card, "alert-header", |hdr| {
+                        spawn_icon(hdr, alert.level.icon(), "icon alert-icon", &fonts);
+                        hdr.spawn((
+                            Text::new(alert.title.clone()),
+                            ClassList::new("alert-title"),
+                        ));
                     });
+                    card.spawn((Text::new(alert.body.clone()), ClassList::new("alert-body")));
+                    spawn_box(card, "alert-actions", |actions| {
+                        for (idx, button) in alert.buttons.iter().enumerate() {
+                            spawn_text_button(
+                                actions,
+                                button.label.clone(),
+                                button.style.class(),
+                                AlertChoiceButton(idx),
+                            );
+                        }
+                    });
+                });
             });
         }
     });

@@ -85,6 +85,13 @@ fn hint_line(prompt: &str, spectating: bool, switchable: bool) -> String {
 #[derive(Component)]
 struct DeathRoot;
 
+#[derive(PartialEq, Eq)]
+struct DeathView {
+    spectating: bool,
+    watching: Option<(String, u32)>,
+    hint_line: String,
+}
+
 fn draw_death(
     mut commands: Commands,
     view: GameView,
@@ -100,7 +107,7 @@ fn draw_death(
     watched: Query<(&Profile, Option<&Standing>), With<Player>>,
     layers: Query<Entity, With<OverlayLayer>>,
     existing: Query<Entity, With<DeathRoot>>,
-    mut last_sig: Local<Option<String>>,
+    mut last: Local<Option<DeathView>>,
 ) {
     let Ok(layer) = layers.single() else {
         return;
@@ -131,18 +138,21 @@ fn draw_death(
         None
     };
 
-    let hint_line = hint_line(&msg, spectating, spectator.watchable > 1);
-    let sig = format!("{spectating}|{watching:?}|{hint_line}");
-
-    if last_sig.as_deref() == Some(sig.as_str()) {
+    let next = DeathView {
+        spectating,
+        watching,
+        hint_line: hint_line(&msg, spectating, spectator.watchable > 1),
+    };
+    if last.as_ref() == Some(&next) {
         return;
     }
-    *last_sig = Some(sig);
 
     for e in &existing {
         commands.entity(e).despawn();
     }
-    if !spectating && hint_line.is_empty() {
+    let empty = !next.spectating && next.hint_line.is_empty();
+    let view = last.insert(next);
+    if empty {
         return;
     }
 
@@ -156,10 +166,10 @@ fn draw_death(
         .with_children(|wrap| {
             wrap.spawn((Node::default(), ClassList::new("card")))
                 .with_children(|card| {
-                    if spectating {
-                        match watching {
+                    if view.spectating {
+                        match &view.watching {
                             Some((name, hex)) => {
-                                let c = Rgb::from_u32(hex);
+                                let c = Rgb::from_u32(*hex);
                                 card.spawn((Node::default(), ClassList::new("brand-group")))
                                     .with_children(|line| {
                                         line.spawn((
@@ -167,7 +177,7 @@ fn draw_death(
                                             ClassList::new("muted"),
                                         ));
                                         line.spawn((
-                                            Text::new(name),
+                                            Text::new(name.clone()),
                                             ink(c, 1.0),
                                             ClassList::new("bold"),
                                         ));
@@ -181,8 +191,8 @@ fn draw_death(
                             }
                         }
                     }
-                    if !hint_line.is_empty() {
-                        card.spawn(Text::new(hint_line));
+                    if !view.hint_line.is_empty() {
+                        card.spawn(Text::new(view.hint_line.clone()));
                     }
                 });
         });
