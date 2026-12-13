@@ -567,9 +567,9 @@ impl Session {
                 hz,
                 "The server runs at another tick rate; joining again at it"
             );
+            let status = format!("Connecting to {}...", redial.endpoint.addr);
             self.rejoin = Some((f64::from(hz), redial));
-            let text = format!("The server runs at {hz} Hz: joining again at that rate...");
-            self.leave(text, None, Ending::Rejected);
+            self.leave(status, None, Ending::Left);
             return;
         }
         let text = reason.describe(self.protocol);
@@ -583,8 +583,11 @@ impl Session {
 
     fn leave(&mut self, status: String, refusal: Option<JoinRejection>, ending: Ending) {
         self.redial = None;
+        // An automatic tick-rate rejoin is transparent: emit no connect-ended
+        // event (no UI refusal alert, no false telemetry refusal).
         if let Some(link) = self.state.link()
             && !matches!(self.state, State::Leaving { .. })
+            && self.rejoin.is_none()
         {
             match link.admitted_at {
                 Some(at) => {
@@ -1972,5 +1975,27 @@ mod tests {
                 assert!(!s.join_rejected());
             })
             .unwrap();
+    }
+
+    #[test]
+    fn tick_rate_rejoin_emits_no_connect_ended_event() {
+        let mut session = session_in(State::Handshaking {
+            link: link(Entity::PLACEHOLDER),
+            since: 0.0,
+        });
+        session.redial = Some(Redial {
+            endpoint: Endpoint::from(ADDRESS),
+            name: "Player".into(),
+            ticket: None,
+        });
+        session.disconnect_refused(JoinRejection::VersionMismatch {
+            server: shared::protocol::session_protocol_id(60.0),
+        });
+        assert!(session.rejoin.is_some());
+        assert!(!session.join_rejected());
+        assert!(
+            session.pending_events.is_empty(),
+            "transparent tick-rate rejoin must not emit ConnectEnded"
+        );
     }
 }
