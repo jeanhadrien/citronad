@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2](https://github.com/jeanhadrien/citronad/compare/client-v1.4.1...client-v1.4.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **vendor:** raise WebTransport datagram HWM and cap max age for Chromium ([2d6f368](https://github.com/jeanhadrien/citronad/commit/2d6f36875c998ab6e131103ced70c65c96af3d1c))
+
 ## [1.4.1](https://github.com/jeanhadrien/citronad/compare/client-v1.4.0...client-v1.4.1) (2026-12-13)
 
 
