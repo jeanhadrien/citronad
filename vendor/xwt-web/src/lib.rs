@@ -61,6 +61,15 @@ impl xwt_core::endpoint::connect::Connecting for Connecting {
         let datagram_read_buffer_size = 65536; // 65k buffers as per spec recommendation
 
         let datagrams = transport.datagrams();
+        // CITRONAD PATCH: Chromium defaults `outgoingHighWaterMark` to 1, which makes every
+        // `writer.write()` await the Network Service's `OnDatagramProcessed` callback (7-25 ms
+        // under QUIC pacing). Because `aeronet_webtransport` drains its unbounded send channel
+        // serially one `send_datagram().await` at a time, ~140 pkt/s * 7 ms saturates the loop
+        // and builds a 300-500 ms FIFO backlog. Raising the HWM pipelines writes immediately,
+        // and capping max ages drops stale datagrams instead of queuing them for 60 s.
+        datagrams.set_outgoing_high_water_mark(32.0);
+        datagrams.set_option_outgoing_max_age(Some(100.0));
+        datagrams.set_option_incoming_max_age(Some(100.0));
         // CITRONAD PATCH: Firefox's datagram stream is not a byte stream, so a BYOB
         // reader is refused; fall back to a default reader there.
         let datagram_readable_stream_reader = DatagramsReader::open(datagrams.readable());
