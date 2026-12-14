@@ -395,11 +395,11 @@ fn a_rejected_turn_leaves_no_ghost_corner_on_any_client() {
     let server = net.server.trail_of(&ids[0]).expect("server trail");
     assert_eq!(server.0.len(), 3, "anchor + two executed turns: {server:?}");
     // The sim is bit-identical: exact equality, no tolerance.
-    for client in 0..2 {
+    for (index, client) in net.clients.iter_mut().enumerate().take(2) {
         assert_eq!(
-            net.clients[client].trail_of(&ids[0]),
+            client.trail_of(&ids[0]),
             Some(server.clone()),
-            "client {client} disagrees with the server"
+            "client {index} disagrees with the server"
         );
     }
 }

@@ -81,7 +81,7 @@ pub fn spawn_server_arena_and_start(
         .insert(Replicate::to_clients(NetworkTarget::All));
 
     let server = commands
-        .spawn((RawServer, ServerUdpIo::default(), LocalAddr(bind.0)))
+        .spawn((RawServer, ServerUdpIo, LocalAddr(bind.0)))
         .id();
     commands.trigger(Start { entity: server });
     // Browser players join the same server entity over WebTransport.
@@ -99,7 +99,7 @@ pub fn spawn_server_arena_and_start(
 /// Observes `ClientOf` (inserted last in the connection bundle) so that
 /// `Connected`, `RemoteId`, etc. are guaranteed present by the time we run.
 pub fn on_client_connected(
-    trigger: On<Add, ClientOf>,
+    trigger: On<Add<ClientOf>>,
     awaiting: Query<(), With<AwaitingHello>>,
     rate: Option<Res<shared::TickRate>>,
     mut commands: Commands,
@@ -283,7 +283,7 @@ fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> Res
 /// When a client disconnects (Connected removed), find their player entity
 /// via `ControlledBy.owner` and despawn it along with its trail component.
 pub fn on_client_disconnected(
-    trigger: On<Remove, Connected>,
+    trigger: On<Remove<Connected>>,
     players: Query<(Entity, &ControlledBy)>,
     mut commands: Commands,
 ) {
@@ -328,15 +328,21 @@ mod tests {
         // A relationship whose target is missing removes itself, so use a real one.
         let server = world.spawn_empty().id();
         let live = world
-            .spawn((LinkOf { server }, RemoteId(PeerId::Local(1)), Connected))
+            .spawn((
+                LinkOf { endpoint: server },
+                RemoteId(PeerId::Local(1)),
+                Connected,
+            ))
             .id();
-        let unlinked = world.spawn((LinkOf { server }, Unlinked::default())).id();
+        let unlinked = world
+            .spawn((LinkOf { endpoint: server }, Unlinked::default()))
+            .id();
         let dropped = world
-            .spawn((LinkOf { server }, Disconnected::default()))
+            .spawn((LinkOf { endpoint: server }, Disconnected::default()))
             .id();
         let closing = world
             .spawn((
-                LinkOf { server },
+                LinkOf { endpoint: server },
                 Disconnected::default(),
                 lightyear::connection::client::Disconnecting,
             ))

@@ -63,14 +63,14 @@ pub fn add_visibility_filters(app: &mut App) {
 
 /// The match's status entity goes to every client, with whatever the match
 /// puts on it (teams, announcements, fog).
-pub fn replicate_status(add: On<Add, MatchStatus>, mut commands: Commands) {
+pub fn replicate_status(add: On<Add<MatchStatus>>, mut commands: Commands) {
     commands
         .entity(add.entity)
         .insert(Replicate::to_clients(NetworkTarget::All));
 }
 
 /// Every zone goes to every client: its shape, owner, meter and style.
-pub fn replicate_zones(add: On<Add, Zone>, mut commands: Commands) {
+pub fn replicate_zones(add: On<Add<Zone>>, mut commands: Commands) {
     commands
         .entity(add.entity)
         .insert(Replicate::to_clients(NetworkTarget::All));
@@ -80,7 +80,7 @@ pub fn replicate_zones(add: On<Add, Zone>, mut commands: Commands) {
 /// client and interpolated by all of them. Keyed on [`Seated`], not on the
 /// absence of `Human`, so it does not depend on when a human's components
 /// arrive.
-pub fn replicate_riders(add: On<Add, Seated>, mut commands: Commands) {
+pub fn replicate_riders(add: On<Add<Seated>>, mut commands: Commands) {
     commands.entity(add.entity).insert((
         Replicate::to_clients(NetworkTarget::All),
         InterpolationTarget::to_clients(NetworkTarget::All),

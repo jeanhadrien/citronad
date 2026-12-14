@@ -199,7 +199,9 @@ impl TestClient {
                     let io = (
                         client::WebTransportClientIo {
                             certificate_digest: certificate_digest.clone(),
+                            target: None,
                         },
+                        Link::default().with_mtu(LinkMtu::new(shared::protocol::WEB_MTU)),
                         LocalAddr(std::net::SocketAddr::from(([0, 0, 0, 0], 0))),
                         PeerAddr(address),
                     );
@@ -634,7 +636,7 @@ impl TestClient {
     }
 
     /// Relabel the client timeline by `delta` ticks, exactly as a Lightyear
-    /// resync does (the same `SyncEvent` the sync system triggers). Lightyear's
+    /// resync does (the same `LocalTimelineShift` the sync system triggers). Lightyear's
     /// own histories and the turn outbox follow; nothing is re-simulated. The
     /// presses still scripted are renumbered too: the player does not press
     /// at a different moment because the tick labels moved.
@@ -643,9 +645,7 @@ impl TestClient {
             press.tick = press.tick.saturating_add_signed(delta);
         }
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<Entity, With<Client>>();
-        let client = query.single(world).expect("one client entity");
-        world.trigger(SyncEvent::<client::InputTimelineConfig>::new(client, delta));
+        world.trigger(LocalTimelineShift { delta });
     }
 
     /// Cheat: write a native Lightyear input for the next fixed tick without
@@ -694,27 +694,24 @@ fn plant_input(
     }
 }
 
-/// A `SyncEvent` moves the client's tick counter (initially, and again when the
+/// A `LocalTimelineShift` moves the client's tick counter (initially, and again when the
 /// sync error exceeds `max_error_margin`, e.g. after a lost-ping streak). No
 /// simulation step is re-run or rewound: the rider just continues, but its
 /// next ticks carry numbers already used. Lightyear relabels its histories with
 /// `update_ticks(delta)` (`lightyear_prediction::predicted_history`), so the
 /// trace must follow or those fresh ticks look like double executions.
-fn follow_timeline_resync(
-    event: On<SyncEvent<client::InputTimelineConfig>>,
-    mut trace: ResMut<ClientTrace>,
-) {
-    trace.shift_ticks(event.tick_delta);
+fn follow_timeline_resync(event: On<LocalTimelineShift>, mut trace: ResMut<ClientTrace>) {
+    trace.shift_ticks(event.delta);
 }
 
 fn record_client_tick(
     timeline: Res<LocalTimeline>,
-    rollback: Query<(), (With<Client>, With<Rollback>)>,
+    rollback: Option<Res<Rollback>>,
     riders: Query<(&Pose, &ActionState<PlayerInput>), (With<Predicted>, With<Controlled>)>,
     mut trace: ResMut<ClientTrace>,
 ) {
     let tick = timeline.tick().0;
-    let in_rollback = !rollback.is_empty();
+    let in_rollback = rollback.is_some();
     for (pose, action) in &riders {
         trace.history.insert(
             tick,

@@ -18,7 +18,7 @@ use client_session::connection::{
 
 use crate::icons::Icon;
 use crate::shell::{NoticeLayer, UiFonts};
-use crate::widgets::{spawn_box, spawn_icon, spawn_text_button};
+use crate::widgets::{UiButton, spawn_box, spawn_icon, spawn_text_button};
 
 /// How long a toast stays visible before auto-dismissing (seconds).
 const TOAST_LIFETIME_SECS: f32 = 4.0;
@@ -247,14 +247,12 @@ pub fn add_notices(app: &mut App) {
     app.add_message::<AlertResolved>();
     app.add_observer(on_connect_ended);
     app.add_observer(on_session_ended);
+    app.add_observer(on_notice_button_press);
     app.add_systems(
         PreUpdate,
         alert_escape_controls.before(crate::menu::menu_controls),
     );
-    app.add_systems(
-        Update,
-        (tick_toasts, handle_notice_clicks, rebuild_notices_ui).chain(),
-    );
+    app.add_systems(Update, (tick_toasts, rebuild_notices_ui).chain());
 }
 
 /// Pop an error alert when a connection attempt fails, times out, or is refused.
@@ -342,28 +340,30 @@ fn tick_toasts(time: Res<Time<Real>>, mut notices: ResMut<Notices>) {
     }
 }
 
-fn handle_notice_clicks(
+fn on_notice_button_press(
+    mut ev: On<PointerPress>,
     mut notices: ResMut<Notices>,
     mut resolved: MessageWriter<AlertResolved>,
     mut sounds: MessageWriter<UiSound>,
-    alert_btns: Query<(&Interaction, &AlertChoiceButton), Changed<Interaction>>,
-    toast_btns: Query<(&Interaction, &ToastDismissButton), Changed<Interaction>>,
+    alert_btns: Query<&AlertChoiceButton>,
+    toast_btns: Query<&ToastDismissButton>,
 ) {
-    for (interaction, btn) in &alert_btns {
-        if *interaction == Interaction::Pressed {
-            notices.resolve_front(Some(btn.0), &mut resolved);
-            sounds.write(UiSound::Confirm);
-            return;
-        }
+    if ev.button != PointerButton::Primary {
+        return;
     }
-    for (interaction, toast) in &toast_btns {
-        if *interaction == Interaction::Pressed {
-            let before = notices.toasts.len();
-            notices.toasts.retain(|t| t.id != toast.0);
-            if notices.toasts.len() != before {
-                notices.dirty = true;
-            }
+    if let Ok(btn) = alert_btns.get(ev.entity) {
+        notices.resolve_front(Some(btn.0), &mut resolved);
+        sounds.write(UiSound::Confirm);
+        ev.propagate(false);
+        return;
+    }
+    if let Ok(toast) = toast_btns.get(ev.entity) {
+        let before = notices.toasts.len();
+        notices.toasts.retain(|t| t.id != toast.0);
+        if notices.toasts.len() != before {
+            notices.dirty = true;
         }
+        ev.propagate(false);
     }
 }
 
@@ -407,7 +407,7 @@ fn rebuild_notices_ui(
                     let cls = format!("toast {}", toast.level.class());
                     stack
                         .spawn((
-                            Button,
+                            UiButton,
                             Node::default(),
                             ClassList::new(&cls),
                             ToastDismissButton(toast.id),
@@ -429,7 +429,6 @@ fn rebuild_notices_ui(
                 Node::default(),
                 ClassList::new("alert-scrim"),
                 FocusPolicy::Block,
-                Interaction::default(),
             ))
             .with_children(|scrim| {
                 spawn_box(scrim, &card_cls, |card| {

@@ -112,7 +112,7 @@ pub struct FogScene {
 }
 
 /// The fog quad: opaque where the mask is black, with the dim grid drawn on it
-/// (`fog.wgsl`).
+/// (`fog.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 struct FogMaterial {
     #[uniform(0)]
@@ -140,7 +140,7 @@ fn arena_vec(size: ArenaSize, look: &ArenaLookParams) -> Vec4 {
 
 impl Material2d for FogMaterial {
     fn fragment_shader() -> ShaderRef {
-        "embedded://citronad_client_render/fog.wgsl".into()
+        "embedded://citronad_client_render/fog.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -149,7 +149,7 @@ impl Material2d for FogMaterial {
 }
 
 pub fn add_fog(app: &mut App) {
-    embedded_asset!(app, "fog.wgsl");
+    embedded_asset!(app, "fog.wesl");
     app.add_plugins(Material2dPlugin::<FogMaterial>::default());
     app.init_gizmo_group::<FogGizmos>();
     app.world_mut()
@@ -654,7 +654,7 @@ impl Mask {
     /// Whether a disk of `radius` at `p` touches one of the triangles.
     fn touches(&self, p: Vec2, radius: f32) -> bool {
         let at = |i: u32| Vec2::from_slice(&self.pos[i as usize]);
-        self.idx.chunks_exact(3).any(|t| {
+        self.idx.as_chunks::<3>().0.iter().any(|t| {
             let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
             // Most triangles are far: their box rules them out cheaply.
             let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));

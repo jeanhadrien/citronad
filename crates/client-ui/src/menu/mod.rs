@@ -38,8 +38,10 @@ pub fn add_menu(app: &mut App) {
     app.add_message::<UiSound>();
     app.add_message::<HostCommand>();
     app.init_resource::<MenuUiState>();
+    app.init_resource::<input::PendingMenuClicks>();
     app.init_resource::<HostConfigStore>();
     app.init_resource::<HostRoomsDir>();
+    app.add_observer(input::on_menu_button_press);
     add_menu_follow(app);
     app.add_systems(First, begin_input_frame);
     app.add_systems(Startup, host::load_saved_host_configs);

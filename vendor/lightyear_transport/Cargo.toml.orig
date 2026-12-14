@@ -1,6 +1,6 @@
 [package]
 name = "lightyear_transport"
-version = "0.28.0"
+version = "0.31.0"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -42,11 +42,11 @@ serde.workspace = true
 # utils
 bytes.workspace = true
 crossbeam-channel.workspace = true
-enum_dispatch.workspace = true
 indexmap.workspace = true
 governor.workspace = true
 lz4_flex = { workspace = true, optional = true }
 metrics = { workspace = true, optional = true }
+no_std_io2.workspace = true
 nonzero_ext.workspace = true
 ringbuffer.workspace = true
 thiserror.workspace = true

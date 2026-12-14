@@ -825,11 +825,11 @@ just profile ffa --only server --with tracy
 ```
 
 The GUI and `tracy-capture` must be the release the client speaks to:
-`tracy-client` 0.18.5 / `tracy-client-sys` 0.29.0 (pinned in
-`crates/bots/Cargo.toml`) is **Tracy 0.14.0**. Download
-`windows-0.14.0.zip` from the
-[v0.14.0 release](https://github.com/wolfpld/tracy/releases/tag/v0.14.0),
-unpack it outside the repo (e.g. `%LOCALAPPDATA%\tools\tracy-0.14.0`) and put
+`tracy-client` 0.19.1 / `tracy-client-sys` 0.31.0 (pinned in
+`crates/bots/Cargo.toml`) is **Tracy 0.15.0**. Download
+`windows-0.15.0.zip` from the
+[v0.15.0 release](https://github.com/wolfpld/tracy/releases/tag/v0.15.0),
+unpack it outside the repo (e.g. `%LOCALAPPDATA%\tools\tracy-0.15.0`) and put
 `tracy-capture.exe` on `PATH` or its path in `TRACY_CAPTURE`. Open a capture
 with `tracy-profiler.exe <file>.tracy`; `tracy-csvexport <file>.tracy` lists
 the zones as text. A Bevy bump can move `tracy-client`: bump the pin and the

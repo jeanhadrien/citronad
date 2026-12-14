@@ -6,11 +6,9 @@
 //! same both ways (circle, square, hexagon) get a nose; the diamond is a kite.
 //! Each rider's body carries a brake light, shown while it brakes.
 
-use bevy::math::primitives::{
-    Circle, Extrusion, Primitive2d, Rectangle, RegularPolygon, Triangle2d,
-};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::shape::{Circle, Extrusion, Primitive2d, Rectangle, RegularPolygon, Triangle2d};
 use shared::RiderShape;
 use tracing::warn;
 

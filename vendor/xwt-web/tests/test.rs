@@ -1,3 +1,5 @@
+//! Integration tests.
+
 #![cfg(target_family = "wasm")]
 
 use wasm_bindgen_test::*;
@@ -13,6 +15,33 @@ fn setup() {
     INIT.call_once(|| {
         tracing_wasm::set_as_global_default();
     });
+}
+
+/// Obtain the user agent string.
+fn user_agent() -> String {
+    js_sys::Reflect::get(&js_sys::global(), &"navigator".into())
+        .and_then(|navigator| js_sys::Reflect::get(&navigator, &"userAgent".into()))
+        .ok()
+        .and_then(|user_agent| user_agent.as_string())
+        .unwrap_or_default()
+}
+
+/// Detect Firefox from the user agent string.
+///
+/// Used to skip the tests that exercise the WebTransport behaviors that
+/// Firefox does not implement properly yet.
+fn is_firefox() -> bool {
+    user_agent().contains("Firefox")
+}
+
+/// Detect Safari from the user agent string.
+///
+/// Used to skip the tests that exercise the WebTransport behaviors that
+/// Safari does not implement properly yet.
+fn is_safari() -> bool {
+    // The Chrome user agent contains "Safari" too, so rule it out.
+    let user_agent = user_agent();
+    user_agent.contains("Safari") && !user_agent.contains("Chrome")
 }
 
 fn test_endpoint() -> xwt_web::Endpoint {
@@ -110,6 +139,28 @@ async fn tokio_io_read_small_buf() {
 }
 
 #[wasm_bindgen_test]
+async fn tokio_io_read_shrink_buf() {
+    setup();
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::tokio_io_read_shrink_buf::run(endpoint, xwt_tests::consts::ECHO_SERVER_URL)
+        .await
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn tokio_io_read_partial_buf() {
+    setup();
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::tokio_io_read_partial_buf::run(endpoint, xwt_tests::consts::ECHO_SERVER_URL)
+        .await
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
 async fn tokio_io_read_buf_resize() {
     setup();
 
@@ -128,7 +179,16 @@ async fn session_drop() {
 
     xwt_tests::tests::session_drop::run(endpoint, xwt_tests::consts::ECHO_SERVER_URL, |error| {
         let known_bad_errors = ["Connection lost."];
-        let known_good_errors = ["WebTransportError: The session is closed."];
+        let known_good_errors = [
+            // Chrome.
+            "WebTransportError: The session is closed.",
+            // Firefox reports the reads canceled by the session closure with
+            // the name of the operation that caused the cancellation.
+            "WebTransportError: close()",
+            // Safari reports the reads canceled by the session closure with
+            // a generic abort error.
+            "AbortError: The operation was aborted.",
+        ];
         let actual_error = error.to_string();
 
         let is_bad_error = known_bad_errors
@@ -161,6 +221,33 @@ async fn accept_bi_stream() {
 async fn closed_uni_stream() {
     setup();
 
+    if is_firefox() {
+        // Firefox does not reject the writer `closed` promise when the peer
+        // sends a `STOP_SENDING`, so waiting for the send stream abortion
+        // hangs forever.
+        // See:
+        // - <https://bugzilla.mozilla.org/show_bug.cgi?id=1986138>
+        // - <https://bugzilla.mozilla.org/show_bug.cgi?id=2009530>
+        console_log!(
+            "skipping this test on Firefox: STOP_SENDING is not propagated to the send stream"
+        );
+        return;
+    }
+
+    if is_safari() {
+        // Safari has the same issue as Firefox: the writer `closed` promise
+        // is not rejected when the peer sends a `STOP_SENDING` (as required
+        // by <https://w3c.github.io/webtransport/#webtransportsendstream>),
+        // so waiting for the send stream abortion hangs forever.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!(
+            "skipping this test on Safari: STOP_SENDING is not propagated to the send stream"
+        );
+        return;
+    }
+
     let endpoint = test_endpoint();
 
     xwt_tests::tests::closed_uni_stream::run(
@@ -175,6 +262,33 @@ async fn closed_uni_stream() {
 #[wasm_bindgen_test]
 async fn closed_uni_stream_with_error() {
     setup();
+
+    if is_firefox() {
+        // Firefox does not reject the writer `closed` promise when the peer
+        // sends a `STOP_SENDING`, so waiting for the send stream abortion
+        // hangs forever.
+        // See:
+        // - <https://bugzilla.mozilla.org/show_bug.cgi?id=1986138>
+        // - <https://bugzilla.mozilla.org/show_bug.cgi?id=2009530>
+        console_log!(
+            "skipping this test on Firefox: STOP_SENDING is not propagated to the send stream"
+        );
+        return;
+    }
+
+    if is_safari() {
+        // Safari has the same issue as Firefox: the writer `closed` promise
+        // is not rejected when the peer sends a `STOP_SENDING` (as required
+        // by <https://w3c.github.io/webtransport/#webtransportsendstream>),
+        // so waiting for the send stream abortion hangs forever.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!(
+            "skipping this test on Safari: STOP_SENDING is not propagated to the send stream"
+        );
+        return;
+    }
 
     let endpoint = test_endpoint();
 
@@ -191,6 +305,20 @@ async fn closed_uni_stream_with_error() {
 async fn closed_bi_read_stream() {
     setup();
 
+    if is_safari() {
+        // Safari does not reject the writer `closed` promise when the peer
+        // sends a `STOP_SENDING` (as required by
+        // <https://w3c.github.io/webtransport/#webtransportsendstream>),
+        // so waiting for the send stream abortion hangs forever.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!(
+            "skipping this test on Safari: STOP_SENDING is not propagated to the send stream"
+        );
+        return;
+    }
+
     let endpoint = test_endpoint();
 
     xwt_tests::tests::closed_bi_read_stream::run(
@@ -205,6 +333,20 @@ async fn closed_bi_read_stream() {
 #[wasm_bindgen_test]
 async fn closed_bi_read_stream_with_error() {
     setup();
+
+    if is_safari() {
+        // Safari does not reject the writer `closed` promise when the peer
+        // sends a `STOP_SENDING` (as required by
+        // <https://w3c.github.io/webtransport/#webtransportsendstream>),
+        // so waiting for the send stream abortion hangs forever.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!(
+            "skipping this test on Safari: STOP_SENDING is not propagated to the send stream"
+        );
+        return;
+    }
 
     let endpoint = test_endpoint();
 
@@ -221,6 +363,17 @@ async fn closed_bi_read_stream_with_error() {
 async fn closed_bi_send_stream() {
     setup();
 
+    if is_safari() {
+        // Safari does not settle the reads on a stream that was cleanly
+        // closed by the peer: the end of stream is never signaled to
+        // the reader, so the read hangs forever.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!("skipping this test on Safari: stream FIN is not propagated to the reads");
+        return;
+    }
+
     let endpoint = test_endpoint();
 
     xwt_tests::tests::closed_bi_send_stream::run(
@@ -236,12 +389,160 @@ async fn closed_bi_send_stream() {
 async fn closed_bi_send_stream_with_error() {
     setup();
 
+    if is_firefox() {
+        // Firefox rejects the reads on a stream that got a `RESET_STREAM`
+        // with a generic `TypeError: Error in input stream` instead of
+        // a `WebTransportError` carrying the `streamErrorCode`, so there is
+        // no error code to observe.
+        // See:
+        // - <https://bugzilla.mozilla.org/show_bug.cgi?id=2009530>
+        // - <https://bugzilla.mozilla.org/show_bug.cgi?id=2009593>
+        console_log!(
+            "skipping this test on Firefox: RESET_STREAM error code is not exposed to reads"
+        );
+        return;
+    }
+
+    if is_safari() {
+        // Safari does not settle the reads on a stream that got
+        // a `RESET_STREAM` at all (as required by
+        // <https://w3c.github.io/webtransport/#webtransportreceivestream>),
+        // so the read hangs forever.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!("skipping this test on Safari: RESET_STREAM is not propagated to the reads");
+        return;
+    }
+
     let endpoint = test_endpoint();
 
     xwt_tests::tests::closed_bi_send_stream::run(
         endpoint,
         xwt_tests::concat!(xwt_tests::consts::ECHO_CLOSE_SERVER_URL, "/bi/send/error"),
         123.try_into().unwrap(),
+    )
+    .await
+    .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn large_payload() {
+    setup();
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::large_payload::run(endpoint, xwt_tests::consts::ECHO_SERVER_URL)
+        .await
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn multiple_streams() {
+    setup();
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::multiple_streams::run(endpoint, xwt_tests::consts::ECHO_SERVER_URL)
+        .await
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn uni_streams() {
+    setup();
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::uni_streams::run(endpoint, xwt_tests::consts::ECHO_UNI_SERVER_URL)
+        .await
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn connect_rejected() {
+    setup();
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::connect_rejected::run(endpoint, xwt_tests::consts::UNKNOWN_SERVER_URL)
+        .await
+        .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn finished_bi_read_stream() {
+    setup();
+
+    if is_firefox() {
+        // Firefox does not settle the reader `closed` promise when the peer
+        // cleanly finishes the stream (as required by
+        // <https://w3c.github.io/webtransport/#webtransportreceivestream>),
+        // so waiting for the stream finish hangs forever.
+        // No dedicated Bugzilla bug is filed for this as of 2026-08.
+        console_log!("skipping this test on Firefox: stream FIN is not propagated to the reader");
+        return;
+    }
+
+    if is_safari() {
+        // Safari does not settle the reads on a stream that was cleanly
+        // closed by the peer, so the reader `closed` promise is expected to
+        // hang here the same way it does in Firefox.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!("skipping this test on Safari: stream FIN is not propagated to the reader");
+        return;
+    }
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::finished_bi_read_stream::run(
+        endpoint,
+        xwt_tests::concat!(xwt_tests::consts::ECHO_CLOSE_SERVER_URL, "/bi/send"),
+    )
+    .await
+    .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn aborted_bi_read_stream_with_error() {
+    setup();
+
+    if is_safari() {
+        // Safari does not propagate a `RESET_STREAM` to the receive stream at
+        // all (as required by
+        // <https://w3c.github.io/webtransport/#webtransportreceivestream>),
+        // so the reader `closed` promise never settles and waiting for
+        // the read stream abortion hangs forever.
+        // No dedicated WebKit bug is filed for this as of 2026-08; the spec
+        // compliance umbrella issue:
+        // - <https://bugs.webkit.org/show_bug.cgi?id=297534>
+        console_log!("skipping this test on Safari: RESET_STREAM is not propagated to the reads");
+        return;
+    }
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::aborted_bi_read_stream::run(
+        endpoint,
+        xwt_tests::concat!(xwt_tests::consts::ECHO_CLOSE_SERVER_URL, "/bi/send/error"),
+        123,
+    )
+    .await
+    .unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn abort_bi_send_stream() {
+    setup();
+
+    let endpoint = test_endpoint();
+
+    xwt_tests::tests::abort_bi_send_stream::run(
+        endpoint,
+        xwt_tests::concat!(xwt_tests::consts::ABORT_SERVER_URL, "/bi/send"),
+        123,
     )
     .await
     .unwrap();

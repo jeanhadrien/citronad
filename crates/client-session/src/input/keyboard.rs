@@ -47,14 +47,15 @@
 use std::collections::VecDeque;
 
 use bevy::ecs::message::MessageReader;
+use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::prelude::*;
 use client_core::play::{ChatState, LocalRider, MenuState, PlayMode, RespawnRefused, TurnPlayed};
 use client_core::settings::{KeyAction, RebindState, TurnBindings};
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{
-    Client, Connected, InputTimeline, IsSynced, LocalTimeline, MessageReceiver, MessageSender,
-    Rollback, Tick,
+    Client, Connected, LocalTimeline, LocalTimelineSync, MessageReceiver, MessageSender, Rollback,
+    Tick,
 };
 use shared::ActionState;
 use shared::protocol::{
@@ -259,6 +260,12 @@ type RiderQuery<'w, 's> = Query<
     With<LocalRider>,
 >;
 
+#[derive(SystemParam)]
+pub struct TimelineState<'w> {
+    local_sync: Option<Res<'w, LocalTimelineSync>>,
+    rollback: Option<Res<'w, Rollback>>,
+}
+
 pub fn buffer_keyboard_input(
     mut key_events: MessageReader<KeyboardInput>,
     mut pending: ResMut<PendingInput>,
@@ -269,10 +276,8 @@ pub fn buffer_keyboard_input(
     mut spectate: ResMut<SpectateSteps>,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
-    clients: Query<
-        (Entity, Has<Rollback>),
-        (With<Client>, With<Connected>, With<IsSynced<InputTimeline>>),
-    >,
+    clients: Query<Entity, (With<Client>, With<Connected>)>,
+    timeline: TimelineState,
     players: RiderQuery,
     mode: Option<Res<State<PlayMode>>>,
     mut intents: MessageWriter<RespawnIntent>,
@@ -280,9 +285,10 @@ pub fn buffer_keyboard_input(
     mut focus_lost: MessageReader<KeyboardFocusLost>,
 ) {
     let local = mode.is_some_and(|mode| *mode.get() == PlayMode::Local);
-    let client = clients.iter().next();
+    let synced = timeline.local_sync.is_some_and(|sync| sync.is_synced());
+    let client = synced.then(|| clients.iter().next()).flatten();
     // Rollback consumes historical ActionState, never the physical queue.
-    let rollback = client.is_some_and(|(_, rollback)| rollback);
+    let rollback = timeline.rollback.is_some();
     // Online: the predicted rider of a synced session. Local: the rider.
     let player = if local {
         players.iter().next()
@@ -521,18 +527,12 @@ pub fn next_press(
 /// one press popped from the queue, whose matching `TurnCommand`, stamped with
 /// this very tick, is queued for delivery.
 ///
-/// Skipped during rollback (the `Without<Rollback>` filter), so replays reuse
+/// Skipped during rollback (when [`Rollback`] resource is present), so replays reuse
 /// Lightyear's recorded input history and never send or consume anything.
 pub fn read_keyboard(
-    client: Single<
-        (Entity, &InputTimeline),
-        (
-            With<Client>,
-            With<Connected>,
-            With<IsSynced<InputTimeline>>,
-            Without<Rollback>,
-        ),
-    >,
+    _client: Single<Entity, (With<Client>, With<Connected>)>,
+    local_sync: Option<Res<LocalTimelineSync>>,
+    rollback: Option<Res<Rollback>>,
     timeline: Option<Res<LocalTimeline>>,
     mut pending: ResMut<PendingInput>,
     mut lifecycle: ResMut<InputLifecycle>,
@@ -554,7 +554,12 @@ pub fn read_keyboard(
 ) {
     // Match Lightyear's buffering prerequisites: otherwise a press can be
     // consumed without ever entering the network input history.
-    let (_, input_timeline) = client.into_inner();
+    if rollback.is_some() {
+        return;
+    }
+    let Some(local_sync) = local_sync.filter(|sync| sync.is_synced()) else {
+        return;
+    };
     let Some((entity, mut action, life, drive)) = players.iter_mut().next() else {
         return;
     };
@@ -577,7 +582,7 @@ pub fn read_keyboard(
     };
     // Same tick (and delay) Lightyear's input buffering stamps this action with.
     let tick = timeline
-        .map(|t| (t.tick() + input_timeline.input_delay() as i32).0)
+        .map(|t| (t.tick() + local_sync.input_delay() as i32).0)
         .unwrap_or(0);
     // A press for a tick of the countdown turns nothing: the server runs no
     // sim there and would refuse it as late.
@@ -626,13 +631,14 @@ mod tests {
         world.init_resource::<RebindState>();
         world.init_resource::<BrakeHold>();
         world.init_resource::<Messages<KeyboardFocusLost>>();
+        let mut sync = LocalTimelineSync::default();
+        sync.set_synced(true);
+        world.insert_resource(sync);
         let client = world
             .spawn((
-                Client::default(),
+                Client,
                 lightyear::prelude::RemoteId(lightyear::prelude::PeerId::Server),
                 Connected,
-                InputTimeline::default(),
-                IsSynced::<InputTimeline>::default(),
             ))
             .id();
         let player = world
@@ -741,14 +747,13 @@ mod tests {
 
     #[test]
     fn rollback_and_unsynced_ticks_preserve_live_input() {
-        let (mut world, client, player) = setup();
+        let (mut world, _client, player) = setup();
         world
             .resource_mut::<PendingInput>()
             .0
             .push_back(queued(Turn::Left));
-        world.entity_mut(client).insert(Rollback::FromState);
-        // Single validation skips the writer, just like Lightyear's buffer.
-        assert!(world.run_system_once(read_keyboard).is_err());
+        world.insert_resource(Rollback::FromState);
+        world.run_system_once(read_keyboard).unwrap();
         assert_eq!(world.resource::<PendingInput>().0.len(), 1);
         assert_eq!(
             world
@@ -758,13 +763,11 @@ mod tests {
                 .turn,
             Turn::None
         );
-        world.entity_mut(client).remove::<Rollback>();
-        world.entity_mut(client).remove::<IsSynced<InputTimeline>>();
-        assert!(world.run_system_once(read_keyboard).is_err());
+        world.remove_resource::<Rollback>();
+        world.resource_mut::<LocalTimelineSync>().set_synced(false);
+        world.run_system_once(read_keyboard).unwrap();
         assert_eq!(world.resource::<PendingInput>().0.len(), 1);
-        world
-            .entity_mut(client)
-            .insert(IsSynced::<InputTimeline>::default());
+        world.resource_mut::<LocalTimelineSync>().set_synced(true);
         world.run_system_once(read_keyboard).unwrap();
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert_eq!(
@@ -988,14 +991,14 @@ mod tests {
 
     #[test]
     fn keyboard_collection_during_rollback_keeps_fresh_turn_order() {
-        let (mut world, client, player) = setup();
+        let (mut world, _client, player) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
         world
             .resource_mut::<PendingInput>()
             .0
             .push_back(queued(Turn::Right));
-        world.entity_mut(client).insert(Rollback::FromState);
+        world.insert_resource(Rollback::FromState);
         // Rewound dead state must not clear or replace the fresh live queue.
         world.get_mut::<Life>(player).unwrap().alive = false;
         world.write_message(KeyboardInput {
@@ -1016,7 +1019,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![TurnDirection::Right, TurnDirection::Left]
         );
-        assert!(world.run_system_once(read_keyboard).is_err());
+        world.run_system_once(read_keyboard).unwrap();
         assert_eq!(world.resource::<PendingInput>().0.len(), 2);
     }
 

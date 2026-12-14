@@ -4,7 +4,9 @@
 //! Styling lives in `crates/client/assets/ui/app.css`; these helpers attach the
 //! semantic CSS classes and caller-provided interaction markers.
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::FocusPolicy;
 use bevy_flair::prelude::ClassList;
 use client_core::theme::{Rgb, Theme};
 
@@ -13,6 +15,12 @@ use crate::shell::{UiFonts, ink};
 
 /// Caret blink period, in seconds (on for the first half, off for the second).
 const CARET_BLINK_SECS: f64 = 1.0;
+
+/// Clickable / hoverable UI button marker. Requires [`Hovered`] so
+/// `bevy_flair` drives CSS `:hover`, plus [`Node`] and [`FocusPolicy::Block`].
+#[derive(Component, Default)]
+#[require(Node, Hovered, FocusPolicy::Block)]
+pub struct UiButton;
 
 /// Blinking caret marker attached to the trailing span of an active text input
 /// (`docs/specs/menu.md` INPUT-5).
@@ -66,7 +74,7 @@ pub fn spawn_icon_button<A: Component>(
     fonts: &UiFonts,
 ) {
     parent
-        .spawn((Button, Node::default(), ClassList::new(btn_class), marker))
+        .spawn((UiButton, Node::default(), ClassList::new(btn_class), marker))
         .with_children(|b| {
             spawn_icon(b, icon, icon_class, fonts);
         });
@@ -80,7 +88,7 @@ pub fn spawn_text_button<A: Component>(
     marker: A,
 ) {
     parent
-        .spawn((Button, Node::default(), ClassList::new(class), marker))
+        .spawn((UiButton, Node::default(), ClassList::new(class), marker))
         .with_children(|b| {
             b.spawn(Text::new(label));
         });
@@ -96,7 +104,7 @@ pub fn spawn_button<A: Component>(
     fonts: &UiFonts,
 ) {
     parent
-        .spawn((Button, Node::default(), ClassList::new(class), marker))
+        .spawn((UiButton, Node::default(), ClassList::new(class), marker))
         .with_children(|b| {
             spawn_icon(b, icon, "icon-sm", fonts);
             b.spawn(Text::new(label));
@@ -132,7 +140,7 @@ pub fn spawn_selectable_row<A: Component>(
 ) {
     parent
         .spawn((
-            Button,
+            UiButton,
             Node::default(),
             ClassList::new(if selected {
                 "row-item selected"
@@ -160,7 +168,7 @@ pub fn spawn_toggle_row<A: Component>(
 ) {
     parent
         .spawn((
-            Button,
+            UiButton,
             Node::default(),
             ClassList::new(if enabled {
                 "row-item"
@@ -190,10 +198,21 @@ pub fn spawn_slider_row<S: Component>(
     } else {
         "slider-hit"
     };
-    spawn_box(parent, "row-item", |r| {
-        r.spawn(Text::new(label));
-        spawn_box(r, "slider-control", |ctl| {
-            ctl.spawn((marker, Node::default(), ClassList::new(hit_class)))
+    parent
+        .spawn((
+            Node::default(),
+            Hovered::default(),
+            ClassList::new("row-item"),
+        ))
+        .with_children(|r| {
+            r.spawn(Text::new(label));
+            spawn_box(r, "slider-control", |ctl| {
+                ctl.spawn((
+                    marker,
+                    Hovered::default(),
+                    Node::default(),
+                    ClassList::new(hit_class),
+                ))
                 .with_children(|hit| {
                     spawn_box(hit, "slider-track", |track| {
                         track.spawn((
@@ -212,9 +231,9 @@ pub fn spawn_slider_row<S: Component>(
                         ));
                     });
                 });
-            ctl.spawn((Text::new(value), ClassList::new("bold slider-value")));
+                ctl.spawn((Text::new(value), ClassList::new("bold slider-value")));
+            });
         });
-    });
 }
 
 /// Spawn a discrete `< value >` stepper row for small ordered option lists.
@@ -226,14 +245,20 @@ pub fn spawn_stepper_row<A: Component>(
     inc: A,
     fonts: &UiFonts,
 ) {
-    spawn_box(parent, "row-item", |r| {
-        r.spawn(Text::new(label));
-        spawn_box(r, "brand-group", |ctl| {
-            spawn_icon_button(ctl, Icon::ChevronLeft, "icon-sm", "icon-btn", dec, fonts);
-            ctl.spawn((Text::new(value), ClassList::new("bold")));
-            spawn_icon_button(ctl, Icon::ChevronRight, "icon-sm", "icon-btn", inc, fonts);
+    parent
+        .spawn((
+            Node::default(),
+            Hovered::default(),
+            ClassList::new("row-item"),
+        ))
+        .with_children(|r| {
+            r.spawn(Text::new(label));
+            spawn_box(r, "brand-group", |ctl| {
+                spawn_icon_button(ctl, Icon::ChevronLeft, "icon-sm", "icon-btn", dec, fonts);
+                ctl.spawn((Text::new(value), ClassList::new("bold")));
+                spawn_icon_button(ctl, Icon::ChevronRight, "icon-sm", "icon-btn", inc, fonts);
+            });
         });
-    });
 }
 
 /// Spawn the text of a text entry; while `editing` is true, appends a blinking

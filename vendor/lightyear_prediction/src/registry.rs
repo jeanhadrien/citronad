@@ -1,42 +1,41 @@
-use crate::SyncComponent;
-use crate::manager::{PredictionResource, RollbackMode, StateRollbackMetadata};
+use crate::archetypes::{CachedDiffComponent, CachedPredictionComponent};
 use crate::plugin::{add_non_networked_rollback_systems, add_prediction_systems};
 use crate::predicted_history::PredictionHistory;
-use crate::prelude::PredictionManager;
-#[cfg(feature = "metrics")]
-use alloc::format;
+use crate::{SyncComponent, correction};
 use bevy_app::App;
+use bevy_curve::{Curve, Ease, EaseFunction, EasingCurve};
+use bevy_ecs::archetype::{Archetype, ArchetypeEntity};
 use bevy_ecs::component::{ComponentId, Mutable};
 use bevy_ecs::prelude::*;
 use bevy_ecs::ptr::PtrMut;
-use bevy_ecs::world::FilteredEntityMut;
-use bevy_math::{
-    Curve,
-    curve::{Ease, EaseFunction, EasingCurve},
-};
+use bevy_ecs::world::unsafe_world_cell::UnsafeWorldCell;
 use bevy_replicon::bytes::Bytes;
 use bevy_replicon::postcard_utils;
 use bevy_replicon::prelude::{AppMarkerExt, RepliconTick, RuleFns};
 use bevy_replicon::shared::replication::deferred_entity::DeferredEntity;
 use bevy_replicon::shared::replication::diff::{ComponentDelta, Diffable as RepliconDiffable};
-use bevy_replicon::shared::replication::receive_markers::MarkerConfig;
 use bevy_replicon::shared::replication::registry::ctx::{RemoveCtx, WriteCtx};
-use bevy_replicon::shared::replication::storage::EntityStorageCtx;
+use bevy_replicon::shared::replication::storage::{EntityStorageCtx, ReplicationStorage};
 use bevy_utils::prelude::DebugName;
 use core::fmt::Debug;
+use indexmap::IndexMap;
 use lightyear_core::history_buffer::HistoryState;
 use lightyear_core::prediction::Predicted;
-use lightyear_core::prelude::{ConfirmedHistory, LocalTimeline};
+use lightyear_core::prelude::{ConfirmedHistory, FrameInterpolationHistory};
 use lightyear_core::tick::Tick;
+use lightyear_frame_interpolation::FrameInterpolationPlugin;
 use lightyear_replication::checkpoint::resolve_message_tick;
-use lightyear_replication::delta::Diffable;
+use lightyear_replication::deferred_entity::DeferredEntityCommands;
 use lightyear_replication::diff_history::HistoryDiffReceiver;
-use lightyear_replication::prelude::PreSpawned;
+use lightyear_replication::diffable::Diffable;
+use lightyear_replication::prelude::{PreSpawned, PredictedSend};
 use lightyear_replication::registry::replication::{
     AppComponentExt, ComponentRegistration, ComponentRegistrator,
 };
 use lightyear_replication::registry::{ComponentError, ComponentKind, ComponentRegistry, LerpFn};
-use lightyear_utils::collections::HashMap;
+use lightyear_utils::ecs::{get_component_unchecked, get_component_unchecked_mut};
+#[cfg(feature = "metrics")]
+use std::sync::OnceLock;
 use tracing::{debug, error, trace, trace_span};
 
 fn lerp<C: Ease + Clone>(start: C, other: C, t: f32) -> C {
@@ -46,21 +45,130 @@ fn lerp<C: Ease + Clone>(start: C, other: C, t: f32) -> C {
 
 #[derive(Debug, Clone)]
 pub struct PredictionMetadata {
-    /// Id of the [`PredictionHistory<C>`] component
-    pub prediction_history_id: ComponentId,
-    /// Id of the [`ConfirmedHistory<C>`] component
-    pub confirmed_history_id: ComponentId,
-    pub(crate) correction: bool,
-    /// Custom interpolation function used to interpolate the rollback error
-    pub(crate) correction_fn: Option<unsafe fn()>,
+    /// Rollback metadata shared by networked prediction and local rollback.
+    pub rollback: RollbackMetadata,
+    /// store `PreviousVisual<C>`, but the user owns the actual correction logic.
+    pub(crate) custom_correction: bool,
+    /// Type-erased handlers used by the generic post-rollback correction system.
+    ///
+    /// This is only present for components that use Lightyear's built-in
+    /// correction pipeline. Components that call `custom_correction` can
+    /// still provide a custom correction pipeline elsewhere.
+    pub(crate) correction: Option<correction::ErasedPostRollbackCorrection>,
     /// Function used to compare the confirmed component with the predicted component's history
     /// to determine if a rollback is needed. Returns true if we should do a rollback.
     /// Will default to a PartialEq::ne implementation, but can be overridden.
     pub(crate) should_rollback: unsafe fn(),
     pub(crate) check_rollback: CheckRollbackFn,
+    /// Type-erased rollback replay snap for components with full prediction enabled.
+    pub(crate) snap_to_confirmed: Option<SnapToConfirmedFn>,
+    /// For a diff-replicated component on one entity, returns its earliest unresolved diff tick at
+    /// or before a candidate completed checkpoint.
+    pub(crate) pending_diff_tick: Option<PendingDiffTickFn>,
+    /// Type-erased pruning for the diff receiver associated with this component.
+    pub(crate) prune_history_diff_receiver: Option<PruneHistoryDiffReceiverFn>,
+    #[cfg(feature = "metrics")]
+    metric_handles: PredictionMetricHandles,
     #[cfg(feature = "deterministic")]
     /// Function to hash the value in [`PredictionHistory<C>`] at a given tick.
     pub pop_until_tick_and_hash: Option<PopUntilTickAndHashFn>,
+}
+
+/// Type-erased rollback preparation metadata shared by networked and local-only components.
+#[derive(Debug, Clone)]
+pub struct RollbackMetadata {
+    /// Id of the [`PredictionHistory<C>`] component.
+    pub prediction_history_id: ComponentId,
+    /// Id of the [`ConfirmedHistory<C>`] component.
+    pub confirmed_history_id: ComponentId,
+    pub(crate) frame_interpolation_history_id: ComponentId,
+    pub(crate) prepare_rollback: PrepareRollbackFn,
+    pub(crate) update_frame_interpolation_post_rollback: UpdateFrameInterpolationPostRollbackFn,
+}
+
+impl RollbackMetadata {
+    fn new<C: Component<Mutability = Mutable> + Clone>(
+        prediction_history_id: ComponentId,
+        confirmed_history_id: ComponentId,
+        frame_interpolation_history_id: ComponentId,
+    ) -> Self {
+        Self {
+            prediction_history_id,
+            confirmed_history_id,
+            frame_interpolation_history_id,
+            prepare_rollback: crate::rollback::prepare_rollback_component::<C>,
+            update_frame_interpolation_post_rollback:
+                crate::correction::update_frame_interpolation_post_rollback_component::<C>,
+        }
+    }
+}
+
+pub(crate) fn register_rollback_metadata<C: Component<Mutability = Mutable> + Clone>(
+    app: &mut App,
+    prediction_history_id: ComponentId,
+    confirmed_history_id: ComponentId,
+) {
+    let frame_interpolation_history_id = app
+        .world_mut()
+        .register_component::<FrameInterpolationHistory<C>>();
+    app.world_mut()
+        .resource_mut::<PredictionRegistry>()
+        .register_rollback::<C>(
+            prediction_history_id,
+            confirmed_history_id,
+            frame_interpolation_history_id,
+        );
+}
+
+#[cfg(feature = "metrics")]
+#[derive(Debug, Clone, Default)]
+struct PredictionMetricHandles {
+    history: OnceLock<metrics::Gauge>,
+    value_mismatch: OnceLock<metrics::Counter>,
+    missing_on_predicted: OnceLock<metrics::Counter>,
+    missing_on_confirmed: OnceLock<metrics::Counter>,
+}
+
+#[cfg(feature = "metrics")]
+impl PredictionMetricHandles {
+    fn history<C: SyncComponent>(&self) -> &metrics::Gauge {
+        self.history.get_or_init(|| {
+            metrics::gauge!(
+                "prediction/rollback/history_values",
+                "component" => core::any::type_name::<C>(),
+            )
+        })
+    }
+
+    fn value_mismatch<C: SyncComponent>(&self) -> &metrics::Counter {
+        self.value_mismatch.get_or_init(|| {
+            metrics::counter!(
+                "prediction/rollback/causes",
+                "component" => core::any::type_name::<C>(),
+                "cause" => "value_mismatch",
+            )
+        })
+    }
+
+    fn missing_on_predicted<C: SyncComponent>(&self) -> &metrics::Counter {
+        self.missing_on_predicted.get_or_init(|| {
+            metrics::counter!(
+                "prediction/rollback/causes",
+                "component" => core::any::type_name::<C>(),
+                "cause" => "missing_on_predicted",
+            )
+        })
+    }
+
+    fn missing_on_confirmed<C: SyncComponent>(&self) -> &metrics::Counter {
+        self.missing_on_confirmed.get_or_init(|| {
+            metrics::counter!(
+                "prediction/rollback/causes",
+                "component" => core::any::type_name::<C>(),
+                "cause" => "missing_on_confirmed",
+            )
+        })
+    }
 }
 
 impl PredictionMetadata {
@@ -72,34 +180,71 @@ impl PredictionMetadata {
 
 /// Function that will check if we should do a rollback by comparing the confirmed component value
 /// with the predicted component's history.
-type CheckRollbackFn = unsafe fn(
+pub(crate) type CheckRollbackFn = unsafe fn(
     &PredictionRegistry,
     confirmed_tick: Tick,
-    entity_mut: &mut FilteredEntityMut,
+    world: UnsafeWorldCell,
+    archetype: &Archetype,
+    entity: &ArchetypeEntity,
+    component: &CachedPredictionComponent,
 ) -> bool;
+
+/// Type-erased rollback preparation for one component column in one archetype.
+pub(crate) type PrepareRollbackFn = unsafe fn(
+    UnsafeWorldCell,
+    &Archetype,
+    &CachedPredictionComponent,
+    Tick,
+    Tick,
+    bool,
+    &mut DeferredEntityCommands,
+);
+
+/// Type-erased rollback replay snap for one component column in one archetype.
+pub(crate) type SnapToConfirmedFn = unsafe fn(
+    UnsafeWorldCell,
+    &Archetype,
+    &CachedPredictionComponent,
+    Tick,
+    &mut DeferredEntityCommands,
+);
+
+/// Type-erased post-rollback repair for one frame-history column in one archetype.
+pub(crate) type UpdateFrameInterpolationPostRollbackFn =
+    unsafe fn(UnsafeWorldCell, &Archetype, &CachedPredictionComponent, Tick);
+
+/// Type-erased diff receiver pruning for one confirmed-history column in one archetype.
+pub(crate) type PruneHistoryDiffReceiverFn =
+    unsafe fn(UnsafeWorldCell, &Archetype, &CachedDiffComponent, Tick, &mut ReplicationStorage);
+
+/// Type-erased pending-diff lookup for one predicted diff component on one entity.
+pub(crate) type PendingDiffTickFn = fn(&ReplicationStorage, Tick, Entity) -> Option<Tick>;
 
 /// Type-erased function for hashing the value in a [`PredictionHistory<C>`] component at a tick.
 /// The function fn should be of type fn(&C, &mut seahash::SeaHasher) and will be called with the
 /// value returned by the history buffer lookup.
-pub type PopUntilTickAndHashFn = fn(PtrMut, Tick, &mut seahash::SeaHasher, fn());
+/// Returns `true` if the history resolves to a component value at that tick and hashes it.
+/// Returns `false` if no component value exists at that tick, in which case nothing is hashed.
+pub type PopUntilTickAndHashFn = fn(PtrMut, Tick, &mut seahash::SeaHasher, fn()) -> bool;
 
 impl PredictionMetadata {
-    fn new<C: SyncComponent>(
-        prediction_history_id: ComponentId,
-        confirmed_history_id: ComponentId,
-    ) -> Self {
+    fn new<C: SyncComponent>(rollback: RollbackMetadata) -> Self {
         let should_rollback: ShouldRollbackFn<C> = <C as PartialEq>::ne;
         Self {
-            prediction_history_id,
-            confirmed_history_id,
-            correction: false,
-            correction_fn: None,
+            rollback,
+            custom_correction: false,
+            correction: None,
             should_rollback: unsafe {
                 core::mem::transmute::<for<'a, 'b> fn(&'a C, &'b C) -> bool, unsafe fn()>(
                     should_rollback,
                 )
             },
-            check_rollback: PredictionRegistry::check_rollback_for_unchanged_component::<C>,
+            check_rollback: PredictionRegistry::check_rollback_at_completed_checkpoint::<C>,
+            snap_to_confirmed: None,
+            pending_diff_tick: None,
+            prune_history_diff_receiver: None,
+            #[cfg(feature = "metrics")]
+            metric_handles: PredictionMetricHandles::default(),
             #[cfg(feature = "deterministic")]
             pop_until_tick_and_hash: Some(PredictionRegistry::pop_until_tick_and_hash::<C>),
         }
@@ -115,23 +260,56 @@ pub type ShouldRollbackFn<C> = fn(confirmed: &C, predicted: &C) -> bool;
 
 #[derive(Resource, Default, Debug)]
 pub struct PredictionRegistry {
-    pub prediction_map: HashMap<ComponentKind, PredictionMetadata>,
+    /// Predicted components in registration order.
+    pub prediction_map: IndexMap<ComponentKind, PredictionMetadata>,
+    /// Rollback-only components that do not have network prediction metadata.
+    local_rollback_map: IndexMap<ComponentKind, RollbackMetadata>,
 }
 
 impl PredictionRegistry {
-    fn oldest_retained_tick<C>(history: &PredictionHistory<C>) -> Option<Tick> {
-        history.oldest().map(|(tick, _)| *tick)
+    pub(crate) fn register<C: SyncComponent>(&mut self) {
+        let kind = ComponentKind::of::<C>();
+        if self.prediction_map.contains_key(&kind) {
+            return;
+        }
+        let rollback = self
+            .local_rollback_map
+            .shift_remove(&kind)
+            .expect("rollback metadata should be registered before prediction metadata");
+        self.prediction_map
+            .insert(kind, PredictionMetadata::new::<C>(rollback));
     }
 
-    fn register<C: SyncComponent>(
+    pub(crate) fn register_rollback<C: Component<Mutability = Mutable> + Clone>(
         &mut self,
         prediction_history_id: ComponentId,
         confirmed_history_id: ComponentId,
+        frame_interpolation_history_id: ComponentId,
     ) {
         let kind = ComponentKind::of::<C>();
-        self.prediction_map.entry(kind).or_insert_with(|| {
-            PredictionMetadata::new::<C>(prediction_history_id, confirmed_history_id)
+        if self.prediction_map.contains_key(&kind) {
+            return;
+        }
+        self.local_rollback_map.entry(kind).or_insert_with(|| {
+            RollbackMetadata::new::<C>(
+                prediction_history_id,
+                confirmed_history_id,
+                frame_interpolation_history_id,
+            )
         });
+    }
+
+    pub(crate) fn rollback_metadata(
+        &self,
+    ) -> impl Iterator<Item = (ComponentKind, &RollbackMetadata)> {
+        self.prediction_map
+            .iter()
+            .map(|(kind, metadata)| (*kind, &metadata.rollback))
+            .chain(
+                self.local_rollback_map
+                    .iter()
+                    .map(|(kind, metadata)| (*kind, metadata)),
+            )
     }
 
     fn set_should_rollback<C: SyncComponent>(&mut self, should_rollback: ShouldRollbackFn<C>) {
@@ -147,40 +325,77 @@ impl PredictionRegistry {
         };
     }
 
-    #[doc(hidden)]
-    pub fn apply_correction<C: SyncComponent, D: Default>(&self, error: D, r: f32) -> Option<D> {
-        self.prediction_map
-            .get(&ComponentKind::of::<C>())
+    pub(crate) fn set_pending_diff_tick<C: SyncComponent + RepliconDiffable>(&mut self) {
+        let metadata = self
+            .prediction_map
+            .get_mut(&ComponentKind::of::<C>())
             .expect(
-                "The component has not been registered for prediction. Did you call `.predict()`?",
-            )
-            .correction_fn
-            .map(|correction_fn| {
-                // SAFETY: the correction_fn was registered as a LerpFn<D>
-                let lerp_fn =
-                    unsafe { core::mem::transmute::<unsafe fn(), LerpFn<D>>(correction_fn) };
-                lerp_fn(D::default(), error, r)
-            })
+                "The component has not been registered for prediction. Did you call `.predict_diff()`?",
+            );
+        metadata.pending_diff_tick = Some(|storage, candidate, entity| {
+            storage
+                .get::<HistoryDiffReceiver<C>>(entity)
+                .and_then(|receiver| receiver.earliest_pending_tick_at_or_before(candidate))
+        });
+        metadata.prune_history_diff_receiver =
+            Some(crate::predicted_history::prune_history_diff_receiver_component::<C>);
     }
 
-    fn enable_correction<C: SyncComponent>(&mut self) {
+    pub(crate) fn set_snap_to_confirmed<C: SyncComponent>(&mut self) {
         self.prediction_map
             .get_mut(&ComponentKind::of::<C>())
             .expect(
                 "The component has not been registered for prediction. Did you call `.predict()`?",
             )
-            .correction = true;
+            .snap_to_confirmed = Some(crate::predicted_history::snap_to_confirmed_component::<C>);
     }
 
-    fn set_correction_fn<C: SyncComponent, D>(&mut self, correction_fn: LerpFn<D>) {
+    fn custom_correction<C: SyncComponent>(&mut self) {
+        self.prediction_map
+            .get_mut(&ComponentKind::of::<C>())
+            .expect(
+                "The component has not been registered for prediction. Did you call `.predict()`?",
+            )
+            .custom_correction = true;
+    }
+
+    /// Sets the correction function applied to `C`.
+    ///
+    /// Returns true if there was already a correction function present.
+    fn set_correction_fn<C: SyncComponent>(
+        &mut self,
+        correction: correction::ErasedPostRollbackCorrection,
+    ) -> bool {
         let metadata = self
             .prediction_map
             .get_mut(&ComponentKind::of::<C>())
             .expect(
                 "The component has not been registered for prediction. Did you call `.predict()`?",
             );
-        metadata.correction = true;
-        metadata.correction_fn = Some(unsafe { core::mem::transmute(correction_fn) });
+
+        metadata.correction.replace(correction).is_some()
+    }
+
+    pub(crate) fn post_rollback_corrections(
+        &self,
+    ) -> impl Iterator<Item = correction::ErasedPostRollbackCorrection> + '_ {
+        self.prediction_map
+            .values()
+            .filter_map(|metadata| metadata.correction)
+    }
+
+    pub(crate) fn update_correction<C: SyncComponent, D: Default>(
+        &self,
+        error: D,
+        ratio: f32,
+    ) -> Option<D> {
+        self.prediction_map
+            .get(&ComponentKind::of::<C>())
+            .expect(
+                "The component has not been registered for prediction. Did you call `.predict()`?",
+            )
+            .correction
+            .map(|correction| correction.update_correction(error, ratio))
     }
 
     /// Returns true if the component is predicted
@@ -206,7 +421,7 @@ impl PredictionRegistry {
         let kind = ComponentKind::of::<C>();
         self.prediction_map
             .get(&kind)
-            .is_some_and(|metadata| metadata.correction)
+            .is_some_and(|metadata| metadata.custom_correction || metadata.correction.is_some())
     }
 
     #[doc(hidden)]
@@ -226,13 +441,14 @@ impl PredictionRegistry {
         &self,
         confirmed: Option<&C>,
         predicted: Option<&C>,
+        entity: Entity,
     ) -> bool {
         match (confirmed, predicted) {
             (Some(c), Some(p)) => {
                 let should = self.should_rollback(c, p);
                 if should {
                     debug!(
-                        "Should Rollback! Confirmed value {c:?} is different from predicted value {p:?}",
+                        "Should Rollback! Confirmed value {c:?} is different from predicted value {p:?} on entity {entity}",
                     );
                     trace!(
                         target: "lightyear_debug::prediction",
@@ -243,17 +459,16 @@ impl PredictionRegistry {
                         "confirmed value differs from prediction history"
                     );
                     #[cfg(feature = "metrics")]
-                    metrics::counter!(format!(
-                        "prediction::rollbacks::causes::{}::value_mismatch",
-                        DebugName::type_name::<C>()
-                    ))
-                    .increment(1);
+                    self.prediction_map[&ComponentKind::of::<C>()]
+                        .metric_handles
+                        .value_mismatch::<C>()
+                        .increment(1);
                 }
                 should
             }
             (Some(c), None) => {
                 debug!(
-                    "Should Rollback! Confirmed component exists ({c:?}), but predicted value does not exists",
+                    "Should Rollback! Confirmed component exists ({c:?}), but predicted value does not exist on entity {entity}",
                 );
                 trace!(
                     target: "lightyear_debug::prediction",
@@ -263,16 +478,15 @@ impl PredictionRegistry {
                     "confirmed component missing from prediction history"
                 );
                 #[cfg(feature = "metrics")]
-                metrics::counter!(format!(
-                    "prediction::rollbacks::causes::{}::missing_on_predicted",
-                    DebugName::type_name::<C>()
-                ))
-                .increment(1);
+                self.prediction_map[&ComponentKind::of::<C>()]
+                    .metric_handles
+                    .missing_on_predicted::<C>()
+                    .increment(1);
                 true
             }
             (None, Some(p)) => {
                 debug!(
-                    "Should Rollback! Confirmed component does not exist, but predicted value exists ({p:?})",
+                    "Should Rollback! Confirmed component does not exist, but predicted value exists ({p:?}) on entity {entity}",
                 );
                 trace!(
                     target: "lightyear_debug::prediction",
@@ -282,81 +496,103 @@ impl PredictionRegistry {
                     "predicted component missing from confirmed state"
                 );
                 #[cfg(feature = "metrics")]
-                metrics::counter!(format!(
-                    "prediction::rollbacks::causes::{}::missing_on_confirmed",
-                    DebugName::type_name::<C>()
-                ))
-                .increment(1);
+                self.prediction_map[&ComponentKind::of::<C>()]
+                    .metric_handles
+                    .missing_on_confirmed::<C>()
+                    .increment(1);
                 true
             }
             (None, None) => false,
         }
     }
 
-    /// Check rollback for a component that was unchanged at a completed server mutate tick.
-    ///
-    /// A completed mutate tick T guarantees complete information for all replicated
-    /// components at T. The caller must already have ruled out entities whose Replicon
-    /// [`ConfirmHistory`](lightyear_replication::prelude::ConfirmHistory) contains T,
-    /// so this component did not change at T and its state equals its last confirmed
-    /// value before T.
-    ///
-    /// This function:
-    /// 1. Compares the authoritative value with what we predicted at `confirmed_tick`.
-    /// 2. Materializes an unchanged sample at `confirmed_tick`.
+    /// Check rollback for a component at a completed server mutate tick.
     ///
     /// # Safety
     ///
-    /// The caller must know that this entity was not explicitly updated at `confirmed_tick`.
-    /// In practice, `confirmed_tick` must be the latest server-completed mutate tick and the
-    /// entity's Replicon `ConfirmHistory` must not contain the corresponding Replicon tick.
+    /// `confirmed_tick` must be a globally completed server mutate tick with no unresolved
+    /// predicted diff at or before it. Without those guarantees, the absence of an exact component
+    /// sample would not prove that the component was unchanged.
     ///
     /// # Arguments
     /// * `confirmed_tick` - Latest authoritative tick with complete mutate messages.
-    unsafe fn check_rollback_for_unchanged_component<C: SyncComponent>(
+    unsafe fn check_rollback_at_completed_checkpoint<C: SyncComponent>(
         &self,
         confirmed_tick: Tick,
-        entity_mut: &mut FilteredEntityMut,
+        world: UnsafeWorldCell,
+        archetype: &Archetype,
+        entity: &ArchetypeEntity,
+        component: &CachedPredictionComponent,
     ) -> bool {
-        let entity = entity_mut.id();
+        let entity_id = entity.id();
         let name = DebugName::type_name::<C>();
         let _span = trace_span!(
-            "check_rollback_for_unchanged_component",
+            "check_rollback_at_completed_checkpoint",
             ?name,
-            %entity,
+            entity = %entity_id,
             ?confirmed_tick
         )
         .entered();
         let confirmed_value = {
-            let Some(mut confirmed_history) = entity_mut.get_mut::<ConfirmedHistory<C>>() else {
-                // No confirmed history means no authoritative value to compare against.
-                return false;
+            let confirmed_storage = component
+                .confirmed_history_storage
+                .expect("rollback-check cache requires confirmed history");
+            // SAFETY: the archetype cache proves that this entity contains ConfirmedHistory<C>
+            // with this component id and storage, and the system declares unique access to it.
+            let component_history = unsafe {
+                get_component_unchecked_mut(
+                    world,
+                    entity,
+                    archetype.table_id(),
+                    confirmed_storage,
+                    component.confirmed_history_id,
+                )
+                .deref_mut::<ConfirmedHistory<C>>()
             };
 
             let Some(last_confirmed_state) =
-                confirmed_history.get_state_at_or_before(confirmed_tick)
+                component_history.get_state_at_or_before(confirmed_tick)
             else {
                 // No confirmed value in history - we can't check for rollback.
                 // This can happen for entities that were just spawned and haven't received
                 // any replication updates yet.
                 trace!(
                     "No confirmed value in history for entity {:?}, skipping rollback check",
-                    entity
+                    entity_id
                 );
                 return false;
             };
 
             let confirmed_value = last_confirmed_state.value().cloned();
-            confirmed_history.add_unchanged(confirmed_tick);
+            // For a diff component, checkpoint selection has already established that no update at
+            // or before C remains pending. The authoritative state at C therefore has exactly two
+            // possibilities:
+            // - a received diff/snapshot was materialized and history already has its exact value;
+            // - there was no update at C, so global completion proves the preceding value carried
+            //   forward unchanged.
+            // `add_unchanged` preserves an exact entry when one exists and records the proven
+            // carried-forward state otherwise.
+            component_history.add_unchanged(confirmed_tick);
             confirmed_value
         };
 
-        let Some(prediction_history) = entity_mut.get::<PredictionHistory<C>>() else {
-            // No prediction history means no predicted state to compare against.
-            return false;
+        let prediction_history_storage = component
+            .prediction_history_storage
+            .expect("rollback check requires prediction history");
+        // SAFETY: the archetype cache proves that this entity contains PredictionHistory<C>
+        // with this component id and storage, and the system declares read access to it.
+        let prediction_history = unsafe {
+            get_component_unchecked(
+                world,
+                entity,
+                archetype.table_id(),
+                prediction_history_storage,
+                component.prediction_history_id,
+            )
+            .deref::<PredictionHistory<C>>()
         };
 
-        // The unchanged-component path is a completion-time consistency check.
+        // This is a completion-time consistency check.
         // If the prediction history has no retained state at this tick, we
         // cannot prove a mismatch; this can happen for newly spawned predicted
         // entities whose local history starts after the completed server tick.
@@ -367,95 +603,64 @@ impl PredictionRegistry {
         // against a present confirmed value.
         let Some(predicted_state) = prediction_history.get_state(confirmed_tick) else {
             trace!(
-                ?entity,
+                entity = ?entity_id,
                 ?confirmed_tick,
                 component = ?name,
                 "No predicted state retained for unchanged rollback check"
             );
             return false;
         };
-        self.should_rollback_check(confirmed_value.as_ref(), predicted_state.value())
+        self.should_rollback_check(confirmed_value.as_ref(), predicted_state.value(), entity_id)
     }
 
-    /// Add the confirmed value to confirmed history, and optionally check for rollback.
+    /// Add an authoritative value to confirmed history.
     ///
     /// This function:
-    /// 1. Always adds the confirmed value to confirmed history.
-    /// 2. If `check_mismatch` is true and the tick is already locally checkable,
-    ///    compares with the predicted value and returns true if there's a mismatch.
-    fn record_confirmed_and_maybe_check<C: SyncComponent>(
+    /// State mismatch decisions are intentionally deferred to the full scan at a completed
+    /// checkpoint. An entity-level confirmation does not mean every predicted component on that
+    /// entity was updated; receive-time checks could therefore miss unchanged component
+    /// mismatches on the same entity.
+    fn record_confirmed<C: SyncComponent>(
         &self,
         confirmed_tick: Tick,
         confirmed_component: Option<C>,
         entity_mut: &mut DeferredEntity,
-        check_mismatch: bool,
         current_tick: Tick,
-    ) -> bool {
+        materialized_initial: bool,
+    ) {
         let entity = entity_mut.id();
         let name = DebugName::type_name::<C>();
         let _span = trace_span!(
-            "record_confirmed_and_maybe_check",
+            "record_confirmed",
             ?name,
             %entity,
-            ?confirmed_tick,
-            ?check_mismatch
+            ?confirmed_tick
         )
         .entered();
 
         let predicted_history = entity_mut.get::<PredictionHistory<C>>();
 
+        // Normally PredictionHistory<C> is added when live C is added. A confirmed
+        // insertion on a predicted entity is instead stored in ConfirmedHistory<C>,
+        // so the Add<C> observer does not run.
+        //
+        // prepare_rollback<C> requires PredictionHistory<C> to include the entity.
+        // Seed it with the state the client predicted ("absent") so rollback can read
+        // the confirmed value and insert C. Do this even if this update does not check
+        // for a mismatch, since another component may already have recorded one.
+        let never_predicted_insert = confirmed_component.is_some()
+            && !materialized_initial
+            && predicted_history.is_none()
+            && entity_mut.get::<C>().is_none();
+
         #[cfg(feature = "metrics")]
         if let Some(predicted_history) = predicted_history.as_ref() {
-            metrics::gauge!(format!(
-                "prediction::rollbacks::history::{:?}::num_values",
-                DebugName::type_name::<C>()
-            ))
-            .set(predicted_history.len() as f64);
+            self.prediction_map[&ComponentKind::of::<C>()]
+                .metric_handles
+                .history::<C>()
+                .set(predicted_history.len() as f64);
         }
 
-        // Check for mismatch if requested. Authoritative mutations can be
-        // applied out of order when Replicon keeps marker history enabled:
-        // after rollback preparation prunes history at a newer confirmed tick,
-        // an older mutation may still be delivered. We should keep the
-        // confirmed sample, but a pruned prediction cannot prove a mismatch.
-        let oldest_retained_tick = predicted_history
-            .as_ref()
-            .and_then(|history| Self::oldest_retained_tick(history));
-        let history_was_pruned_past_confirmed =
-            oldest_retained_tick.is_some_and(|oldest_tick| oldest_tick > confirmed_tick);
-        let should_rollback = if check_mismatch
-            && confirmed_tick < current_tick
-            && !history_was_pruned_past_confirmed
-        {
-            let history_value = predicted_history
-                .as_ref()
-                .and_then(|history| history.get(confirmed_tick));
-            self.should_rollback_check(confirmed_component.as_ref(), history_value)
-        } else {
-            false
-        };
-        if check_mismatch && history_was_pruned_past_confirmed {
-            trace!(
-                target: "lightyear_debug::prediction",
-                kind = "confirmed_history_stale_skip_mismatch",
-                entity = ?entity,
-                component = ?name,
-                confirmed_tick = confirmed_tick.0,
-                oldest_retained_tick = oldest_retained_tick.map(|tick| tick.0),
-                "skipping rollback check for confirmed tick older than retained prediction history"
-            );
-        }
-        if check_mismatch && confirmed_tick >= current_tick {
-            trace!(
-                target: "lightyear_debug::prediction",
-                kind = "confirmed_history_future_skip_mismatch",
-                entity = ?entity,
-                component = ?name,
-                confirmed_tick = confirmed_tick.0,
-                current_tick = current_tick.0,
-                "skipping rollback check until local prediction reaches confirmed tick"
-            );
-        }
         // Always add confirmed value to confirmed history - this value will be preserved during rollback
         trace!(
             target: "lightyear_debug::prediction",
@@ -463,8 +668,6 @@ impl PredictionRegistry {
             entity = ?entity,
             component = ?name,
             confirmed_tick = confirmed_tick.0,
-            check_mismatch,
-            should_rollback,
             value = ?confirmed_component.as_ref(),
             "recorded confirmed value in confirmed history"
         );
@@ -480,10 +683,32 @@ impl PredictionRegistry {
             history.insert(confirmed_tick, confirmed_state);
             entity_mut.insert(history);
         }
-        should_rollback
+        if never_predicted_insert {
+            // PredictionHistory must remain ordered on the local timeline. A confirmed update can
+            // be ahead of the client, so seeding at confirmed_tick could put a future entry before
+            // subsequent local predictions. The earlier tick records the known absence without
+            // preventing those predictions from being appended in chronological order.
+            let seed_tick = confirmed_tick.min(current_tick);
+            trace!(
+                target: "lightyear_debug::prediction",
+                kind = "seed_prediction_history_for_unpredicted_insert",
+                entity = ?entity,
+                component = ?name,
+                confirmed_tick = confirmed_tick.0,
+                current_tick = current_tick.0,
+                seed_tick = seed_tick.0,
+                "seeding PredictionHistory with predicted absence for a confirmed insert of a never-predicted component"
+            );
+            let mut history = PredictionHistory::<C>::default();
+            history.add_state(seed_tick, HistoryState::Removed);
+            entity_mut.insert(history);
+        }
     }
 
     /// Type-erased function for hashing the value in a [`PredictionHistory<C>`] at `tick`.
+    ///
+    /// Returns `true` if the history resolves to a component value at `tick` and hashes it.
+    /// Returns `false` if no component value exists at `tick`, in which case nothing is hashed.
     ///
     /// Safety
     ///
@@ -494,7 +719,7 @@ impl PredictionRegistry {
         tick: Tick,
         hasher: &mut seahash::SeaHasher,
         f: fn(),
-    ) {
+    ) -> bool {
         // SAFETY: the caller must ensure that the function has the correct type
         let f = unsafe { core::mem::transmute::<fn(), fn(&C, &mut seahash::SeaHasher)>(f) };
         // SAFETY: the caller must ensure that the pointer is valid and points to a PredictionHistory<C>
@@ -507,6 +732,9 @@ impl PredictionRegistry {
                 v
             );
             f(v, hasher);
+            true
+        } else {
+            false
         }
     }
 }
@@ -541,31 +769,80 @@ pub trait PredictionRegistrationExt<C> {
     where
         C: SyncComponent;
 
-    /// Enables correction for this component, without adding the correction systems.
+    /// Marks this component as using custom correction logic.
     ///
-    /// This can be useful if you want to implement the Correction logic yourself,
-    /// for example if Prediction/Rotation are replicated but Correction/FrameInterpolation are applied
-    /// on Transform
+    /// This stores the pre-rollback visual value, but does not add Lightyear's
+    /// built-in correction systems. Use it when correction is applied elsewhere,
+    /// for example when `Position`/`Rotation` are predicted but correction and
+    /// frame interpolation are applied on `Transform`.
+    fn custom_correction(self) -> Self
+    where
+        C: SyncComponent;
+
+    /// Enables correction for this component, without adding the correction systems.
+    #[deprecated(note = "use `custom_correction()` instead")]
     fn enable_correction(self) -> Self
     where
         C: SyncComponent;
 
-    /// Add correction for this component where the interpolation will done using the lerp function
-    /// provided by the [`Ease`] trait.
-    fn add_linear_correction_fn<D>(self) -> Self
+    /// Add visual correction for this component using `C` as its own rollback
+    /// error type.
+    ///
+    /// This is the common case for components where `C: Diffable<C>`.
+    /// Correction smooths a rollback by storing the pre-rollback visual value
+    /// and then decaying the difference between that value and the corrected
+    /// state over several frames.
+    ///
+    /// This does not register an interpolation rule for C. The corrected component
+    /// `C` must have an applicable interpolation rule with an interpolation
+    /// function when correction runs. That rule may be a component rule for
+    /// `C`, or a bundle rule such as `(A, B)` that contains `C`.
+    /// Other members of the selected bundle do not need correction enabled or
+    /// their own `PreviousVisual`; their repaired predicted frame histories are
+    /// still available as inputs when computing the corrected sample for `C`.
+    fn add_correction(self) -> Self
+    where
+        C: SyncComponent + Diffable<C> + Ease + Default;
+
+    /// Add visual correction for this component using linear interpolation on
+    /// rollback errors of type `D`.
+    ///
+    /// Correction smooths a rollback by storing the pre-rollback visual value
+    /// and then decaying the difference between that value and the corrected
+    /// state over several frames. `D` is the diff type returned by
+    /// [`Diffable::diff`] for `C`; the error is decayed from `D::default()` to
+    /// the current error using [`Ease`] linear interpolation.
+    ///
+    /// This does not register an interpolation rule for C. The corrected component
+    /// `C` must have an applicable interpolation rule with an interpolation
+    /// function when correction runs. That rule may be a component rule for
+    /// `C`, or a bundle rule such as `(A, B)` that contains `C`.
+    /// Other members of the selected bundle do not need correction enabled or
+    /// their own `PreviousVisual`; their repaired predicted frame histories are
+    /// still available as inputs when computing the corrected sample for `C`.
+    fn add_linear_correction<D>(self) -> Self
     where
         C: SyncComponent + Diffable<D>,
         D: Ease + Debug + Clone + Default + Send + Sync + 'static;
 
-    /// Add correction for this component where the interpolation will done using the lerp function
-    /// provided by the [`Ease`] trait.
+    /// Add visual correction for this component using `correction_fn` to decay
+    /// rollback errors of type `D`.
     ///
-    /// The generic type `D` represents the type of the delta that will be applied to `C` to smooth the
-    /// rollback error.
+    /// This is the custom version of [`Self::add_linear_correction`]. It is
+    /// useful when the diff type `D` should not use [`Ease`] interpolation, or
+    /// when its decay should follow component-specific logic.
+    ///
+    /// This does not register an interpolation rule for C. The corrected component
+    /// `C` must have an applicable interpolation rule with an interpolation
+    /// function when correction runs. That rule may be a component rule for
+    /// `C`, or a bundle rule such as `(A, B)` that contains `C`.
+    /// Other members of the selected bundle do not need correction enabled or
+    /// their own `PreviousVisual`; their repaired predicted frame histories are
+    /// still available as inputs when computing the corrected sample for `C`.
     fn add_correction_fn<D>(self, correction_fn: LerpFn<D>) -> Self
     where
         C: SyncComponent + Diffable<D>,
-        D: Ease + Debug + Clone + Default + Send + Sync + 'static;
+        D: Debug + Clone + Default + Send + Sync + 'static;
 
     /// Add a custom comparison function to determine if we should rollback by comparing the
     /// confirmed component with the predicted component's history.
@@ -634,31 +911,66 @@ impl<'a, C> PredictedComponentRegistration<'a, C> {
         self.with_rollback_condition(should_rollback)
     }
 
-    /// Enables correction for this component, without adding the correction systems.
-    pub fn enable_correction(mut self) -> Self
+    /// Marks this component as using custom correction logic.
+    ///
+    /// This stores the pre-rollback visual value, but does not add Lightyear's
+    /// built-in correction systems.
+    pub fn custom_correction(mut self) -> Self
     where
         C: SyncComponent,
     {
-        self.registration = self.registration.enable_correction();
+        self.registration = self.registration.custom_correction();
         self
     }
 
-    /// Add correction for this component where interpolation uses the
-    /// [`Ease`] trait.
-    pub fn add_linear_correction_fn<D>(mut self) -> Self
+    /// Backwards-compatible spelling for [`Self::custom_correction`].
+    #[deprecated(note = "use `.custom_correction()` instead")]
+    pub fn enable_correction(self) -> Self
+    where
+        C: SyncComponent,
+    {
+        self.custom_correction()
+    }
+
+    /// Add visual correction for this component using `C` as its own rollback
+    /// error type.
+    ///
+    /// The component needs an applicable interpolation rule. The frame
+    /// interpolation plugin and entity marker used by correction are added
+    /// automatically.
+    pub fn add_correction(mut self) -> Self
+    where
+        C: SyncComponent + Diffable<C> + Ease + Default,
+    {
+        self.registration = self.registration.add_correction();
+        self
+    }
+
+    /// Add visual correction for this component using linear interpolation on
+    /// rollback errors of type `D`.
+    ///
+    /// The component needs an applicable interpolation rule. The frame
+    /// interpolation plugin and entity marker used by correction are added
+    /// automatically.
+    pub fn add_linear_correction<D>(mut self) -> Self
     where
         C: SyncComponent + Diffable<D>,
         D: Ease + Debug + Clone + Default + Send + Sync + 'static,
     {
-        self.registration = self.registration.add_linear_correction_fn::<D>();
+        self.registration = self.registration.add_linear_correction::<D>();
         self
     }
 
-    /// Add correction for this component using a custom interpolation function.
+    /// Add visual correction for this component using `correction_fn` to decay
+    /// rollback errors of type `D`.
+    ///
+    /// The component needs an applicable interpolation rule. The frame
+    /// interpolation plugin and entity marker used by correction are added
+    /// automatically.
     pub fn add_correction_fn<D>(mut self, correction_fn: LerpFn<D>) -> Self
     where
         C: SyncComponent + Diffable<D>,
-        D: Ease + Debug + Clone + Default + Send + Sync + 'static,
+        D: Debug + Clone + Default + Send + Sync + 'static,
     {
         self.registration = self.registration.add_correction_fn::<D>(correction_fn);
         self
@@ -820,12 +1132,10 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
         // catch-up there is no forced state rollback that would insert a
         // `ConfirmedHistory<C>` value back into the live entity.
         use crate::rollback::CatchUpGated;
-        self.app.register_marker_with::<CatchUpGated>(MarkerConfig {
-            priority: 110,
-            need_history: true,
-        });
-        self.app
-            .set_marker_fns::<CatchUpGated, C>(write_history::<C>, remove_history::<C>);
+        self.app.set_marker_fns::<CatchUpGated, C>(
+            write_initial_live_and_history::<C>,
+            remove_history::<C>,
+        );
         self
     }
 
@@ -840,19 +1150,15 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
             );
             return self;
         }
-        self.app.register_marker_with::<Predicted>(MarkerConfig {
-            priority: 100,
-            need_history: true,
-        });
         self.app
             .set_marker_fns::<Predicted, C>(write_history::<C>, remove_history::<C>);
+        self.app.set_marker_fns::<PredictedSend, C>(
+            write_initial_live_and_history::<C>,
+            remove_history::<C>,
+        );
         // A prespawned entity can receive replicated component data before the
         // server match has inserted `Predicted`. Keep that authoritative data in
         // history so it cannot overwrite the live locally-predicted component.
-        self.app.register_marker_with::<PreSpawned>(MarkerConfig {
-            priority: 100,
-            need_history: true,
-        });
         self.app
             .set_marker_fns::<PreSpawned, C>(write_history::<C>, remove_history::<C>);
         let prediction_history_id = self
@@ -863,23 +1169,15 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
             .app
             .world_mut()
             .register_component::<ConfirmedHistory<C>>();
+        register_rollback_metadata::<C>(self.app, prediction_history_id, confirmed_history_id);
         let mut registry = self.app.world_mut().resource_mut::<PredictionRegistry>();
         trace!(
             "Adding prediction for component {:?}",
             DebugName::type_name::<C>()
         );
-        registry.register::<C>(prediction_history_id, confirmed_history_id);
-        // TODO: how do we avoid the server adding the prediction systems?
-        //   do we need to make sure that the Protocol runs after the client/server plugins are added?
+        registry.register::<C>();
         add_prediction_systems::<C>(self.app);
 
-        let mut registry = self.app.world_mut().resource_mut::<ComponentRegistry>();
-        let metadata = registry
-            .component_metadata_map
-            .get_mut(&ComponentKind::of::<C>())
-            .unwrap();
-        metadata.replication.as_mut().unwrap().set_predicted(true);
-        // metadata.serialization.as_mut().unwrap().add_clone::<C>();
         self
     }
 
@@ -894,16 +1192,12 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
             );
             return self;
         }
-        self.app.register_marker_with::<Predicted>(MarkerConfig {
-            priority: 100,
-            need_history: true,
-        });
         self.app
             .set_marker_fns::<Predicted, C>(write_history_diff::<C>, remove_history::<C>);
-        self.app.register_marker_with::<PreSpawned>(MarkerConfig {
-            priority: 100,
-            need_history: true,
-        });
+        self.app.set_marker_fns::<PredictedSend, C>(
+            write_initial_live_and_history_diff::<C>,
+            remove_history::<C>,
+        );
         self.app
             .set_marker_fns::<PreSpawned, C>(write_history_diff::<C>, remove_history::<C>);
         let prediction_history_id = self
@@ -914,25 +1208,21 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
             .app
             .world_mut()
             .register_component::<ConfirmedHistory<C>>();
+        register_rollback_metadata::<C>(self.app, prediction_history_id, confirmed_history_id);
         let mut registry = self.app.world_mut().resource_mut::<PredictionRegistry>();
         trace!(
             "Adding diff prediction for component {:?}",
             DebugName::type_name::<C>()
         );
-        registry.register::<C>(prediction_history_id, confirmed_history_id);
+        registry.register::<C>();
+        registry.set_pending_diff_tick::<C>();
         add_prediction_systems::<C>(self.app);
         crate::plugin::add_prediction_diff_systems::<C>(self.app);
 
-        let mut registry = self.app.world_mut().resource_mut::<ComponentRegistry>();
-        let metadata = registry
-            .component_metadata_map
-            .get_mut(&ComponentKind::of::<C>())
-            .unwrap();
-        metadata.replication.as_mut().unwrap().set_predicted(true);
         self
     }
 
-    fn enable_correction(self) -> Self
+    fn custom_correction(self) -> Self
     where
         C: SyncComponent,
     {
@@ -947,22 +1237,37 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
         self.app
             .world_mut()
             .resource_mut::<PredictionRegistry>()
-            .enable_correction::<C>();
+            .custom_correction::<C>();
         self
     }
 
-    fn add_linear_correction_fn<D>(self) -> Self
+    #[allow(deprecated)]
+    fn enable_correction(self) -> Self
+    where
+        C: SyncComponent,
+    {
+        self.custom_correction()
+    }
+
+    fn add_correction(self) -> Self
+    where
+        C: SyncComponent + Diffable<C> + Ease + Default,
+    {
+        self.add_linear_correction::<C>()
+    }
+
+    fn add_linear_correction<D>(self) -> Self
     where
         C: SyncComponent + Diffable<D>,
         D: Ease + Debug + Clone + Default + Send + Sync + 'static,
     {
-        self.add_correction_fn(lerp::<D>)
+        self.add_correction_fn::<D>(lerp::<D>)
     }
 
     fn add_correction_fn<D>(self, correction_fn: LerpFn<D>) -> Self
     where
         C: SyncComponent + Diffable<D>,
-        D: Ease + Debug + Clone + Default + Send + Sync + 'static,
+        D: Debug + Clone + Default + Send + Sync + 'static,
     {
         let has_prediction_registry = self
             .app
@@ -972,11 +1277,21 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
         if !has_prediction_registry {
             return self;
         }
-        crate::correction::add_correction_systems::<C, D>(self.app);
-        self.app
+        if !self.app.is_plugin_added::<FrameInterpolationPlugin>() {
+            self.app.add_plugins(FrameInterpolationPlugin);
+        }
+        let correction_fn = correction::ErasedPostRollbackCorrection::new::<C, D>(
+            self.app.world_mut(),
+            correction_fn,
+        );
+        let replaced = self
+            .app
             .world_mut()
             .resource_mut::<PredictionRegistry>()
-            .set_correction_fn::<C, D>(correction_fn);
+            .set_correction_fn::<C>(correction_fn);
+        if !replaced {
+            correction::add_correction_systems::<C, D>(self.app);
+        }
         self
     }
 
@@ -992,15 +1307,13 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
             .app
             .world_mut()
             .register_component::<ConfirmedHistory<C>>();
-        // skip if there is no PredictionRegistry (i.e. the PredictionPlugin wasn't added)
-        let Some(mut registry) = self
-            .app
-            .world_mut()
-            .get_resource_mut::<PredictionRegistry>()
-        else {
+        // Skip if there is no PredictionRegistry (i.e. the PredictionPlugin wasn't added).
+        if !self.app.world().contains_resource::<PredictionRegistry>() {
             return self;
-        };
-        registry.register::<C>(prediction_history_id, confirmed_history_id);
+        }
+        register_rollback_metadata::<C>(self.app, prediction_history_id, confirmed_history_id);
+        let mut registry = self.app.world_mut().resource_mut::<PredictionRegistry>();
+        registry.register::<C>();
         registry.set_should_rollback::<C>(should_rollback);
         self
     }
@@ -1022,8 +1335,9 @@ pub trait PredictionAppRegistrationExt {
 fn register_prediction_metadata<C: SyncComponent>(app: &mut App) {
     let prediction_history_id = app.world_mut().register_component::<PredictionHistory<C>>();
     let confirmed_history_id = app.world_mut().register_component::<ConfirmedHistory<C>>();
+    register_rollback_metadata::<C>(app, prediction_history_id, confirmed_history_id);
     if let Some(mut registry) = app.world_mut().get_resource_mut::<PredictionRegistry>() {
-        registry.register::<C>(prediction_history_id, confirmed_history_id);
+        registry.register::<C>();
     }
 }
 
@@ -1037,6 +1351,29 @@ fn add_local_rollback_systems<C: Component<Mutability = Mutable> + Clone>(
         .is_some()
     {
         add_non_networked_rollback_systems::<C>(registration.app);
+
+        // Resources live on dedicated entities in Bevy. If the resource was inserted before
+        // rollback was registered, its `Add<C>` observer has already run, so backfill the history
+        // that marks the resource entity as a rollback participant.
+        let resource_entity =
+            registration
+                .app
+                .world()
+                .component_id::<C>()
+                .and_then(|component_id| {
+                    registration
+                        .app
+                        .world()
+                        .resource_entities()
+                        .get(component_id)
+                });
+        if let Some(resource_entity) = resource_entity {
+            registration
+                .app
+                .world_mut()
+                .entity_mut(resource_entity)
+                .insert_if_new(PredictionHistory::<C>::default());
+        }
     }
     registration
 }
@@ -1067,24 +1404,54 @@ impl PredictionAppRegistrationExt for App {
 // TODO: ideally we would update the LastConfirmedTick at this point?
 /// Instead of writing into a component directly, it writes data into [`ConfirmedHistory<C>`].
 ///
-/// This function:
-/// 1. Always adds the confirmed value to confirmed history (needed for rollback in any mode)
-/// 2. If `RollbackMode::Check`, also checks for mismatch and records it
+/// The authoritative value is retained in confirmed history. State mismatch decisions are made
+/// later by the full scan at a completed checkpoint.
 fn write_history<C: SyncComponent>(
     ctx: &mut WriteCtx,
     rule_fns: &RuleFns<C>,
     entity: &mut DeferredEntity,
     message: &mut Bytes,
 ) -> Result<()> {
+    write_history_inner(ctx, rule_fns, entity, message, false)
+}
+
+/// Writes a first authoritative value to both the live component and confirmed
+/// history.
+///
+/// This is shared by `PredictedSend` and `CatchUpGated`. It lets a fresh entity
+/// materialize normally while keeping an active catch-up or existing predicted
+/// entity history-only. Replicon batches the live component and history
+/// insertions, so role-marker observers see the complete initial state.
+fn write_initial_live_and_history<C: SyncComponent>(
+    ctx: &mut WriteCtx,
+    rule_fns: &RuleFns<C>,
+    entity: &mut DeferredEntity,
+    message: &mut Bytes,
+) -> Result<()> {
+    write_history_inner(ctx, rule_fns, entity, message, true)
+}
+
+fn write_history_inner<C: SyncComponent>(
+    ctx: &mut WriteCtx,
+    rule_fns: &RuleFns<C>,
+    entity: &mut DeferredEntity,
+    message: &mut Bytes,
+    materialize_initial: bool,
+) -> Result<()> {
     let component: C = rule_fns.deserialize(ctx, message)?;
-    let (tick, should_rollback) =
-        add_confirmed_to_history(ctx.message_tick, Some(component), entity, true)?;
-    if should_rollback {
-        // SAFETY: we only access resources, which don't alias with the DeferredEntity's component access
-        unsafe { entity.world_mut() }
-            .resource_mut::<StateRollbackMetadata>()
-            .record_mismatch(tick);
+    let materialized_initial = materialize_initial
+        && entity.get::<C>().is_none()
+        && entity.get::<PredictionHistory<C>>().is_none()
+        && entity.get::<ConfirmedHistory<C>>().is_none();
+    if materialized_initial {
+        entity.insert(component.clone());
     }
+    add_confirmed_to_history_inner(
+        ctx.message_tick,
+        Some(component),
+        entity,
+        materialized_initial,
+    )?;
     Ok(())
 }
 
@@ -1093,6 +1460,24 @@ fn write_history_diff<C: SyncComponent + RepliconDiffable>(
     _rule_fns: &RuleFns<C>,
     entity: &mut DeferredEntity,
     message: &mut Bytes,
+) -> Result<()> {
+    write_history_diff_inner::<C>(ctx, entity, message, false)
+}
+
+fn write_initial_live_and_history_diff<C: SyncComponent + RepliconDiffable>(
+    ctx: &mut WriteCtx,
+    _rule_fns: &RuleFns<C>,
+    entity: &mut DeferredEntity,
+    message: &mut Bytes,
+) -> Result<()> {
+    write_history_diff_inner::<C>(ctx, entity, message, true)
+}
+
+fn write_history_diff_inner<C: SyncComponent + RepliconDiffable>(
+    ctx: &mut WriteCtx,
+    entity: &mut DeferredEntity,
+    message: &mut Bytes,
+    materialize_initial: bool,
 ) -> Result<()> {
     let Some((tick, diff)) = client_diff_and_tick::<C>(ctx, entity, message)? else {
         return Ok(());
@@ -1103,16 +1488,21 @@ fn write_history_diff<C: SyncComponent + RepliconDiffable>(
             mut component,
         } => {
             C::map_entities(&mut component, ctx);
+            let materialized_initial = materialize_initial
+                && entity.get::<C>().is_none()
+                && entity.get::<PredictionHistory<C>>().is_none()
+                && entity.get::<ConfirmedHistory<C>>().is_none();
+            if materialized_initial {
+                entity.insert(component.clone());
+            }
             let receiver = ctx.get_or_default::<HistoryDiffReceiver<C>>();
             receiver.record_cursor(tick, Some(index));
-            let should_rollback =
-                add_resolved_confirmed_to_history(tick, Some(component), entity, true);
-            if should_rollback {
-                // SAFETY: we only access resources, which don't alias with the DeferredEntity's component access
-                unsafe { entity.world_mut() }
-                    .resource_mut::<StateRollbackMetadata>()
-                    .record_mismatch(tick);
-            }
+            add_resolved_confirmed_to_history_inner(
+                tick,
+                Some(component),
+                entity,
+                materialized_initial,
+            );
         }
         ComponentDelta::Diffs { index, diffs } => {
             let receiver = ctx.get_or_default::<HistoryDiffReceiver<C>>();
@@ -1128,13 +1518,7 @@ fn write_history_diff<C: SyncComponent + RepliconDiffable>(
             .transpose()?
             .flatten()
     } {
-        let should_rollback = add_resolved_confirmed_to_history(tick, Some(value), entity, true);
-        if should_rollback {
-            // SAFETY: we only access resources, which don't alias with the DeferredEntity's component access
-            unsafe { entity.world_mut() }
-                .resource_mut::<StateRollbackMetadata>()
-                .record_mismatch(tick);
-        }
+        add_resolved_confirmed_to_history(tick, Some(value), entity);
     }
     Ok(())
 }
@@ -1169,12 +1553,12 @@ fn client_diff_and_tick<C: SyncComponent + RepliconDiffable>(
     Ok(Some((tick, diff)))
 }
 
-fn add_confirmed_to_history<C: SyncComponent>(
+fn add_confirmed_to_history_inner<C: SyncComponent>(
     message_tick: RepliconTick,
     confirmed_component: Option<C>,
     entity: &mut DeferredEntity,
-    check_state_rollback: bool,
-) -> Result<(Tick, bool)> {
+    materialized_initial: bool,
+) -> Result<()> {
     let checkpoints = {
         let world = unsafe { entity.world_mut() };
         let checkpoints = world
@@ -1191,77 +1575,73 @@ fn add_confirmed_to_history<C: SyncComponent>(
             false,
             "missing authoritative checkpoint mapping while writing prediction history"
         );
-        return Ok((Tick(0), false));
+        return Ok(());
     };
-    let should_rollback =
-        add_resolved_confirmed_to_history(tick, confirmed_component, entity, check_state_rollback);
-    Ok((tick, should_rollback))
+    add_resolved_confirmed_to_history_inner(
+        tick,
+        confirmed_component,
+        entity,
+        materialized_initial,
+    );
+    Ok(())
 }
 
 fn add_resolved_confirmed_to_history<C: SyncComponent>(
     tick: Tick,
     confirmed_component: Option<C>,
     entity: &mut DeferredEntity,
-    check_state_rollback: bool,
-) -> bool {
+) {
+    add_resolved_confirmed_to_history_inner(tick, confirmed_component, entity, false)
+}
+
+fn add_resolved_confirmed_to_history_inner<C: SyncComponent>(
+    tick: Tick,
+    confirmed_component: Option<C>,
+    entity: &mut DeferredEntity,
+    materialized_initial: bool,
+) {
     // SAFETY: we only access resources, which don't alias with the DeferredEntity's component access.
     // We extract all needed values and drop the world borrow before using `entity` again.
-    let (registry, should_check, current_tick, state_metadata) = {
+    let (registry, current_tick) = {
         let world = unsafe { entity.world_mut() };
         let registry = world.resource::<PredictionRegistry>() as *const PredictionRegistry;
-        let state_metadata =
-            world.resource::<StateRollbackMetadata>() as *const StateRollbackMetadata;
-        let current_tick = world.resource::<LocalTimeline>().tick();
-        let prediction_link = world.resource::<PredictionResource>().link_entity;
-        let should_check = world
-            .get::<PredictionManager>(prediction_link)
-            .is_some_and(|m| matches!(m.rollback_policy.state, RollbackMode::Check));
-        (unsafe { &*registry }, should_check, current_tick, unsafe {
-            &*state_metadata
-        })
+        let current_tick = world
+            .resource::<lightyear_core::prelude::LocalTimeline>()
+            .tick();
+        (unsafe { &*registry }, current_tick)
     };
-    // Always add confirmed values to history (needed for rollback in any mode).
-    // If RollbackMode::Check, also check for mismatch unless this tick is
-    // already processed or already known mismatched.
-    let check_state_rollback =
-        check_state_rollback && state_metadata.should_check_mismatch_at(tick);
-    registry.record_confirmed_and_maybe_check(
+    // Always add confirmed values to history. The completed-checkpoint scan is the only place
+    // where authoritative state is compared with prediction history.
+    registry.record_confirmed(
         tick,
         confirmed_component,
         entity,
-        check_state_rollback && should_check,
         current_tick,
-    )
+        materialized_initial,
+    );
 }
 
 /// Removes component `C` and records the removal in history.
 ///
-/// This function:
-/// 1. Always adds the confirmed removal to the prediction history (needed for rollback in any mode)
-/// 2. If `RollbackMode::Check`, also checks for mismatch and records it
+/// The removal is retained in confirmed history. State mismatch decisions are made later by the
+/// full scan at a completed checkpoint.
 fn remove_history<C: SyncComponent>(ctx: &mut RemoveCtx, entity: &mut DeferredEntity) {
     // SAFETY: we only access resources, which don't alias with the DeferredEntity's component access.
     // We extract all needed values and drop the world borrow before using `entity` again.
-    let (registry, checkpoints, should_check, current_tick, state_metadata) = {
+    let (registry, checkpoints, current_tick) = {
         let world = unsafe { entity.world_mut() };
         let registry = world.resource::<PredictionRegistry>() as *const PredictionRegistry;
         let checkpoints = world
             .resource::<lightyear_replication::checkpoint::ReplicationCheckpointMap>()
             as *const lightyear_replication::checkpoint::ReplicationCheckpointMap;
-        let state_metadata =
-            world.resource::<StateRollbackMetadata>() as *const StateRollbackMetadata;
-        let current_tick = world.resource::<LocalTimeline>().tick();
-        let prediction_link = world.resource::<PredictionResource>().link_entity;
-        let should_check = world
-            .get::<PredictionManager>(prediction_link)
-            .is_some_and(|m| matches!(m.rollback_policy.state, RollbackMode::Check));
+        let current_tick = world
+            .resource::<lightyear_core::prelude::LocalTimeline>()
+            .tick();
         // SAFETY: registry lives in the World and won't be moved/dropped during this function
         (
             unsafe { &*registry },
             unsafe { &*checkpoints },
-            should_check,
             current_tick,
-            unsafe { &*state_metadata },
         )
     };
     let Some(tick) = resolve_message_tick(checkpoints, ctx.message_tick) else {
@@ -1276,30 +1656,16 @@ fn remove_history<C: SyncComponent>(ctx: &mut RemoveCtx, entity: &mut DeferredEn
         return;
     };
 
-    // Always add confirmed removal to history (needed for rollback in any mode).
-    // If RollbackMode::Check, also check for mismatch unless this tick is
-    // already processed or already known mismatched.
-    let should_check = should_check && state_metadata.should_check_mismatch_at(tick);
-    let should_rollback = registry.record_confirmed_and_maybe_check::<C>(
-        tick,
-        None,
-        entity,
-        should_check,
-        current_tick,
-    );
-    if should_rollback {
-        // SAFETY: we only access resources, which don't alias with the DeferredEntity's component access
-        unsafe { entity.world_mut() }
-            .resource_mut::<StateRollbackMetadata>()
-            .record_mismatch(tick);
-    }
+    registry.record_confirmed::<C>(tick, None, entity, current_tick, false);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugin::PredictionPlugin;
+    use crate::manager::PredictionManager;
+    use crate::plugin::{PredictionMarkerPlugin, PredictionPlugin};
     use alloc::vec::Vec;
+    use bevy_ecs::system::RunSystemOnce;
     use bevy_replicon::prelude::{
         AuthMethod, RepliconPlugins, RepliconSharedPlugin, RepliconTick, RuleFns,
     };
@@ -1308,9 +1674,14 @@ mod tests {
     use bevy_replicon::shared::replication::registry::test_fns::TestFnsEntityExt;
     use bevy_state::app::StatesPlugin;
     use core::hash::Hasher;
-    use lightyear_interpolation::prelude::{InterpolationRegistrationExt, InterpolationRegistry};
+    use lightyear_core::prelude::LocalTimeline;
+    use lightyear_interpolation::prelude::{
+        InterpolationMarkerPlugin, InterpolationPlugin, InterpolationRegistrationExt,
+        InterpolationRegistry,
+    };
     use lightyear_replication::checkpoint::ReplicationCheckpointMap;
     use lightyear_replication::prelude::AppComponentExt;
+    use lightyear_sync::prelude::{InputTimelineConfig, LocalTimelineSync};
     use serde::{Deserialize, Serialize};
 
     #[derive(Clone, PartialEq, Debug)]
@@ -1325,7 +1696,7 @@ mod tests {
     #[derive(Component, Clone, Debug)]
     struct LocalRollbackOnlyComponent(u32);
 
-    #[derive(Resource, Clone, Debug)]
+    #[derive(Resource, Clone, Debug, PartialEq)]
     struct LocalRollbackOnlyResource(u32);
 
     fn prediction_app() -> App {
@@ -1335,8 +1706,13 @@ mod tests {
             RepliconSharedPlugin {
                 auth_method: AuthMethod::None,
             },
+            PredictionMarkerPlugin,
+            InterpolationMarkerPlugin,
+            InterpolationPlugin,
         ));
         app.init_resource::<PredictionRegistry>();
+        app.init_resource::<PredictionManager>();
+        app.init_resource::<InputTimelineConfig>();
         app
     }
 
@@ -1353,6 +1729,20 @@ mod tests {
         predicted: &LocalRollbackComponent,
     ) -> bool {
         confirmed.0 / 10 != predicted.0 / 10
+    }
+
+    #[test]
+    fn marker_plugin_does_not_enable_prediction() {
+        let mut app = App::new();
+        app.add_plugins((
+            StatesPlugin,
+            RepliconSharedPlugin {
+                auth_method: AuthMethod::None,
+            },
+            PredictionMarkerPlugin,
+        ));
+
+        assert!(!app.world().contains_resource::<PredictionRegistry>());
     }
 
     #[test]
@@ -1466,10 +1856,15 @@ mod tests {
 
     fn setup_prediction_diff_app() -> (App, bevy_replicon::shared::replication::registry::FnsId) {
         let mut app = App::new();
-        app.add_plugins((StatesPlugin, RepliconPlugins, PredictionPlugin));
+        app.add_plugins((
+            StatesPlugin,
+            RepliconPlugins,
+            PredictionMarkerPlugin,
+            PredictionPlugin,
+        ));
         app.insert_resource(LocalTimeline::default());
         app.insert_resource(ReplicationCheckpointMap::default());
-        app.world_mut().spawn(PredictionManager::default());
+        app.insert_resource(PredictionManager::default());
         app.world_mut().flush();
         app.component::<TestDiffComponent>()
             .replicate_diff()
@@ -1518,10 +1913,22 @@ mod tests {
     }
 
     #[test]
-    fn resource_builder_local_rollback_supports_non_sync_resource() {
+    fn resource_builder_local_rollback_backfills_existing_resource_history() {
         let mut app = prediction_app();
+        app.insert_resource(LocalTimeline::default());
+        let mut sync = LocalTimelineSync::default();
+        sync.set_synced(true);
+        app.insert_resource(sync);
+        app.insert_resource(LocalRollbackOnlyResource(42));
+        app.world_mut()
+            .spawn((PredictionManager::default(), InputTimelineConfig::default()));
 
         app.resource::<LocalRollbackOnlyResource>().local_rollback();
+        app.world_mut()
+            .run_system_once(
+                crate::predicted_history::update_prediction_history::<LocalRollbackOnlyResource>,
+            )
+            .unwrap();
 
         assert!(
             app.world()
@@ -1537,6 +1944,60 @@ mod tests {
             !app.world()
                 .resource::<PredictionRegistry>()
                 .predicted::<LocalRollbackOnlyResource>()
+        );
+
+        let resource_entity = app
+            .world()
+            .resource_entities()
+            .get(
+                app.world()
+                    .component_id::<LocalRollbackOnlyResource>()
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            app.world()
+                .get::<PredictionHistory<LocalRollbackOnlyResource>>(resource_entity)
+                .unwrap()
+                .get_state(Tick(0)),
+            Some(&HistoryState::Updated(LocalRollbackOnlyResource(42)))
+        );
+    }
+
+    #[test]
+    fn resource_builder_local_rollback_adds_history_to_late_resource() {
+        let mut app = prediction_app();
+        app.insert_resource(LocalTimeline::default());
+        let mut sync = LocalTimelineSync::default();
+        sync.set_synced(true);
+        app.insert_resource(sync);
+        app.world_mut()
+            .spawn((PredictionManager::default(), InputTimelineConfig::default()));
+
+        app.resource::<LocalRollbackOnlyResource>().local_rollback();
+        app.insert_resource(LocalRollbackOnlyResource(42));
+        app.world_mut().flush();
+        app.world_mut()
+            .run_system_once(
+                crate::predicted_history::update_prediction_history::<LocalRollbackOnlyResource>,
+            )
+            .unwrap();
+
+        let resource_entity = app
+            .world()
+            .resource_entities()
+            .get(
+                app.world()
+                    .component_id::<LocalRollbackOnlyResource>()
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            app.world()
+                .get::<PredictionHistory<LocalRollbackOnlyResource>>(resource_entity)
+                .unwrap()
+                .get_state(Tick(0)),
+            Some(&HistoryState::Updated(LocalRollbackOnlyResource(42)))
         );
     }
 
@@ -1556,25 +2017,6 @@ mod tests {
     }
 
     #[test]
-    fn oldest_retained_tick_tracks_history_pruning() {
-        let mut history = PredictionHistory::<TestComponent>::default();
-        history.add_predicted(Tick(10), Some(TestComponent(10)));
-        history.add_predicted(Tick(11), Some(TestComponent(11)));
-        history.add_predicted(Tick(12), Some(TestComponent(12)));
-
-        history.clear_until_tick(Tick(11));
-
-        assert_eq!(
-            PredictionRegistry::oldest_retained_tick(&history),
-            Some(Tick(11))
-        );
-        assert!(
-            PredictionRegistry::oldest_retained_tick(&history).unwrap() > Tick(10),
-            "a confirmed update for tick 10 is older than retained prediction history"
-        );
-    }
-
-    #[test]
     fn deterministic_hash_does_not_prune_prediction_history() {
         let mut history = PredictionHistory::<TestComponent>::default();
         history.add_predicted(Tick(10), Some(TestComponent(10)));
@@ -1588,18 +2030,41 @@ mod tests {
                 hash_test_component,
             )
         };
-        PredictionRegistry::pop_until_tick_and_hash::<TestComponent>(
+        let hashed = PredictionRegistry::pop_until_tick_and_hash::<TestComponent>(
             PtrMut::from(&mut history),
             Tick(11),
             &mut hasher,
             hash_fn,
         );
 
+        assert!(hashed);
         assert_ne!(hasher.finish(), 0);
         assert_eq!(history.len(), before_len);
         assert_eq!(history.get(Tick(10)).unwrap().0, 10);
         assert_eq!(history.get(Tick(11)).unwrap().0, 11);
         assert_eq!(history.get(Tick(12)).unwrap().0, 12);
+    }
+
+    #[test]
+    fn deterministic_hash_reports_missing_prediction_history_value() {
+        let mut history = PredictionHistory::<TestComponent>::default();
+        let mut hasher = seahash::SeaHasher::default();
+        let initial_hash = hasher.finish();
+        let hash_fn = unsafe {
+            core::mem::transmute::<fn(&TestComponent, &mut seahash::SeaHasher), fn()>(
+                hash_test_component,
+            )
+        };
+
+        let hashed = PredictionRegistry::pop_until_tick_and_hash::<TestComponent>(
+            PtrMut::from(&mut history),
+            Tick(11),
+            &mut hasher,
+            hash_fn,
+        );
+
+        assert!(!hashed);
+        assert_eq!(hasher.finish(), initial_hash);
     }
 
     #[test]

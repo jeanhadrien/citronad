@@ -96,11 +96,18 @@ impl NetSim {
         );
         app.insert_resource(self);
         app.add_observer(
-            move |trigger: On<Add, Link>, mut commands: Commands, mut links: Query<&mut Link>| {
+            move |trigger: On<Add<Link>>, mut commands: Commands, mut links: Query<&mut Link>| {
                 let Ok(mut link) = links.get_mut(trigger.entity) else {
                     return;
                 };
-                let down = LinkConditionerConfig::new(self.one_way(), self.jitter(), self.loss);
+                let down = LinkConditionerConfig {
+                    incoming_latency: self.one_way(),
+                    incoming_jitter: self.jitter(),
+                    good_loss: self.loss,
+                    bad_loss: self.loss,
+                    good_to_bad: 0.0,
+                    bad_to_good: 1.0,
+                };
                 link.recv.conditioner = Some(lightyear::link::LinkConditioner::new(down));
                 commands
                     .entity(trigger.entity)

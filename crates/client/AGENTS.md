@@ -27,7 +27,7 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
 
 - `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team`, `ui` (`UiCamera`, `LOOK_LAYER`, `InterfaceScale`, `PreviewParams`).
 - `crates/client-audio/` — `bevy_seedling` graph, sound bank (`crates/client/assets/audio/sounds.toml`), cues, one-shot player, listener/rider voices, music director/ducks, streamed bed. Feature `diagnostics` forwards `bevy_seedling/diagnostics` and `CueLog`. Spec: `docs/to_handle/audio.md`.
-- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wgsl`), trail (`trail.wgsl` + `wall`), rider meshes, `zone` (zones and the tutorial goal), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
+- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wesl`), trail (`trail.wesl` + `wall`), rider meshes, `zone` (zones and the tutorial goal), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
 - `crates/client-session/` — headless client runtime (network, `connection`, `sim`, `input/`, `look`, `local/`, `stats`, headless `chat`; desktop + wasm32, zero GPU/audio/UI). Also drives `nettest` and `tests/local_tutorial.rs`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
 - `crates/client-lobby/` — LAN discovery (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
@@ -75,7 +75,7 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
 - **Trails:** the mesh builder (`render/wall.rs`) skips zero-length legs only.
   A U-turn's tiny middle leg is kept. Legs join on mitre planes and share no
   volume (the trail is blended). `UV_0` is (distance along the leg from the
-  world origin, height): the stripes in `trail.wgsl` are stateless and stay on
+  world origin, height): the stripes in `trail.wesl` are stateless and stay on
   the world, with a phase jump at each corner. Shader switches are uniform
   values (`TrailParams`), never shader defs; `trail::warm_pipelines` makes the
   main camera specialize both alpha modes at startup. Keep one `UV_0` layout on
@@ -84,11 +84,15 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
   without a netcode decision (`NETWORK.md`).
 - A held state (the brake) is a `PlayerInput` field; a one-shot player action
   is a message on a channel, never a `PlayerInput` field.
-- **Rollback:** systems that consume keys, send or stamp turns are
-  `Without<Rollback>`: replays reuse Lightyear's recorded inputs.
+- **Rollback:** systems that consume keys, send or stamp turns skip while the
+  `Rollback` resource exists: replays reuse Lightyear's recorded inputs.
 - **Timeline resync** relabels ticks, it re-simulates nothing. Anything that
-  holds a tick stamp follows `SyncEvent<InputTimelineConfig>` (as the turn
-  outbox does), or it drifts from the prediction.
+  holds a tick stamp follows `LocalTimelineShift` (as the turn outbox does), or
+  it drifts from the prediction.
+- **Buttons:** clickable nodes are `widgets::UiButton` (CSS `:hover` comes from
+  `Hovered`). Presses arrive through `PointerPress` observers; menu ones are
+  queued and applied by `menu_keyboard_and_clicks`, behind its alert, egui
+  and rebind guards.
 - UI text states what the server said; it does not re-derive game state.
 - A figure (frame, network) is computed once, in `stats`; displays and
   exporters read the resource and compute nothing.

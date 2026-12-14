@@ -21,8 +21,9 @@
 use std::collections::VecDeque;
 
 use bevy::prelude::*;
-use lightyear::prelude::client::InputTimelineConfig;
-use lightyear::prelude::{Client, Connected, LocalTimeline, MessageSender, SyncEvent, Tick};
+use lightyear::prelude::{
+    Client, Connected, LocalTimeline, LocalTimelineShift, MessageSender, Tick,
+};
 use shared::protocol::{TurnBatch, TurnChannel, TurnCommand};
 use shared::{Arena, NetParams};
 
@@ -148,11 +149,8 @@ pub fn follow_room_net(
 }
 
 /// Keep the outbox stamps in step with the input timeline (see module docs).
-pub fn follow_timeline_resync(
-    event: On<SyncEvent<InputTimelineConfig>>,
-    mut outbox: ResMut<TurnOutbox>,
-) {
-    outbox.shift_ticks(event.tick_delta);
+pub fn follow_timeline_resync(event: On<LocalTimelineShift>, mut outbox: ResMut<TurnOutbox>) {
+    outbox.shift_ticks(event.delta);
 }
 
 /// Send the outbox to the server. PostUpdate, before Lightyear serializes

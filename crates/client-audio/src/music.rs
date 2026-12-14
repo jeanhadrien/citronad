@@ -412,7 +412,9 @@ fn direct_music(
     );
     let duck = Volume::Decibels(ducks.stems_db(&bank.mix.duck)).linear();
     for (stem, effects) in &stems {
-        if let Ok(mut node) = volumes.get_effect_mut(effects) {
+        // Not `get_effect_mut`: in bevy_seedling 0.9.0 it counts unmatched
+        // effects too, so a sample with several effects always errors.
+        if let Some(mut node) = volumes.iter_effects_mut(effects).matched().next() {
             set_volume(&mut node, level.gains[stem.0] * duck);
         }
     }

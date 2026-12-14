@@ -210,8 +210,8 @@ pub(crate) fn handle_hello(
             &mut AwaitingHello,
             &mut SessionLease,
             &mut LinkBudget,
-            &mut MessageReceiver<SessionHello>,
-            &mut MessageReceiver<SessionTicket>,
+            Option<&mut MessageReceiver<SessionHello>>,
+            Option<&mut MessageReceiver<SessionTicket>>,
             &mut MessageSender<HelloReply>,
         ),
         With<Connected>,
@@ -236,17 +236,8 @@ pub(crate) fn handle_hello(
     let mut taken: Vec<String> = names.iter().map(|profile| profile.name.clone()).collect();
     let mut connected: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let now = time.elapsed_secs_f64();
-    for (
-        link,
-        remote,
-        look,
-        mut waiting,
-        mut lease,
-        mut budget,
-        mut receiver,
-        mut tickets,
-        mut sender,
-    ) in &mut pending
+    for (link, remote, look, mut waiting, mut lease, mut budget, receiver, tickets, mut sender) in
+        &mut pending
     {
         if lease.is_closing() {
             continue;
@@ -255,8 +246,12 @@ pub(crate) fn handle_hello(
         // Everything that arrived is counted and taken out of the receivers, so
         // a flood is dropped instead of buffered. The newest ticket waits for
         // its hello, which may land in a later tick.
-        let hellos: Vec<_> = receiver.receive().collect();
-        let sent: Vec<_> = tickets.receive().collect();
+        let hellos: Vec<_> = receiver
+            .map(|mut r| r.receive().collect())
+            .unwrap_or_default();
+        let sent: Vec<_> = tickets
+            .map(|mut t| t.receive().collect())
+            .unwrap_or_default();
         if !budget.spend(Meter::Handshake, (hellos.len() + sent.len()) as u32, now) {
             warn!(?link, "Handshake message flood; closing the link");
             count_admission("flood");
@@ -287,8 +282,10 @@ pub(crate) fn handle_hello(
             Ok(Admitted { name, account }) => {
                 info!(?link, %name, ranked = account.is_some(), "Client admitted");
                 count_admission("accepted");
-                // Only an admitted link is replicated to; before this, nothing
-                // but the handshake flows to it.
+                // Only an admitted link gets replicated state (Lightyear strips
+                // `ClientVisibility` until `ReplicationSender` is present; before
+                // this, only handshake traffic and empty replicon tick heartbeats
+                // flow to it).
                 commands
                     .entity(link)
                     .remove::<AwaitingHello>()
@@ -342,15 +339,16 @@ pub fn discard_late_handshakes(
             Entity,
             &mut SessionLease,
             &mut LinkBudget,
-            &mut MessageReceiver<SessionHello>,
-            &mut MessageReceiver<SessionTicket>,
+            Option<&mut MessageReceiver<SessionHello>>,
+            Option<&mut MessageReceiver<SessionTicket>>,
         ),
         (With<Connected>, Without<AwaitingHello>),
     >,
 ) {
     let now = time.elapsed_secs_f64();
-    for (link, mut lease, mut budget, mut hellos, mut tickets) in &mut links {
-        let late = hellos.receive().count() + tickets.receive().count();
+    for (link, mut lease, mut budget, hellos, tickets) in &mut links {
+        let late = hellos.map_or(0, |mut h| h.receive().count())
+            + tickets.map_or(0, |mut t| t.receive().count());
         if late > 0 && !budget.spend(Meter::Handshake, late as u32, now) {
             warn!(?link, "Handshake message flood; closing the link");
             lease.close();

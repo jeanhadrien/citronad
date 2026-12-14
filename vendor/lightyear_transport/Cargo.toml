@@ -11,9 +11,9 @@
 
 [package]
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.97.1"
 name = "lightyear_transport"
-version = "0.28.0"
+version = "0.31.0"
 authors = ["Charles Bournhonesque <charlesbour@gmail.com>"]
 build = false
 autolib = false
@@ -53,27 +53,27 @@ name = "lightyear_transport"
 path = "src/lib.rs"
 
 [dependencies.bevy_app]
-version = "0.19"
+version = "0.20"
 default-features = false
 
 [dependencies.bevy_ecs]
-version = "0.19"
+version = "0.20"
 default-features = false
 
 [dependencies.bevy_platform]
-version = "0.19"
+version = "0.20"
 default-features = false
 
 [dependencies.bevy_reflect]
-version = "0.19"
+version = "0.20"
 default-features = false
 
 [dependencies.bevy_time]
-version = "0.19"
+version = "0.20"
 default-features = false
 
 [dependencies.bevy_utils]
-version = "0.19"
+version = "0.20"
 features = ["debug"]
 default-features = false
 
@@ -86,9 +86,6 @@ default-features = false
 version = "0.5.15"
 features = []
 
-[dependencies.enum_dispatch]
-version = "0.3"
-
 [dependencies.governor]
 version = "0.10"
 
@@ -97,27 +94,27 @@ version = "2.9.0"
 default-features = false
 
 [dependencies.lightyear_connection]
-version = "0.28.0"
+version = "0.31.0"
 default-features = false
 
 [dependencies.lightyear_core]
-version = "0.28.0"
+version = "0.31.0"
 default-features = false
 
 [dependencies.lightyear_link]
-version = "0.28.0"
+version = "0.31.0"
 default-features = false
 
 [dependencies.lightyear_serde]
-version = "0.28.0"
+version = "0.31.0"
 default-features = false
 
 [dependencies.lightyear_utils]
-version = "0.28.0"
+version = "0.31.0"
 default-features = false
 
 [dependencies.lz4_flex]
-version = "0.13.1"
+version = "0.14.0"
 features = [
     "safe-encode",
     "safe-decode",
@@ -129,6 +126,10 @@ default-features = false
 [dependencies.metrics]
 version = "0.24"
 optional = true
+
+[dependencies.no_std_io2]
+version = "0.9"
+features = ["alloc"]
 
 [dependencies.nonzero_ext]
 version = "0.3.0"

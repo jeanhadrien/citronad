@@ -4,17 +4,17 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("fonts/JetBrainsMono-Regular.ttf");
+  src: url("../fonts/JetBrainsMono-Regular.ttf");
 }
 
 @font-face {
   font-family: "JetBrains Mono Bold";
-  src: url("fonts/JetBrainsMono-Bold.ttf");
+  src: url("../fonts/JetBrainsMono-Bold.ttf");
 }
 
 @font-face {
   font-family: "Lucide";
-  src: url("fonts/lucide.ttf");
+  src: url("../fonts/lucide.ttf");
 }
 
 /* ── Semantic Theme Tokens ──────────────────────────────────────────────── */

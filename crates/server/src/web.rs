@@ -31,7 +31,7 @@ use aeronet_webtransport::wtransport::Identity;
 use aeronet_webtransport::wtransport::tls::Sha256DigestFmt;
 use bevy::prelude::*;
 use core::net::{IpAddr, Ipv4Addr, SocketAddr};
-use lightyear::prelude::{Link, LinkOf};
+use lightyear::prelude::{Link, LinkMtu, LinkOf};
 use lightyear_aeronet::AeronetLinkOf;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -278,7 +278,7 @@ pub fn add_observers(app: &mut App) {
 /// shape the UDP transport creates; `RawConnectionPlugin` does the rest once
 /// the session is up (`Linked`).
 fn on_session(
-    trigger: On<Add, Session>,
+    trigger: On<Add<Session>>,
     sessions: Query<(&ChildOf, &PeerAddr), With<WebTransportServerClient>>,
     listeners: Query<&WebListenerOf>,
     mut commands: Commands,
@@ -291,8 +291,10 @@ fn on_session(
     };
     let link = commands
         .spawn((
-            LinkOf { server: listener.0 },
-            Link::new(None),
+            LinkOf {
+                endpoint: listener.0,
+            },
+            Link::default().with_mtu(LinkMtu::new(shared::protocol::WEB_MTU)),
             PeerAddr(peer.0),
             Name::new("WebTransportClientOf"),
         ))
@@ -303,7 +305,7 @@ fn on_session(
 /// Tells the announcer the listener is accepting sessions: only now may
 /// browsers be pointed at it.
 fn on_listener_opened(
-    trigger: On<Add, Server>,
+    trigger: On<Add<Server>>,
     listeners: Query<(), With<WebListenerOf>>,
     probe: Option<Res<PlayerCountProbe>>,
 ) {

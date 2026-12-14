@@ -11,7 +11,9 @@ use super::action_btn;
 use super::state::{Activity, Ctx, LookPreviewSlot, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{spawn_box, spawn_card_header, spawn_edited_text, spawn_selectable_row};
+use crate::widgets::{
+    UiButton, spawn_box, spawn_card_header, spawn_edited_text, spawn_selectable_row,
+};
 
 pub(super) fn spawn_live_pause_dock(
     parent: &mut ChildSpawnerCommands,
@@ -168,7 +170,7 @@ pub(super) fn spawn_play_tab(
                     (false, false) => "text-input disabled",
                 };
                 card.spawn((
-                    Button,
+                    UiButton,
                     Node::default(),
                     ClassList::new(name_cls),
                     MenuButtonAction::new(UiAction::ToggleEditName, idle),

@@ -93,8 +93,31 @@ pub(super) fn reset_editing_on_transitions(
     ui.seen = Some(now);
 }
 
+/// Button actions queued by [`on_menu_button_press`] and drained in
+/// [`menu_keyboard_and_clicks`].
+#[derive(Resource, Default)]
+pub(super) struct PendingMenuClicks(Vec<UiAction>);
+
+/// Queue primary-button presses on menu buttons so `menu_keyboard_and_clicks`
+/// applies them with the usual open-menu / modal / egui guards.
+pub(super) fn on_menu_button_press(
+    mut ev: On<PointerPress>,
+    buttons: Query<&MenuButtonAction>,
+    mut pending: ResMut<PendingMenuClicks>,
+) {
+    if ev.button != PointerButton::Primary {
+        return;
+    }
+    if let Ok(btn) = buttons.get(ev.entity) {
+        if btn.enabled {
+            pending.0.push(btn.action.clone());
+        }
+        ev.propagate(false);
+    }
+}
+
 /// Handle keyboard shortcuts, text/TOML editing, key-rebind capture, and
-/// `bevy_ui` button clicks.
+/// button clicks queued by [`on_menu_button_press`].
 pub(super) fn menu_keyboard_and_clicks(
     mut commands: Commands,
     mut menu: ResMut<MenuState>,
@@ -102,13 +125,16 @@ pub(super) fn menu_keyboard_and_clicks(
     mut ctx: Ctx,
     mut key_events: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<KeyCode>>,
-    buttons: Query<(&Interaction, &MenuButtonAction), Changed<Interaction>>,
+    mut pending_clicks: ResMut<PendingMenuClicks>,
     egui: Option<Res<EguiWantsInput>>,
     notices: Option<Res<Notices>>,
     mut auto: Option<ResMut<AutoConnect>>,
     mut sounds: MessageWriter<UiSound>,
     time: Res<Time>,
 ) {
+    // Taken every frame, so a press ignored below (closed menu, alert, rebind
+    // capture, egui) never fires on a later frame.
+    let click = pending_clicks.0.drain(..).next();
     if !menu.open || notices.as_deref().is_some_and(Notices::has_alert) {
         key_events.clear();
         return;
@@ -192,23 +218,18 @@ pub(super) fn menu_keyboard_and_clicks(
         }
     }
 
-    // 4. Button clicks from `bevy_ui`.
-    if !egui_ptr {
-        for (interaction, btn) in &buttons {
-            if *interaction == Interaction::Pressed && btn.enabled {
-                apply_action(
-                    btn.action.clone(),
-                    &mut ctx,
-                    &mut menu,
-                    &mut ui,
-                    &mut commands,
-                    &mut sounds,
-                    auto.as_deref_mut(),
-                    now,
-                );
-                break;
-            }
-        }
+    // 4. Button clicks from `bevy_picking`.
+    if !egui_ptr && let Some(action) = click {
+        apply_action(
+            action,
+            &mut ctx,
+            &mut menu,
+            &mut ui,
+            &mut commands,
+            &mut sounds,
+            auto.as_deref_mut(),
+            now,
+        );
     }
 }
 

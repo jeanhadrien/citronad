@@ -1,5 +1,5 @@
 //! The trail material: the rider's color lit by the scene, a little see-through,
-//! a lighter top and diagonal stripes on the sides (`trail.wgsl`). A
+//! a lighter top and diagonal stripes on the sides (`trail.wesl`). A
 //! `StandardMaterial` extended with the numbers of [`TrailParams`]; one
 //! instance per trail.
 
@@ -64,7 +64,7 @@ impl Default for TrailParams {
     }
 }
 
-/// What `trail.wgsl` reads: two `Vec4`s (WebGL2 wants 16-byte multiples).
+/// What `trail.wesl` reads: two `Vec4`s (WebGL2 wants 16-byte multiples).
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, PartialEq)]
 pub struct TrailExt {
     /// Top lighten, stripe lighten, stripe fade distance, stripe duty.
@@ -77,7 +77,7 @@ pub struct TrailExt {
 
 impl MaterialExtension for TrailExt {
     fn fragment_shader() -> ShaderRef {
-        "embedded://citronad_client_render/trail.wgsl".into()
+        "embedded://citronad_client_render/trail.wesl".into()
     }
 
     // shortcut: a blended trail writes depth so trails occlude each other by
@@ -100,7 +100,7 @@ pub type TrailMaterial = ExtendedMaterial<StandardMaterial, TrailExt>;
 
 /// Register [`TrailParams`], the material, and its pipelines.
 pub fn add_trail(app: &mut App) {
-    embedded_asset!(app, "trail.wgsl");
+    embedded_asset!(app, "trail.wesl");
     app.add_plugins(MaterialPlugin::<TrailMaterial>::default());
     app.init_resource::<TrailParams>();
     app.add_systems(Startup, warm_pipelines);

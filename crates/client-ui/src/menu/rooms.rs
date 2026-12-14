@@ -8,7 +8,7 @@ use super::action_btn;
 use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{spawn_box, spawn_card_header};
+use crate::widgets::{UiButton, spawn_box, spawn_card_header};
 
 pub(super) fn spawn_rooms_tab(
     parent: &mut ChildSpawnerCommands,
@@ -59,7 +59,7 @@ pub(super) fn spawn_rooms_tab(
                         "row-item"
                     };
                     card.spawn((
-                        Button,
+                        UiButton,
                         Node::default(),
                         ClassList::new(cls),
                         MenuButtonAction::enabled(UiAction::SelectRoom(idx)),

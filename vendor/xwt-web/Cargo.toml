@@ -12,11 +12,18 @@
 [package]
 edition = "2021"
 name = "xwt-web"
-version = "0.15.0"
+version = "0.22.1"
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
 description = """
 An implementation of the xwt that runs in the browser.
 Powered by wasm-bindgen and web-sys.
 """
+readme = false
 license = "MIT"
 repository = "https://github.com/MOZGIII/xwt"
 resolver = "2"
@@ -24,67 +31,72 @@ resolver = "2"
 [package.metadata.docs.rs]
 default-target = "wasm32-unknown-unknown"
 
-[target."cfg(target_family = \"wasm\")".dependencies.js-sys]
-version = "0.3"
+[lib]
+name = "xwt_web"
+path = "src/lib.rs"
 
-[target."cfg(target_family = \"wasm\")".dependencies.thiserror]
+[[test]]
+name = "test"
+path = "tests/test.rs"
+
+[target.'cfg(target_family = "wasm")'.dependencies.js-sys]
+version = "0.3.104"
+
+[target.'cfg(target_family = "wasm")'.dependencies.thiserror]
 version = "2"
 
-[target."cfg(target_family = \"wasm\")".dependencies.tokio]
+[target.'cfg(target_family = "wasm")'.dependencies.tokio]
 version = "1"
 features = ["sync"]
 default-features = false
 
-[target."cfg(target_family = \"wasm\")".dependencies.wasm-bindgen]
-version = "0.2"
+[target.'cfg(target_family = "wasm")'.dependencies.wasm-bindgen]
+version = "0.2.127"
 
-[target."cfg(target_family = \"wasm\")".dependencies.wasm-bindgen-futures]
-version = "0.4"
+[target.'cfg(target_family = "wasm")'.dependencies.wasm-bindgen-futures]
+version = "0.4.77"
 
-[target."cfg(target_family = \"wasm\")".dependencies.web-sys]
-version = "0.3"
+[target.'cfg(target_family = "wasm")'.dependencies.web-sys]
+version = "0.3.104"
 features = [
     "ReadableStream",
     "WritableStream",
     "DomException",
 ]
 
-[target."cfg(target_family = \"wasm\")".dependencies.web-sys-async-io]
-version = "0.4"
-
-[target."cfg(target_family = \"wasm\")".dependencies.web-sys-stream-utils]
-version = "0.2"
-
-[target."cfg(target_family = \"wasm\")".dependencies.web-wt-sys]
-version = "0.2"
-default-features = false
-
-[target."cfg(target_family = \"wasm\")".dependencies.xwt-core]
+[target.'cfg(target_family = "wasm")'.dependencies.web-sys-async-io]
 version = "0.6"
+
+[target.'cfg(target_family = "wasm")'.dependencies.web-sys-stream-utils]
+version = "0.2.6"
+
+[target.'cfg(target_family = "wasm")'.dependencies.web-wt-sys]
+version = "0.3.1"
 default-features = false
 
-[target."cfg(target_family = \"wasm\")".dev-dependencies.static_assertions]
+[target.'cfg(target_family = "wasm")'.dependencies.xwt-core]
+version = "0.10"
+default-features = false
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies.static_assertions]
 version = "1"
 
-[target."cfg(target_family = \"wasm\")".dev-dependencies.tracing]
-version = "0.1"
-
-[target."cfg(target_family = \"wasm\")".dev-dependencies.tracing-wasm]
+[target.'cfg(target_family = "wasm")'.dev-dependencies.tracing-wasm]
 version = "0.2"
 
-[target."cfg(target_family = \"wasm\")".dev-dependencies.wasm-bindgen-test]
-version = "0.3"
+[target.'cfg(target_family = "wasm")'.dev-dependencies.wasm-bindgen-test]
+version = "0.3.77"
 
-[target."cfg(target_family = \"wasm\")".dev-dependencies.web-sys]
-version = "0.3"
+[target.'cfg(target_family = "wasm")'.dev-dependencies.web-sys]
+version = "0.3.104"
 features = ["console"]
 
-[target."cfg(target_family = \"wasm\")".dev-dependencies.xwt-cert-fingerprint]
-version = "0.1"
+[target.'cfg(target_family = "wasm")'.dev-dependencies.xwt-cert-fingerprint]
+version = "0.2"
 default-features = false
 
-[target."cfg(target_family = \"wasm\")".dev-dependencies.xwt-test-assets]
+[target.'cfg(target_family = "wasm")'.dev-dependencies.xwt-test-assets]
 version = "0.2"
 
-[target."cfg(target_family = \"wasm\")".dev-dependencies.xwt-tests]
-version = "0.9"
+[target.'cfg(target_family = "wasm")'.dev-dependencies.xwt-tests]
+version = "0.14.1"

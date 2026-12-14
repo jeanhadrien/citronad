@@ -439,8 +439,10 @@ fn stash(world: &World, entries: &[Entry]) -> Stash {
         };
         for spec in &entry.fields {
             let path = value::path_of(spec.field);
-            if let Some(value) = value::resolve(now.as_partial_reflect(), &path) {
-                out.push((i, path, value.to_dynamic()));
+            if let Some(value) = value::resolve(now.as_partial_reflect(), &path)
+                && let Ok(dynamic) = value.to_dynamic()
+            {
+                out.push((i, path, dynamic));
             }
         }
     }

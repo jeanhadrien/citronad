@@ -15,7 +15,7 @@ bevy = { workspace = true, features = [
 ] }
 # Audio, desktop and browser alike: Firewheel on cpal. `effects` for the
 # low-pass filters; `reflect` stays off, `diagnostics` is the workbench's.
-bevy_seedling = { version = "0.8", default-features = false, features = [
+bevy_seedling = { version = "0.9", default-features = false, features = [
     "cpal",
     "wav",
     "ogg",
@@ -25,7 +25,7 @@ bevy_seedling = { version = "0.8", default-features = false, features = [
 # The streamed music bed (`stream.rs`): decoding a packet at a time and the
 # resampling channel to the audio thread; the versions bevy_seedling uses.
 symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis"] }
-fixed-resample = "0.12"
+fixed-resample = "0.13"
 serde.workspace = true
 toml = "0.9"
 tracing.workspace = true

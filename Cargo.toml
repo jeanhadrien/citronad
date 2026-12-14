@@ -18,20 +18,20 @@ print_stderr = "deny"
 [workspace.dependencies]
 # No default features: every crate opts in to what it uses (the default set pulls
 # in 3D, PBR, UI, audio, gamepad... which the game never touches).
-bevy = { version = "0.19", default-features = false }
-bevy_app = "0.19"
-bevy_platform = "0.19"
-bevy_ecs = "0.19"
-bevy_math = "0.19"
-bevy_reflect = "0.19"
-lightyear = "0.28"
+bevy = { version = "0.20", default-features = false }
+bevy_app = "0.20"
+bevy_platform = "0.20"
+bevy_ecs = "0.20"
+bevy_math = "0.20"
+bevy_reflect = "0.20"
+lightyear = "0.31"
 # Version matches lightyear_replication. `shared` implements `Diffable`; `server` refreshes link visibility.
-bevy_replicon = "0.41"
+bevy_replicon = "0.45"
 # Only for `TransportSystems`, which the lightyear facade does not re-export.
-lightyear_transport = "0.28"
-bevy_egui = { version = "0.41", default-features = false }
-bevy_flair = "0.8"
-glam = "0.32"
+lightyear_transport = "0.31"
+bevy_egui = { version = "0.43", default-features = false }
+bevy_flair = "0.9"
+glam = "0.33"
 serde = { version = "1", features = ["derive"] }
 postcard = "1.1"
 tracing = "0.1"
@@ -104,7 +104,6 @@ panic = "abort"
 
 # Vendored dependency patches (see vendor/README.md).
 [patch.crates-io]
-bevy_replicon = { path = "vendor/bevy_replicon" }
 lightyear_prediction = { path = "vendor/lightyear_prediction" }
 lightyear_transport = { path = "vendor/lightyear_transport" }
 xwt-web = { path = "vendor/xwt-web" }

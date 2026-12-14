@@ -115,10 +115,9 @@ pub struct TurnQueue {
     verdict: Option<TurnVerdict>,
 }
 
-/// Signed tick distance `a - b`; wrap-safe for any two ticks less than 2^31
-/// apart (Lightyear's `Tick` subtraction truncates to `i32`).
+/// Signed tick distance `a - b`; wrap-safe for any two ticks less than 2^31 apart.
 fn ticks_between(a: u32, b: u32) -> i64 {
-    i64::from(Tick(a) - Tick(b))
+    i64::from(a.wrapping_sub(b) as i32)
 }
 
 impl TurnQueue {

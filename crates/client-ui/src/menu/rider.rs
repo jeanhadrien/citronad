@@ -11,7 +11,7 @@ use super::state::{
 };
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{spawn_box, spawn_card_header, spawn_slider_row};
+use crate::widgets::{UiButton, spawn_box, spawn_card_header, spawn_slider_row};
 
 const COLOR_PRESETS: [u32; 9] = [
     0x00_FF_CC, 0xFF_F4_4F, 0xFF_3C_78, 0x38_B6_FF, 0xA2_59_FF, 0xFF_8A_00, 0x52_FF_00, 0xFF_FF_FF,
@@ -67,7 +67,7 @@ pub(super) fn spawn_rider_tab(
                             "swatch"
                         };
                         sw.spawn((
-                            Button,
+                            UiButton,
                             Node::default(),
                             BackgroundColor(Color::srgb_u8(r, g, b)),
                             ClassList::new(cls),

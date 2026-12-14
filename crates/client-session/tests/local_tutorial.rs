@@ -101,7 +101,7 @@ fn mode(app: &App) -> PlayMode {
 /// What a world holds that a local game must not leave behind: the type names
 /// of its resources (sorted, so a failure shows the difference) and the number
 /// of entities that are not resources. Non-send resources have no iterator in
-/// Bevy 0.19 and are not listed. The allowlist of things that legitimately
+/// Bevy 0.20 and are not listed. The allowlist of things that legitimately
 /// appear with the first local game is `LAZY`.
 type Snapshot = (BTreeSet<String>, usize);
 
@@ -121,7 +121,7 @@ fn snapshot(app: &mut App) -> Snapshot {
     let world = app.world_mut();
     let resources = world
         .iter_resources()
-        .map(|(info, _)| info.name().to_string())
+        .map(|(_, info, _)| info.name().to_string())
         .filter(|name| !is_lazy(name))
         .collect();
     let entities = world

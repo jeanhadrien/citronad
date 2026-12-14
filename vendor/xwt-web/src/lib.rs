@@ -12,8 +12,8 @@ use std::{num::NonZeroUsize, rc::Rc};
 
 use wasm_bindgen::prelude::*;
 
-mod as_error_code;
 mod error;
+mod error_as_error_code;
 mod options;
 
 pub use web_sys;
@@ -56,58 +56,29 @@ impl xwt_core::endpoint::connect::Connecting for Connecting {
 
     async fn wait_connect(self) -> Result<Self::Session, Self::Error> {
         let Connecting { transport } = self;
-        transport.ready().await?;
 
-        let datagram_read_buffer_size = 65536; // 65k buffers as per spec recommendation
+        // Wait for whichever of the two settles first.
+        //
+        // Waiting on `ready` alone is not enough: Safari does not reliably
+        // settle it when the session fails to establish, while `closed` does
+        // settle in that case - so watching both keeps a refused session from
+        // hanging forever.
+        let ready = transport.ready();
+        let closed = transport.closed();
+        let candidates = js_sys::Array::of2(&ready, &closed);
+        let outcome =
+            wasm_bindgen_futures::JsFuture::from(js_sys::Promise::race(&candidates)).await?;
 
-        let datagrams = transport.datagrams();
-        // CITRONAD PATCH: Chromium defaults `outgoingHighWaterMark` to 1, which makes every
-        // `writer.write()` await the Network Service's `OnDatagramProcessed` callback (7-25 ms
-        // under QUIC pacing). Because `aeronet_webtransport` drains its unbounded send channel
-        // serially one `send_datagram().await` at a time, ~140 pkt/s * 7 ms saturates the loop
-        // and builds a 300-500 ms FIFO backlog. Raising the HWM pipelines writes immediately,
-        // and capping max ages drops stale datagrams instead of queuing them for 60 s.
-        datagrams.set_outgoing_high_water_mark(32.0);
-        datagrams.set_option_outgoing_max_age(Some(100.0));
-        datagrams.set_option_incoming_max_age(Some(100.0));
-        // CITRONAD PATCH: Firefox's datagram stream is not a byte stream, so a BYOB
-        // reader is refused; fall back to a default reader there.
-        let datagram_readable_stream_reader = DatagramsReader::open(datagrams.readable());
-        let datagram_writable_stream_writer =
-            web_sys_stream_utils::get_writer(datagrams.writable());
-
-        let datagram_read_buffer = js_sys::ArrayBuffer::new(datagram_read_buffer_size);
-        let datagram_read_buffer = tokio::sync::Mutex::new(Some(datagram_read_buffer));
-
-        let session = Session {
-            transport: Rc::new(transport),
-            datagram_readable_stream_reader,
-            datagram_writable_stream_writer,
-            datagram_read_buffer_size,
-            datagram_read_buffer,
-        };
-        Ok(session)
-    }
-}
-
-/// CITRONAD PATCH: the reader of incoming datagrams. Chromium offers a byte stream
-/// (BYOB reads into our buffer); Firefox (before 160, and without the
-/// `datagramsReadableType: "bytes"` option) a default stream.
-#[derive(Debug)]
-pub enum DatagramsReader {
-    /// Zero-copy reads into a caller-owned buffer.
-    Byob(web_sys::ReadableStreamByobReader),
-    /// One chunk per datagram, allocated by the browser.
-    Default(web_sys::ReadableStreamDefaultReader),
-}
-
-impl DatagramsReader {
-    /// A BYOB reader when the stream supports it, a default reader otherwise.
-    fn open(stream: web_sys::ReadableStream) -> Self {
-        match web_sys_stream_utils::try_get_reader_byob(stream.clone()) {
-            Ok(reader) => Self::Byob(reader),
-            Err(_) => Self::Default(web_sys_stream_utils::get_reader(stream)),
+        // `ready` fulfills with `undefined`, while `closed` fulfills with
+        // a close info, so any other value means the session was closed before
+        // it ever became ready.
+        if !outcome.is_undefined() {
+            return Err(Error(
+                JsError::new("xwt: the session was closed before it became ready").into(),
+            ));
         }
+
+        Ok(Session::new(transport))
     }
 }
 
@@ -118,16 +89,190 @@ impl DatagramsReader {
 #[derive(Debug)]
 pub struct Session {
     /// The WebTransport instance.
-    pub transport: Rc<web_wt_sys::WebTransport>,
+    transport: Option<Rc<web_wt_sys::WebTransport>>,
+
+    /// The datagrams state for this session.
+    pub datagrams: Datagrams,
+
+    /// Whether to close the session on drop.
+    pub close_on_drop: bool,
+}
+
+impl Session {
+    /// Construct a new session from a [`web_wt_sys::WebTransport`].
+    pub fn new(transport: web_wt_sys::WebTransport) -> Self {
+        let datagrams = Datagrams::from_transport(&transport);
+        Self {
+            transport: Some(Rc::new(transport)),
+            datagrams,
+            close_on_drop: true,
+        }
+    }
+
+    /// If possible, relieves the underlying [`web_wt_sys::WebTransport`] of
+    /// any `xwt-web`-held locks and dependencies and exposes it.
+    pub fn try_unwrap(mut self) -> Result<web_wt_sys::WebTransport, Self> {
+        // Take the transport out of the session; this state is not valid
+        // "publicly", only while we're in this fn.
+        let transport = self.transport.take().unwrap();
+
+        // We want to ensure there are no other references to
+        // the transport's [`Rc`], otherwise something must still be using it.
+        // If we can't unwrap it successfully - we reinsert the transport back
+        // into `self` and return it as an `Err` - it will thus remain
+        // operational to permit doing whatever work may have to be done
+        // further.
+        let unwrapped = match Rc::try_unwrap(transport) {
+            Ok(unwrapped) => unwrapped,
+            Err(transport) => {
+                let _ = self.transport.insert(transport);
+                return Err(self);
+            }
+        };
+
+        // Do not close the transport (we have taken it out anyway).
+        self.close_on_drop = false;
+
+        // Drop the session to release the datagram readers/writers.
+        drop(self);
+
+        // Return the unwrapped transport.
+        Ok(unwrapped)
+    }
+
+    /// Obtain a transport ref.
+    pub const fn transport_ref(&self) -> &Rc<web_wt_sys::WebTransport> {
+        // Trnasport should never be gone generally, only inside of
+        // the `try_unwrap`.
+        self.transport.as_ref().unwrap()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.close_on_drop {
+            self.transport_ref().close();
+        }
+    }
+}
+
+/// The reader for the datagrams readable stream.
+///
+/// Per the WebTransport spec, the datagrams readable is a regular (non-byte)
+/// [`web_sys::ReadableStream`], which only supports default readers
+/// (this is what Firefox implements); Chrome, however, exposes it as
+/// a byte stream, allowing BYOB reads.
+/// We feature-detect BYOB support and fall back to a default reader.
+#[derive(Debug)]
+pub enum DatagramsReader {
+    /// A BYOB reader, used when the datagrams readable is a byte stream.
+    Byob(web_sys::ReadableStreamByobReader),
+
+    /// A default reader, used when the datagrams readable is not
+    /// a byte stream.
+    Default(web_sys::ReadableStreamDefaultReader),
+}
+
+impl DatagramsReader {
+    /// Acquire a reader for the given datagrams readable stream, preferring
+    /// a BYOB reader when the stream supports it.
+    pub fn for_stream(readable_stream: web_sys::ReadableStream) -> Self {
+        match web_sys_stream_utils::try_get_reader_byob(readable_stream.clone()) {
+            Ok(reader) => Self::Byob(reader),
+            Err(_) => Self::Default(web_sys_stream_utils::get_reader(readable_stream)),
+        }
+    }
+
+    /// Release the stream lock held by the reader.
+    pub fn release_lock(&self) {
+        match self {
+            Self::Byob(reader) => reader.release_lock(),
+            Self::Default(reader) => reader.release_lock(),
+        }
+    }
+}
+
+/// Datagrams hold the portions of the session that are responsible for working
+/// with the datagrams.
+#[derive(Debug)]
+pub struct Datagrams {
     /// The datagram reader.
-    pub datagram_readable_stream_reader: DatagramsReader,
+    pub readable_stream_reader: DatagramsReader,
+
     /// The datagram writer.
-    pub datagram_writable_stream_writer: web_sys::WritableStreamDefaultWriter,
+    pub writable_stream_writer: web_sys::WritableStreamDefaultWriter,
+
     /// The desired size of the datagram read buffer.
     /// Used to allocate the datagram read buffer in case it gets lost.
-    pub datagram_read_buffer_size: u32,
+    pub read_buffer_size: u32,
+
     /// The datagram read internal buffer.
-    pub datagram_read_buffer: tokio::sync::Mutex<Option<js_sys::ArrayBuffer>>,
+    pub read_buffer: tokio::sync::Mutex<Option<js_sys::ArrayBuffer>>,
+
+    /// Unlock the streams on drop.
+    pub unlock_streams_on_drop: bool,
+}
+
+impl Datagrams {
+    /// Create a datagrams state from the transport.
+    pub fn from_transport(transport: &web_wt_sys::WebTransport) -> Self {
+        Self::from_transport_datagrams(&transport.datagrams())
+    }
+
+    /// Create a datagrams state from the transport datagrams.
+    pub fn from_transport_datagrams(
+        datagrams: &web_wt_sys::WebTransportDatagramDuplexStream,
+    ) -> Self {
+        let read_buffer_size = 65536; // 65k buffers as per spec recommendation
+
+        // CITRONAD PATCH: Chromium defaults `outgoingHighWaterMark` (renamed to
+        // `outgoingMaxBufferedDatagrams` in newer W3C drafts) to 1, which makes every
+        // `writer.write()` await the Network Service's `OnDatagramProcessed` callback (7-25 ms
+        // under QUIC pacing). Because `aeronet_webtransport` drains its unbounded send channel
+        // serially one `send_datagram().await` at a time, ~140 pkt/s * 7 ms saturates the loop
+        // and builds a 300-500 ms FIFO backlog. Raising the HWM pipelines writes immediately,
+        // and capping max ages drops stale datagrams instead of queuing them for 60 s.
+        datagrams.set_outgoing_max_buffered_datagrams(32);
+        let _ = js_sys::Reflect::set(
+            datagrams.as_ref(),
+            &JsValue::from_str("outgoingHighWaterMark"),
+            &JsValue::from_f64(32.0),
+        );
+        datagrams.set_option_outgoing_max_age(Some(100.0));
+        datagrams.set_option_incoming_max_age(Some(100.0));
+
+        let readable_stream_reader = DatagramsReader::for_stream(datagrams.readable());
+        // Feature-detect `createWritable`; fall back to the legacy `writable`
+        // attribute on browsers that do not implement it yet.
+        let writable: web_sys::WritableStream = if datagrams.has_create_writable() {
+            datagrams.create_writable().unwrap().into()
+        } else {
+            #[expect(deprecated)]
+            let writable = datagrams.writable();
+            writable
+        };
+        let writable_stream_writer = web_sys_stream_utils::get_writer(writable);
+
+        let read_buffer = js_sys::ArrayBuffer::new(read_buffer_size);
+        let read_buffer = tokio::sync::Mutex::new(Some(read_buffer));
+
+        Self {
+            readable_stream_reader,
+            writable_stream_writer,
+            read_buffer_size,
+            read_buffer,
+            unlock_streams_on_drop: true,
+        }
+    }
+}
+
+impl Drop for Datagrams {
+    fn drop(&mut self) {
+        if self.unlock_streams_on_drop {
+            self.readable_stream_reader.release_lock();
+            self.writable_stream_writer.release_lock();
+        }
+    }
 }
 
 impl xwt_core::session::stream::SendSpec for Session {
@@ -142,40 +287,73 @@ impl xwt_core::session::stream::RecvSpec for Session {
 pub struct SendStream {
     /// The WebTransport instance.
     pub transport: Rc<web_wt_sys::WebTransport>,
+
     /// The handle to the stream to write to.
     pub stream: web_wt_sys::WebTransportSendStream,
+
     /// A writer to conduct the operation.
     pub writer: web_sys_async_io::Writer,
+
+    /// Unlock the writer on drop.
+    pub unlock_writer_on_drop: bool,
+}
+
+impl Drop for SendStream {
+    fn drop(&mut self) {
+        if self.unlock_writer_on_drop {
+            self.writer.inner.release_lock();
+        }
+    }
 }
 
 /// Recv the data from a WebTransport stream.
 pub struct RecvStream {
     /// The WebTransport instance.
     pub transport: Rc<web_wt_sys::WebTransport>,
+
     /// The handle to the stream to read from.
     pub stream: web_wt_sys::WebTransportReceiveStream,
+
     /// A reader to conduct the operation.
     pub reader: web_sys_async_io::Reader,
+
+    /// Unlock the reader on drop.
+    pub unlock_reader_on_drop: bool,
 }
 
-/// The stream error code.
-#[derive(Debug)]
-pub struct StreamErrorCode(pub JsValue);
+impl Drop for RecvStream {
+    fn drop(&mut self) {
+        if self.unlock_reader_on_drop {
+            self.reader.inner.release_lock();
+        }
+    }
+}
 
 /// Open a reader for the given stream and create a [`RecvStream`].
 fn wrap_recv_stream(
     transport: &Rc<web_wt_sys::WebTransport>,
     stream: web_wt_sys::WebTransportReceiveStream,
 ) -> RecvStream {
-    let reader = web_sys_stream_utils::get_reader_byob(stream.clone());
-    let reader: JsValue = reader.into();
-    let reader = reader.into();
+    // Per the WebTransport spec, the receive stream is a byte stream
+    // supporting BYOB reads (this is what Chrome and Firefox implement);
+    // Safari, however, does not implement it as a byte stream.
+    // We feature-detect BYOB support and fall back to a default reader.
+    let reader = match web_sys_stream_utils::try_get_reader_byob(stream.clone()) {
+        Ok(reader) => web_sys_async_io::reader::Mode::Byob {
+            reader,
+            internal_buf: None,
+        },
+        Err(_) => web_sys_async_io::reader::Mode::Default {
+            reader: web_sys_stream_utils::get_reader(stream.clone()),
+        },
+    };
     let reader = web_sys_async_io::Reader::new(reader);
 
     RecvStream {
         transport: Rc::clone(transport),
         stream,
         reader,
+        unlock_reader_on_drop: true,
     }
 }
 
@@ -190,6 +368,7 @@ fn wrap_send_stream(
         transport: Rc::clone(transport),
         stream,
         writer,
+        unlock_writer_on_drop: true,
     }
 }
 
@@ -198,10 +377,10 @@ fn wrap_bi_stream(
     transport: &Rc<web_wt_sys::WebTransport>,
     stream: web_wt_sys::WebTransportBidirectionalStream,
 ) -> (SendStream, RecvStream) {
-    let writeable = stream.writable();
+    let writable = stream.writable();
     let readable = stream.readable();
 
-    let send_stream = wrap_send_stream(transport, writeable);
+    let send_stream = wrap_send_stream(transport, writable);
     let recv_stream = wrap_recv_stream(transport, readable);
 
     (send_stream, recv_stream)
@@ -213,8 +392,10 @@ impl xwt_core::session::stream::OpenBi for Session {
     type Error = Error;
 
     async fn open_bi(&self) -> Result<Self::Opening, Self::Error> {
-        let value = self.transport.create_bidirectional_stream().await?;
-        let value = wrap_bi_stream(&self.transport, value);
+        let transport = self.transport_ref();
+        let value =
+            wasm_bindgen_futures::JsFuture::from(transport.create_bidirectional_stream()).await?;
+        let value = wrap_bi_stream(transport, value);
         Ok(xwt_core::utils::dummy::OpeningBiStream(value))
     }
 }
@@ -223,16 +404,23 @@ impl xwt_core::session::stream::AcceptBi for Session {
     type Error = Error;
 
     async fn accept_bi(&self) -> Result<(Self::SendStream, Self::RecvStream), Self::Error> {
-        let incoming: web_sys::ReadableStream = self.transport.incoming_bidirectional_streams();
+        let transport = self.transport_ref();
+        let incoming: web_sys::ReadableStream = transport.incoming_bidirectional_streams();
         let reader: JsValue = incoming.get_reader().into();
         let reader: web_sys::ReadableStreamDefaultReader = reader.into();
         let read_result = wasm_bindgen_futures::JsFuture::from(reader.read()).await?;
-        let read_result: web_wt_sys::ReadableStreamReadResult = read_result.into();
+        let read_result: web_wt_sys::ReadableStreamReadResult<
+            web_wt_sys::WebTransportBidirectionalStream,
+        > = read_result.unchecked_into();
         if read_result.is_done() {
             return Err(Error(JsError::new("xwt: accept bi reader is done").into()));
         }
-        let value: web_wt_sys::WebTransportBidirectionalStream = read_result.get_value().into();
-        let value = wrap_bi_stream(&self.transport, value);
+        let Some(value) = read_result.get_value() else {
+            return Err(Error(
+                JsError::new("xwt: accept bi read result has no value").into(),
+            ));
+        };
+        let value = wrap_bi_stream(transport, value);
         Ok(value)
     }
 }
@@ -242,8 +430,10 @@ impl xwt_core::session::stream::OpenUni for Session {
     type Error = Error;
 
     async fn open_uni(&self) -> Result<Self::Opening, Self::Error> {
-        let value = self.transport.create_unidirectional_stream().await?;
-        let send_stream = wrap_send_stream(&self.transport, value);
+        let transport = self.transport_ref();
+        let value =
+            wasm_bindgen_futures::JsFuture::from(transport.create_unidirectional_stream()).await?;
+        let send_stream = wrap_send_stream(transport, value);
         Ok(xwt_core::utils::dummy::OpeningUniStream(send_stream))
     }
 }
@@ -252,16 +442,23 @@ impl xwt_core::session::stream::AcceptUni for Session {
     type Error = Error;
 
     async fn accept_uni(&self) -> Result<Self::RecvStream, Self::Error> {
-        let incoming: web_sys::ReadableStream = self.transport.incoming_unidirectional_streams();
+        let transport = self.transport_ref();
+        let incoming: web_sys::ReadableStream = transport.incoming_unidirectional_streams();
         let reader: JsValue = incoming.get_reader().into();
         let reader: web_sys::ReadableStreamDefaultReader = reader.into();
         let read_result = wasm_bindgen_futures::JsFuture::from(reader.read()).await?;
-        let read_result: web_wt_sys::ReadableStreamReadResult = read_result.into();
+        let read_result: web_wt_sys::ReadableStreamReadResult<
+            web_wt_sys::WebTransportReceiveStream,
+        > = read_result.unchecked_into();
         if read_result.is_done() {
             return Err(Error(JsError::new("xwt: accept uni reader is done").into()));
         }
-        let value: web_wt_sys::WebTransportReceiveStream = read_result.get_value().into();
-        let recv_stream = wrap_recv_stream(&self.transport, value);
+        let Some(value) = read_result.get_value() else {
+            return Err(Error(
+                JsError::new("xwt: accept uni read result has no value").into(),
+            ));
+        };
+        let recv_stream = wrap_recv_stream(transport, value);
         Ok(recv_stream)
     }
 }
@@ -313,7 +510,6 @@ pub enum StreamWriteError {
 }
 
 impl xwt_core::stream::Write for SendStream {
-    type ErrorCode = StreamErrorCode;
     type Error = StreamWriteError;
 
     async fn write(&mut self, buf: &[u8]) -> Result<NonZeroUsize, Self::Error> {
@@ -329,31 +525,45 @@ impl xwt_core::stream::Write for SendStream {
     }
 }
 
+/// Build the abort reason that carries the given stream error code.
+///
+/// The code only reaches the peer when the reason is a
+/// [`web_wt_sys::WebTransportError`] with the `streamErrorCode` set; for any
+/// other reason the code `0` is sent instead.
+fn stream_abort_reason(error_code: xwt_core::stream::ErrorCode) -> JsValue {
+    let options = web_wt_sys::WebTransportErrorOptions::new();
+    options.set_source(web_wt_sys::WebTransportErrorSource::Stream);
+    options.set_stream_error_code(error_code);
+    web_wt_sys::WebTransportError::new_with_init(&options).into()
+}
+
 impl xwt_core::stream::WriteAbort for SendStream {
-    type ErrorCode = StreamErrorCode;
     type Error = Error;
 
-    async fn abort(self, error_code: Self::ErrorCode) -> Result<(), Self::Error> {
-        wasm_bindgen_futures::JsFuture::from(self.writer.inner.abort_with_reason(&error_code.0))
-            .await
-            .map(|val| {
-                debug_assert!(val.is_undefined());
-            })
-            .map_err(Error::from)
+    async fn abort(self, error_code: xwt_core::stream::ErrorCode) -> Result<(), Self::Error> {
+        wasm_bindgen_futures::JsFuture::from(
+            self.writer
+                .inner
+                .abort_with_reason(&stream_abort_reason(error_code)),
+        )
+        .await
+        .map(|val| {
+            debug_assert!(val.is_undefined());
+        })
+        .map_err(Error::from)
     }
 }
 
 impl xwt_core::stream::WriteAborted for SendStream {
-    type ErrorCode = StreamErrorCode;
     type Error = Error;
 
-    async fn aborted(self) -> Result<Self::ErrorCode, Self::Error> {
+    async fn aborted(self) -> Result<xwt_core::stream::ErrorCode, Self::Error> {
         // Hack our way through...
         let result = wasm_bindgen_futures::JsFuture::from(self.writer.inner.closed()).await;
         match result {
             Ok(value) => {
                 debug_assert!(value.is_undefined());
-                Ok(0.into())
+                Ok(0)
             }
             Err(value) => {
                 let error: web_wt_sys::WebTransportError = value.dyn_into().unwrap();
@@ -363,7 +573,7 @@ impl xwt_core::stream::WriteAborted for SendStream {
                 let Some(code) = error.stream_error_code() else {
                     return Err(Error(error.into()));
                 };
-                Ok(code.into())
+                Ok(code)
             }
         }
     }
@@ -374,6 +584,19 @@ impl xwt_core::stream::Finish for SendStream {
 
     async fn finish(self) -> Result<(), Self::Error> {
         wasm_bindgen_futures::JsFuture::from(self.writer.inner.close())
+            .await
+            .map(|val| {
+                debug_assert!(val.is_undefined());
+            })
+            .map_err(Error::from)
+    }
+}
+
+impl xwt_core::stream::Finished for RecvStream {
+    type Error = Error;
+
+    async fn finished(self) -> Result<(), Self::Error> {
+        wasm_bindgen_futures::JsFuture::from(self.reader.inner.closed())
             .await
             .map(|val| {
                 debug_assert!(val.is_undefined());
@@ -393,81 +616,73 @@ pub enum StreamReadError {
     #[error("read error: {0}")]
     Read(Error),
 
-    /// The stream was closed, and there is no more data to exect there.
+    /// The stream was closed, and there is no more data to expect there.
     #[error("stream closed")]
     Closed,
 }
 
+impl From<web_sys_async_io::ReadError> for StreamReadError {
+    fn from(err: web_sys_async_io::ReadError) -> Self {
+        match err {
+            web_sys_async_io::ReadError::Read(err) => Self::Read(err.into()),
+            web_sys_async_io::ReadError::ByobReadConsumedBuffer => Self::ByobReadConsumedBuffer,
+        }
+    }
+}
+
 impl xwt_core::stream::Read for RecvStream {
-    type ErrorCode = StreamErrorCode;
     type Error = StreamReadError;
 
     async fn read(&mut self, buf: &mut [u8]) -> Result<NonZeroUsize, Self::Error> {
-        let requested_size = buf.len().try_into().unwrap();
-        let internal_buf = self
-            .reader
-            .internal_buf
-            .take()
-            .filter(|internal_buf| {
-                let actual_size = internal_buf.byte_length();
-                debug_assert!(actual_size > 0);
-                actual_size >= requested_size
-            })
-            .unwrap_or_else(|| js_sys::ArrayBuffer::new(requested_size));
-        let internal_buf_view = js_sys::Uint8Array::new(&internal_buf);
-        let maybe_internal_buf_view =
-            web_sys_stream_utils::read_byob(&self.reader.inner, internal_buf_view)
-                .await
-                .map_err(|err| StreamReadError::Read(err.into()))?;
-        let Some(internal_buf_view) = maybe_internal_buf_view else {
-            return Err(StreamReadError::ByobReadConsumedBuffer);
-        };
+        let len = self.reader.read_into(buf).await?;
 
-        // Unwrap is safe assuming the `usize` is `u32` in wasm.
-        let len = internal_buf_view.byte_length().try_into().unwrap();
-
-        // Detect when the read is aborted because the stream was closed without
-        // an error.
-        let Some(len) = NonZeroUsize::new(len) else {
-            return Err(StreamReadError::Closed);
-        };
-
-        internal_buf_view.copy_to(&mut buf[..len.get()]);
-
-        self.reader.internal_buf = Some(internal_buf_view.buffer());
-
-        Ok(len)
+        // Detect when the read is aborted because the stream was closed
+        // without an error.
+        NonZeroUsize::new(len).ok_or(StreamReadError::Closed)
     }
 }
 
 impl xwt_core::stream::ReadAbort for RecvStream {
-    type ErrorCode = StreamErrorCode;
     type Error = Error;
 
-    async fn abort(self, error_code: Self::ErrorCode) -> Result<(), Self::Error> {
-        wasm_bindgen_futures::JsFuture::from(self.reader.inner.cancel_with_reason(&error_code.0))
-            .await
-            .map(|_| ())
-            .map_err(Error::from)
+    async fn abort(self, error_code: xwt_core::stream::ErrorCode) -> Result<(), Self::Error> {
+        wasm_bindgen_futures::JsFuture::from(
+            self.reader
+                .inner
+                .cancel_with_reason(&stream_abort_reason(error_code)),
+        )
+        .await
+        .map(|_| ())
+        .map_err(Error::from)
     }
 }
 
-impl From<u32> for StreamErrorCode {
-    fn from(value: u32) -> Self {
-        StreamErrorCode(value.into())
-    }
-}
-
-impl TryFrom<StreamErrorCode> for u32 {
+impl xwt_core::stream::ReadAborted for RecvStream {
     type Error = Error;
 
-    fn try_from(value: StreamErrorCode) -> Result<Self, Self::Error> {
-        let value = value.0.as_f64().ok_or_else(|| Error(value.0))?;
-        Ok(value as _)
+    async fn aborted(self) -> Result<xwt_core::stream::ErrorCode, Self::Error> {
+        // Hack our way through...
+        let result = wasm_bindgen_futures::JsFuture::from(self.reader.inner.closed()).await;
+        match result {
+            Ok(value) => {
+                debug_assert!(value.is_undefined());
+                Ok(0)
+            }
+            Err(value) => {
+                let error: web_wt_sys::WebTransportError = value.dyn_into().unwrap();
+                if error.source() != web_wt_sys::WebTransportErrorSource::Stream {
+                    return Err(Error(error.into()));
+                }
+                let Some(code) = error.stream_error_code() else {
+                    return Err(Error(error.into()));
+                };
+                Ok(code)
+            }
+        }
     }
 }
 
-impl Session {
+impl Datagrams {
     /// Receive the datagram and handle the buffer with the given function.
     ///
     /// Cloning the buffer in the `f` will result in the undefined behaviour,
@@ -475,43 +690,66 @@ impl Session {
     /// to be under a `mut ref`.
     /// Although is would not teachnically be unsafe, it would violate
     /// the borrow checker rules.
-    pub async fn receive_datagram_with<R>(
+    pub async fn receive_with<R>(
         &self,
+        max_read_size: Option<u32>,
         f: impl FnOnce(&mut js_sys::Uint8Array) -> R,
     ) -> Result<R, Error> {
-        let mut buffer_guard = self.datagram_read_buffer.lock().await;
+        let mut buffer_guard = self.read_buffer.lock().await;
 
-        let buffer = buffer_guard
-            .take()
-            .unwrap_or_else(|| js_sys::ArrayBuffer::new(self.datagram_read_buffer_size));
-        let view = js_sys::Uint8Array::new(&buffer);
-
-        // CITRONAD PATCH: a default-reader chunk is exactly one datagram and arrives in
-        // its own array, so the pre-allocated buffer is only used by BYOB.
-        let mut view = match &self.datagram_readable_stream_reader {
+        match &self.readable_stream_reader {
             DatagramsReader::Byob(reader) => {
-                web_sys_stream_utils::read_byob(reader, view).await?
+                let buffer = buffer_guard
+                    .take()
+                    .unwrap_or_else(|| js_sys::ArrayBuffer::new(self.read_buffer_size));
+                let view = if let Some(max_read_size) = max_read_size {
+                    let desired_buffer_length = buffer.byte_length().min(max_read_size);
+                    js_sys::Uint8Array::new_with_byte_offset_and_length(
+                        &buffer,
+                        0,
+                        desired_buffer_length,
+                    )
+                } else {
+                    js_sys::Uint8Array::new(&buffer)
+                };
+
+                let maybe_view = web_sys_stream_utils::read_byob(reader, view).await?;
+                let Some(mut view) = maybe_view else {
+                    return Err(wasm_bindgen::JsError::new("unexpected stream termination").into());
+                };
+
+                let result = f(&mut view);
+
+                *buffer_guard = Some(view.buffer());
+                Ok(result)
             }
             DatagramsReader::Default(reader) => {
-                // Hand the unused buffer back so it is not lost.
-                *buffer_guard = Some(buffer);
-                web_sys_stream_utils::read_uint8array(reader).await?
+                let maybe_view = web_sys_stream_utils::read_uint8array(reader).await?;
+                let Some(view) = maybe_view else {
+                    return Err(wasm_bindgen::JsError::new("unexpected stream termination").into());
+                };
+
+                // A default reader always yields the whole datagram; honor
+                // the requested read size limit by truncating the view.
+                let mut view = match max_read_size {
+                    Some(max_read_size) if view.length() > max_read_size => {
+                        view.subarray(0, max_read_size)
+                    }
+                    _ => view,
+                };
+
+                let result = f(&mut view);
+
+                Ok(result)
             }
         }
-        .ok_or_else(|| wasm_bindgen::JsError::new("unexpected stream termination"))?;
-
-        let result = f(&mut view);
-
-        if matches!(self.datagram_readable_stream_reader, DatagramsReader::Byob(_)) {
-            *buffer_guard = Some(view.buffer());
-        }
-        Ok(result)
     }
 }
 
 impl xwt_core::session::datagram::MaxSize for Session {
     fn max_datagram_size(&self) -> Option<usize> {
-        let max_datagram_size = self.transport.datagrams().max_datagram_size();
+        let transport = self.transport_ref();
+        let max_datagram_size = transport.datagrams().max_datagram_size();
         Some(usize::try_from(max_datagram_size).unwrap()) // u32 should fit in a usize on WASM
     }
 }
@@ -521,7 +759,9 @@ impl xwt_core::session::datagram::Receive for Session {
     type Error = Error;
 
     async fn receive_datagram(&self) -> Result<Self::Datagram, Self::Error> {
-        self.receive_datagram_with(|buffer| buffer.to_vec()).await
+        self.datagrams
+            .receive_with(None, |buffer| buffer.to_vec())
+            .await
     }
 }
 
@@ -529,12 +769,14 @@ impl xwt_core::session::datagram::ReceiveInto for Session {
     type Error = Error;
 
     async fn receive_datagram_into(&self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        self.receive_datagram_with(|buffer| {
-            let len = buffer.length() as usize;
-            buffer.copy_to(&mut buf[..len]);
-            len
-        })
-        .await
+        let max_read_size = buf.len().try_into().unwrap();
+        self.datagrams
+            .receive_with(Some(max_read_size), |buffer| {
+                let len = buffer.length() as usize;
+                buffer.copy_to(&mut buf[..len]);
+                len
+            })
+            .await
     }
 }
 
@@ -545,14 +787,8 @@ impl xwt_core::session::datagram::Send for Session {
     where
         D: AsRef<[u8]>,
     {
-        web_sys_stream_utils::write(&self.datagram_writable_stream_writer, payload.as_ref())
+        web_sys_stream_utils::write(&self.datagrams.writable_stream_writer, payload.as_ref())
             .await?;
         Ok(())
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.transport.close();
     }
 }

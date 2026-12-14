@@ -8,8 +8,8 @@ humans respawn manually (Space). Rules: `docs/specs/gameplay/mechanics.md`.
 
 ## Tech stack
 
-- **Engine:** Bevy 0.19 (the client picks its features by hand and renders the world in 3D with `bevy_pbr`, Z up, sim plane = XY at z = 0; `MinimalPlugins` on the server), `glam` math.
-- **Networking:** Lightyear 0.28. Server-authoritative, tick-based, client
+- **Engine:** Bevy 0.20 (the client picks its features by hand and renders the world in 3D with `bevy_pbr`, Z up, sim plane = XY at z = 0; `MinimalPlugins` on the server), `glam` math.
+- **Networking:** Lightyear 0.31. Server-authoritative, tick-based, client
   prediction and rollback, state replication. One server, two transports: raw
   UDP for the desktop client (`PORT`, default 5000; unauthenticated,
   unencrypted) and WebTransport for browsers (`WEB_PORT`, default 5001;

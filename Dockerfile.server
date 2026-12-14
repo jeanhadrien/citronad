@@ -3,7 +3,7 @@
 #   docker build -f Dockerfile.server -t citronad-server .
 # Speaks raw UDP (5000), plus 5001/udp for WebTransport (browser players).
 
-ARG RUST_VERSION=1.96
+ARG RUST_VERSION=1.100
 
 # --- planner: reduce the workspace to a dependency recipe ---------------------
 FROM lukemathwalker/cargo-chef:latest-rust-${RUST_VERSION}-bookworm AS planner

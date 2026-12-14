@@ -1,17 +1,26 @@
 //! This module contains the [`Channel`] trait
-use crate::channel::receivers::ChannelReceiverEnum;
+use crate::channel::receive::ChannelReceive;
 use crate::channel::registry::{ChannelId, ChannelKind};
-use crate::channel::senders::ChannelSend;
-use crate::channel::senders::ChannelSenderEnum;
-use crate::packet::compression::CompressionConfig;
+use crate::channel::send::ChannelSend;
+use crate::packet::compression::{CompressionConfig, CompressionScratch};
+use crate::packet::error::PacketError;
 use crate::packet::message::{MessageAck, MessageId};
-use crate::packet::packet::PacketId;
+use crate::packet::nack::PacketNackSettings;
+use crate::packet::packet::{
+    FRAGMENT_SIZE, MIN_FRAGMENT_PACKET_SIZE, PacketId, fragment_size_for_min_mtu,
+};
 use crate::packet::packet_builder::{PacketBuilder, RecvPayload};
-use crate::packet::priority_manager::PriorityManager;
+use crate::packet::priority_manager::{BandwidthLimiter, PriorityManager};
 use bevy_ecs::component::Component;
+use bevy_ecs::lifecycle::HookContext;
+use bevy_ecs::world::DeferredWorld;
 use bevy_platform::collections::HashMap;
 use bytes::Bytes;
+use core::marker::PhantomData;
 use core::time::Duration;
+use lightyear_core::prelude::{IntoMessageTimeline, TimelineKind};
+#[cfg(all(test, feature = "compression_lz4"))]
+use lightyear_link::DEFAULT_MTU;
 use lightyear_link::Link;
 #[allow(unused_imports)]
 use tracing::trace;
@@ -28,6 +37,54 @@ use bevy_utils::prelude::DebugName;
 
 pub const DEFAULT_MESSAGE_PRIORITY: f32 = 1.0;
 
+/// Bounds reusable per-packet ACK lists retained by one transport.
+const MAX_RETAINED_PACKET_MESSAGE_ACK_LISTS: usize = 64;
+/// Avoid retaining an unusually large ACK list after a pathological packet.
+const MAX_RETAINED_PACKET_MESSAGE_ACK_CAPACITY: usize = 256;
+
+type PacketMessageAcks = Vec<(ChannelKind, MessageAck)>;
+
+/// Tracks message ACKs by packet while recycling removed value allocations.
+///
+/// The map itself retains its buckets after removal, but removing a `Vec` value would otherwise
+/// free that value's allocation and force a later tracked packet to allocate it again.
+#[derive(Debug, Default)]
+pub(crate) struct PacketMessageAckTracker {
+    tracked: HashMap<PacketId, PacketMessageAcks>,
+    ready: Vec<PacketMessageAcks>,
+}
+
+impl PacketMessageAckTracker {
+    pub(crate) fn track(
+        &mut self,
+        packet_id: PacketId,
+        channel_kind: ChannelKind,
+        message_ack: MessageAck,
+    ) {
+        if let Some(message_acks) = self.tracked.get_mut(&packet_id) {
+            message_acks.push((channel_kind, message_ack));
+            return;
+        }
+        let mut message_acks = self.ready.pop().unwrap_or_default();
+        message_acks.push((channel_kind, message_ack));
+        self.tracked.insert(packet_id, message_acks);
+    }
+
+    pub(crate) fn take(&mut self, packet_id: &PacketId) -> Option<PacketMessageAcks> {
+        self.tracked.remove(packet_id)
+    }
+
+    pub(crate) fn recycle(&mut self, mut message_acks: PacketMessageAcks) {
+        if self.ready.len() >= MAX_RETAINED_PACKET_MESSAGE_ACK_LISTS
+            || message_acks.capacity() > MAX_RETAINED_PACKET_MESSAGE_ACK_CAPACITY
+        {
+            return;
+        }
+        message_acks.clear();
+        self.ready.push(message_acks);
+    }
+}
+
 /// [`ChannelSettings`] are used to specify how the [`Channel`] behaves (reliability, ordering, direction)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChannelSettings {
@@ -42,6 +99,21 @@ pub struct ChannelSettings {
     ///
     /// See [`PriorityManager`] for more information.
     pub priority: f32,
+    /// Whether unreliable messages that could not be admitted by the bandwidth limiter should
+    /// remain queued for a later send flush.
+    ///
+    /// This only controls local bandwidth admission. Once a message enters `Link.send`, network
+    /// retransmission behavior is determined by [`ChannelMode`]. Reliable channels always retain
+    /// locally unsent messages regardless of this setting. If any fragment of an unreliable
+    /// message has already been admitted, its remaining fragments are also retained to avoid
+    /// guaranteeing an incomplete local send.
+    pub retry_unsent_messages: bool,
+    /// Timeline that controls when received messages and events become visible.
+    ///
+    /// `None` delivers immediately on the local timeline. Prefer configuring
+    /// this through [`on_timeline`](Self::on_timeline), which also registers
+    /// and hashes the timeline type when the channel is added.
+    pub timeline: Option<TimelineKind>,
 }
 
 impl Default for ChannelSettings {
@@ -50,20 +122,98 @@ impl Default for ChannelSettings {
             mode: ChannelMode::UnorderedUnreliable,
             send_frequency: Duration::default(),
             priority: 1.0,
+            retry_unsent_messages: true,
+            timeline: None,
         }
+    }
+}
+
+impl ChannelSettings {
+    /// Delays messages and events on this channel until timeline `T` reaches
+    /// the sender tick carried by transport.
+    ///
+    /// Adding the channel registers `T` automatically and includes it in the
+    /// protocol hash. The receiving connection entity must contain `T` for
+    /// payloads on this channel to be accepted.
+    pub fn on_timeline<T: IntoMessageTimeline>(self) -> TimelineChannelSettings<T> {
+        TimelineChannelSettings {
+            settings: self,
+            marker: PhantomData,
+        }
+    }
+}
+
+/// Typed channel-registration input for delayed delivery on timeline `T`.
+///
+/// The marker is erased after `T` is registered and hashed; only its
+/// [`TimelineKind`] is retained in the non-generic [`ChannelSettings`].
+#[doc(hidden)]
+pub struct TimelineChannelSettings<T> {
+    pub(crate) settings: ChannelSettings,
+    /// Retains `T` in this zero-sized registration input without implying that
+    /// it owns a `T`. Using `T` as a function return makes the marker covariant
+    /// over `T`; the type is only needed for inference and registration.
+    marker: PhantomData<fn() -> T>,
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+    use crate::channel::registry::ChannelRegistry;
+    use lightyear_core::prelude::IntoMessageTimeline;
+    use lightyear_core::timeline::TimelineRegistry;
+
+    struct TestChannel;
+    struct TestTimeline;
+
+    impl IntoMessageTimeline for TestTimeline {
+        fn timeline_kind() -> Option<lightyear_core::timeline::TimelineKind> {
+            Some(lightyear_core::timeline::TimelineKind::from(
+                core::any::TypeId::of::<Self>(),
+            ))
+        }
+
+        fn register(app: &mut bevy_app::App) {
+            app.init_resource::<TimelineRegistry>();
+        }
+    }
+
+    #[test]
+    fn delivery_timeline_changes_channel_protocol_hash() {
+        let mut immediate = ChannelRegistry::default();
+        immediate.add_channel::<TestChannel>(ChannelSettings::default());
+
+        let mut delayed = ChannelRegistry::default();
+        delayed.add_channel_with_timeline::<TestChannel, TestTimeline>(ChannelSettings::default());
+
+        assert_eq!(
+            delayed
+                .settings(ChannelKind::of::<TestChannel>())
+                .unwrap()
+                .timeline,
+            TestTimeline::timeline_kind()
+        );
+        assert_ne!(immediate.finish(), delayed.finish());
     }
 }
 
 /// Holds information about all the channels present on the entity.
 #[derive(Component)]
+#[component(on_add = Transport::on_add)]
 #[require(Link)]
 pub struct Transport {
-    pub receivers: HashMap<ChannelId, ReceiverMetadata>,
-    pub senders: HashMap<ChannelKind, SenderMetadata>,
+    pub(crate) receivers: HashMap<ChannelId, ChannelReceive>,
+    pub(crate) senders: HashMap<ChannelKind, ChannelSend>,
     /// PriorityManager shared between all channels of this transport
     pub priority_manager: PriorityManager,
+    /// Bandwidth admission is separate from priority ordering and uses final packet bytes.
+    pub(crate) bandwidth_limiter: BandwidthLimiter,
     /// PacketBuilder shared between all channels of this transport
     pub(crate) packet_manager: PacketBuilder,
+    /// Compression workspace shared by all channel senders and the packet builder.
+    pub(crate) compression_scratch: CompressionScratch,
+    /// Stable fragment payload size derived from the link's minimum MTU.
+    fragment_size: usize,
     pub compression: CompressionConfig,
 
     // TODO: do a HashMap<MessageId, PacketId> instead?
@@ -74,32 +224,31 @@ pub struct Transport {
     /// reliable senders can stop trying to send a message that has already been received
     ///
     /// Every packet is either acked or nacked, so this shouldn't grow indefinitely
-    pub(crate) packet_to_message_map: HashMap<PacketId, Vec<(ChannelKind, MessageAck)>>,
-    /// For fragmented messages, we only ack if we acked the packets of all fragments.
-    /// This counter keeps track of the number of packet acks remaining before we can ack the message.
-    pub(crate) fragment_acks: HashMap<MessageId, u64>,
-
+    pub(crate) packet_message_acks: PacketMessageAckTracker,
     /// mpsc channel sender/receiver to allow users to write bytes to the same channel in parallel
     pub send_channel: Sender<(ChannelKind, Bytes, f32)>,
     pub recv_channel: Receiver<(ChannelKind, Bytes, f32)>,
     /// Buffer to store payloads that have been processed by the transport, and will be processed
     /// by the Link or the Connection
     pub send: Vec<SendPayload>,
-    /// Buffer to store payloads that will be processed by the transport and stored in the ChannelReceiverEnum
+    /// Buffer to store payloads that will be processed by the transport and stored in receive channels.
     pub recv: Vec<RecvPayload>,
 }
 
 impl Transport {
     pub fn new(priority_config: PriorityConfig) -> Self {
         let (send_channel, recv_channel) = crossbeam_channel::unbounded();
+        let bandwidth_limiter = BandwidthLimiter::new(priority_config.clone());
         Self {
             receivers: Default::default(),
             senders: Default::default(),
             priority_manager: PriorityManager::new(priority_config),
+            bandwidth_limiter,
             packet_manager: PacketBuilder::default(),
+            compression_scratch: CompressionScratch::default(),
+            fragment_size: FRAGMENT_SIZE,
             compression: CompressionConfig::default(),
-            packet_to_message_map: Default::default(),
-            fragment_acks: Default::default(),
+            packet_message_acks: Default::default(),
             send_channel,
             recv_channel,
             send: vec![],
@@ -114,6 +263,30 @@ impl Transport {
 
     pub fn set_compression(&mut self, compression: CompressionConfig) {
         self.compression = compression;
+    }
+
+    /// Sets the policy used to classify unacknowledged packets as lost.
+    pub fn with_packet_nack_settings(mut self, settings: PacketNackSettings) -> Self {
+        self.set_packet_nack_settings(settings);
+        self
+    }
+
+    /// Sets the policy used to classify unacknowledged packets as lost.
+    pub fn set_packet_nack_settings(&mut self, settings: PacketNackSettings) {
+        self.packet_manager.set_nack_settings(settings);
+    }
+
+    /// Returns the policy used to classify unacknowledged packets as lost.
+    pub fn packet_nack_settings(&self) -> PacketNackSettings {
+        self.packet_manager.nack_settings()
+    }
+
+    /// Number of packet payload buffers allocated because none was ready in the local pool.
+    ///
+    /// This is test-only instrumentation for exercising the real Transport -> Link -> IO path.
+    #[cfg(feature = "test_utils")]
+    pub fn packet_payload_pool_misses(&self) -> usize {
+        self.packet_manager.payload_pool_misses()
     }
 
     // CITRONAD PATCH: expose the packet loss the transport already computes.
@@ -131,38 +304,115 @@ impl Default for Transport {
 }
 
 impl Transport {
-    pub fn has_sender<C: Channel>(&self) -> bool {
+    fn on_add(mut world: DeferredWorld, context: HookContext) {
+        let Some(min_mtu) = world.get::<Link>(context.entity).map(|link| link.min_mtu()) else {
+            return;
+        };
+        let Some(mut transport) = world.get_mut::<Transport>(context.entity) else {
+            return;
+        };
+        if let Err(error) = transport.initialize_fragment_size(min_mtu) {
+            tracing::error!(?error, "invalid link MTU for transport");
+        }
+    }
+
+    /// Derives the stable fragment size when this transport is attached to its link.
+    fn initialize_fragment_size(&mut self, min_mtu: usize) -> Result<(), PacketError> {
+        let fragment_size = fragment_size_for_min_mtu(min_mtu).ok_or(PacketError::MtuTooSmall {
+            actual: min_mtu,
+            min: MIN_FRAGMENT_PACKET_SIZE,
+        })?;
+        if self.fragment_size != fragment_size {
+            self.fragment_size = fragment_size;
+            self.senders
+                .values_mut()
+                .for_each(|channel| channel.set_fragment_size(fragment_size));
+            self.receivers
+                .values_mut()
+                .for_each(|channel| channel.set_fragment_size(fragment_size));
+        }
+        Ok(())
+    }
+
+    /// Returns whether this transport has a sending side for channel `C`.
+    pub fn has_channel_send<C: Channel>(&self) -> bool {
         self.senders.contains_key(&ChannelKind::of::<C>())
     }
 
-    pub fn has_receiver<C: Channel>(&self) -> bool {
+    /// Returns whether this transport has a receiving side for channel `C`.
+    pub fn has_channel_receive<C: Channel>(&self) -> bool {
         self.receivers
             .values()
-            .any(|m| m.channel_kind == ChannelKind::of::<C>())
+            .any(|channel| channel.channel_kind() == ChannelKind::of::<C>())
     }
 
-    pub fn add_sender<C: Channel>(
+    /// Returns the sending channel registered for `channel_kind`.
+    pub fn channel_send(&self, channel_kind: ChannelKind) -> Option<&ChannelSend> {
+        self.senders.get(&channel_kind)
+    }
+
+    /// Returns the sending channel registered for `channel_kind`.
+    pub fn channel_send_mut(&mut self, channel_kind: ChannelKind) -> Option<&mut ChannelSend> {
+        self.senders.get_mut(&channel_kind)
+    }
+
+    /// Iterates over the registered sending channels and their channel kinds.
+    pub fn channel_sends(&self) -> impl Iterator<Item = (ChannelKind, &ChannelSend)> {
+        self.senders
+            .iter()
+            .map(|(channel_kind, channel)| (*channel_kind, channel))
+    }
+
+    /// Mutably iterates over the registered sending channels and their channel kinds.
+    pub fn channel_sends_mut(&mut self) -> impl Iterator<Item = (ChannelKind, &mut ChannelSend)> {
+        self.senders
+            .iter_mut()
+            .map(|(channel_kind, channel)| (*channel_kind, channel))
+    }
+
+    /// Returns the receiving channel registered for `channel_id`.
+    pub fn channel_receive(&self, channel_id: ChannelId) -> Option<&ChannelReceive> {
+        self.receivers.get(&channel_id)
+    }
+
+    /// Returns the receiving channel registered for `channel_id`.
+    pub fn channel_receive_mut(&mut self, channel_id: ChannelId) -> Option<&mut ChannelReceive> {
+        self.receivers.get_mut(&channel_id)
+    }
+
+    /// Iterates over the registered receiving channels.
+    pub fn channel_receives(&self) -> impl Iterator<Item = &ChannelReceive> {
+        self.receivers.values()
+    }
+
+    /// Mutably iterates over the registered receiving channels.
+    pub fn channel_receives_mut(&mut self) -> impl Iterator<Item = &mut ChannelReceive> {
+        self.receivers.values_mut()
+    }
+
+    /// Adds a manually configured sending channel.
+    ///
+    /// Normal application setup should use [`Self::add_channel_send_from_registry`].
+    pub fn add_channel_send<C: Channel>(
         &mut self,
-        sender: ChannelSenderEnum,
-        mode: ChannelMode,
+        settings: ChannelSettings,
         channel_id: ChannelId,
     ) {
         self.senders.insert(
             ChannelKind::of::<C>(),
-            SenderMetadata {
-                sender,
-                message_acks: vec![],
-                message_nacks: vec![],
-                messages_sent: vec![],
+            ChannelSend::new(
+                ChannelKind::of::<C>(),
                 channel_id,
-                mode,
-                name: DebugName::type_name::<C>(),
-            },
+                DebugName::type_name::<C>(),
+                &settings,
+                self.fragment_size,
+            ),
         );
     }
 
-    // TODO: make this available via observer by triggering AddSender<C> on the Transport entity.
-    pub fn add_sender_from_registry<C: Channel>(&mut self, registry: &ChannelRegistry) {
+    /// Adds a sending channel using the channel's registered settings and wire ID.
+    // TODO: make this available via an observer on the Transport entity.
+    pub fn add_channel_send_from_registry<C: Channel>(&mut self, registry: &ChannelRegistry) {
         trace!(
             "Adding sender from registry for channel {}. Kind: {:?}",
             DebugName::type_name::<C>(),
@@ -175,25 +425,29 @@ impl Transport {
             );
         };
         let channel_id = *registry.get_net_from_kind(&ChannelKind::of::<C>()).unwrap();
-        let sender = settings.into();
-        self.add_sender::<C>(sender, settings.mode, channel_id);
+        self.add_channel_send::<C>(*settings, channel_id);
     }
 
-    pub fn add_receiver<C: Channel>(
+    #[deprecated(note = "Use add_channel_send_from_registry instead")]
+    pub fn add_sender_from_registry<C: Channel>(&mut self, registry: &ChannelRegistry) {
+        self.add_channel_send_from_registry::<C>(registry);
+    }
+
+    /// Adds a manually configured receiving channel.
+    ///
+    /// Normal application setup should use [`Self::add_channel_receive_from_registry`].
+    pub fn add_channel_receive<C: Channel>(
         &mut self,
-        receiver: ChannelReceiverEnum,
+        settings: ChannelSettings,
         channel_id: ChannelId,
     ) {
-        self.receivers.insert(
-            channel_id,
-            ReceiverMetadata {
-                receiver,
-                channel_kind: ChannelKind::of::<C>(),
-            },
-        );
+        let mut channel = ChannelReceive::new(ChannelKind::of::<C>(), &settings);
+        channel.set_fragment_size(self.fragment_size);
+        self.receivers.insert(channel_id, channel);
     }
 
-    pub fn add_receiver_from_registry<C: Channel>(&mut self, registry: &ChannelRegistry) {
+    /// Adds a receiving channel using the channel's registered settings and wire ID.
+    pub fn add_channel_receive_from_registry<C: Channel>(&mut self, registry: &ChannelRegistry) {
         let Some(settings) = registry.settings(ChannelKind::of::<C>()) else {
             panic!(
                 "ChannelSettings not found for channel {}",
@@ -201,8 +455,12 @@ impl Transport {
             );
         };
         let channel_id = *registry.get_net_from_kind(&ChannelKind::of::<C>()).unwrap();
-        let receiver = settings.into();
-        self.add_receiver::<C>(receiver, channel_id);
+        self.add_channel_receive::<C>(*settings, channel_id);
+    }
+
+    #[deprecated(note = "Use add_channel_receive_from_registry instead")]
+    pub fn add_receiver_from_registry<C: Channel>(&mut self, registry: &ChannelRegistry) {
+        self.add_channel_receive_from_registry::<C>(registry);
     }
 
     pub fn send_with_priority<C: Channel>(
@@ -242,19 +500,31 @@ impl Transport {
         self.send_mut_erased(ChannelKind::of::<C>(), bytes, priority)
     }
 
+    /// Buffers bytes directly in the channel sender.
+    ///
+    /// Requires exclusive access; producers should prefer the shared-access
+    /// `send_*` staging queue instead.
     pub fn send_mut_erased(
         &mut self,
         kind: ChannelKind,
         bytes: SendPayload,
         priority: f32,
     ) -> Result<Option<MessageId>, TransportError> {
-        let sender_metadata = self
-            .senders
+        let compression = self.compression;
+        let Self {
+            senders,
+            compression_scratch,
+            ..
+        } = self;
+        let channel_send = senders
             .get_mut(&kind)
             .ok_or(TransportError::ChannelNotFound(kind))?;
-        let message_id = sender_metadata
-            .sender
-            .buffer_send(bytes, priority, self.compression);
+        let message_id = channel_send.buffer_send_with_scratch(
+            bytes,
+            priority,
+            compression,
+            compression_scratch,
+        );
         Ok(message_id)
     }
 
@@ -262,26 +532,27 @@ impl Transport {
     pub(crate) fn reset(&mut self, registry: &ChannelRegistry) {
         self.receivers.iter_mut().for_each(|(channel_id, r)| {
             let settings = registry.settings_from_net_id(*channel_id).unwrap();
-            *r = ReceiverMetadata {
-                receiver: settings.into(),
-                channel_kind: r.channel_kind,
-            };
+            let mut channel = ChannelReceive::new(r.channel_kind(), settings);
+            channel.set_fragment_size(self.fragment_size);
+            *r = channel;
         });
         self.senders.iter_mut().for_each(|(channel_kind, s)| {
             let settings = registry.settings(*channel_kind).unwrap();
-            *s = SenderMetadata {
-                sender: settings.into(),
-                message_acks: vec![],
-                message_nacks: vec![],
-                messages_sent: vec![],
-                channel_id: s.channel_id,
-                mode: s.mode,
-                name: s.name.clone(),
-            };
+            *s = ChannelSend::new(
+                *channel_kind,
+                s.channel_id(),
+                s.name().clone(),
+                settings,
+                self.fragment_size,
+            );
         });
-        self.priority_manager = Default::default();
-        self.packet_manager = Default::default();
-        self.packet_to_message_map = Default::default();
+        let priority_config = self.priority_manager.config.clone();
+        self.priority_manager = PriorityManager::new(priority_config.clone());
+        self.bandwidth_limiter = BandwidthLimiter::new(priority_config);
+        let packet_nack_settings = self.packet_manager.nack_settings();
+        self.packet_manager = PacketBuilder::with_nack_settings(packet_nack_settings);
+        self.compression_scratch = Default::default();
+        self.packet_message_acks = Default::default();
         let (send_channel, recv_channel) = crossbeam_channel::unbounded();
         self.send_channel = send_channel;
         self.recv_channel = recv_channel;
@@ -290,78 +561,9 @@ impl Transport {
     }
 }
 
-pub struct ReceiverMetadata {
-    pub receiver: ChannelReceiverEnum,
-    pub channel_kind: ChannelKind,
-}
-
-#[doc(hidden)]
-pub struct SenderMetadata {
-    /// The component id of the ChannelSender<C> component
-    pub sender: ChannelSenderEnum,
-    // TODO: these are currently only used by EntityUpdatesChannel. Maybe limit their computation only to that channel?
-    /// List of messages that have been acked; is cleared every frame.
-    pub message_acks: Vec<MessageId>,
-    /// List of messages that have been nacked; is cleared every frame.
-    pub message_nacks: Vec<MessageId>,
-    /// List of messages that have been sent; is cleared every frame. Note that buffering a message via ChannelSender::send does
-    /// not guarantee that the message will actually be sent, because of the PriorityManager.
-    pub messages_sent: Vec<MessageId>,
-    pub(crate) channel_id: ChannelId,
-    pub(crate) mode: ChannelMode,
-    pub(crate) name: DebugName,
-}
-
-// fn on_add<C: Channel>(mut world: DeferredWorld, context: HookContext) {
-//     let entity = context.entity;
-//     let mut registry = world.resource_mut::<ChannelRegistry>();
-//     // TODO: merge settings and SenderId in a SenderMetadata so that we don't fetch twice
-//     let Some(settings) = registry.settings::<C>() else {
-//         panic!("ChannelSettings not found for channel {}", DebugName::type_name::<C>());
-//     };
-//     let sender_id = registry.get_sender_id::<C>().unwrap();
-//     let channel_id = *registry.get_net_from_kind(&ChannelKind::of::<C>()).unwrap();
-//     let receiver: ChannelReceiverEnum;
-//     let sender: ChannelSenderEnum;
-//     let mode = settings.mode;
-//     match settings.mode {
-//         ChannelMode::UnorderedUnreliableWithAcks => {
-//             receiver = UnorderedUnreliableReceiver::new().into();
-//             sender = UnorderedUnreliableWithAcksSender::new(settings.send_frequency).into();
-//         }
-//         ChannelMode::UnorderedUnreliable => {
-//             receiver = UnorderedUnreliableReceiver::new().into();
-//             sender = UnorderedUnreliableSender::new(settings.send_frequency).into();
-//         }
-//         ChannelMode::SequencedUnreliable => {
-//             receiver = SequencedUnreliableReceiver::new().into();
-//             sender = SequencedUnreliableSender::new(settings.send_frequency).into();
-//         }
-//         ChannelMode::UnorderedReliable(reliable_settings) => {
-//             receiver = UnorderedReliableReceiver::new().into();
-//             sender = ReliableSender::new(reliable_settings, settings.send_frequency).into();
-//         }
-//         ChannelMode::SequencedReliable(reliable_settings) => {
-//             receiver = SequencedReliableReceiver::new().into();
-//             sender = ReliableSender::new(reliable_settings, settings.send_frequency).into();
-//         }
-//         ChannelMode::OrderedReliable(reliable_settings) => {
-//             receiver = OrderedReliableReceiver::new().into();
-//             sender = ReliableSender::new(reliable_settings, settings.send_frequency).into();
-//         }
-//     }
-//     let mut entity_mut = world.entity_mut(entity);
-//     let mut channel_sender = entity_mut.get_mut::<ChannelSender<C>>().unwrap();
-//     channel_sender.sender = sender;
-//     channel_sender.channel_id = channel_id;
-//     let mut transport = entity_mut.get_mut::<Transport>().unwrap();
-//     transport.add_sender::<C>(sender_id, mode);
-//     transport.receivers.insert(channel_id, receiver);
-// }
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// ChannelMode specifies how messages are sent and received
-/// See more information [here](http://www.jenkinssoftware.com/raknet/manual/reliabilitytypes.html)
+/// See more information [here](https://web.archive.org/web/20250113064633/http://www.jenkinssoftware.com/raknet/manual/reliabilitytypes.html)
 pub enum ChannelMode {
     /// Messages may arrive out-of-order, or not at all.
     /// Still keep track of which messages got received.
@@ -384,18 +586,6 @@ impl ChannelMode {
     pub fn is_reliable(&self) -> bool {
         match self {
             ChannelMode::UnorderedUnreliableWithAcks => false,
-            ChannelMode::UnorderedUnreliable => false,
-            ChannelMode::SequencedUnreliable => false,
-            ChannelMode::UnorderedReliable(_) => true,
-            ChannelMode::SequencedReliable(_) => true,
-            ChannelMode::OrderedReliable(_) => true,
-        }
-    }
-
-    /// Returns true if the channel cares about tracking ACKs of messages
-    pub(crate) fn is_watching_acks(&self) -> bool {
-        match self {
-            ChannelMode::UnorderedUnreliableWithAcks => true,
             ChannelMode::UnorderedUnreliable => false,
             ChannelMode::SequencedUnreliable => false,
             ChannelMode::UnorderedReliable(_) => true,
@@ -429,17 +619,57 @@ impl ReliableSettings {
     }
 }
 
-/// Default channel to send inputs from client to server. This is a Sequenced Unreliable channel.
-pub struct InputChannel;
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use bevy_ecs::world::World;
+    use lightyear_link::LinkMtu;
 
-/// Channel to send messages related to Authority transfers
-/// This is an Ordered Reliable channel
-pub struct AuthorityChannel;
+    #[test]
+    fn fragment_size_is_initialized_once_from_link_minimum_mtu() {
+        let mut world = World::new();
+        let entity = world
+            .spawn((
+                Link::default().with_mtu(LinkMtu::new(256)),
+                Transport::default(),
+            ))
+            .id();
+        let expected_fragment_size = fragment_size_for_min_mtu(256).unwrap();
+
+        assert_eq!(
+            world.get::<Transport>(entity).unwrap().fragment_size,
+            expected_fragment_size
+        );
+
+        world.get_mut::<Link>(entity).unwrap().set_mtu(512).unwrap();
+
+        assert_eq!(world.get::<Link>(entity).unwrap().min_mtu(), 256);
+        assert_eq!(world.get::<Link>(entity).unwrap().mtu(), 512);
+        assert_eq!(
+            world.get::<Transport>(entity).unwrap().fragment_size,
+            expected_fragment_size
+        );
+    }
+
+    #[test]
+    fn packet_nack_settings_are_configurable_and_survive_reset() {
+        let settings = PacketNackSettings {
+            rtt_multiplier: 2.0,
+            jitter_multiplier: 1.5,
+            minimum_timeout: Duration::from_millis(34),
+            maximum_timeout: Duration::from_secs(2),
+        };
+        let mut transport = Transport::default().with_packet_nack_settings(settings);
+
+        assert_eq!(transport.packet_nack_settings(), settings);
+        transport.reset(&ChannelRegistry::default());
+        assert_eq!(transport.packet_nack_settings(), settings);
+    }
+}
 
 #[cfg(all(test, feature = "compression_lz4"))]
 mod tests {
     use super::*;
-    use crate::channel::receivers::ChannelReceive;
     use crate::packet::compression::decompress_payload;
     use crate::packet::error::PacketError;
     use crate::packet::header::PacketHeader;
@@ -448,7 +678,6 @@ mod tests {
     };
     use crate::packet::packet::{FRAGMENT_SIZE, Packet};
     use crate::packet::packet_type::PacketType;
-    use alloc::collections::VecDeque;
     use bytes::Bytes;
     use lightyear_core::tick::Tick;
     use lightyear_serde::reader::{ReadInteger, Reader};
@@ -473,15 +702,11 @@ mod tests {
 
         let mut sender_transport =
             Transport::new(PriorityConfig::default()).with_compression(compression);
-        sender_transport.add_sender::<CompressionChannel>(
-            (&settings).into(),
-            settings.mode,
-            channel_id,
-        );
+        sender_transport.add_channel_send::<CompressionChannel>(settings, channel_id);
 
         let mut receiver_transport =
             Transport::new(PriorityConfig::default()).with_compression(compression);
-        receiver_transport.add_receiver::<CompressionChannel>((&settings).into(), channel_id);
+        receiver_transport.add_channel_receive::<CompressionChannel>(settings, channel_id);
 
         let message = Bytes::from(vec![7u8; FRAGMENT_SIZE * 3]);
         let message_id = sender_transport
@@ -489,22 +714,21 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let sender = &mut sender_transport
+        let mut candidates = vec![];
+        sender_transport
             .senders
             .get_mut(&channel_kind)
             .unwrap()
-            .sender;
-        let (single_messages, fragment_messages) = sender.send_packet();
-        assert!(single_messages.is_empty());
-        assert!(!fragment_messages.is_empty());
+            .collect_send_candidates(&mut candidates);
+        assert!(!candidates.is_empty());
 
-        let fragments = fragment_messages
-            .into_iter()
-            .map(|message| match message.data {
+        let fragments = candidates
+            .iter()
+            .map(|candidate| match &candidate.message.data {
                 MessageData::Fragment(fragment) => fragment,
                 MessageData::Single(_) => panic!("oversized message should be fragmented"),
             })
-            .collect::<VecDeque<_>>();
+            .collect::<Vec<_>>();
         assert!(fragments.len() < 3);
         assert_eq!(fragments[0].compression, Some(FragmentCompression::Lz4));
         assert!(
@@ -514,26 +738,29 @@ mod tests {
                 .all(|fragment| fragment.compression.is_none())
         );
 
-        let packets = sender_transport
-            .packet_manager
-            .build_packets_with_compression(
-                Duration::default(),
-                Tick(0),
-                vec![],
-                vec![(channel_id, fragments)],
-                compression,
-            )?;
+        let mut cursor = crate::packet::packet_builder::CandidateCursor::default();
+        let mut packets = vec![];
+        while let Some(packet) = sender_transport.packet_manager.build_next_packet(
+            Tick(0),
+            &candidates,
+            &mut cursor,
+            compression,
+            DEFAULT_MTU,
+            &mut sender_transport.compression_scratch,
+        )? {
+            sender_transport
+                .packet_manager
+                .header_manager
+                .commit_send_packet(packet.packet_id, Duration::default());
+            packets.push(packet);
+        }
         assert!(!packets.is_empty());
 
         for packet in packets {
             buffer_packet_into_receivers(&mut receiver_transport, packet, compression)?;
         }
 
-        let receiver = &mut receiver_transport
-            .receivers
-            .get_mut(&channel_id)
-            .unwrap()
-            .receiver;
+        let receiver = receiver_transport.receivers.get_mut(&channel_id).unwrap();
         assert_eq!(
             receiver.read_message(),
             Some((Tick(0), message, Some(message_id)))
@@ -554,7 +781,7 @@ mod tests {
         let mut registry = ChannelRegistry::default();
         let (channel_kind, channel_id) = registry.add_channel::<CompressionChannel>(settings);
         let mut transport = Transport::new(PriorityConfig::new(600)).with_compression(compression);
-        transport.add_sender::<CompressionChannel>((&settings).into(), settings.mode, channel_id);
+        transport.add_channel_send::<CompressionChannel>(settings, channel_id);
 
         for _ in 0..8 {
             transport
@@ -562,31 +789,34 @@ mod tests {
                 .unwrap();
         }
 
-        let sender = &mut transport.senders.get_mut(&channel_kind).unwrap().sender;
-        let (single_messages, fragment_messages) = sender.send_packet();
-        assert_eq!(single_messages.len(), 8);
-        assert!(fragment_messages.is_empty());
+        let candidates = transport.priority_manager.candidates_mut();
         transport
-            .priority_manager
-            .buffer_messages(channel_id, single_messages, fragment_messages);
+            .senders
+            .get_mut(&channel_kind)
+            .unwrap()
+            .collect_send_candidates(candidates);
+        assert_eq!(transport.priority_manager.candidates().len(), 8);
+        transport.priority_manager.prioritize(&registry);
+        let mut cursor = crate::packet::packet_builder::CandidateCursor::default();
+        let packet = transport
+            .packet_manager
+            .build_next_packet(
+                Tick(0),
+                transport.priority_manager.candidates(),
+                &mut cursor,
+                compression,
+                DEFAULT_MTU,
+                &mut transport.compression_scratch,
+            )?
+            .unwrap();
 
-        let (single_data, fragment_data) = transport.priority_manager.prioritize(&registry);
-        let packets = transport.packet_manager.build_packets_with_compression(
-            Duration::default(),
-            Tick(0),
-            single_data,
-            fragment_data,
-            compression,
-        )?;
-
-        assert_eq!(packets.len(), 1);
-        assert_eq!(packets[0].num_messages(), 8);
-        assert!(packets[0].compression.is_some());
-        assert!(packets[0].payload.len() <= 600);
+        assert_eq!(packet.num_messages(), 8);
+        assert!(packet.compression.is_some());
+        assert!(packet.payload.len() <= 600);
         assert!(
             transport
-                .priority_manager
-                .consume_packet_quota(packets[0].payload.len() as u32)
+                .bandwidth_limiter
+                .consume_packet_quota(packet.payload.len())
         );
         Ok(())
     }
@@ -596,12 +826,12 @@ mod tests {
         packet: Packet,
         compression: CompressionConfig,
     ) -> Result<(), PacketError> {
-        let mut cursor = Reader::from(packet.payload);
+        let mut cursor = Reader::from(packet.payload.freeze());
         let header = PacketHeader::from_bytes(&mut cursor)?;
         let tick = header.tick;
         let mut packet_type = header.get_packet_type();
         if packet_type.is_compressed() {
-            let compressed_payload = cursor.split();
+            let compressed_payload = cursor.take_remaining();
             let decompressed_payload =
                 decompress_payload(compressed_payload.as_ref(), compression)?;
             cursor = Reader::from(decompressed_payload);
@@ -615,7 +845,6 @@ mod tests {
                 .receivers
                 .get_mut(&channel_id)
                 .ok_or(PacketError::ChannelNotFound)?
-                .receiver
                 .buffer_recv(ReceiveMessage {
                     data: fragment_data.into(),
                     remote_sent_tick: tick,
@@ -632,7 +861,6 @@ mod tests {
                     .receivers
                     .get_mut(&channel_id)
                     .ok_or(PacketError::ChannelNotFound)?
-                    .receiver
                     .buffer_recv(ReceiveMessage {
                         data: single_data.into(),
                         remote_sent_tick: tick,

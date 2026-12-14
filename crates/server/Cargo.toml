@@ -19,9 +19,9 @@ metrics = "0.24"
 # OTLP export, installed by `main.rs` only (never by the hosted server).
 telemetry = { path = "../telemetry", package = "citronad-telemetry", features = ["otlp"] }
 # Direct deps only for the WebTransport listener (`web.rs`); versions match lightyear_webtransport.
-aeronet_io = "0.21"
-aeronet_webtransport = { version = "0.21", features = ["server"] }
-lightyear_aeronet = "0.28"
+aeronet_io = "0.22"
+aeronet_webtransport = { version = "0.22", features = ["server"] }
+lightyear_aeronet = "0.31"
 # Direct dep only to order the probe hook before the transport parses packets (`probe.rs`).
 lightyear_transport.workspace = true
 time = "0.3"

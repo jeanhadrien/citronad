@@ -22,10 +22,9 @@ use bevy::math::DVec2;
 use bevy::prelude::*;
 pub use client_core::play::Rendered;
 use client_core::play::{LocalRider, PlayMode};
-use lightyear::prelude::client::InputTimelineConfig;
 use lightyear::prelude::{
-    ConfirmedHistory, InterpolationSystems, InterpolationTimeline, NetworkTimeline,
-    RollbackSystems, SyncEvent, Tick, interpolation_fraction,
+    ConfirmedHistory, InterpolationSystems, InterpolationTimeline, LocalTimelineShift,
+    NetworkTimeline, RollbackSystems, Tick, interpolation_fraction,
 };
 use shared::polyline::{arc_to_end, interpolate_trail, truncate_back};
 use shared::{Arena, Life, LifeGeneration, Player, Pose, SimParams, Trail};
@@ -289,7 +288,7 @@ fn measure_correction(
 
 /// A timeline resync only renumbers ticks; positions stay valid, so the
 /// pending correction is dropped and nothing else changes.
-fn drop_lag_on_resync(_: On<SyncEvent<InputTimelineConfig>>, mut riders: Query<&mut OwnRider>) {
+fn drop_lag_on_resync(_: On<LocalTimelineShift>, mut riders: Query<&mut OwnRider>) {
     for mut own in &mut riders {
         own.lag = 0.0;
     }
@@ -391,7 +390,7 @@ fn update_stepped_riders(
 
 fn update_other_riders(
     mut commands: Commands,
-    timeline: Query<&InterpolationTimeline>,
+    timeline: Option<Res<InterpolationTimeline>>,
     arena: Query<&SimParams, With<Arena>>,
     mut riders: Query<
         (
@@ -405,10 +404,7 @@ fn update_other_riders(
         OtherPlayer,
     >,
 ) {
-    let now = timeline
-        .single()
-        .ok()
-        .map(|timeline| (timeline.tick(), timeline.overstep().to_f32()));
+    let now = timeline.map(|timeline| (timeline.tick(), timeline.overstep().to_f32()));
     let cap = trail_cap(&arena);
     for (entity, pose, trail, heads, trails, rendered) in &mut riders {
         let interpolated = match (now, heads, trails) {

@@ -1,6 +1,6 @@
 [package]
 name = "xwt-web"
-version = "0.15.0"
+version = "0.22.1"
 edition = "2021"
 resolver = "2"
 license = "MIT"
@@ -14,25 +14,24 @@ repository = "https://github.com/MOZGIII/xwt"
 default-target = "wasm32-unknown-unknown"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-web-sys-async-io = { version = "0.4", path = "../web-sys-async-io" }
-web-sys-stream-utils = { version = "0.2", path = "../web-sys-stream-utils" }
-web-wt-sys = { version = "0.2", path = "../web-wt-sys", default-features = false }
-xwt-core = { version = "0.6", path = "../xwt-core", default-features = false }
+web-sys-async-io = { version = "0.6", path = "../web-sys-async-io" }
+web-sys-stream-utils = { version = "0.2.6", path = "../web-sys-stream-utils" }
+web-wt-sys = { version = "0.3.1", path = "../web-wt-sys", default-features = false }
+xwt-core = { version = "0.10", path = "../xwt-core", default-features = false }
 
-js-sys = "0.3"
+js-sys = "0.3.104"
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["sync"] }
-wasm-bindgen = { version = "0.2" }
-wasm-bindgen-futures = { version = "0.4" }
-web-sys = { version = "0.3", features = ["ReadableStream", "WritableStream", "DomException"] }
+wasm-bindgen = { version = "0.2.127" }
+wasm-bindgen-futures = { version = "0.4.77" }
+web-sys = { version = "0.3.104", features = ["ReadableStream", "WritableStream", "DomException"] }
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
-xwt-cert-fingerprint = { version = "0.1", path = "../xwt-cert-fingerprint", default-features = false }
+xwt-cert-fingerprint = { version = "0.2", path = "../xwt-cert-fingerprint", default-features = false }
 xwt-test-assets = { version = "0.2", path = "../xwt-test-assets" }
-xwt-tests = { version = "0.9", path = "../xwt-tests" }
+xwt-tests = { version = "0.14.1", path = "../xwt-tests" }
 
 static_assertions = "1"
-tracing = "0.1"
 tracing-wasm = "0.2"
-wasm-bindgen-test = "0.3"
-web-sys = { version = "0.3", features = ["console"] }
+wasm-bindgen-test = "0.3.77"
+web-sys = { version = "0.3.104", features = ["console"] }

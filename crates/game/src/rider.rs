@@ -29,7 +29,7 @@ pub struct Seated;
 /// Runners register it where they spawn riders themselves; a client that
 /// receives replicated riders does not (they carry neither marker).
 pub fn assert_rider_is_classified(
-    add: On<Add, Player>,
+    add: On<Add<Player>>,
     classified: Query<(), Or<(With<Human>, With<Seated>)>>,
 ) {
     debug_assert!(

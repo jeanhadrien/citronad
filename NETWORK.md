@@ -25,7 +25,8 @@ measurements with
 
 - [ ] **Unauthenticated, unencrypted raw UDP (desktop path).** Any address that
   sends a packet becomes a link; spoofed-source floods are only bounded (32
-  unadmitted links, 5 s hello timeout, no replication, one tiny ack per frame).
+  unadmitted links, 5 s hello timeout, no replicated state, one tiny ack and
+  one empty replicon tick heartbeat per frame).
   Planned: Lightyear's netcode transport with connect tokens issued by the
   manager. The browser path already runs over WebTransport. Server authority is
   not a substitute for authenticated sessions.

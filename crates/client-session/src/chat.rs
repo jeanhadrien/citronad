@@ -228,8 +228,8 @@ pub fn receive_chat(
     time: Res<Time<Real>>,
     mut clients: Query<
         (
-            &mut MessageReceiver<ChatLine>,
-            &mut MessageReceiver<KillLine>,
+            Option<&mut MessageReceiver<ChatLine>>,
+            Option<&mut MessageReceiver<KillLine>>,
         ),
         (With<Client>, With<Connected>),
     >,
@@ -239,23 +239,27 @@ pub fn receive_chat(
     mut chat_received: MessageWriter<ChatReceived>,
 ) {
     let at = time.elapsed_secs_f64();
-    for (mut chat, mut kills) in &mut clients {
-        for line in chat.receive() {
-            log.push(
-                ChatEntry {
-                    name: line.name,
-                    text: line.text,
-                    color: line.color,
-                    at,
-                    system: false,
-                },
-                params.log_cap,
-            );
-            chat_received.write(ChatReceived);
+    for (chat, kills) in &mut clients {
+        if let Some(mut chat) = chat {
+            for line in chat.receive() {
+                log.push(
+                    ChatEntry {
+                        name: line.name,
+                        text: line.text,
+                        color: line.color,
+                        at,
+                        system: false,
+                    },
+                    params.log_cap,
+                );
+                chat_received.write(ChatReceived);
+            }
         }
-        for kill in kills.receive() {
-            push_kill(&mut log, &kill, at, params.log_cap);
-            notices.write(KillNotice(kill));
+        if let Some(mut kills) = kills {
+            for kill in kills.receive() {
+                push_kill(&mut log, &kill, at, params.log_cap);
+                notices.write(KillNotice(kill));
+            }
         }
     }
 }

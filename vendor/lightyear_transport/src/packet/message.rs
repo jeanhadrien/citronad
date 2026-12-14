@@ -10,6 +10,7 @@ use lightyear_serde::writer::WriteInteger;
 use lightyear_serde::{SerializationError, ToBytes};
 use lightyear_utils::wrapping_id;
 
+use crate::channel::registry::{ChannelId, ChannelKind};
 use crate::packet::compression::CompressionConfig;
 
 // Internal id that we assign to each message sent over the network
@@ -20,8 +21,105 @@ wrapping_id!(MessageId);
 /// It will be serialized as a varint, so it will take only 1 byte if there
 /// are less than 64 fragments in the message.
 // TODO: as an optimization, we could do a varint up to u16, so that we use 1 byte for the first 128 fragments
-#[derive(Hash, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Hash, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct FragmentIndex(pub(crate) u64);
+
+/// Identifies a pending message inside its channel for the duration of one send flush.
+///
+/// Queue indices remain valid because unreliable channels only compact their queues after packet
+/// staging and commit have completed. Reliable messages already have a stable [`MessageId`].
+#[derive(Hash, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SendMessageKey {
+    UnreliableSingle(usize),
+    UnreliableFragment(usize),
+    ReliableSingle(MessageId),
+    ReliableFragment(MessageId, FragmentIndex),
+}
+
+impl SendMessageKey {
+    fn unreliable_send_order(self) -> Option<u64> {
+        match self {
+            Self::UnreliableSingle(index) | Self::UnreliableFragment(index) => Some(index as u64),
+            Self::ReliableSingle(_) | Self::ReliableFragment(_, _) => None,
+        }
+    }
+
+    /// Returns a deterministic final key for otherwise equivalent packing candidates.
+    ///
+    /// Fragmented messages are ordered before single messages earlier in the packing comparison,
+    /// and message age is represented by [`SendCandidate::send_order`]. By the time this fallback
+    /// is evaluated, candidates also have the same channel ID; because a channel has one fixed
+    /// delivery mode, reliable and unreliable candidates cannot compete here. Only reliable
+    /// fragments need an additional key because every fragment of a message shares its send order.
+    pub(crate) fn packing_tiebreaker(self) -> u64 {
+        match self {
+            Self::ReliableFragment(_, fragment_id) => fragment_id.0,
+            Self::UnreliableSingle(_) | Self::UnreliableFragment(_) | Self::ReliableSingle(_) => 0,
+        }
+    }
+}
+
+/// A cheap snapshot of a channel-owned message which is eligible for packet staging.
+///
+/// Creating a candidate clones only its [`Bytes`] handle. The underlying message allocation
+/// remains owned by the channel until
+/// [`ChannelSend::commit_send`](crate::channel::send::ChannelSend::commit_send) is called after
+/// the final packet enters `Link.send`.
+#[derive(Debug)]
+pub(crate) struct SendCandidate {
+    pub(crate) channel_kind: ChannelKind,
+    pub(crate) channel_id: ChannelId,
+    pub(crate) key: SendMessageKey,
+    /// Position in the channel's current pending order, independent of wrapping IDs.
+    pub(crate) send_order: u64,
+    pub(crate) message: SendMessage,
+    pub(crate) effective_priority: f32,
+}
+
+impl SendCandidate {
+    pub(crate) fn new(
+        channel_kind: ChannelKind,
+        channel_id: ChannelId,
+        key: SendMessageKey,
+        message: SendMessage,
+    ) -> Self {
+        let send_order = key
+            .unreliable_send_order()
+            .expect("reliable candidates require an explicit non-wrapping send order");
+        Self::new_with_send_order(channel_kind, channel_id, key, send_order, message)
+    }
+
+    pub(crate) fn new_reliable(
+        channel_kind: ChannelKind,
+        channel_id: ChannelId,
+        key: SendMessageKey,
+        send_order: u64,
+        message: SendMessage,
+    ) -> Self {
+        debug_assert!(matches!(
+            key,
+            SendMessageKey::ReliableSingle(_) | SendMessageKey::ReliableFragment(_, _)
+        ));
+        Self::new_with_send_order(channel_kind, channel_id, key, send_order, message)
+    }
+
+    fn new_with_send_order(
+        channel_kind: ChannelKind,
+        channel_id: ChannelId,
+        key: SendMessageKey,
+        send_order: u64,
+        message: SendMessage,
+    ) -> Self {
+        Self {
+            channel_kind,
+            channel_id,
+            key,
+            send_order,
+            effective_priority: message.priority,
+            message,
+        }
+    }
+}
 
 /// Struct to keep track of which messages/slices have been received by the remote
 #[derive(Hash, PartialEq, Eq, Debug, Clone, Copy)]
@@ -41,7 +139,7 @@ pub struct MessageAck {
 ///
 /// In the message container, we already store the serialized representation of the message.
 /// The main reason is so that we can avoid copies, by directly serializing references into raw bits
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[doc(hidden)]
 pub struct SendMessage {
     pub(crate) data: MessageData,
@@ -57,7 +155,7 @@ pub struct ReceiveMessage {
     pub(crate) compression: CompressionConfig,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum MessageData {
     Single(SingleData),
     Fragment(FragmentData),
@@ -72,26 +170,10 @@ impl MessageData {
         }
     }
 
-    #[allow(unused)]
-    pub fn set_id(&mut self, id: MessageId) {
-        match self {
-            MessageData::Single(data) => data.id = Some(id),
-            MessageData::Fragment(data) => data.message_id = id,
-        };
-    }
-
     pub fn bytes_len(&self) -> usize {
         match self {
             MessageData::Single(data) => data.bytes_len(),
             MessageData::Fragment(data) => data.bytes_len(),
-        }
-    }
-
-    #[allow(unused)]
-    pub fn bytes(&self) -> Bytes {
-        match self {
-            MessageData::Single(data) => data.bytes.clone(),
-            MessageData::Fragment(data) => data.bytes.clone(),
         }
     }
 }
@@ -282,6 +364,22 @@ impl FragmentData {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn message_id_arithmetic_and_order_wrap_at_u16_max() {
+        let last = MessageId(u16::MAX);
+        let first = MessageId(0);
+        let mut next = last;
+
+        next += 1;
+
+        assert_eq!(next, first);
+        assert_eq!(last + MessageId(1), first);
+        assert_eq!(first - 1, last);
+        assert_eq!(first - last, 1);
+        assert!(last < first);
+        assert!(first < MessageId(1));
+    }
 
     #[test]
     fn test_to_bytes_single_data() {

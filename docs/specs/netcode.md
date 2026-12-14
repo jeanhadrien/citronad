@@ -576,14 +576,14 @@ Defaults today (the values live in `crates/shared`, `crates/server`,
 
 How the rules are met today, for orientation:
 
-- Lightyear 0.28 over bevy_replicon 0.41. Turns are sequenced commands
+- Lightyear 0.31 over bevy_replicon 0.45. Turns are sequenced commands
   repeated in unreliable per-tick batches with a cumulative ack (`TurnBatch`,
-  `TurnAck`; `crates/server/src/turns.rs`, `crates/client/src/input/`). The
+  `TurnAck`; `crates/server/src/turns.rs`, `crates/client-session/src/input/`). The
   brake rides Lightyear's native input. The server overwrites humans' native
   turns every tick (TURN-3, TURN-4).
 - `Trail` is diff-replicated (`replicate_diff`/`predict_diff`, `TrailDiff`): a
   snapshot goes out on spawn, death and a gap longer than the kept changes.
-  Diffs depend on the vendored replicon cursor fixes (`vendor/README.md`).
+  Diffs depend on the vendored `lightyear_prediction` patch (`vendor/README.md`).
   Every sim component is written with `set_if_neq` (REP-3).
 - Build identity is `PROTOCOL_ID` mixed with the tick rate. `PROTOCOL_ID` is
   the hand-bumped `PROTOCOL_VERSION` (25) mixed with every sim and turn timing

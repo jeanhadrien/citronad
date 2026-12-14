@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -475,6 +475,10 @@ pub struct RespawnReply {
 }
 
 pub struct RespawnChannel;
+
+/// Largest packet on a WebTransport link, both ways: Firefox reports a
+/// `maxDatagramSize` of 1024 and silently drops larger datagrams.
+pub const WEB_MTU: usize = 1024;
 
 pub const SESSION_HEARTBEAT_SECS: f64 = 1.0;
 pub const SESSION_TIMEOUT_SECS: f64 = 5.0;

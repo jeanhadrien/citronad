@@ -103,7 +103,7 @@ pub fn stop_if_running(world: &mut World) {
 /// despawns it. An entity it misses is caught by the entity count of the
 /// "left clean" tests in `tests/local_tutorial.rs` (`snapshot`).
 fn tag_local_game(
-    add: On<Add, (Player, Arena, MatchStatus)>,
+    add: On<Add<(Player, Arena, MatchStatus)>>,
     local: Option<Res<LocalKind>>,
     mut commands: Commands,
 ) {

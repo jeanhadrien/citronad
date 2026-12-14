@@ -1,6 +1,7 @@
 //! HOST tab (desktop): built-in presets, saved local TOML configs, server
 //! console, and inline multiline TOML editor.
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
 use client_core::play::{HostAction, HostView};
@@ -12,7 +13,8 @@ use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, Scroll, UiActio
 use crate::icons::Icon;
 use crate::shell::UiFonts;
 use crate::widgets::{
-    spawn_box, spawn_card_header, spawn_edited_text, spawn_icon_button, spawn_selectable_row,
+    UiButton, spawn_box, spawn_card_header, spawn_edited_text, spawn_icon_button,
+    spawn_selectable_row,
 };
 
 pub(super) fn load_saved_host_configs(dir: Res<HostRoomsDir>, mut store: ResMut<HostConfigStore>) {
@@ -76,28 +78,29 @@ pub(super) fn spawn_host_tab(
                     } else {
                         "row-item"
                     };
-                    spawn_box(card, cls, |r| {
-                        r.spawn((
-                            Button,
-                            Node::default(),
-                            MenuButtonAction::enabled(UiAction::SelectHostEntry(
-                                HostSelection::Saved(saved.slug.clone()),
-                            )),
-                        ))
-                        .with_children(|b| {
-                            b.spawn(Text::new(format!("{}.toml", saved.slug)));
+                    card.spawn((Node::default(), Hovered::default(), ClassList::new(cls)))
+                        .with_children(|r| {
+                            r.spawn((
+                                UiButton,
+                                Node::default(),
+                                MenuButtonAction::enabled(UiAction::SelectHostEntry(
+                                    HostSelection::Saved(saved.slug.clone()),
+                                )),
+                            ))
+                            .with_children(|b| {
+                                b.spawn(Text::new(format!("{}.toml", saved.slug)));
+                            });
+                            spawn_icon_button(
+                                r,
+                                Icon::Trash,
+                                "icon-sm",
+                                "icon-btn danger",
+                                MenuButtonAction::enabled(UiAction::DeleteHostSaved(
+                                    saved.slug.clone(),
+                                )),
+                                fonts,
+                            );
                         });
-                        spawn_icon_button(
-                            r,
-                            Icon::Trash,
-                            "icon-sm",
-                            "icon-btn danger",
-                            MenuButtonAction::enabled(UiAction::DeleteHostSaved(
-                                saved.slug.clone(),
-                            )),
-                            fonts,
-                        );
-                    });
                 }
             });
         });
@@ -187,7 +190,7 @@ pub(super) fn spawn_host_tab(
                     ClassList::new("muted"),
                 ));
                 card.spawn((
-                    Button,
+                    UiButton,
                     Node::default(),
                     ClassList::new(match (store.editing_toml, running) {
                         (true, _) => "toml-editor editing",
@@ -215,7 +218,7 @@ pub(super) fn spawn_host_tab(
                 spawn_box(card, "brand-group", |save_row| {
                     save_row
                         .spawn((
-                            Button,
+                            UiButton,
                             Node::default(),
                             ClassList::new(if store.editing_save_name {
                                 "text-input editing"

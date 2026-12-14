@@ -22,8 +22,8 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use lightyear::prelude::{
-    Client, Connected, InputTimeline, IsSynced, Link, MessageReceiver, MessageSender,
-    PredictionMetrics, SyncEvent, Transport, client::InputTimelineConfig,
+    Client, Connected, Link, LocalTimelineShift, LocalTimelineSync, MessageReceiver, MessageSender,
+    PredictionMetrics, Transport,
 };
 use shared::protocol::{FiguresSubscription, ServerFigures, SessionChannel};
 
@@ -166,18 +166,22 @@ impl ResyncState {
     }
 }
 
-/// Observer that records each `InputTimelineConfig` resync into [`ResyncState`],
-/// ignoring the initial connect sync before `IsSynced<InputTimeline>` is present.
+/// Observer that records each local timeline resync into [`ResyncState`],
+/// ignoring the initial connect sync before [`LocalTimelineSync::is_synced`] is true.
 pub fn record_timeline_resync(
-    event: On<SyncEvent<InputTimelineConfig>>,
-    synced: Query<(), With<IsSynced<InputTimeline>>>,
+    event: On<LocalTimelineShift>,
+    local_sync: Option<Res<LocalTimelineSync>>,
+    clients: Query<Entity, (With<Client>, With<Connected>)>,
     time: Res<Time<Real>>,
     mut resyncs: ResMut<ResyncState>,
 ) {
-    if !synced.contains(event.entity) {
+    if !local_sync.is_some_and(|sync| sync.is_synced()) {
         return;
     }
-    resyncs.record(event.entity, time.elapsed_secs_f64(), event.tick_delta);
+    let Some(link) = clients.iter().next() else {
+        return;
+    };
+    resyncs.record(link, time.elapsed_secs_f64(), event.delta);
 }
 
 /// Samples kept per graph series: one per frame, so a few seconds.
@@ -788,7 +792,7 @@ mod tests {
         link.stats.rtt = Duration::from_millis(42);
         link.stats.jitter = Duration::from_millis(3);
         world.spawn((
-            Client::default(),
+            Client,
             lightyear::prelude::RemoteId(lightyear::prelude::PeerId::Server),
             Connected,
             link,
@@ -806,19 +810,24 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
         world.init_resource::<ResyncState>();
+        world.init_resource::<LocalTimelineSync>();
         world.add_observer(record_timeline_resync);
 
-        let a = world.spawn_empty().id();
+        let _a = world
+            .spawn((
+                Client,
+                lightyear::prelude::RemoteId(lightyear::prelude::PeerId::Server),
+                Connected,
+            ))
+            .id();
         let b = world.spawn_empty().id();
-        // Initial connect sync (before IsSynced<InputTimeline>) is ignored.
-        world.trigger(SyncEvent::<InputTimelineConfig>::new(a, 100));
+        // Initial connect sync (before LocalTimelineSync::is_synced) is ignored.
+        world.trigger(LocalTimelineShift { delta: 100 });
         assert_eq!(world.resource::<ResyncState>().total, 0);
 
-        world
-            .entity_mut(a)
-            .insert(IsSynced::<InputTimeline>::default());
-        world.trigger(SyncEvent::<InputTimelineConfig>::new(a, 3));
-        world.trigger(SyncEvent::<InputTimelineConfig>::new(a, -2));
+        world.resource_mut::<LocalTimelineSync>().set_synced(true);
+        world.trigger(LocalTimelineShift { delta: 3 });
+        world.trigger(LocalTimelineShift { delta: -2 });
 
         let mut resyncs = world.resource_mut::<ResyncState>();
         assert_eq!(resyncs.total, 2);

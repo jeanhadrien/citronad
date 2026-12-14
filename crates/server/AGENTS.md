@@ -47,6 +47,9 @@ match, seat bots, announce to the lobby, report ranked results.
 - **Visibility:** Lightyear computes a link's Predicted/Interpolated/Controlled
   bits only once it has a `ReplicationSender`; admission refreshes
   `ClientVisibility`, or a late-admitted link sees another rider as its own.
+  Replicon still authorizes every connected link (Lightyear's `AuthMethod::None`),
+  so unadmitted links receive empty per-tick mutate heartbeats (no world state);
+  clients must wait for replicon `ClientState::Disconnected` before re-dialling.
 - **Native turns:** Lightyear repeats a human's last native input when none
   arrived; the server overwrites every human's turn each tick (turns come only
   from `TurnCommand`s). The brake keeps the repeat.

@@ -61,11 +61,14 @@ impl Impairment {
     }
 
     fn one_way(&self) -> LinkConditionerConfig {
-        LinkConditionerConfig::new(
-            Duration::from_millis(self.rtt_ms / 2),
-            Duration::from_millis(self.jitter_ms),
-            self.loss,
-        )
+        LinkConditionerConfig {
+            incoming_latency: Duration::from_millis(self.rtt_ms / 2),
+            incoming_jitter: Duration::from_millis(self.jitter_ms),
+            good_loss: self.loss,
+            bad_loss: self.loss,
+            good_to_bad: 0.0,
+            bad_to_good: 1.0,
+        }
     }
 }
 
@@ -88,7 +91,7 @@ pub(crate) fn install_conditioner(app: &mut App, impairment: Impairment) {
         return;
     }
     let config = impairment.one_way();
-    app.add_observer(move |trigger: On<Add, Link>, mut links: Query<&mut Link>| {
+    app.add_observer(move |trigger: On<Add<Link>>, mut links: Query<&mut Link>| {
         if let Ok(mut link) = links.get_mut(trigger.entity) {
             link.recv.conditioner = Some(LinkConditioner::new(config.clone()));
         }
@@ -367,11 +370,10 @@ impl Net {
     /// Needs a conditioned network, i.e. an impairment other than `NONE`.
     pub fn set_uplink_latency(&mut self, extra: Duration) {
         let base = self.impairment.one_way();
-        let config = LinkConditionerConfig::new(
-            base.incoming_latency + extra,
-            base.incoming_jitter,
-            base.incoming_loss,
-        );
+        let config = LinkConditionerConfig {
+            incoming_latency: base.incoming_latency + extra,
+            ..base
+        };
         let world = self.server.app.world_mut();
         let mut links = world.query_filtered::<&mut Link, With<LinkOf>>();
         for mut link in links.iter_mut(world) {

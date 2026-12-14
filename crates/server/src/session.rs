@@ -146,7 +146,7 @@ pub fn receive_session_requests(
             Entity,
             &mut SessionLease,
             &mut LinkBudget,
-            &mut MessageReceiver<SessionRequest>,
+            Option<&mut MessageReceiver<SessionRequest>>,
             &mut MessageSender<SessionReply>,
         ),
         With<Connected>,
@@ -154,20 +154,22 @@ pub fn receive_session_requests(
 ) {
     let dt = time.delta_secs_f64();
     let now = time.elapsed_secs_f64();
-    for (entity, mut lease, mut budget, mut receiver, mut sender) in &mut clients {
+    for (entity, mut lease, mut budget, receiver, mut sender) in &mut clients {
         lease.tick(dt);
-        for request in receiver.receive() {
-            if !budget.spend(Meter::SessionRequests, 1, now) {
-                warn!(?entity, "Session message flood; closing the link");
-                lease.close();
-                break;
-            }
-            let first_heartbeat = lease.awaiting_first_heartbeat();
-            if let Some(reply) = lease.receive(request) {
-                if first_heartbeat {
-                    info!(?entity, "Client session heartbeat established");
+        if let Some(mut receiver) = receiver {
+            for request in receiver.receive() {
+                if !budget.spend(Meter::SessionRequests, 1, now) {
+                    warn!(?entity, "Session message flood; closing the link");
+                    lease.close();
+                    break;
                 }
-                sender.send::<SessionChannel>(reply);
+                let first_heartbeat = lease.awaiting_first_heartbeat();
+                if let Some(reply) = lease.receive(request) {
+                    if first_heartbeat {
+                        info!(?entity, "Client session heartbeat established");
+                    }
+                    sender.send::<SessionChannel>(reply);
+                }
             }
         }
         // After the requests: a heartbeat arriving this frame keeps it alive.

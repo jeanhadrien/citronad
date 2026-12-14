@@ -50,6 +50,9 @@ const AUTOCONNECT_RETRY_SECS: f64 = 1.5;
 const SYNC_JITTER_MULTIPLE: u16 = 3;
 /// Fixed extra margin (in ticks) added to Lightyear's timeline sync margin.
 const SYNC_JITTER_MARGIN: f32 = 0.5;
+/// Deepest rollback the client runs (~833 ms at 120 Hz; Lightyear's own
+/// default of 20 aborts the corrections of late turns on a high-RTT link).
+const MAX_ROLLBACK_TICKS: u16 = 100;
 
 /// The client's session timings, as a resource so the workbench can edit them.
 /// Read where each is used, so a change applies at its next use.
@@ -385,7 +388,10 @@ fn transport_io(cert_digest: Option<String>) -> impl Bundle {
     (
         lightyear::webtransport::client::WebTransportClientIo {
             certificate_digest: cert_digest.unwrap_or_default(),
+            target: None,
         },
+        lightyear::prelude::Link::default()
+            .with_mtu(lightyear::prelude::LinkMtu::new(shared::protocol::WEB_MTU)),
         // RawClient reads LocalAddr when the link comes up; WebTransport only
         // sets it later, so a placeholder must exist from the start.
         LocalAddr(SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, 0))),
@@ -484,20 +490,23 @@ impl Session {
             return;
         }
         let sync = sync_config(SYNC_JITTER_MULTIPLE, SYNC_JITTER_MARGIN);
-        let client = commands
-            .spawn((
-                RawClient,
-                io,
-                PredictionManager::default(),
-                InputTimelineConfig::default()
-                    .with_input_delay(InputDelayConfig::no_input_delay())
-                    .with_sync_config(sync),
-                InterpolationConfig {
-                    sync,
-                    ..InterpolationConfig::default()
-                },
-            ))
-            .id();
+        commands.insert_resource(PredictionManager {
+            rollback_policy: lightyear::prediction::manager::RollbackPolicy {
+                max_rollback_ticks: MAX_ROLLBACK_TICKS,
+                ..Default::default()
+            },
+            ..PredictionManager::default()
+        });
+        commands.insert_resource(
+            InputTimelineConfig::default()
+                .with_input_delay(InputDelayConfig::no_input_delay())
+                .with_sync_config(sync),
+        );
+        commands.insert_resource(InterpolationConfig {
+            sync,
+            ..InterpolationConfig::default()
+        });
+        let client = commands.spawn((RawClient, ReplicationReceiver, io)).id();
         self.status = format!("Connecting to {address}...");
         self.name = name.to_owned();
         self.lost = false;
@@ -931,24 +940,21 @@ pub fn add_lifecycle_systems(app: &mut App) {
 /// in the workbench apply to the active connection as well as new ones.
 fn apply_sync_params(
     params: Res<SessionParams>,
-    mut clients: Query<
-        (
-            &mut InputTimelineConfig,
-            &mut InterpolationConfig,
-            Ref<Client>,
-        ),
-        With<Client>,
-    >,
+    clients: Query<Ref<Client>, With<Client>>,
+    input: Option<ResMut<InputTimelineConfig>>,
+    interp: Option<ResMut<InterpolationConfig>>,
 ) {
-    let params_changed = params.is_changed();
+    let should_apply = params.is_changed() || clients.iter().any(|client| client.is_added());
+    if !should_apply {
+        return;
+    }
     let sync = sync_config(params.sync_jitter_multiple, params.sync_jitter_margin);
-    for (mut input, mut interp, client) in &mut clients {
-        if !params_changed && !client.is_added() {
-            continue;
-        }
+    if let Some(mut input) = input {
         *input = InputTimelineConfig::default()
             .with_input_delay(InputDelayConfig::no_input_delay())
             .with_sync_config(sync);
+    }
+    if let Some(mut interp) = interp {
         interp.sync = sync;
     }
 }
@@ -983,10 +989,10 @@ pub fn monitor_connection(
     mut session: ResMut<Session>,
     time: Res<Time<Real>>,
     params: Res<SessionParams>,
+    local_sync: Option<Res<LocalTimelineSync>>,
     mut clients: Query<
         (
             Has<Connected>,
-            Has<IsSynced<InputTimeline>>,
             Option<&Disconnected>,
             Option<&mut MessageReceiver<SessionReply>>,
             Option<&mut MessageSender<SessionRequest>>,
@@ -1013,9 +1019,9 @@ pub fn monitor_connection(
         return;
     };
     let now = time.elapsed_secs_f64();
+    let synced = local_sync.is_some_and(|sync| sync.is_synced());
     let Ok((
         connected,
-        synced,
         disconnected,
         receiver,
         sender,
@@ -1027,7 +1033,10 @@ pub fn monitor_connection(
         session.disconnect_because("Connection entity was lost. Please retry.", Ending::Failed);
         return;
     };
-    if let Some(reason) = disconnected.and_then(|state| state.reason.as_deref()) {
+    if let Some(reason) = disconnected
+        .map(|state| &state.reason)
+        .filter(|reason| !matches!(reason, DisconnectedReason::Unknown))
+    {
         warn!(%reason, "Connection failed");
         session.disconnect_because(format!("Connection failed: {reason}"), Ending::Failed);
         return;
@@ -1285,11 +1294,14 @@ pub fn quit_when_ready(
 }
 
 /// `Draining`: wait for the Lightyear state-transition cleanup before allowing
-/// another link.
+/// another link. That includes replicon leaving `ClientState::Connected`: a
+/// link dialled before it does keeps the last link's mutate ticks (Lightyear
+/// moves the state only while no receiver is connected).
 pub fn finish_disconnect(
     mut session: ResMut<Session>,
     clients: Query<Has<Disconnected>, With<Client>>,
     replicated: Query<(), With<Replicated>>,
+    replicon: Option<Res<bevy::state::state::State<bevy_replicon::prelude::ClientState>>>,
     mut pending: ResMut<PendingInput>,
     mut lifecycle: ResMut<InputLifecycle>,
     mut respawn: ResMut<RespawnUi>,
@@ -1302,7 +1314,9 @@ pub fn finish_disconnect(
         return;
     };
     let disconnected = clients.get(entity).unwrap_or(true);
-    if !disconnected || !replicated.is_empty() {
+    let replicon_reset = replicon
+        .is_none_or(|state| *state.get() == bevy_replicon::prelude::ClientState::Disconnected);
+    if !disconnected || !replicated.is_empty() || !replicon_reset {
         return;
     }
     if let Ok(mut client) = commands.get_entity(entity) {
@@ -1660,7 +1674,7 @@ mod tests {
         // Connected, but with no hello sender yet: the hello cannot go out.
         let entity = world
             .spawn((
-                Client::default(),
+                Client,
                 RemoteId(PeerId::Server),
                 Connected,
                 MessageSender::<SessionRequest>::default(),
@@ -1724,7 +1738,7 @@ mod tests {
         world.init_resource::<Time<Real>>();
         world.init_resource::<SessionParams>();
         let entity = world
-            .spawn((Client::default(), RemoteId(PeerId::Server), Connected))
+            .spawn((Client, RemoteId(PeerId::Server), Connected))
             .id();
         let mut session = session_in(State::Playing {
             link: link(entity),
@@ -1754,13 +1768,11 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
         world.init_resource::<SessionParams>();
+        let mut sync = LocalTimelineSync::default();
+        sync.set_synced(true);
+        world.insert_resource(sync);
         let entity = world
-            .spawn((
-                Client::default(),
-                RemoteId(PeerId::Server),
-                Connected,
-                IsSynced::<InputTimeline>::default(),
-            ))
+            .spawn((Client, RemoteId(PeerId::Server), Connected))
             .id();
         world.insert_resource(session_in(State::Handshaking {
             link: link(entity),

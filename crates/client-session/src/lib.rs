@@ -242,7 +242,7 @@ mod tests {
     fn local_input_setup_handles_both_replication_orders() {
         for control_first in [true, false] {
             let mut world = World::new();
-            world.spawn((Client::default(), RemoteId(PeerId::Server), Connected));
+            world.spawn((Client, RemoteId(PeerId::Server), Connected));
             let player = world.spawn_empty().id();
             if control_first {
                 world.entity_mut(player).insert(Controlled);

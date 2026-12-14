@@ -43,7 +43,7 @@ serves every bot, whoever runs it.
 - `strategy.rs` — the slower strategic map: territory, chokepoints, seals.
 - `news.rs` — replan only when the world shows something new. `attention.rs` — detail level of a look (Reflex, Tactical, Full). `schedule.rs` — cadence and `Tier`.
 - `space.rs` — the bot grid and the flood fill. `race.rs` — who reaches which territory first. `grind.rs` — grind speed. `forecast.rs` — best candidates checked with the real physics. `noise.rs` — seeded misjudgment. `style.rs` — the artist's figure. `world.rs` — the snapshot.
-- `kernel.rs` — timers and work counters, empty unless feature `timing`; feature `tracy` opens zones. `tracy-client`/`tracy-client-sys` are pinned to the Tracy GUI they speak to (0.14.0).
+- `kernel.rs` — timers and work counters, empty unless feature `timing`; feature `tracy` opens zones. `tracy-client`/`tracy-client-sys` are pinned to the Tracy GUI they speak to (0.15.0).
 - `lib.rs` — `PLANNER_VERSION`.
 
 ## Known limits (do not rediscover)

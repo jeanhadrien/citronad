@@ -6,11 +6,11 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::resource::IsResource;
 
 /// The type names of the resources in `world`, sorted. (Non-send resources
-/// have no iterator in Bevy 0.19 and are not listed; the game inserts none.)
+/// have no iterator in Bevy 0.20 and are not listed; the game inserts none.)
 pub(crate) fn resource_names(world: &World) -> BTreeSet<String> {
     world
         .iter_resources()
-        .map(|(info, _)| info.name().to_string())
+        .map(|(_, info, _)| info.name().to_string())
         .collect()
 }
 

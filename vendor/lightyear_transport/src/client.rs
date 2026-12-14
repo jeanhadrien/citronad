@@ -7,22 +7,22 @@ use lightyear_connection::client::Client;
 use lightyear_connection::direction::NetworkDirection;
 
 pub(crate) fn add_sender_channel<C: Channel>(
-    trigger: On<Insert, (Transport, Client)>,
+    trigger: On<Insert<(Transport, Client)>>,
     mut query: Query<&mut Transport, With<Client>>,
     registry: Res<ChannelRegistry>,
 ) {
     if let Ok(mut transport) = query.get_mut(trigger.entity) {
-        transport.add_sender_from_registry::<C>(&registry)
+        transport.add_channel_send_from_registry::<C>(&registry)
     }
 }
 
 pub(crate) fn add_receiver_channel<C: Channel>(
-    trigger: On<Insert, (Transport, Client)>,
+    trigger: On<Insert<(Transport, Client)>>,
     mut query: Query<&mut Transport, With<Client>>,
     registry: Res<ChannelRegistry>,
 ) {
     if let Ok(mut transport) = query.get_mut(trigger.entity) {
-        transport.add_receiver_from_registry::<C>(&registry)
+        transport.add_channel_receive_from_registry::<C>(&registry)
     }
 }
 

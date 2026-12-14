@@ -599,7 +599,9 @@ fn drive_voices(
         if playback.speed != speed {
             playback.speed = speed;
         }
-        if let Ok(mut node) = volumes.get_effect_mut(effects) {
+        // Not `get_effect_mut`: in bevy_seedling 0.9.0 it counts unmatched
+        // effects too, so a sample with several effects always errors.
+        if let Some(mut node) = volumes.iter_effects_mut(effects).matched().next() {
             set_volume(
                 &mut node,
                 if heard {
@@ -609,7 +611,7 @@ fn drive_voices(
                 },
             );
         }
-        if let Ok(mut node) = filters.get_effect_mut(effects)
+        if let Some(mut node) = filters.iter_effects_mut(effects).matched().next()
             && node.cutoff_hz != target.cutoff_hz
         {
             node.cutoff_hz = target.cutoff_hz;
