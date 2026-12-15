@@ -43,6 +43,8 @@ bevy = { workspace = true, features = [
     "bevy_pbr",
     "bevy_gizmos",
     "bevy_gizmos_render",
+    # The lightcycle model (`models/lightcycle.glb`).
+    "bevy_gltf",
 ] }
 bevy_egui = { workspace = true, features = ["render", "default_fonts", "manage_clipboard"] }
 serde.workspace = true

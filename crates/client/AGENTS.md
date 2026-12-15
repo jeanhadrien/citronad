@@ -79,7 +79,21 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
   the world, with a phase jump at each corner. Shader switches are uniform
   values (`TrailParams`), never shader defs; `trail::warm_pipelines` makes the
   main camera specialize both alpha modes at startup. Keep one `UV_0` layout on
-  every `wall` mesh, empty ones included.
+  every `wall` mesh, empty ones included; the same for `UV_1` (closeness to
+  the emitter, read by the trail shader's head fade and glow).
+- **Trail head and body poise** are drawing only: `render/poise.rs` (yaw lag,
+  lean) and `render/trail_head.rs` (the head bending into the body) never
+  feed back into the sim, hits, smoothing or the camera. The trail head reads
+  the body's poise of the same frame (`sync_trails` after `sync_riders`); the
+  look preview uses the same two modules.
+- **Rider model:** `assets/models/lightcycle.glb` is baked by
+  `just export-model` (`scripts/export_model.js`, Baku) from
+  `assets/lightcycle_volume.blend` at the repo root; never edit the .glb by
+  hand. Its frame is a contract with `render/rider.rs` (a test checks it):
+  unit length, nose tip on x = 0, body along -X, tyres on z = 0, Z up, no
+  glTF Y-up swap. The nose is drawn `anchor_offset` lengths ahead of the
+  drawn head. Every rider shares the model: `RiderShape` no longer changes the
+  body.
 - **Other riders** are step-interpolated. No client-side guesses about them
   without a netcode decision (`NETWORK.md`).
 - A held state (the brake) is a `PlayerInput` field; a one-shot player action

@@ -473,7 +473,7 @@ fn update_fog(
         visibility.extend(
             riders
                 .iter()
-                .filter(|(_, r, ..)| r.is_finite() && mask.touches(r.head, rider_look.rider_radius))
+                .filter(|(_, r, ..)| r.is_finite() && mask.touches(r.head, rider_look.reach()))
                 .map(|(e, ..)| e),
         );
     }
@@ -691,7 +691,6 @@ fn in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::RIDER_RADIUS;
 
     fn vertex(x: f32, y: f32, hit: Option<usize>) -> Vertex {
         Vertex {
@@ -797,7 +796,7 @@ mod tests {
 
     #[test]
     fn a_rider_is_seen_when_its_body_touches_the_mask() {
-        let r = RIDER_RADIUS;
+        let r = RiderLookParams::default().reach();
         let mut mask = Mask::new(CIRCLE_SIDES);
         // A cone wedge to the east, a circle to the west, a rectangle north.
         mask.fan(
@@ -830,7 +829,7 @@ mod tests {
     fn a_flat_triangle_covers_nothing() {
         let mut mask = Mask::new(CIRCLE_SIDES);
         mask.fan(Vec2::ZERO, [Vec2::ZERO, Vec2::ZERO]);
-        assert!(!mask.touches(Vec2::new(500.0, 500.0), RIDER_RADIUS));
+        assert!(!mask.touches(Vec2::new(500.0, 500.0), RiderLookParams::default().reach()));
     }
 
     #[test]

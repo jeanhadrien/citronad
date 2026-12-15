@@ -178,6 +178,27 @@ test-net *args:
 
 # --- tools -----------------------------------------------------------------
 
+# Bake the lightcycle (assets/lightcycle_volume.blend) into crates/client/assets/models/lightcycle.glb with Baku (`ba`)
+[group('tools')]
+[windows]
+export-model:
+    @$ba = (Get-Command ba -ErrorAction Ignore)?.Source ?? "$env:LOCALAPPDATA\baku\bin\ba.cmd"; \
+    New-Item -ItemType Directory -Force crates/client/assets/models | Out-Null; \
+    & $ba --session citronad-model-export script --timeout_ms 600000 --root '{{ justfile_directory() }}' scripts/export_model.js; \
+    $ok = $LASTEXITCODE; \
+    & $ba --session citronad-model-export session.shutdown | Out-Null; \
+    exit $ok
+
+# Bake the lightcycle (assets/lightcycle_volume.blend) into crates/client/assets/models/lightcycle.glb with Baku (`ba`)
+[group('tools')]
+[unix]
+export-model:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p crates/client/assets/models
+    trap 'ba --session citronad-model-export session.shutdown >/dev/null || true' EXIT
+    ba --session citronad-model-export script --timeout_ms 600000 --root "{{ justfile_directory() }}" scripts/export_model.js
+
 # Headless lab runner, release build (e.g. `just lab tournament crates/lab/suites/rounds4.toml --quick`)
 [group('tools')]
 lab *args:

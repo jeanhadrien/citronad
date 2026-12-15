@@ -187,6 +187,13 @@ checked.
 (Save tab); `just audio-placeholders` regenerates the placeholder files (needs ffmpeg).
 See `docs/to_handle/audio.md` (Dev loop).
 
+**Lightcycle model**: edit `assets/lightcycle_volume.blend` (object
+`Tron_Lightcycle_Monocoque`), then `just export-model` rewrites
+`crates/client/assets/models/lightcycle.glb`. Needs Baku (`ba` on PATH, or
+`%LOCALAPPDATA%\baku\bin\ba.cmd`). A running workbench client reloads the model.
+Size, anchor, yaw lag, lean and trail head bend: Client tab,
+`RiderLookParams`; trail head fade and glow: `TrailParams`.
+
 **Match tab** (the hosted match's physics, arena, turn timing, match rules, fog):
 `just client`, menu "Host a server", join it, F10, tab "Match". Editing the
 draft changes nothing by itself: **Apply at next break** proposes it to the

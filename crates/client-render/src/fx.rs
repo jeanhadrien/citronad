@@ -237,7 +237,7 @@ fn emit_fx(
         fx.max_particles = params.max_particles;
         fx.particles.truncate(params.max_particles);
     }
-    let radius = look.rider_radius;
+    let radius = look.reach();
     let dt = time.delta_secs().min(params.max_step_secs);
     for (entity, rendered, pose, profile, life, grinding, speed, standing) in &riders {
         let was_alive = fx.seen.insert(entity, life.alive);
@@ -351,7 +351,7 @@ mod tests {
             Color::WHITE,
             1.0,
             &p,
-            crate::player::RIDER_RADIUS,
+            crate::player::RiderLookParams::default().reach(),
         );
         assert_eq!(fx.particles.len(), DEREZ_STREAKS as usize + 1);
         for _ in 0..100 {
@@ -360,7 +360,7 @@ mod tests {
                 Color::WHITE,
                 2.0,
                 &p,
-                crate::player::RIDER_RADIUS,
+                crate::player::RiderLookParams::default().reach(),
             );
         }
         assert_eq!(fx.particles.len(), MAX_PARTICLES);

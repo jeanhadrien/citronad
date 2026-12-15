@@ -95,3 +95,12 @@ Spec: `docs/specs/gameplay/brake.md`.
 
 - AGREED: Direct UDP connect / hello timeout should report `"Incompatible game version"` even when Lightyear's own packet framing changes across versions (e.g. via the Lightyear-independent raw-UDP `probe` in `shared/src/probe.rs` + `server/src/probe.rs` when `SessionHello` times out or before dialing).
 - AGREED: Silence the Bevy 0.20 `Tonemapping::None` + `DebandDither::Enabled` warning by adding `DebandDither::Disabled` next to `Tonemapping::None` in `crates/client-render/src/camera.rs` and `crates/client-render/src/preview.rs`.
+
+## Lightcycle model & trail visual coherency
+
+- AGENT: Grinding / rubber yaw speed: `turn_yaw_rate` currently scales with world distance travelled, so yaw easing slows down when rubber pins displacement near zero; consider driving it from nominal speed instead.
+- AGENT: Short spawn trails: when `head_fade < 1` (opaque head), warping a trail shorter than `trail_blend_length` right after spawn can slightly slide the spawn origin; pin the first point if needed.
+- AGENT: Side-wall lean clamping: cap roll away from nearby walls while grinding so the bike never leans into a wall.
+- AGREED: Dead UI control in Look menu (`crates/client-ui/src/menu/rider.rs:106-115`): `"CHASSIS SHAPE"` still renders 6 options that no longer change the bike (`lightcycle.glb`). Hide or remove it until we decide on model variants or an in-client procedural bike builder.
+- AGENT: Polish ideas for later: custom rider shader (`Material`), flat blob shadow under the bike (yaw-only, not lean), orientation-based wall brightness contrast (~30% X vs Y), and camera coupling to smoothed visual yaw/roll.
+- AGENT: Asset hygiene: trim `lightcycle.glb` vertex count (~11k verts currently) via Blender's `Skin Roundness` / `Wheel Segments` sliders once the silhouette is finalized.

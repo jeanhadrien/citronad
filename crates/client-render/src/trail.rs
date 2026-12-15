@@ -1,5 +1,6 @@
 //! The trail material: the rider's color lit by the scene, a little see-through,
-//! a lighter top and diagonal stripes on the sides (`trail.wesl`). A
+//! a lighter top and diagonal stripes on the sides, fading and whitening toward
+//! the emitter (`UV_1`, `trail_head`) (`trail.wesl`). A
 //! `StandardMaterial` extended with the numbers of [`TrailParams`]; one
 //! instance per trail.
 
@@ -30,6 +31,11 @@ pub const STRIPE_DUTY: f32 = 0.008;
 pub const STRIPE_ANGLE_DEG: f32 = 37.0;
 /// Camera distance where the stripes are gone; they fade from half of it.
 pub const STRIPE_FADE_DIST: f32 = 3000.0;
+/// How much a trail fades out toward its emitter (`trail_head`): its opacity
+/// is scaled by `1 - head_fade * r^2`, `r` 1 on the head. Blended trails only.
+pub const HEAD_FADE: f32 = 1.0;
+/// How much a trail turns white toward its emitter: `head_glow * r^2`.
+pub const HEAD_GLOW: f32 = 1.0;
 
 /// The trail look's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
@@ -48,6 +54,10 @@ pub struct TrailParams {
     pub stripe_angle_deg: f32,
     #[reflect(@50.0..=3000.0)]
     pub stripe_fade_dist: f32,
+    #[reflect(@0.0..=1.0)]
+    pub head_fade: f32,
+    #[reflect(@0.0..=2.0)]
+    pub head_glow: f32,
 }
 
 impl Default for TrailParams {
@@ -60,11 +70,13 @@ impl Default for TrailParams {
             stripe_duty: STRIPE_DUTY,
             stripe_angle_deg: STRIPE_ANGLE_DEG,
             stripe_fade_dist: STRIPE_FADE_DIST,
+            head_fade: HEAD_FADE,
+            head_glow: HEAD_GLOW,
         }
     }
 }
 
-/// What `trail.wesl` reads: two `Vec4`s (WebGL2 wants 16-byte multiples).
+/// What `trail.wesl` reads: `Vec4`s (WebGL2 wants 16-byte multiples).
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, PartialEq)]
 pub struct TrailExt {
     /// Top lighten, stripe lighten, stripe fade distance, stripe duty.
@@ -73,6 +85,9 @@ pub struct TrailExt {
     /// Stripe period, length shift per unit of height.
     #[uniform(100)]
     stripe: Vec4,
+    /// Head fade, head glow.
+    #[uniform(100)]
+    head: Vec4,
 }
 
 impl MaterialExtension for TrailExt {
@@ -133,6 +148,7 @@ pub fn material(color: Color, p: &TrailParams) -> TrailMaterial {
                 0.0,
                 0.0,
             ),
+            head: Vec4::new(p.head_fade, p.head_glow, 0.0, 0.0),
         },
     }
 }

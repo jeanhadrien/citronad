@@ -10,11 +10,13 @@ pub mod fog;
 pub mod fx;
 pub mod light;
 pub mod player;
+pub mod poise;
 pub mod preview;
 pub mod rider;
 pub mod smooth;
 pub mod spectate;
 pub mod trail;
+pub(crate) mod trail_head;
 pub(crate) mod wall;
 pub mod zone;
 

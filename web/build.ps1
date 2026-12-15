@@ -7,7 +7,7 @@
   1. cargo build --profile $CargoProfile --target wasm32-unknown-unknown
   2. wasm-bindgen --target web   (CLI version must equal the wasm-bindgen crate in Cargo.lock)
   3. wasm-opt -O3                (only with -WasmOpt; see web/README.md)
-  4. copy web/index.html and the assets (crates/client/assets: audio, fonts, ui)
+  4. copy web/index.html and the assets (crates/client/assets: audio, fonts, ui, models)
 
   One-time setup:
     rustup target add wasm32-unknown-unknown
@@ -58,6 +58,7 @@ New-Item -ItemType Directory (Join-Path $dist 'assets') | Out-Null
 Copy-Item (Join-Path $root 'crates/client/assets/audio') (Join-Path $dist 'assets') -Recurse
 Copy-Item (Join-Path $root 'crates/client/assets/fonts') (Join-Path $dist 'assets') -Recurse
 Copy-Item (Join-Path $root 'crates/client/assets/ui') (Join-Path $dist 'assets') -Recurse
+Copy-Item (Join-Path $root 'crates/client/assets/models') (Join-Path $dist 'assets') -Recurse
 $cname = Join-Path $PSScriptRoot 'CNAME'
 if (Test-Path $cname) { Copy-Item $cname $dist }
 $size = (Get-Item $wasm).Length

@@ -223,7 +223,8 @@ fn main() {
         Update,
         (
             render::draw_bot_debug,
-            render::sync_trails,
+            // A trail's head bends into its body as placed this frame.
+            render::sync_trails.after(render::sync_riders),
             render::sync_riders,
             render::follow_player,
             // The tags follow this frame's camera and drawn heads.

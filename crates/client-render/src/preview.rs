@@ -1,4 +1,4 @@
-//! Look screen 3D preview: a rider shape and short trail riding a figure eight
+//! Look screen 3D preview: a lightcycle and short trail riding a figure eight
 //! in its own camera viewport over the hole left by the Look menu screen.
 
 use bevy::camera::visibility::RenderLayers;
@@ -8,9 +8,10 @@ use bevy::prelude::*;
 
 use super::camera::{CameraParams, projection};
 use super::player::RiderLookParams;
+use super::poise::Poise;
 use super::rider::{self, RiderMeshes};
 use super::trail::{self, TrailMaterial, TrailParams};
-use super::wall;
+use super::{trail_head, wall};
 use client_core::look::Look;
 use client_core::play::LookPreviewViewport;
 use client_core::theme::Rgb;
@@ -20,8 +21,9 @@ use client_core::ui::{LOOK_LAYER, LookPreviewSet, PreviewParams, UiCamera};
 /// exist while [`LookPreviewViewport`] carries a non-empty rect.
 #[derive(Component)]
 struct LookPreview;
+/// The preview's body, sitting as a rider's does (`poise`).
 #[derive(Component)]
-struct PreviewRider;
+struct PreviewRider(Poise);
 #[derive(Component)]
 struct PreviewTrail;
 
@@ -47,6 +49,7 @@ fn look_preview_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut trails: ResMut<Assets<TrailMaterial>>,
     style: Res<TrailParams>,
+    rider_meshes: Res<RiderMeshes>,
     mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), With<LookPreview>>,
     preview: Query<Entity, With<LookPreview>>,
 ) {
@@ -110,8 +113,8 @@ fn look_preview_scene(
     ));
     commands.spawn((
         LookPreview,
-        PreviewRider,
-        Mesh3d(Handle::default()),
+        PreviewRider(Poise::new()),
+        Mesh3d(rider_meshes.lightcycle.clone()),
         MeshMaterial3d(materials.add(StandardMaterial {
             perceptual_roughness: 1.0,
             reflectance: 0.0,
@@ -128,13 +131,13 @@ fn look_preview_scene(
     ));
 }
 
-/// The moving preview: the chosen shape on a short trail, in the preview's
-/// own frame (origin at the window centre, world units).
+/// The moving preview: a lightcycle in the chosen colour leaning through its
+/// curves on a short trail bending into it, as in a game, in the preview's own
+/// frame (origin at the window centre, world units).
 fn animate_look_preview(
     look: Res<Look>,
     params: Res<PreviewParams>,
     rider_look: Res<RiderLookParams>,
-    shapes: Res<RiderMeshes>,
     time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -143,18 +146,18 @@ fn animate_look_preview(
     cameras: Query<&Camera, With<LookPreview>>,
     mut rider: Query<
         (
-            &mut Mesh3d,
+            &mut PreviewRider,
             &MeshMaterial3d<StandardMaterial>,
             &mut Transform,
         ),
-        (With<PreviewRider>, Without<PreviewTrail>),
+        Without<PreviewTrail>,
     >,
     trail: Query<
         (&Mesh3d, &MeshMaterial3d<TrailMaterial>),
         (With<PreviewTrail>, Without<PreviewRider>),
     >,
 ) {
-    let (Ok(camera), Ok((mut mesh, material, mut at)), Ok((trail_mesh, trail_material))) =
+    let (Ok(camera), Ok((mut body, material, mut at)), Ok((trail_mesh, trail_material))) =
         (cameras.single(), rider.single_mut(), trail.single())
     else {
         return;
@@ -167,21 +170,28 @@ fn animate_look_preview(
     let color = Rgb::from_u32(look.color).bevy();
     let t = time.elapsed_secs();
 
-    let shape = shapes.get(look.shape);
-    if mesh.0 != *shape {
-        mesh.0 = shape.clone();
-    }
     rider::recolor(&mut materials, &material.0, color);
     let (position, heading) = preview_pose(t, r);
-    *at = rider::placed(position, heading, &rider_look);
+    let poise = &mut body.0;
+    poise.step(position, heading, time.delta_secs(), &rider_look);
+    *at = poise.placed(position, &rider_look);
 
     trail::restyle(&mut trails, &trail_material.0, color, &style);
     let mut boxes = wall::Boxes::default();
-    boxes.polyline(
-        (0..params.preview_trail_points)
-            .map(|k| preview_pose(t - k as f32 * params.preview_trail_step, r).0),
+    // Tail first, head last, as a rider's trail.
+    let points: Vec<Vec2> = (0..params.preview_trail_points)
+        .rev()
+        .map(|k| preview_pose(t - k as f32 * params.preview_trail_step, r).0)
+        .collect();
+    let head = trail_head::Head {
+        at: position,
+        dir: poise.dir(),
+        lean: poise.lean,
+        amount: 1.0,
+    };
+    boxes.sections(
+        &trail_head::sections(&points, head, &rider_look),
         0.0,
-        rider_look.trail_height,
         rider_look.trail_thickness,
     );
     if let Some(mut mesh) = meshes.get_mut(&trail_mesh.0) {
