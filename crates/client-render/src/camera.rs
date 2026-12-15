@@ -12,9 +12,9 @@ use super::spectate::Spectator;
 use client_core::ui::UiCamera;
 
 /// World units visible vertically at the focus point at low speed (`SPEED_MIN`).
-const VIEW_HEIGHT: f32 = 200.0;
+const VIEW_HEIGHT: f32 = 150.0;
 /// World units visible vertically at the focus point at high speed (`SPEED_MAX`).
-const VIEW_HEIGHT_MAX: f32 = 420.0;
+const VIEW_HEIGHT_MAX: f32 = 650.0;
 /// Angle of the view from straight down at low speed, in degrees (0 = top-down).
 const PITCH_DEG: f32 = 35.0;
 /// Angle of the view from straight down at high speed, in degrees.
@@ -26,7 +26,7 @@ const SPEED_MAX: f32 = 450.0;
 /// Time constant of the camera's speed smoothing (height and pitch).
 const SPEED_SMOOTH_SECS: f32 = 0.5;
 /// Vertical field of view, in degrees.
-const FOV_DEG: f32 = 63.0;
+const FOV_DEG: f32 = 75.0;
 /// Far plane: the tilted view sees past the arena's edge, and the camera
 /// stands about a view height away.
 const CAMERA_FAR: f32 = 20_000.0;

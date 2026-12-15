@@ -15,7 +15,7 @@ use client_core::theme::Theme;
 
 /// Length of a lightcycle, nose to tail, in world units. The model is about
 /// half as tall, so its top sits near a trail's.
-pub(crate) const RIDER_LENGTH: f32 = 20.0;
+pub(crate) const RIDER_LENGTH: f32 = 16.0;
 /// How far the nose sits ahead of the rendered head, in rider lengths: the
 /// body turns about the head, about a quarter of the way back from the nose.
 const ANCHOR_OFFSET: f32 = 0.26;
@@ -24,7 +24,7 @@ const ANCHOR_OFFSET: f32 = 0.26;
 const TURN_MAX_LAG_DEG: f32 = 53.0;
 /// How fast the drawn yaw closes on the sim heading: the share of the lag
 /// left after a world unit of travel is `exp(-rate)`.
-const TURN_YAW_RATE: f32 = 0.15;
+const TURN_YAW_RATE: f32 = 0.2;
 /// The most a body leans into a turn, in degrees.
 const LEAN_MAX_DEG: f32 = 27.0;
 /// Lean speed (rad/s) a turn of one radian kicks in.
