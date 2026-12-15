@@ -326,7 +326,8 @@ fn update_own_riders(
 
         let teleported = life.0 != own.life.0
             && rendered.head.distance(pose.pos_f32()) > params.teleport_distance;
-        if own.life != life || !alive {
+        // Still on its anchor: just placed, maybe in the same frame as a retire.
+        if own.life != life || !alive || trail.0 == [position] {
             *own = OwnRider::new(pose.pos_f32(), life);
             own.teleported = teleported;
             snap_rendered(&mut rendered, trail, position, cap);
@@ -374,7 +375,8 @@ fn update_stepped_riders(
             ));
             continue;
         };
-        if stepped.life != life || !alive {
+        // Still on its anchor: just placed, maybe in the same frame as a retire.
+        if stepped.life != life || !alive || trail.0 == [position] {
             *stepped = Stepped {
                 tick: TickLerp::at(pose.pos_f32()),
                 life,
@@ -610,6 +612,34 @@ mod tests {
             .insert((Pose::new(spot, Vec2::X), Trail::new(spot)));
         world.run_system_once(update_stepped_riders).unwrap();
         assert_eq!(rendered(&world).0, spot.as_vec2());
+    }
+
+    /// A round's retire and placement in one frame: the rider never looks
+    /// dead, yet it is drawn on its spawn, not between it and its old head.
+    #[test]
+    fn a_placement_in_the_frame_of_a_retire_draws_the_rider_on_its_spawn() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(Time::<Fixed>::default());
+        let (old, spot) = (DVec2::new(100.0, 50.0), DVec2::new(130.0, 50.0));
+        let bot = world
+            .spawn((
+                Player,
+                Pose::new(old, Vec2::X),
+                Trail::new(old - DVec2::X * 40.0),
+                Life::living(None),
+            ))
+            .id();
+        world.run_system_once(update_stepped_riders).unwrap();
+        world.run_system_once(remember_tick_start).unwrap();
+        world
+            .entity_mut(bot)
+            .insert((Pose::new(spot, Vec2::Y), Trail::new(spot)));
+        world.run_system_once(record_tick).unwrap();
+        world.run_system_once(update_stepped_riders).unwrap();
+        let rendered = world.get::<Rendered>(bot).unwrap();
+        assert_eq!(rendered.head, spot.as_vec2());
+        assert!(rendered.trail.iter().all(|&p| p == rendered.head));
     }
 
     #[test]

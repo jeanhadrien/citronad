@@ -354,6 +354,10 @@ pub fn sync_riders(
         // Dead, the body keeps its last poise and starts over when it is back.
         let pose_of = |poise: &mut Poise| {
             if life.alive {
+                // Placed and not moved yet (a countdown): no turn to sweep or lean into.
+                if rendered.trail.iter().all(|&p| p == rendered.head) {
+                    poise.reset();
+                }
                 poise.step(rendered.head, heading, time.delta_secs(), &look);
             } else {
                 poise.reset();
