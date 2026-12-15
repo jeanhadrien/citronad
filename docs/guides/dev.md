@@ -41,6 +41,13 @@ If a running game locks `target\debug\*.exe` ("Access is denied"), `cargo check`
 `clippy` and `cargo test` for library crates still work; only linking the
 binaries fails.
 
+If you use sccache (a `rustc-wrapper` in your own `~/.cargo/config.toml`; the
+repo does not set one), use version 0.20 or newer. Since Cargo 1.100, rustc
+gets one `-L dependency=` path per dependency, and sccache 0.17 to 0.19 start
+rustc with that whole line instead of an argument file: builds of crates with
+many dependencies (`bevy_internal`, `web-sys`) stop with `The filename or
+extension is too long. (os error 206)`. Update with `cargo install --locked sccache`.
+
 ### Watch loop (bacon)
 
 `bacon` re-runs a job on save and shows the errors in place. Jobs live in

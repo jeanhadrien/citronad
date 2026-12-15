@@ -3147,6 +3147,7 @@ name = "citronad-nettest"
 version = "0.0.16"
 dependencies = [
  "bevy",
+ "bevy_replicon",
  "citronad-bots",
  "citronad-client-core",
  "citronad-client-session",

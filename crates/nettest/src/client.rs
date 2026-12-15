@@ -349,6 +349,39 @@ impl TestClient {
             .map(|(_, trail)| trail.clone())
     }
 
+    /// Riders whose `Trail` diffs reached this client but wait in Lightyear's
+    /// `HistoryDiffReceiver` for a base they cannot find. Empty on a settled link.
+    pub fn stuck_trail_diffs(&mut self) -> Vec<String> {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(Entity, &PlayerId), With<Player>>();
+        let riders: Vec<(Entity, String)> = query
+            .iter(world)
+            .map(|(rider, id)| (rider, id.0.clone()))
+            .collect();
+        let Some(storage) = world.get_resource::<bevy_replicon::prelude::ReplicationStorage>()
+        else {
+            return Vec::new();
+        };
+        riders
+            .into_iter()
+            .filter(|(rider, _)| {
+                storage
+                    .get::<HistoryDiffReceiver<shared::Trail>>(*rider)
+                    .is_some_and(HistoryDiffReceiver::has_pending_diffs)
+            })
+            .map(|(_, id)| id)
+            .collect()
+    }
+
+    /// The last server tick Lightyear's rollback check consumed, if any.
+    pub fn rollback_watermark(&self) -> Option<u32> {
+        self.app
+            .world()
+            .resource::<StateRollbackMetadata>()
+            .last_processed_confirmed_tick()
+            .map(|tick| tick.0)
+    }
+
     /// This client's entity for the rider `player_id`.
     pub fn rider_entity(&mut self, player_id: &str) -> Option<Entity> {
         let world = self.app.world_mut();

@@ -90,3 +90,8 @@ Spec: `docs/specs/gameplay/brake.md`.
 ## Spectator mode
 
 - AGENT: A true spectator that joins without a rider needs a protocol change (admission without spawning, capacity rules). Decide whether it is wanted.
+
+## Bevy 0.20 / Lightyear 0.31: follow-ups
+
+- AGREED: Direct UDP connect / hello timeout should report `"Incompatible game version"` even when Lightyear's own packet framing changes across versions (e.g. via the Lightyear-independent raw-UDP `probe` in `shared/src/probe.rs` + `server/src/probe.rs` when `SessionHello` times out or before dialing).
+- AGREED: Silence the Bevy 0.20 `Tonemapping::None` + `DebandDither::Enabled` warning by adding `DebandDither::Disabled` next to `Tonemapping::None` in `crates/client-render/src/camera.rs` and `crates/client-render/src/preview.rs`.

@@ -48,7 +48,7 @@ client: native and wasm, flushed by the caller, JSON).
 
 - `cargo nextest run -p citronad-telemetry --features otlp,pull`.
 - wasm: `cargo check -p citronad-telemetry --target wasm32-unknown-unknown`
-  with and without `--features pull` (with `RUSTC_WRAPPER` empty on Windows:
-  sccache fails there).
+  with and without `--features pull` (on Windows, sccache before 0.20 fails
+  there: `docs/guides/dev.md`).
 - End to end: the server with `OTEL_EXPORTER_OTLP_ENDPOINT` set; the client
   path headless with `cargo run -p citronad-client --example export_smoke`.

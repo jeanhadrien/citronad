@@ -1297,11 +1297,18 @@ pub fn quit_when_ready(
 /// another link. That includes replicon leaving `ClientState::Connected`: a
 /// link dialled before it does keeps the last link's mutate ticks (Lightyear
 /// moves the state only while no receiver is connected).
+///
+/// Going `Offline` also forgets the rollback watermark (the last server tick
+/// the rollback check consumed). Lightyear keeps it in a global resource and
+/// resets it only when it notices the topology change; the next server may
+/// count its ticks from a lower start, and a stale watermark would skip its
+/// rollback checks until it caught up.
 pub fn finish_disconnect(
     mut session: ResMut<Session>,
     clients: Query<Has<Disconnected>, With<Client>>,
     replicated: Query<(), With<Replicated>>,
     replicon: Option<Res<bevy::state::state::State<bevy_replicon::prelude::ClientState>>>,
+    rollback: Option<ResMut<StateRollbackMetadata>>,
     mut pending: ResMut<PendingInput>,
     mut lifecycle: ResMut<InputLifecycle>,
     mut respawn: ResMut<RespawnUi>,
@@ -1328,6 +1335,9 @@ pub fn finish_disconnect(
     *turn_seq = TurnSeq::default();
     *turn_acks = TurnAckState::default();
     *outbox = TurnOutbox::default();
+    if let Some(mut rollback) = rollback {
+        *rollback = StateRollbackMetadata::default();
+    }
     session.state = State::Offline { refusal };
     if let Some((hz, redial)) = session.rejoin.take() {
         commands.queue(move |world: &mut World| rejoin(world, hz, redial));

@@ -18,6 +18,8 @@ bevy.workspace = true
 glam.workspace = true
 lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "webtransport"] }
 lightyear_transport.workspace = true
+# `ReplicationStorage`, where Lightyear keeps each entity's diff receivers.
+bevy_replicon.workspace = true
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 

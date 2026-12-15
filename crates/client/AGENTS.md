@@ -134,5 +134,5 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
 - `crates/client-session/tests/local_tutorial.rs` plays every shipped step's `solution` through real
   key presses, and a short practice match, headlessly. What an online client observes is
   tested through `nettest`.
-- Wasm: `web/build.ps1` / `web/build.sh`. Known gap: the wasm check fails
-  under sccache on Windows (command line too long). Say so rather than skip silently.
+- Wasm: `web/build.ps1` / `web/build.sh`. On Windows, sccache before 0.20
+  fails it (command line too long, `docs/guides/dev.md`). Say so rather than skip silently.

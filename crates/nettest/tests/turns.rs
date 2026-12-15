@@ -404,6 +404,91 @@ fn a_rejected_turn_leaves_no_ghost_corner_on_any_client() {
     }
 }
 
+/// The opponent turns a few times; the observer must end with the server's
+/// exact corners and no trail diff left waiting for a base.
+fn observer_follows_opponent_turns(net: &mut Net, observer: usize, opponent: usize, id: &str) {
+    let first = net.clients[opponent].tick() + 30;
+    staircase(&mut net.clients[opponent], first, 4, 40);
+    finish_script(net, opponent);
+    let server = net.server.trail_of(id).expect("server trail");
+    assert!(server.0.len() > 2, "the opponent turned: {server:?}");
+    let settled = net.run_until(Duration::from_secs(5), |net| {
+        let client = &mut net.clients[observer];
+        client.trail_of(id).as_ref() == Some(&server) && client.stuck_trail_diffs().is_empty()
+    });
+    let client = &mut net.clients[observer];
+    assert!(
+        settled,
+        "observer sees {:?} (stuck diffs on {:?}), server has {server:?}",
+        client.trail_of(id),
+        client.stuck_trail_diffs()
+    );
+}
+
+/// Disconnect `client` and wait until both ends have let go of it.
+fn leave(net: &mut Net, client: usize) {
+    net.clients[client].disconnect();
+    let offline = net.run_until(Duration::from_secs(10), |net| {
+        net.clients[client].phase() == citronad_client_session::connection::ConnectionPhase::Offline
+    });
+    assert!(offline, "client finished disconnecting");
+    let left = net.run_until(Duration::from_secs(5), |net| {
+        net.server.player_ids().len() + 1 == net.clients.len()
+    });
+    assert!(left, "server dropped the rider");
+}
+
+/// A client that leaves and joins again keeps following an opponent's trail
+/// corner for corner: on the same server, and on a fresh server whose ticks
+/// start far below the last one's. Diff receivers and the rollback watermark
+/// (the last server tick the rollback check consumed) belong to one session;
+/// a stale watermark would prune the new session's trail history and leave its
+/// diffs waiting forever.
+#[test]
+fn rejoin_keeps_opponent_trail_corners() {
+    /// Server ticks the first server runs before the rejoins: more than the
+    /// fresh server reaches in the whole last phase.
+    const AGED_TICK: u32 = 900;
+    let _guard = serial();
+    let mut net = Net::new(Impairment::new(2, 0, 0.0));
+    let observer = net.add_client_with("Observer", |_| {});
+    let opponent = net.add_client_with("Opponent", |_| {});
+    net.join_and_settle();
+    while net.server.tick() < AGED_TICK {
+        // Back to the lanes before anyone reaches a wall.
+        net.join_and_settle();
+    }
+    let ids = net.join_and_settle();
+    observer_follows_opponent_turns(&mut net, observer, opponent, &ids[opponent]);
+
+    // Same server, new session.
+    leave(&mut net, observer);
+    let port = net.port();
+    net.clients[observer].connect_as(port, "Observer");
+    let ids = net.join_and_settle();
+    observer_follows_opponent_turns(&mut net, observer, opponent, &ids[opponent]);
+
+    // The same client app on a fresh server, which counts from zero.
+    let watermark = net.clients[observer]
+        .rollback_watermark()
+        .expect("the rollback check ran");
+    leave(&mut net, observer);
+    let client = net.clients.remove(observer);
+    drop(net);
+    let mut net = Net::new(Impairment::new(2, 0, 0.0));
+    net.clients.push(client);
+    let port = net.port();
+    net.clients[0].connect_as(port, "Observer");
+    let opponent = net.add_client_with("Opponent", |_| {});
+    let ids = net.join_and_settle();
+    observer_follows_opponent_turns(&mut net, 0, opponent, &ids[opponent]);
+    assert!(
+        net.server.tick() < watermark,
+        "the fresh server stayed below the old watermark ({} >= {watermark})",
+        net.server.tick()
+    );
+}
+
 #[test]
 fn respawn_and_reconnect_never_leak_turns() {
     let _guard = serial();
