@@ -7,10 +7,17 @@ use shared::{BotDebug, Life, Profile};
 
 use client_core::play::{
     CameraFocus, DebugBot, DebugOverlay, GameView, LocalPlayer, MenuState, Rendered, debug_anchor,
-    mode_name, select_debug_bot,
+    goal_label, mode_name, select_debug_bot, shown_name,
 };
+use client_core::ui::UiCamera;
 
-/// Right-side egui panel for the selected debug bot. Hidden while the menu is
+/// How high above the plane a goal label's anchor is, in world units, and the
+/// gap over it in points (clears the name tag).
+const LABEL_LIFT: f32 = 24.0;
+const LABEL_GAP: f32 = 22.0;
+
+/// Every debug bot's goal above it, and the right-side egui panel for the
+/// selected one. Hidden while the menu is
 /// open (same rule as the HUD); shows "no debug data" when absent.
 // Bevy injects each resource as its own parameter; the count is structural.
 pub fn debug_panel_ui(
@@ -21,6 +28,8 @@ pub fn debug_panel_ui(
     locals: Query<&Rendered, LocalPlayer>,
     bots: Query<(Entity, &Rendered, &BotDebug, &Profile, &Life), DebugBot>,
     camera: Res<CameraFocus>,
+    world_camera: Query<(&Camera, &Transform), (With<Camera3d>, Without<UiCamera>)>,
+    profiles: Query<&Profile>,
 ) {
     if !overlay.enabled || menu.open || !view.live() {
         return;
@@ -28,6 +37,32 @@ pub fn debug_panel_ui(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let goal_of = |dbg: &BotDebug| {
+        let target = dbg.goal_target.and_then(|e| profiles.get(e).ok());
+        goal_label(dbg.goal, dbg.phase, target.map(shown_name))
+    };
+    if let Ok((cam, cam_at)) = world_camera.single() {
+        let cam_global = GlobalTransform::from(*cam_at);
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Background,
+            "bot_goal_labels".into(),
+        ));
+        for (_, rendered, dbg, _, life) in &bots {
+            if !life.alive || !rendered.is_finite() {
+                continue;
+            }
+            let head = rendered.head.extend(LABEL_LIFT);
+            if let Ok(at) = cam.world_to_viewport(&cam_global, head) {
+                painter.text(
+                    egui::pos2(at.x, at.y - LABEL_GAP),
+                    egui::Align2::CENTER_BOTTOM,
+                    goal_of(dbg),
+                    egui::FontId::monospace(11.0),
+                    egui::Color32::YELLOW,
+                );
+            }
+        }
+    }
     let anchor = debug_anchor(&locals, *camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
@@ -56,6 +91,7 @@ pub fn debug_panel_ui(
                             .size(14.0)
                             .strong(),
                     );
+                    ui.label(goal_of(dbg));
                     ui.label(format!("mode {}", mode_name(dbg.mode)));
                     let winner = dbg.winner();
                     for (i, label) in ["H", "L", "R"].iter().enumerate() {

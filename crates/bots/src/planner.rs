@@ -141,6 +141,9 @@ pub struct Report {
     /// The goal that steered, and how far along it the bot is.
     pub goal: Goal,
     pub phase: Phase,
+    /// The opponent the goal itself is about (a guard's intruder), which may
+    /// not be the one under pressure.
+    pub goal_target: Option<u64>,
 }
 
 /// The chosen maneuver and why.
@@ -361,6 +364,7 @@ pub fn plan(
             target: target.or(cx.guide.target()),
             goal: params.goal,
             phase: cx.guide.phase(),
+            goal_target: cx.guide.target(),
         },
     }
 }
@@ -415,6 +419,7 @@ pub fn reflex(
             target: None,
             goal: params.goal,
             phase: cx.guide.phase(),
+            goal_target: cx.guide.target(),
         },
     })
 }

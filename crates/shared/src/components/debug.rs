@@ -26,6 +26,22 @@ pub const ACTION_HOLD: u8 = 0;
 pub const ACTION_LEFT: u8 = 1;
 pub const ACTION_RIGHT: u8 = 2;
 
+/// Steering goal ids (mirror `bots::intent::Goal`).
+pub const GOAL_FIGHT: u8 = 0;
+pub const GOAL_DRAW: u8 = 1;
+pub const GOAL_HOLD: u8 = 2;
+pub const GOAL_GUARD: u8 = 3;
+pub const GOAL_BREACH: u8 = 4;
+
+/// Goal phase ids (mirror `bots::intent::Phase`).
+pub const PHASE_NONE: u8 = 0;
+pub const PHASE_APPROACH: u8 = 1;
+pub const PHASE_KEEP: u8 = 2;
+pub const PHASE_PATROL: u8 = 3;
+pub const PHASE_INTERCEPT: u8 = 4;
+pub const PHASE_DEFEND: u8 = 5;
+pub const PHASE_CONQUER: u8 = 6;
+
 /// Per-bot decision snapshot. Plain data: no logic, validated by the writer.
 #[derive(Component, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct BotDebug {
@@ -59,6 +75,13 @@ pub struct BotDebug {
     pub rays: [f32; 8],
     /// `FLAG_*` bits for head-on / converging geometry.
     pub flags: u8,
+    /// The goal that steered (`GOAL_*`) and how far along it is (`PHASE_*`).
+    /// A team coach's role shows as its goal.
+    pub goal: u8,
+    pub phase: u8,
+    /// The rider the goal is about: a guard's intruder, a fighter's prey.
+    #[entities]
+    pub goal_target: Option<Entity>,
 }
 
 impl Default for BotDebug {
@@ -80,6 +103,9 @@ impl Default for BotDebug {
             foe_dir: Vec2::ZERO,
             rays: [f32::INFINITY; 8],
             flags: 0,
+            goal: GOAL_FIGHT,
+            phase: PHASE_NONE,
+            goal_target: None,
         }
     }
 }

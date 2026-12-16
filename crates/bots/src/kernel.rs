@@ -33,6 +33,8 @@ pub enum Kernel {
     Snapshot,
     /// `strategy::Map::build`: the strategic map.
     Strategy,
+    /// `Space::distances`: the way to a zone goal's place.
+    Field,
     /// One rollout step: the legs of the stepped trails.
     StepLegs,
     /// One rollout step: what each rider senses.
@@ -55,7 +57,7 @@ pub enum Kernel {
 
 /// Number of counters.
 #[cfg(feature = "timing")]
-const KERNELS: usize = 22;
+const KERNELS: usize = 23;
 
 impl Kernel {
     #[cfg(feature = "timing")]
@@ -71,6 +73,7 @@ impl Kernel {
         Self::Room,
         Self::Snapshot,
         Self::Strategy,
+        Self::Field,
         Self::StepLegs,
         Self::StepSense,
         Self::StepPhysics,
@@ -197,6 +200,7 @@ fn zone(kernel: Kernel) -> Option<tracy_client::Span> {
         Kernel::Room => "bots::room",
         Kernel::Snapshot => "bots::snapshot",
         Kernel::Strategy => "bots::strategy",
+        Kernel::Field => "bots::field",
         _ => return None,
     };
     tracy_client::Client::running()

@@ -127,6 +127,7 @@ pub fn draw_bot_debug(
     locals: Query<&Rendered, LocalPlayer>,
     bots: Query<(Entity, &Rendered, &Pose, &BotDebug, &Life), DebugBot>,
     camera: Res<CameraFocus>,
+    riders: Query<&Rendered>,
     mut gizmos: Gizmos<FogGizmos>,
 ) {
     if !overlay.enabled {
@@ -148,6 +149,10 @@ pub fn draw_bot_debug(
     draw_rays(&mut gizmos, pos.head, dir, dbg, params.ray_cap);
     draw_enemy_link(&mut gizmos, pos.head, dbg, params.foe_heading_len);
     draw_rings(&mut gizmos, pos.head, dbg, &params);
+    // Who the steering goal is about, which need not be the nearest foe.
+    if let Some(target) = dbg.goal_target.and_then(|e| riders.get(e).ok()) {
+        gizmos.line_2d(pos.head, target.head, Color::srgb(1.0, 0.2, 0.9));
+    }
     let secs = rate.as_deref().map_or(TICK_SECS, |rate| rate.tick_secs());
     let step = TickParams::from(&room_physics(&arena), secs).base_step;
     let size = room_arena(&sizes);

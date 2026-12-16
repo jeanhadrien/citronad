@@ -11,6 +11,7 @@ use shared::physics::{Segment, nearest};
 use shared::{BotDebug, FLAG_CONVERGING, FLAG_HEAD_ON, rotate_left, rotate_right};
 
 use bots::config::BotKnobs;
+use bots::intent::{Goal, Phase};
 use bots::plan::Action;
 use bots::planner::Report;
 use bots::world::{RiderSnapshot, WorldSnapshot};
@@ -88,6 +89,34 @@ pub fn build_debug(
         foe_dir,
         rays: rays(world, index),
         flags,
+        goal: goal_id(report.goal),
+        phase: phase_id(report.phase),
+        goal_target: report
+            .goal_target
+            .or(report.target.filter(|_| report.goal == Goal::Fight))
+            .and_then(Entity::try_from_bits),
+    }
+}
+
+fn goal_id(goal: Goal) -> u8 {
+    match goal {
+        Goal::Fight => shared::GOAL_FIGHT,
+        Goal::Draw => shared::GOAL_DRAW,
+        Goal::Hold => shared::GOAL_HOLD,
+        Goal::Guard => shared::GOAL_GUARD,
+        Goal::Breach => shared::GOAL_BREACH,
+    }
+}
+
+fn phase_id(phase: Phase) -> u8 {
+    match phase {
+        Phase::None => shared::PHASE_NONE,
+        Phase::Approach => shared::PHASE_APPROACH,
+        Phase::Keep => shared::PHASE_KEEP,
+        Phase::Patrol => shared::PHASE_PATROL,
+        Phase::Intercept => shared::PHASE_INTERCEPT,
+        Phase::Defend => shared::PHASE_DEFEND,
+        Phase::Conquer => shared::PHASE_CONQUER,
     }
 }
 

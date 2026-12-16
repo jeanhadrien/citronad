@@ -599,6 +599,33 @@ pub fn mode_name(mode: u8) -> &'static str {
     }
 }
 
+/// What a bot is after, as the debug overlay reads it: `BREACH · inside`,
+/// `GUARD · intercept Ghost`. `target` is the name of its `goal_target`.
+pub fn goal_label(goal: u8, phase: u8, target: Option<&str>) -> String {
+    let goal = match goal {
+        shared::GOAL_FIGHT => "FIGHT",
+        shared::GOAL_DRAW => "DRAW",
+        shared::GOAL_HOLD => "HOLD",
+        shared::GOAL_GUARD => "GUARD",
+        shared::GOAL_BREACH => "BREACH",
+        _ => "?",
+    };
+    let phase = match phase {
+        shared::PHASE_APPROACH => Some("approach"),
+        shared::PHASE_KEEP | shared::PHASE_CONQUER => Some("inside"),
+        shared::PHASE_PATROL => Some("patrol"),
+        shared::PHASE_INTERCEPT => Some("intercept"),
+        shared::PHASE_DEFEND => Some("defend"),
+        _ => None,
+    };
+    let detail: Vec<&str> = phase.into_iter().chain(target).collect();
+    if detail.is_empty() {
+        goal.to_owned()
+    } else {
+        format!("{goal} · {}", detail.join(" "))
+    }
+}
+
 /// Pick the alive debug bot nearest the anchor (local rider, else camera).
 /// Pure so tests skip the Bevy queries.
 pub fn select_debug_bot(anchor: Vec2, bots: &[(Entity, Vec2)]) -> Option<Entity> {

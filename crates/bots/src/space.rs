@@ -640,6 +640,7 @@ impl Space {
         from: Vec2,
         beyond: u16,
     ) -> Vec<u16> {
+        let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Field);
         let grid = self.grid;
         let open = |cell: usize| self.free_at[cell] <= block;
         let mut steps = vec![u16::MAX; grid.cells()];
