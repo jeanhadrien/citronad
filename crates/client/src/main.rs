@@ -66,6 +66,9 @@ fn main() {
                 ..default()
             }),
     );
+    // After `LogPlugin`, so the outcome is logged.
+    #[cfg(not(target_family = "wasm"))]
+    citronad_client::priority::raise();
     // The first camera would otherwise get egui, under the grid.
     // Absorb: a click or key egui takes (workbench, debug panel) must not also
     // reach the menu and the turns. Input systems run after

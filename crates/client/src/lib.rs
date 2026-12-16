@@ -27,6 +27,9 @@ pub use client_workbench as workbench;
 #[cfg(not(target_family = "wasm"))]
 pub mod bench;
 pub mod config;
+// Scheduling priority: desktop only (a browser tab has none to set).
+#[cfg(not(target_family = "wasm"))]
+pub mod priority;
 
 #[cfg(all(feature = "workbench", not(target_family = "wasm")))]
 use bevy::prelude::*;

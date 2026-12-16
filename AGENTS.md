@@ -41,7 +41,7 @@ one for the area you work in.
 - `crates/client-lobby/` — LAN server scan (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
 - `crates/client-ui/` — `bevy_ui` + `bevy_flair` foundation (`shell`, `icons`, `widgets`, `notice`), Arena Command menus (`menu/`), in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `tutorial`), and egui dev overlays (`dev/`: `perf`, `debug_panel`); desktop + wasm32 (no 3D rendering, no audio, no server).
 - `crates/client-workbench/` — desktop-only optional F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs) and source/TOML savers.
-- `crates/client/` — thin desktop (UDP) and browser (wasm32, WebTransport) assembly shell (`main.rs`, `config.rs`, desktop `bench.rs`, `assets/`, `examples/export_smoke.rs`).
+- `crates/client/` — thin desktop (UDP) and browser (wasm32, WebTransport) assembly shell (`main.rs`, `config.rs`, desktop `bench.rs` and `priority.rs`, `assets/`, `examples/export_smoke.rs`).
 - `crates/lab/` — headless deterministic runner: scenarios, goldens, bot measurement. How an agent "plays" the game.
 - `crates/nettest/` — real server and clients over loopback UDP: the end-to-end netcode tests.
 - `crates/telemetry/` — OTLP export and privacy scrub. A leaf crate.

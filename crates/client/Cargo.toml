@@ -57,6 +57,10 @@ client-workbench = { path = "../client-workbench", package = "citronad-client-wo
 bevy = { workspace = true, features = ["multi_threaded", "x11", "wayland"] }
 dirs = "6"
 
+# Windows: the process priority class (`priority.rs`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+
 # Web: WebGL2 rendering.
 [target.'cfg(target_family = "wasm")'.dependencies]
 bevy = { workspace = true, features = ["web", "webgl2"] }
