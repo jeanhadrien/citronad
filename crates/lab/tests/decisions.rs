@@ -10,15 +10,40 @@
 //!
 //! (`just bless` re-blesses the goldens and this file together.) The matches
 //! are short, so the test stays quick; they cover 2, 4, 8 and 16 riders (every
-//! level of detail the rider count picks) and last-rider-standing rounds. Like
-//! the goldens, the values assume one platform's float behaviour.
+//! level of detail the rider count picks), last-rider-standing rounds, and the
+//! shipped rooms with zones (`ROOMS`: the team coach, the zone goals, the
+//! lethal edge), which tournaments cannot play. Like the goldens, the values
+//! assume one platform's float behaviour.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use citronad_lab::tournament::{self, Suite};
+use citronad_lab::{Lab, Scenario};
+use scene::room::{FORTRESS, GameConfig, SUMO};
+
+/// Rooms played in their own mode, short: past the countdown, a few seconds
+/// of play.
+const ROOMS: [(&str, &str); 2] = [("fortress", FORTRESS), ("sumo", SUMO)];
+const ROOM_RIDERS: usize = 6;
+const ROOM_TICKS: u32 = 1500;
+
+/// The decision hash of a short run of `room` full of its bots.
+fn room_hash(room: &str) -> String {
+    let (config, _) = GameConfig::parse(room, Path::new("")).unwrap();
+    let roster = config.roster().unwrap();
+    let builds = roster.iter().cycle().take(ROOM_RIDERS).cloned().collect();
+    let mut scenario = Scenario::from_config(&config, builds, 1, ROOM_TICKS).unwrap();
+    // The lab has no humans: that rule would end every round.
+    scenario.rules.as_mut().unwrap().end.no_human_left = None;
+    let mut lab = Lab::in_room(&scenario, &config);
+    while lab.tick() < ROOM_TICKS {
+        lab.step();
+    }
+    format!("{:016x}", lab.decision_hash().value())
+}
 
 const SUITE: &str = r#"
 seeds = 1
@@ -95,6 +120,9 @@ fn decisions_are_unchanged() {
     let mut actual = String::new();
     for setup in &report.setups {
         writeln!(actual, "{} {}", setup.name, setup.decision_hash).unwrap();
+    }
+    for (name, room) in ROOMS {
+        writeln!(actual, "{name} {}", room_hash(room)).unwrap();
     }
     if std::env::var("LAB_BLESS").is_ok_and(|v| v == "1") {
         std::fs::write(expected_path(), &actual).unwrap();

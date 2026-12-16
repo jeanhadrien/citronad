@@ -12,6 +12,7 @@
 use glam::Vec2;
 
 use crate::atlas::Atlas;
+use crate::intent::{self, Goal};
 use crate::planner::{Mode, Outcome, Params};
 use crate::schedule::Tier;
 
@@ -41,10 +42,14 @@ pub struct Seen {
     /// The plan was made in open space: any other mode (an escape, a fight,
     /// little room) is time-critical and needs every look.
     open: bool,
-    /// A bot that fights had riders within the radius: it is hunting or being
-    /// hunted, and the timing of its turns matters.
+    /// A bot that fights had opponents within the radius: it is hunting or
+    /// being hunted, and the timing of its turns matters.
     engaged: bool,
     tier: Tier,
+    /// The goal that steered and the opponent it was about: a new role from
+    /// the coach, or a guard's new intruder, is news.
+    goal: Goal,
+    goal_target: Option<u64>,
     /// The riders within the radius that were alive.
     near: Vec<Watched>,
     /// The bot's own predicted track, one entry per tick after `tick`.
@@ -96,7 +101,19 @@ impl Seen {
                 band: band(atlas.facts(i).speed, tuning.speed_step),
             })
             .collect();
-        let engaged = params.weights.fights() && !near.is_empty();
+        let rider = &world.riders[me];
+        let foes_near = world.riders.iter().enumerate().any(|(i, r)| {
+            i != me && r.alive && !rider.allied(r) && r.pos_f32().distance(origin) <= radius
+        });
+        let engaged = foes_near
+            && intent::fights(
+                params.goal,
+                &params.weights,
+                world,
+                rider,
+                &params.tuning.goals,
+                params.held,
+            );
         let planned = outcome.maneuver.turns().len() as u32;
         let figure_at = outcome.turn_times.and_then(|(due, each)| {
             let at = tick + due + planned * each;
@@ -108,6 +125,8 @@ impl Seen {
             open: outcome.report.mode == Mode::Explore,
             engaged,
             tier,
+            goal: params.goal,
+            goal_target: outcome.report.goal_target,
             near,
             track: std::mem::take(&mut outcome.trace),
             own_corner: atlas.facts(me).corner,
@@ -118,8 +137,9 @@ impl Seen {
     /// Whether the world of `atlas` shows news to bot `me` since this plan was
     /// made: a watched rider turned, died or changed speed band; a rider came
     /// within the radius; the bot is off its predicted track; a figure turn
-    /// came into the horizon; the level of detail stepped;
-    /// the plan is `max_stale` ticks old, or would no longer vouch for the
+    /// came into the horizon; the level of detail or the goal changed, or a
+    /// guard's intruder did; the plan is `max_stale` ticks old, or would no
+    /// longer vouch for the
     /// ticks up to the bot's next look, `period` ticks on; an artist's planned
     /// turn (`next_turn` ticks away) is near.
     pub fn news(
@@ -143,6 +163,13 @@ impl Seen {
             || age >= tuning.max_stale
             || (age + period) as f32 > tuning.horizon_share * self.horizon as f32
             || tier != self.tier
+            || params.goal != self.goal
+        {
+            return true;
+        }
+        if params.goal == Goal::Guard
+            && intent::intruder(world, rider, &params.tuning.goals, params.held).map(|r| r.id)
+                != self.goal_target
         {
             return true;
         }

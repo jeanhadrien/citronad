@@ -1,20 +1,39 @@
 //! Bots in the fortress room: they play for the bases.
 //!
-//! `fortress_figures` is the measurement (ignored: run it in release with
-//! `--run-ignored all --no-capture`); the other test guards its gain.
+//! `fortress_figures` and `fortress_cost` are the measurements (ignored: run
+//! them in release with `--run-ignored all --no-capture`); the other test
+//! guards their gain.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stderr)]
 
 use std::path::Path;
 
 use citronad_lab::{EventKind, Lab, Scenario};
-use scene::room::{FORTRESS, GameConfig};
+use scene::room::{FFA, FORTRESS, GameConfig};
 use shared::MatchPhase;
 
 /// Cap of a run, in ticks: past the room's countdown and round limit.
 const UNTIL: u32 = 15_000;
 /// Riders in the room: full teams of five.
 const RIDERS: usize = 10;
+
+/// The shipped `room` full of its bots, rotated by `seed` so both sides get
+/// every personality.
+fn room_lab(room: &str, seed: u64, until: u32) -> Lab {
+    let (config, _) = GameConfig::parse(room, Path::new("")).unwrap();
+    let roster = config.roster().unwrap();
+    let builds: Vec<_> = roster
+        .iter()
+        .cycle()
+        .skip(seed as usize % roster.len())
+        .take(RIDERS)
+        .cloned()
+        .collect();
+    let mut scenario = Scenario::from_config(&config, builds, seed, until).unwrap();
+    // The lab has no humans: that rule would end every round.
+    scenario.rules.as_mut().unwrap().end.no_human_left = None;
+    Lab::in_room(&scenario, &config)
+}
 
 #[derive(Default, Debug)]
 struct Figures {
@@ -31,22 +50,9 @@ struct Figures {
 
 /// The first round of the shipped room, per seed.
 fn first_rounds(seeds: std::ops::Range<u64>) -> Figures {
-    let (config, _) = GameConfig::parse(FORTRESS, Path::new("")).unwrap();
     let mut figures = Figures::default();
     for seed in seeds {
-        let roster = config.roster().unwrap();
-        // Rotated by seed, so both sides get every personality.
-        let builds: Vec<_> = roster
-            .iter()
-            .cycle()
-            .skip(seed as usize % roster.len())
-            .take(RIDERS)
-            .cloned()
-            .collect();
-        let mut scenario = Scenario::from_config(&config, builds, seed, UNTIL).unwrap();
-        // The lab has no humans: that rule would end every round.
-        scenario.rules.as_mut().unwrap().end.no_human_left = None;
-        let mut lab = Lab::in_room(&scenario, &config);
+        let mut lab = room_lab(FORTRESS, seed, UNTIL);
         let (mut started, mut seen) = (None, 0);
         while lab.tick() < UNTIL {
             lab.step();
@@ -106,6 +112,40 @@ fn fortress_figures() {
     let figures = first_rounds(1..101);
     report(&figures);
     assert_eq!(figures.rounds, 100);
+}
+
+/// Mean wall-clock microseconds the bots spend per tick over the first
+/// `ticks` ticks of play of `room`, averaged over `seeds`.
+fn bot_micros_per_tick(room: &str, seeds: std::ops::Range<u64>, ticks: u32) -> f64 {
+    let (mut nanos, mut counted) = (0u64, 0u64);
+    for seed in seeds {
+        let mut lab = room_lab(room, seed, UNTIL);
+        let mut start = None;
+        while lab.tick() < UNTIL {
+            lab.step();
+            let playing = lab.status().map(|status| status.phase) == Some(MatchPhase::Playing);
+            match start {
+                None if playing => start = Some(lab.tick_nanos().len()),
+                Some(at) if !playing || lab.tick_nanos().len() - at >= ticks as usize => break,
+                _ => {}
+            }
+        }
+        let at = start.unwrap();
+        let played = &lab.tick_nanos()[at..];
+        nanos += played.iter().map(|&n| u64::from(n)).sum::<u64>();
+        counted += played.len() as u64;
+    }
+    nanos as f64 / counted.max(1) as f64 / 1000.0
+}
+
+/// The bots' cost in the fortress room against free for all, both with
+/// `RIDERS` bots. Wall clock: run it alone, in release, on a quiet machine.
+#[test]
+#[ignore = "the measurement: wall-clock cost"]
+fn fortress_cost() {
+    let fortress = bot_micros_per_tick(FORTRESS, 1..6, 2400);
+    let ffa = bot_micros_per_tick(FFA, 1..6, 2400);
+    eprintln!("bots per tick: fortress {fortress:.0} us, ffa {ffa:.0} us");
 }
 
 #[test]

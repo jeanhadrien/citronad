@@ -10,7 +10,9 @@
 //! - **Full**: danger, a fight, or no open plan to lean on.
 //!
 //! Every rider counts alike, bot or person: a look is cheap because nobody is
-//! near, never because the riders near are bots.
+//! near, never because the riders near are bots. A teammate is something to
+//! meet, never a fight; a zone goal fights only the opponent it is about
+//! (`intent::fights`).
 //!
 //! Danger escalates at once: a Reflex look whose line fails its checks becomes
 //! Full, and so does any look whose due turn would not survive. The build caps
@@ -41,7 +43,10 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
             continue;
         }
         let distance = rider.pos_f32().distance(other.pos_f32());
-        nearest = nearest.min(distance);
+        // A teammate is no fight, but still something to meet.
+        if !rider.allied(other) {
+            nearest = nearest.min(distance);
+        }
         let theirs = world.physics.base_step
             * other
                 .speed_mult
@@ -49,7 +54,14 @@ pub fn pick(atlas: &Atlas, me: usize, params: &Params, seen: Option<&Seen>, vari
                 .max(min_cruise);
         contact = contact.min(distance / (pace + theirs));
     }
-    let fights = params.weights.fights();
+    let fights = crate::intent::fights(
+        params.goal,
+        &params.weights,
+        world,
+        rider,
+        &params.tuning.goals,
+        params.held,
+    );
     let level = if seen.is_none() || (fights && nearest <= levels.fight_range) {
         Level::Full
     } else if atlas.facts(me).clear >= params.horizon as f32 * pace

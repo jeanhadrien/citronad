@@ -47,7 +47,7 @@ use space::Scratch;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 15;
+pub const PLANNER_VERSION: u32 = 16;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.
@@ -206,9 +206,8 @@ impl Brain {
             .orders
             .as_ref()
             .and_then(|orders| orders.role(atlas.world.riders[index].id));
-        params.goal = self
-            .intent
-            .steer(tick, &params.weights, params.tuning.intent.cadence, role);
+        params.goal = Intent::steer(&params.weights, role);
+        params.held = self.intent.held;
         self.plan.drop_before(tick);
         let cadence = self.on_cadence(tick, scheduler);
         let rest = self.plan.remaining(tick);
@@ -235,19 +234,21 @@ impl Brain {
         let mut level = if quiet || !cadence {
             Level::Full
         } else {
-            attention::pick(
+            let wanted = attention::pick(
                 atlas,
                 index,
                 &params,
                 self.seen.as_ref(),
                 self.build.knobs.variety,
-            )
-            .min(cap)
+            );
+            // A Reflex look rates one line: it cannot steer to a place. The
+            // runner's cap still wins (the bot then rides on its plan).
+            if params.goal.plays_zones() {
+                wanted.max(Level::Tactical).min(cap)
+            } else {
+                wanted.min(cap)
+            }
         };
-        // A Reflex look rates one line: it cannot steer to a place.
-        if params.goal.plays_zones() && level == Level::Reflex {
-            level = Level::Tactical;
-        }
         let replan = (cadence && !quiet) || deadly(&self.plan);
         if replan && level != Level::Full && deadly(&self.plan) {
             level = Level::Full;
@@ -273,6 +274,7 @@ impl Brain {
                 plan_maneuver(atlas, index, &params, &mut self.scratch, rest, focus)
             });
             self.intent.focus = outcome.report.target;
+            self.intent.held = outcome.report.goal_target;
             self.steady = outcome.maneuver.kind == plan::Kind::Hold;
             self.plan = Plan::start(tick, &outcome.maneuver);
             self.seen = Some(Seen::capture(atlas, index, tier, &params, &mut outcome));

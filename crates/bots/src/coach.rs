@@ -1,7 +1,9 @@
 //! The team coach: in a room whose teams have bases, who holds, who guards and
 //! who breaches. One [`Orders`] per room, covering every team, shared by its
-//! brains and remade only on an event (a death, a spawn, a base under attack)
-//! or on a slow cadence (`[tuning.goals]`).
+//! brains and remade only on an event (a death, a spawn, a base coming under
+//! attack or clear of it) or on a slow cadence (`[tuning.goals]`). An attack
+//! clears farther out than it starts (`alarm_clear`), so an opponent riding on
+//! the line does not remake the orders tick after tick.
 //!
 //! Only the riders with a brain are given orders. The other teammates are
 //! counted with the role their position suggests.
@@ -67,76 +69,87 @@ pub(crate) fn foe_base(zones: &[ZoneBrief], team: TeamId, from: Vec2) -> Option<
         })
 }
 
-/// The living opponent nearest to `base` within its alarm range.
+/// Whether `rider` is a living opponent of `team` within `radii` base radii
+/// of `base`'s centre.
+fn near_base(rider: &RiderSnapshot, team: TeamId, base: Base, radii: f32) -> bool {
+    rider.alive
+        && rider.team.is_some_and(|t| t != team)
+        && rider.pos_f32().distance(base.center) <= base.radius * radii
+}
+
+/// The living opponent nearest to `base` within `radii` base radii.
+fn nearest_foe(
+    world: &WorldSnapshot,
+    team: TeamId,
+    base: Base,
+    radii: f32,
+) -> Option<&RiderSnapshot> {
+    world
+        .riders
+        .iter()
+        .filter(|r| near_base(r, team, base, radii))
+        .map(|r| (r.pos_f32().distance(base.center), r))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))
+        .map(|(_, r)| r)
+}
+
+/// The opponent `team`'s base is attacked by: `held` (the one it was
+/// attacked by) while it stays within `alarm_clear` radii, else the nearest
+/// within `alarm` radii.
 pub(crate) fn threat<'a>(
     world: &'a WorldSnapshot,
     team: TeamId,
     base: Base,
     tuning: &Goals,
+    held: Option<u64>,
 ) -> Option<&'a RiderSnapshot> {
-    let range = base.radius * tuning.alarm;
-    world
-        .riders
-        .iter()
-        .filter(|r| r.alive && r.team.is_some_and(|t| t != team))
-        .map(|r| (r.pos_f32().distance(base.center), r))
-        .filter(|&(d, _)| d <= range)
-        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)))
-        .map(|(_, r)| r)
+    held.and_then(|id| world.riders.iter().find(|r| r.id == id))
+        .filter(|r| near_base(r, team, base, tuning.alarm_clear))
+        .or_else(|| nearest_foe(world, team, base, tuning.alarm))
 }
 
-/// A rider with a brain, and the role its personality likes.
+/// Whether `team`'s base is under attack: an opponent within `alarm` radii,
+/// or within `alarm_clear` radii when it already `was`.
+fn attacked(world: &WorldSnapshot, team: TeamId, base: Base, tuning: &Goals, was: bool) -> bool {
+    let radii = if was {
+        tuning.alarm_clear
+    } else {
+        tuning.alarm
+    };
+    nearest_foe(world, team, base, radii).is_some()
+}
+
+/// A rider with a brain, the role its personality likes, and its seat's slot
+/// (the order between players).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Player {
     pub id: u64,
     pub likes: Role,
+    pub slot: usize,
 }
 
 /// The roles of a room, as of one tick.
 #[derive(Clone, Debug)]
 pub(crate) struct Orders {
     pub tick: u32,
-    /// The riders alive and the teams under attack when they were given: a
-    /// change in either is an event.
+    /// The riders alive and the teams under attack when they were given, both
+    /// sorted: a change in either is an event.
     alive: Vec<u64>,
     alarms: Vec<TeamId>,
     /// By rider id, sorted.
     roles: Vec<(u64, Role)>,
 }
 
-/// The living riders' teams that own a base, sorted.
-fn teams(world: &WorldSnapshot) -> Vec<TeamId> {
-    let mut teams: Vec<TeamId> = world
+/// The living riders' teams that own a base, each once, with their base.
+fn bases(world: &WorldSnapshot) -> impl Iterator<Item = (TeamId, Base)> + '_ {
+    let mut seen = [false; 256];
+    world
         .riders
         .iter()
         .filter(|r| r.alive)
         .filter_map(|r| r.team)
-        .filter(|&t| own_base(&world.zones, t).is_some())
-        .collect();
-    teams.sort_unstable_by_key(|t| t.0);
-    teams.dedup();
-    teams
-}
-
-fn alive(world: &WorldSnapshot) -> Vec<u64> {
-    let mut alive: Vec<u64> = world
-        .riders
-        .iter()
-        .filter(|r| r.alive)
-        .map(|r| r.id)
-        .collect();
-    alive.sort_unstable();
-    alive
-}
-
-fn alarms(world: &WorldSnapshot, tuning: &Goals) -> Vec<TeamId> {
-    teams(world)
-        .into_iter()
-        .filter(|&team| {
-            own_base(&world.zones, team)
-                .is_some_and(|base| threat(world, team, base, tuning).is_some())
-        })
-        .collect()
+        .filter(move |t| !std::mem::replace(&mut seen[usize::from(t.0)], true))
+        .filter_map(|t| Some((t, own_base(&world.zones, t)?)))
 }
 
 impl Orders {
@@ -147,12 +160,27 @@ impl Orders {
             .map(|at| self.roles[at].1)
     }
 
+    fn alarmed(&self, team: TeamId) -> bool {
+        self.alarms.binary_search_by_key(&team.0, |t| t.0).is_ok()
+    }
+
     /// Whether nothing has happened since that calls for new orders.
     pub fn fresh(&self, world: &WorldSnapshot, tuning: &Goals) -> bool {
+        let alive = world.riders.iter().filter(|r| r.alive);
         world.tick >= self.tick
             && world.tick - self.tick < tuning.cadence
-            && self.alive == alive(world)
-            && self.alarms == alarms(world, tuning)
+            && alive.clone().count() == self.alive.len()
+            && alive
+                .clone()
+                .all(|r| self.alive.binary_search(&r.id).is_ok())
+            && bases(world).all(|(team, base)| {
+                let was = self.alarmed(team);
+                attacked(world, team, base, tuning, was) == was
+            })
+            && self
+                .alarms
+                .iter()
+                .all(|&alarm| bases(world).any(|(team, _)| team == alarm))
     }
 
     /// New orders for `players`; `previous` is what they were doing.
@@ -162,23 +190,36 @@ impl Orders {
         previous: Option<&Orders>,
         tuning: &Goals,
     ) -> Self {
-        let alarms = alarms(world, tuning);
+        let was = |team| previous.is_some_and(|p| p.alarmed(team));
+        let mut alarms = Vec::new();
         let mut roles = Vec::new();
-        for team in teams(world) {
+        for (team, base) in bases(world) {
+            let under_attack = attacked(world, team, base, tuning, was(team));
+            if under_attack {
+                alarms.push(team);
+            }
             assign(
                 world,
-                team,
-                alarms.contains(&team),
+                (team, base),
+                under_attack,
                 players,
                 previous,
                 tuning,
                 &mut roles,
             );
         }
+        alarms.sort_unstable_by_key(|t| t.0);
         roles.sort_unstable_by_key(|&(id, _)| id);
+        let mut alive: Vec<u64> = world
+            .riders
+            .iter()
+            .filter(|r| r.alive)
+            .map(|r| r.id)
+            .collect();
+        alive.sort_unstable();
         Self {
             tick: world.tick,
-            alive: alive(world),
+            alive,
             alarms,
             roles,
         }
@@ -191,16 +232,13 @@ const ROLES: [Role; 3] = [Role::Hold, Role::Guard, Role::Breach];
 /// pair among the places still open, until everyone has one.
 fn assign(
     world: &WorldSnapshot,
-    team: TeamId,
+    (team, home): (TeamId, Base),
     attacked: bool,
     players: &[Player],
     previous: Option<&Orders>,
     tuning: &Goals,
     out: &mut Vec<(u64, Role)>,
 ) {
-    let Some(home) = own_base(&world.zones, team) else {
-        return;
-    };
     let mut members: Vec<&RiderSnapshot> = world
         .riders
         .iter()
@@ -223,6 +261,8 @@ fn assign(
         open = [open[0], size - open[0], 0];
     }
     let mut free = Vec::new();
+    // Teammates without a brain by id (they have no seat), then the players
+    // by slot: ties go to the lower slot.
     for rider in members {
         if let Some(player) = players.iter().find(|p| p.id == rider.id) {
             free.push((rider, *player));
@@ -235,6 +275,7 @@ fn assign(
             open[place] -= 1;
         }
     }
+    free.sort_by_key(|(rider, player)| (player.slot, rider.id));
     while !free.is_empty() {
         let mut best: Option<(f32, usize, usize)> = None;
         for (i, (rider, player)) in free.iter().enumerate() {
@@ -259,10 +300,10 @@ fn assign(
                 }
             }
         }
+        // The places add up to the team and each member takes one at most,
+        // so a player always finds one.
         let Some((_, i, r)) = best else {
-            // Every place is taken (teammates without a brain took them).
-            out.extend(free.iter().map(|(rider, _)| (rider.id, Role::Breach)));
-            return;
+            break;
         };
         open[r] -= 1;
         let (rider, _) = free.remove(i);
@@ -329,6 +370,7 @@ mod tests {
                 .map(|id| Player {
                     id,
                     likes: Role::Breach,
+                    slot: id as usize,
                 })
                 .collect();
             let orders = Orders::give(&world, &players, None, &goals);
@@ -338,5 +380,35 @@ mod tests {
                 .count()
         };
         assert_eq!(breachers(400.0) + 1, breachers(-500.0));
+    }
+
+    /// An opponent between the alarm and the clearing radius raises no alarm,
+    /// and does not clear one already raised: the orders do not flap.
+    #[test]
+    fn an_attack_clears_farther_out_than_it_starts() {
+        let goals = crate::roster::builtin_tuning().unwrap().at(120.0).goals;
+        let foe_at = |radii: f32| {
+            let mut foe = rider(9, 1, 0.0);
+            foe.pos = glam::DVec2::new(-500.0, f64::from(radii * 100.0));
+            WorldSnapshot::new(Arc::default(), vec![rider(1, 0, -500.0), foe], 0)
+                .with_zones(vec![base(0, -500.0), base(1, 500.0)])
+        };
+        let players = [Player {
+            id: 1,
+            likes: Role::Guard,
+            slot: 0,
+        }];
+        let (between, beyond) = (
+            (goals.alarm + goals.alarm_clear) * 0.5,
+            goals.alarm_clear * 1.1,
+        );
+        let calm = Orders::give(&foe_at(beyond), &players, None, &goals);
+        let raised = Orders::give(&foe_at(goals.alarm * 0.5), &players, None, &goals);
+        assert!(!calm.alarmed(TeamId(0)) && raised.alarmed(TeamId(0)));
+        assert!(calm.fresh(&foe_at(between), &goals));
+        assert!(raised.fresh(&foe_at(between), &goals));
+        assert!(!raised.fresh(&foe_at(beyond), &goals));
+        let kept = Orders::give(&foe_at(between), &players, Some(&raised), &goals);
+        assert!(kept.alarmed(TeamId(0)));
     }
 }

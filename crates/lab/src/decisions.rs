@@ -2,7 +2,8 @@
 //! keep the bots exact (`tests/decisions.rs`).
 //!
 //! Each look folds in the tick, the rider, the steering action and, when the
-//! look planned, the whole `Report` with floats as raw bits. It does not
+//! look planned, the whole `Report` (goal, phase and goal target included)
+//! with floats as raw bits. It does not
 //! depend on the thread count (looks run in seat order inside one game, and
 //! games are folded in game order) or on the build's rating id.
 
@@ -68,13 +69,19 @@ impl DecisionHash {
             self.word(term.to_bits());
         }
         self.word(report.horizon);
-        match report.target {
+        self.rider(report.target.map(&rider_of));
+        self.word(report.goal as u32);
+        self.word(report.phase as u32);
+        self.rider(report.goal_target.map(&rider_of));
+    }
+
+    fn rider(&mut self, rider: Option<u64>) {
+        match rider {
             None => self.word(0),
-            Some(target) => {
-                let target = rider_of(target);
+            Some(rider) => {
                 self.word(1);
-                self.word(target as u32);
-                self.word((target >> 32) as u32);
+                self.word(rider as u32);
+                self.word((rider >> 32) as u32);
             }
         }
     }

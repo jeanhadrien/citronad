@@ -61,6 +61,8 @@ pub struct Params {
     pub race: bool,
     /// The goal steering this look (`crate::intent`).
     pub goal: Goal,
+    /// The opponent the goal was about at the last look (`Intent::held`).
+    pub held: Option<u64>,
 }
 
 impl Params {
@@ -80,6 +82,7 @@ impl Params {
             steady: false,
             race: true,
             goal: Goal::wanted(&build.weights),
+            held: None,
         }
     }
 
@@ -136,7 +139,8 @@ pub struct Report {
     /// The chosen line's space, reach and clearance terms.
     pub terms: Terms,
     pub horizon: u32,
-    /// The opponent being pressured (entity bits), if any.
+    /// The opponent being pressured (entity bits), else the one the goal is
+    /// about: what the bot keeps its focus on next time.
     pub target: Option<u64>,
     /// The goal that steered, and how far along it the bot is.
     pub goal: Goal,
@@ -369,9 +373,10 @@ pub fn plan(
     }
 }
 
-/// A Reflex look: the one line the bot is on (`Guide::line`), measured by one small flood and verified by one rollout. `None` when
-/// that line is not plainly open and safe (blocked or cramped within the
-/// horizon, or the physics kills it): the bot needs a real look.
+/// A Reflex look: the one line the bot is on (`Guide::line`), measured by one
+/// small flood and verified by one rollout. `None` when that line is not
+/// plainly open and safe (blocked or cramped within the horizon, or the
+/// physics kills it): the bot needs a real look.
 pub fn reflex(
     atlas: &Atlas,
     me: usize,
@@ -416,7 +421,7 @@ pub fn reflex(
             open: 1,
             terms: line.terms,
             horizon: params.horizon,
-            target: None,
+            target: cx.guide.target(),
             goal: params.goal,
             phase: cx.guide.phase(),
             goal_target: cx.guide.target(),
@@ -462,6 +467,7 @@ fn ask<'a>(cx: &Context<'a>) -> Ask<'a> {
         tuning: &cx.params.tuning,
         step: cx.step,
         horizon: cx.params.horizon,
+        held: cx.params.held,
     }
 }
 
@@ -609,7 +615,7 @@ fn race_top(
             let side = cx.space.grid().coarse_side();
             let mut costs = vec![cell_cost(base_step, side, speed.end, t.room.min_cruise)];
             costs.extend(&costs_of_others);
-            let mut lines = laid_legs(path, pace);
+            let mut lines: Vec<Laid> = laid_legs(path, pace).collect();
             // The bot rides straight on after its maneuver.
             let end = path.end();
             let front = scored[i].front;
@@ -756,13 +762,14 @@ fn crossings<'a>(cx: &Context, mine: &'a [Laid], rider: &'a Foe) -> impl Iterato
 
 /// What a line costs for cutting a teammate off: it, or riding straight on from
 /// its end, gets across the teammate's path first, and too little ahead of it
-/// to be no threat.
-fn team_penalty(cx: &Context, path: &Path, front: f32) -> f32 {
+/// to be no threat. `mine` is a buffer for the line's legs.
+fn team_penalty(cx: &Context, path: &Path, front: f32, mine: &mut Vec<Laid>) -> f32 {
     if cx.mates.is_empty() {
         return 0.0;
     }
     let cut = &cx.params.tuning.cut;
-    let mut mine = laid_legs(path, cx.step);
+    mine.clear();
+    mine.extend(laid_legs(path, cx.step));
     if !path.blocked {
         let end = path.end();
         let ahead = front.min((cut.ticks - path.free).max(0.0) * cx.step);
@@ -779,7 +786,7 @@ fn team_penalty(cx: &Context, path: &Path, front: f32) -> f32 {
     let cuts = cx
         .mates
         .iter()
-        .any(|mate| crossings(cx, &mine, mate).any(|margin| threat.contains(&margin)));
+        .any(|mate| crossings(cx, mine, mate).any(|margin| threat.contains(&margin)));
     if cuts {
         cx.params.tuning.team.cut_cost
     } else {
@@ -843,21 +850,19 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
 }
 
 /// A path's legs with the tick each end is ridden.
-fn laid_legs(path: &Path, step: f32) -> Vec<Laid> {
+fn laid_legs(path: &Path, step: f32) -> impl Iterator<Item = Laid> + '_ {
     let mut arc = 0.0;
-    path.legs()
-        .map(|(from, to)| {
-            let tick_from = arc / step;
-            arc += from.distance(to);
-            Laid {
-                owner: 0,
-                from,
-                to,
-                tick_from,
-                tick_to: arc / step,
-            }
-        })
-        .collect()
+    path.legs().map(move |(from, to)| {
+        let tick_from = arc / step;
+        arc += from.distance(to);
+        Laid {
+            owner: 0,
+            from,
+            to,
+            tick_from,
+            tick_to: arc / step,
+        }
+    })
 }
 
 /// Index (into `scored`, best first) of the first candidate the physics lets
@@ -1322,7 +1327,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         waypoint: safe * rating.waypoint,
         domain: safe * rating.domain,
     };
-    let penalty = team_penalty(cx, &path, front);
+    let penalty = team_penalty(cx, &path, front, &mut scratch.timed_legs);
     Scored {
         index,
         path,

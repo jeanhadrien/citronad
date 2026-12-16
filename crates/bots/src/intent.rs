@@ -1,7 +1,7 @@
-//! Intent: what a bot is after. One goal steers at a time, picked from the
-//! bot's wants on its own cadence (`[tuning.intent]`), and hands the planner a
-//! [`Guide`]: what the goal contributes to a look. Survival is not a goal: the
-//! planner judges it first, whatever the guide says.
+//! Intent: what a bot is after. One goal steers at a time: the team coach's
+//! role, else the bot's own want. It hands the planner a [`Guide`]: what the
+//! goal contributes to a look. Survival is not a goal: the planner judges it
+//! first, whatever the guide says.
 
 use glam::Vec2;
 
@@ -10,8 +10,8 @@ use crate::coach::{self, Base, Role};
 use crate::objective::Weights;
 use crate::plan::Maneuver;
 use crate::style::{Figure, Progress};
-use crate::tuning::Tuning;
-use crate::world::RiderSnapshot;
+use crate::tuning::{Goals, Tuning};
+use crate::world::{RiderSnapshot, WorldSnapshot};
 
 /// Every goal a bot can steer by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,36 +83,50 @@ impl Goal {
 /// A brain's intent, kept from one look to the next.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Intent {
-    /// The goal steering, and the tick it was picked.
-    steering: Option<(Goal, u32)>,
     /// The opponent being pressured, so the bot does not dither between
     /// targets.
     pub focus: Option<u64>,
+    /// The opponent the goal was about at the last look (a guard's intruder),
+    /// kept while it stays near (`coach::threat`).
+    pub held: Option<u64>,
 }
 
 impl Intent {
-    /// The goal steering at `tick`: the coach's `role` at once, else the
-    /// bot's own want, picked anew every `cadence` ticks.
-    pub fn steer(
-        &mut self,
-        tick: u32,
-        weights: &Weights,
-        cadence: u32,
-        role: Option<Role>,
-    ) -> Goal {
-        if let Some(role) = role {
-            self.steering = None;
-            return role.into();
-        }
-        match self.steering {
-            Some((goal, at)) if tick.saturating_sub(at) < cadence => goal,
-            _ => {
-                let goal = Goal::wanted(weights);
-                self.steering = Some((goal, tick));
-                goal
-            }
-        }
+    /// The goal steering: the coach's `role`, else the bot's own want.
+    pub fn steer(weights: &Weights, role: Option<Role>) -> Goal {
+        role.map_or_else(|| Goal::wanted(weights), Goal::from)
     }
+}
+
+/// A guard's intruder: the opponent its base is attacked by, `held` while it
+/// stays near (`coach::threat`). `None` without one, or without a base.
+pub(crate) fn intruder<'a>(
+    world: &'a WorldSnapshot,
+    rider: &RiderSnapshot,
+    goals: &Goals,
+    held: Option<u64>,
+) -> Option<&'a RiderSnapshot> {
+    let team = rider.team?;
+    let home = coach::own_base(&world.zones, team)?;
+    coach::threat(world, team, home, goals, held)
+}
+
+/// Whether a look on `goal` takes up the fight: the build fights, and a zone
+/// goal only against the opponent it is about (`Guide::weights`).
+pub(crate) fn fights(
+    goal: Goal,
+    weights: &Weights,
+    world: &WorldSnapshot,
+    rider: &RiderSnapshot,
+    goals: &Goals,
+    held: Option<u64>,
+) -> bool {
+    weights.fights()
+        && match goal {
+            Goal::Fight | Goal::Draw => true,
+            Goal::Hold | Goal::Breach => false,
+            Goal::Guard => intruder(world, rider, goals, held).is_some(),
+        }
 }
 
 /// What the steering goal contributes to one look.
@@ -154,34 +168,41 @@ impl Place {
             phase,
             target,
         };
-        place.from = place.distance(ask.atlas, pos);
+        place.from = place
+            .distance(ask.atlas, pos)
+            .unwrap_or_else(|| place.straight(ask.atlas, pos));
         place
     }
 
-    /// Units to the disc from `p`: the way around what is shut, or the straight
-    /// cardinal distance where there is no way.
-    fn distance(&self, atlas: &Atlas, p: Vec2) -> f32 {
+    /// Units to the disc from `p` the way around what is shut; `None` where
+    /// the field knows no way (shut off, or past where it stopped).
+    fn distance(&self, atlas: &Atlas, p: Vec2) -> Option<f32> {
         if self.disc.contains(p) {
-            return 0.0;
+            return Some(0.0);
         }
         let grid = atlas.space().grid();
         match self.steps[grid.cell_index(p)] {
-            u16::MAX => {
-                let d = (p - self.disc.center).abs();
-                (d.x + d.y - self.disc.radius).max(grid.cell)
-            }
-            steps => f32::from(steps.max(1)) * grid.cell,
+            u16::MAX => None,
+            steps => Some(f32::from(steps.max(1)) * grid.cell),
         }
     }
 
+    /// The straight cardinal distance to the disc from `p`: never more than
+    /// the way around.
+    fn straight(&self, atlas: &Atlas, p: Vec2) -> f32 {
+        let d = (p - self.disc.center).abs();
+        (d.x + d.y - self.disc.radius).max(atlas.space().grid().cell)
+    }
+
     /// `1` for a line that ends in the disc, else the share of its length
-    /// gained towards it, `-1..=1`.
+    /// gained towards it, `-1..=1`. A line that ends where the field knows no
+    /// way claims no gain: the straight distance would flatter it.
     fn progress(&self, ask: Ask, end: Vec2) -> f32 {
-        let to = self.distance(ask.atlas, end);
-        if to == 0.0 {
-            1.0
-        } else {
-            ((self.from - to) / (ask.step * ask.horizon as f32)).clamp(-1.0, 1.0)
+        let length = ask.step * ask.horizon as f32;
+        match self.distance(ask.atlas, end) {
+            Some(0.0) => 1.0,
+            Some(to) => ((self.from - to) / length).clamp(-1.0, 1.0),
+            None => ((self.from - self.straight(ask.atlas, end)) / length).clamp(-1.0, 0.0),
         }
     }
 }
@@ -222,7 +243,7 @@ fn place(goal: Goal, ask: Ask) -> Option<Place> {
                     + (towards - home.center).normalize_or_zero() * home.radius * t.post,
                 radius: home.radius * t.leash,
             };
-            match coach::threat(world, team, home, t) {
+            match coach::threat(world, team, home, t, ask.held) {
                 Some(foe) if home.contains(foe.pos_f32()) => {
                     Place::new(ask, core(home), Phase::Defend, Some(foe.id))
                 }
@@ -258,6 +279,8 @@ pub(crate) struct Ask<'a> {
     /// Distance covered per tick.
     pub step: f32,
     pub horizon: u32,
+    /// The opponent the goal was about at the last look (`Intent::held`).
+    pub held: Option<u64>,
 }
 
 impl Guide {
@@ -279,9 +302,13 @@ impl Guide {
                     progress: figure.progress(&points),
                 }
             }
-            Goal::Hold | Goal::Guard | Goal::Breach => {
-                place(goal, ask).map_or(Guide::Fight { map: None }, Guide::Zone)
-            }
+            // Without the base it is after, the bot fights as it would.
+            Goal::Hold | Goal::Guard | Goal::Breach => place(goal, ask).map_or_else(
+                || Guide::Fight {
+                    map: cut_point(ask, foes),
+                },
+                Guide::Zone,
+            ),
         }
     }
 

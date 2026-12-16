@@ -58,10 +58,11 @@ PNG. It also measures bots.
 - A gate threshold is loosened only with a measured before/after in the commit
   message. The artist gate is statistical: its figures are in the test.
 
-- `tests/teams.rs` (teammate kills), `tests/sumo.rs` (the lethal edge).
-- `tests/fortress.rs`: how bots play for bases; its ignored `fortress_figures`
-  is the measurement (`cargo nextest run --release -p citronad-lab --test
-  fortress --run-ignored all --no-capture`).
+- `tests/sumo.rs` (the lethal edge).
+- `tests/fortress.rs`: how bots play for bases, teammate kills included; its
+  ignored `fortress_figures` and `fortress_cost` are the measurements (`cargo
+  nextest run --release -p citronad-lab --test fortress --run-ignored all
+  --no-capture`).
 
 ## Pitfalls
 

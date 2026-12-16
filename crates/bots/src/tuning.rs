@@ -24,7 +24,6 @@ pub struct Tuning {
     pub budget: Budget,
     pub strategy: Strategic,
     pub team: Team,
-    pub intent: Intent,
     pub zones: Zones,
     pub goals: Goals,
 }
@@ -40,8 +39,12 @@ pub struct Goals {
     pub guard_from: usize,
     /// Guards more while the base is under attack.
     pub alarm_guards: usize,
-    /// An opponent within this many base radii of a base's centre attacks it.
+    /// An opponent within this many base radii of a base's centre attacks it,
+    /// and the attack lasts until it is beyond `alarm_clear` radii (more than
+    /// `alarm`, so an opponent on the line does not raise and clear it in
+    /// turn). A guard keeps its intruder by the same two radii.
     pub alarm: f32,
+    pub alarm_clear: f32,
     /// Score of a role the personality likes, and of the one already held.
     pub prefer: f32,
     pub keep: f32,
@@ -83,17 +86,6 @@ pub struct Zones {
     /// `room_secs` in ticks (`Tuning::at`); not part of the file.
     #[serde(skip)]
     pub room_ticks: u32,
-}
-
-/// Choosing what a bot is after (`crate::intent`).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Intent {
-    /// Seconds between two picks of the steering goal; 0 = at every look.
-    pub cadence_secs: f64,
-    /// `cadence_secs` in ticks (`Tuning::at`); not part of the file.
-    #[serde(skip)]
-    pub cadence: u32,
 }
 
 /// Playing in a team.
@@ -496,7 +488,6 @@ impl Tuning {
         self.strategy.cadence = t(self.strategy.cadence_secs, 0);
         self.strategy.block_ticks = t(self.strategy.block_secs, 1);
         self.strategy.max_ticks = t(self.strategy.max_secs, 1);
-        self.intent.cadence = t(self.intent.cadence_secs, 0);
         self.zones.room_ticks = t(self.zones.room_secs, 0);
         self.goals.cadence = t(self.goals.cadence_secs, 0);
         self.goals.block_ticks = t(self.goals.block_secs, 0);
@@ -518,11 +509,10 @@ enum Unit {
 /// Every duration key of `[tuning]`: where it sits, its name in seconds, the
 /// name it had in ticks (rejected now, and the name the rating id hashes) and
 /// how the value converts.
-const DURATIONS: [(&[&str], &str, &str, Unit); 25] = [
+const DURATIONS: [(&[&str], &str, &str, Unit); 24] = [
     (&["goals"], "cadence_secs", "cadence", Unit::Ticks),
     (&["goals"], "block_secs", "block_ticks", Unit::Ticks),
     (&["zones"], "room_secs", "room_ticks", Unit::Ticks),
-    (&["intent"], "cadence_secs", "cadence", Unit::Ticks),
     (&["room"], "clear_secs", "clear_ticks", Unit::TicksF),
     (
         &["room"],

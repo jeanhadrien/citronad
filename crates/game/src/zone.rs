@@ -57,9 +57,16 @@ pub fn despawn_zones(world: &mut World) {
     }
 }
 
-/// What the room's rules make of each zone, for the bots: by the triggers and
-/// actions, never by the mode's name. What is not understood means nothing.
+/// What each zone means to the bots, never by the mode's name: a lethal edge
+/// and a destination by the rules' triggers and actions, a base by being a
+/// team-owned conquest zone. What is not understood means nothing.
 pub(crate) fn zone_roles(rules: Option<&ModeRules>, setups: &[ZoneSetup]) -> Vec<ZoneRole> {
+    // Rules name zones by a `u8` index; the room file is checked for it.
+    assert!(
+        setups.len() <= usize::from(u8::MAX) + 1,
+        "{} zones: a zone index is a u8",
+        setups.len()
+    );
     let rules = rules.map_or(&[][..], |rules| &rules.rules);
     (0..=u8::MAX)
         .zip(setups)
@@ -93,6 +100,7 @@ pub(crate) fn zone_roles(rules: Option<&ModeRules>, setups: &[ZoneSetup]) -> Vec
 /// remembered, so they do not "enter". Entities are reused while the room keeps
 /// its number of zones.
 pub(crate) fn reset_zones(world: &mut World, setups: &[ZoneSetup], roles: &[ZoneRole]) {
+    assert_eq!(setups.len(), roles.len(), "one role per zone");
     let mut entities = zone_entities(world);
     if entities.len() != setups.len() {
         despawn_zones(world);

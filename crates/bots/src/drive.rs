@@ -173,9 +173,12 @@ fn pick(
     if let Some((strategic, stay)) = strategic {
         refresh_strategy(seats, &mut atlas, tick, &strategic, stay);
     }
-    if atlas.world.zones.iter().any(|zone| zone.role.base)
-        && let Some(&first) = order.first()
-    {
+    if !atlas.world.zones.iter().any(|zone| zone.role.base) {
+        // No base, no coach: orders of a room that had bases go.
+        for seat in seats.iter_mut() {
+            seat.brain.orders = None;
+        }
+    } else if let Some(&first) = order.first() {
         let goals = seats[first].brain.build.tuning.goals;
         refresh_orders(seats, &atlas.world, &goals);
     }
@@ -268,6 +271,7 @@ fn refresh_orders(seats: &mut [Seat<'_>], world: &WorldSnapshot, goals: &crate::
                 .map(|seat| Player {
                     id: seat.entity.to_bits(),
                     likes: seat.brain.build.personality.role(),
+                    slot: seat.brain.slot,
                 })
                 .collect();
             Arc::new(Orders::give(world, &players, previous.as_deref(), goals))

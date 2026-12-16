@@ -20,8 +20,8 @@ serves every bot, whoever runs it.
 - A teammate (`RiderSnapshot::allied`) is never an opponent: not a target, a
   cut-off victim or an engagement pull, and what it reaches first counts as the
   bot's. Its trail and predicted line stay obstacles, and a line that cuts it
-  off is penalised (`[tuning.team]`), survival first.
-
+  off is penalised (`[tuning.team]`), survival first. A teammate nearby is no
+  fight for the level of detail either.
 - A zone means only what the room's rules make of it (`zones::ZoneRole`,
   derived by `game`), never the mode's name. A lethal edge is a wall standing
   where it will be, for rays, rollouts, floods, the race and the strategic map.
@@ -36,15 +36,19 @@ serves every bot, whoever runs it.
   A new measurement is one field in `Terms`, one in `Weights`, one line in the
   planner.
 - **Intent sits between the brain and the planner.** One goal (`intent::Goal`)
-  steers at a time, picked from the bot's wants on `[tuning.intent]`'s cadence.
-  The planner asks its guide for extra maneuvers and ratings and never looks at
-  the goal's internals. Survival stays in the planner and comes first.
+  steers at a time: the coach's role, else the bot's own want (Draw for a
+  build with style, else Fight). A goal change is news. The planner asks its
+  guide for extra maneuvers and ratings and never looks at the goal's
+  internals. Survival stays in the planner and comes first.
 - **Teams with bases** are coached (`coach`): one set of orders per room gives
   each bot Hold, Guard or Breach, which then steers it. Teammates without a
   brain are counted by where they are, never ordered. A zone goal drops the
   fight terms (a guard keeps pressure on its intruder) and pulls towards a disc
-  along the room grid, only among lines good enough for survival. Without
-  bases nothing of this runs.
+  along the room grid, only among lines good enough for survival. An attack on
+  a base, and a guard's intruder, hold until the opponent is past a wider
+  radius than the one that raised them (`alarm`, `alarm_clear`), so roles do
+  not flap. A zone goal never plans at Reflex unless the runner's cap says so.
+  Without bases nothing of this runs.
 - **A bot = `BotBuild`.** Rosters are TOML files: one `[tuning]` (the
   planner's global constants, every key required) shared by their `[[build]]`s.
 - **Durations are seconds in files**; `Brain::new` converts them to ticks once

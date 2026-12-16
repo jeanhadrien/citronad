@@ -113,9 +113,6 @@ max_secs = 8.533333333
 [tuning.team]
 cut_cost = 2.0
 
-[tuning.intent]
-cadence_secs = 0.25
-
 [tuning.zones]
 margin = 5.0
 room_secs = 16.0
@@ -126,6 +123,7 @@ hold_from = 3
 guard_from = 2
 alarm_guards = 1
 alarm = 2.5
+alarm_clear = 3.0
 prefer = 1.0
 keep = 1.0
 near = 1000.0

@@ -631,7 +631,9 @@ impl Space {
     /// Steps (4-connected, fine cells) from every cell to the circle of `radius`
     /// around `center`, around whatever stays shut for more than `block`
     /// ticks; `u16::MAX` where there is no way. It stops `beyond` steps past
-    /// reaching `from`.
+    /// reaching `from`, and past twice the straight steps to `from` (plus
+    /// `beyond`) when it has not reached it: a bot shut off from the circle
+    /// does not search the whole grid.
     pub(crate) fn distances(
         &self,
         center: Vec2,
@@ -659,7 +661,8 @@ impl Space {
             }
         }
         let start = grid.cell_index(from);
-        let mut last = u16::MAX - 1;
+        let straight = ((from - center).abs().element_sum() - radius).max(0.0) / grid.cell;
+        let mut last = (2.0 * straight + f32::from(beyond)).min(f32::from(u16::MAX - 1)) as u16;
         let mut head = 0;
         while head < queue.len() {
             let cell = queue[head] as usize;
@@ -722,6 +725,8 @@ pub struct Scratch {
     pub line: Vec<shared::physics::Segment>,
     /// Lines laid for a flood, reused between candidates.
     pub laid_legs: Vec<(Vec2, Vec2)>,
+    /// A candidate's legs with their ticks, reused between candidates.
+    pub timed_legs: Vec<crate::race::Laid>,
 }
 
 impl Scratch {

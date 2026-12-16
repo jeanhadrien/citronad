@@ -16,6 +16,9 @@ struct Setups {
 
 /// Quick size of the ladder check: seeds held out from the ones the ladder
 /// was built on (`lab ladder` uses 100000.. for its own check as well).
+/// Without round heat, 4 seeds were too few: Raptor and Warden tied 4-4. At
+/// 60 seeds the ladder is monotonic (287-97, 144-43, 50-26, 35-11), so it was
+/// kept as built and the check takes 12.
 const SEEDS: u64 = 12;
 
 /// Each rung of the difficulty ladder beats the rung below it in more than
