@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::coach::Role;
 use crate::objective::Weights;
 use crate::tuning::{REFERENCE_HZ, Tuning};
 
@@ -253,6 +254,17 @@ impl BotBuild {
 }
 
 impl Personality {
+    /// The team role this personality likes (`crate::coach`).
+    pub fn role(self) -> Role {
+        match self {
+            Personality::Survivalist | Personality::Territorialist | Personality::Artist => {
+                Role::Hold
+            }
+            Personality::Trapper | Personality::Passive => Role::Guard,
+            Personality::Duelist | Personality::Adaptive => Role::Breach,
+        }
+    }
+
     /// The objective of this personality. Every one but `Passive` wants to
     /// fight; they differ in how much room and margin they want, how freely
     /// they turn, and how they fight: the survivalist keeps its distance, the

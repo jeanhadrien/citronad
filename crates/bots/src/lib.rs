@@ -10,6 +10,7 @@
 
 pub mod atlas;
 pub mod attention;
+pub mod coach;
 pub mod config;
 pub mod drive;
 pub mod forecast;
@@ -46,7 +47,7 @@ use space::Scratch;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 14;
+pub const PLANNER_VERSION: u32 = 15;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.
@@ -77,6 +78,8 @@ pub struct Brain {
     last: Level,
     /// The strategic map, shared with the other brains of the room (`drive`).
     strategy: Option<std::sync::Arc<strategy::Map>>,
+    /// The team coach's orders, shared the same way.
+    orders: Option<std::sync::Arc<coach::Orders>>,
 }
 
 /// What one tick decided.
@@ -113,6 +116,7 @@ impl Brain {
             owed: 0,
             last: Level::Full,
             strategy: None,
+            orders: None,
         }
     }
 
@@ -198,9 +202,13 @@ impl Brain {
         let tick = atlas.world.tick;
         let mut params = Params::new(&self.build, tier, self.seed);
         params.steady = self.steady;
+        let role = self
+            .orders
+            .as_ref()
+            .and_then(|orders| orders.role(atlas.world.riders[index].id));
         params.goal = self
             .intent
-            .steer(tick, &params.weights, params.tuning.intent.cadence);
+            .steer(tick, &params.weights, params.tuning.intent.cadence, role);
         self.plan.drop_before(tick);
         let cadence = self.on_cadence(tick, scheduler);
         let rest = self.plan.remaining(tick);
@@ -236,6 +244,10 @@ impl Brain {
             )
             .min(cap)
         };
+        // A Reflex look rates one line: it cannot steer to a place.
+        if params.goal.plays_zones() && level == Level::Reflex {
+            level = Level::Tactical;
+        }
         let replan = (cadence && !quiet) || deadly(&self.plan);
         if replan && level != Level::Full && deadly(&self.plan) {
             level = Level::Full;

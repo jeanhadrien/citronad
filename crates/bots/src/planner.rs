@@ -18,7 +18,7 @@ use crate::atlas::Atlas;
 use crate::config::BotBuild;
 use crate::forecast::Rollout;
 use crate::grind::{self, Speed};
-use crate::intent::{self, Ask, Goal, Guide, Prey};
+use crate::intent::{self, Ask, Goal, Guide, Phase, Prey};
 use crate::news::Own;
 use crate::noise;
 use crate::objective::{Terms, Weights};
@@ -138,8 +138,9 @@ pub struct Report {
     pub horizon: u32,
     /// The opponent being pressured (entity bits), if any.
     pub target: Option<u64>,
-    /// The goal that steered.
+    /// The goal that steered, and how far along it the bot is.
     pub goal: Goal,
+    pub phase: Phase,
 }
 
 /// The chosen maneuver and why.
@@ -219,12 +220,14 @@ struct Scored {
     eligible: bool,
     /// What `score` loses for cutting a teammate off, `0` when it does not.
     penalty: f32,
+    /// What the goal adds once the line is eligible.
+    pull: f32,
 }
 
 impl Scored {
     /// Score the line by every term it has now.
     fn rescore(&mut self, weights: &Weights) {
-        self.score = weights.value(&self.terms) - self.penalty;
+        self.score = weights.value(&self.terms) - self.penalty + self.pull;
     }
 }
 
@@ -246,6 +249,8 @@ struct Context<'a> {
     mates: Vec<Foe>,
     /// What the steering goal contributes.
     guide: Guide,
+    /// The bot's weights as the goal uses them (`Guide::weights`).
+    weights: Weights,
 }
 
 /// An opponent as the bot sees it: where it is and where it is likely to be.
@@ -285,10 +290,12 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         mates: Vec::new(),
         // Set below: it is asked about the foes.
         guide: Guide::Fight { map: None },
+        weights: params.weights,
     };
     cx.foes = others(&cx, false);
     cx.mates = others(&cx, true);
     cx.guide = Guide::new(params.goal, ask(&cx), cx.foes.iter().map(|foe| foe.id));
+    cx.weights = cx.guide.weights(params.weights, &params.tuning);
     cx
 }
 
@@ -313,9 +320,12 @@ pub fn plan(
         .collect();
     // Best first; equal scores keep the candidate order, so ties are stable.
     sort(&mut scored);
-    let target = if params.weights.fights() && !cx.foes.is_empty() {
+    let target = if cx.weights.fights() && !cx.foes.is_empty() {
         fight(&cx, &mut scored, scratch, focus)
     } else {
+        if params.goal.plays_zones() {
+            admit(&cx.weights, &mut scored);
+        }
         None
     };
 
@@ -348,8 +358,9 @@ pub fn plan(
             open: scored.iter().filter(|s| s.reach >= 0.999).count() as u32,
             terms: chosen.terms,
             horizon: params.horizon,
-            target,
+            target: target.or(cx.guide.target()),
             goal: params.goal,
+            phase: cx.guide.phase(),
         },
     }
 }
@@ -403,6 +414,7 @@ pub fn reflex(
             horizon: params.horizon,
             target: None,
             goal: params.goal,
+            phase: cx.guide.phase(),
         },
     })
 }
@@ -510,7 +522,20 @@ fn fight(
     scratch: &mut Scratch,
     focus: Option<u64>,
 ) -> Option<u64> {
-    let weights = &cx.params.weights;
+    let weights = &cx.weights;
+    admit(weights, scored);
+    let target = if weights.races() && cx.params.race {
+        race_top(cx, scored, scratch, focus)
+    } else {
+        None
+    };
+    sort(scored);
+    target
+}
+
+/// Let the fight terms and the goal's pull into the score of the lines within
+/// the bot's risk of the best survival score (`scored` best first).
+fn admit(weights: &Weights, scored: &mut [Scored]) {
     let floor = scored[0].score - weights.risk;
     for line in scored.iter_mut() {
         line.eligible = line.score >= floor;
@@ -519,13 +544,6 @@ fn fight(
         }
     }
     sort(scored);
-    let target = if weights.races() && cx.params.race {
-        race_top(cx, scored, scratch, focus)
-    } else {
-        None
-    };
-    sort(scored);
-    target
 }
 
 /// Run the territory race for the best candidates (and riding straight),
@@ -638,7 +656,16 @@ fn race_top(
             rubber: foe.rubber,
         })
         .collect();
-    let target = intent::choose_target(t, cx.world.physics.base_rubber, &prey, focus)?;
+    // A goal's own opponent, when the race covers it, else the most
+    // vulnerable.
+    let target = match cx.guide.target() {
+        Some(id) => prey.iter().position(|p| p.id == id),
+        None => None,
+    };
+    let target = match target {
+        Some(target) => target,
+        None => intent::choose_target(t, cx.world.physics.base_rubber, &prey, focus)?,
+    };
     // The bot's share is its team's.
     let share = |cells: &Cells| {
         let team = cells[0]
@@ -664,7 +691,7 @@ fn race_top(
         line.terms.control = safe * gain;
         let cut = cut_off(cx, mine, &cx.foes[target]);
         line.terms.pressure = safe * (squeeze + sealed + 2.0 * cut);
-        line.rescore(&cx.params.weights);
+        line.rescore(&cx.weights);
     }
     sort(scored);
     if me.distance(cx.foes[target].pos) <= t.search.reply_range {
@@ -675,7 +702,7 @@ fn race_top(
         {
             let kill = sealing(cx, line, &cx.foes[target], scratch);
             line.terms.pressure += contact * line.safe * kill;
-            line.rescore(&cx.params.weights);
+            line.rescore(&cx.weights);
         }
         sort(scored);
     }
@@ -964,7 +991,7 @@ fn candidates(cx: &Context, current: Option<Maneuver>, scratch: &mut Scratch) ->
             list.push(pair(Kind::Dodge, at, gap, Action::Right, Action::Left));
         }
     }
-    if params.variety >= 2 && params.weights.grind > 0.0 {
+    if params.variety >= 2 && cx.weights.grind > 0.0 {
         list.extend(lanes(cx, scratch));
     }
     list.extend(cx.guide.candidates(ask(cx)));
@@ -1267,7 +1294,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let grind_cap = t.lanes.grind_cap;
     let roomy = (area_seen / params.flood_cap as f32).clamp(0.0, 1.0);
     let safe = if path.blocked { 0.0 } else { roomy * roomy };
-    let rating = cx.guide.rate(ask(cx), maneuver, end);
+    let rating = cx.guide.rate(ask(cx), maneuver, end, room.hug);
     let terms = Terms {
         space: ((1.0 + area_seen.max(0.0)).ln() / (1.0 + params.flood_cap as f32).ln())
             .clamp(0.0, 1.0),
@@ -1296,13 +1323,14 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         path,
         maneuver: *maneuver,
         // The fight terms join the score later, among the safe lines only.
-        score: params.weights.value(&Terms {
+        score: cx.weights.value(&Terms {
             engage: 0.0,
             waypoint: 0.0,
             domain: 0.0,
             ..terms
         }) - penalty,
         penalty,
+        pull: safe * rating.pull,
         terms,
         area: room.area,
         reach,

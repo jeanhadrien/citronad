@@ -8,6 +8,7 @@ use std::sync::Arc;
 use bevy_ecs::entity::Entity;
 
 use crate::atlas::{Atlas, Memory};
+use crate::coach::{Orders, Player};
 use crate::plan::Action;
 use crate::schedule::{Level, SchedulerConfig, Tier};
 use crate::strategy::Map;
@@ -172,6 +173,12 @@ fn pick(
     if let Some((strategic, stay)) = strategic {
         refresh_strategy(seats, &mut atlas, tick, &strategic, stay);
     }
+    if atlas.world.zones.iter().any(|zone| zone.role.base)
+        && let Some(&first) = order.first()
+    {
+        let goals = seats[first].brain.build.tuning.goals;
+        refresh_orders(seats, &atlas.world, &goals);
+    }
     let alive = atlas.world.riders.iter().filter(|r| r.alive).count();
     let looks = order
         .into_iter()
@@ -243,6 +250,32 @@ fn refresh_strategy(
         }
     }
     atlas.set_strategy(map);
+}
+
+/// Give the room its team orders: the newest ones a brain holds while nothing
+/// has happened since, else new ones. Every living brain keeps them.
+fn refresh_orders(seats: &mut [Seat<'_>], world: &WorldSnapshot, goals: &crate::tuning::Goals) {
+    let held = seats
+        .iter()
+        .filter_map(|seat| seat.brain.orders.as_ref())
+        .max_by_key(|orders| orders.tick)
+        .cloned();
+    let orders = match held {
+        Some(orders) if orders.fresh(world, goals) => orders,
+        previous => {
+            let players: Vec<Player> = seats
+                .iter()
+                .map(|seat| Player {
+                    id: seat.entity.to_bits(),
+                    likes: seat.brain.build.personality.role(),
+                })
+                .collect();
+            Arc::new(Orders::give(world, &players, previous.as_deref(), goals))
+        }
+    };
+    for seat in seats.iter_mut().filter(|seat| seat.alive) {
+        seat.brain.orders = Some(Arc::clone(&orders));
+    }
 }
 
 /// The seats that look, as [`Look`]s with their seat index, in the order of

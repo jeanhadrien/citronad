@@ -122,6 +122,24 @@ cadence_secs = 0.25
 margin = 5.0
 room_secs = 16.0
 
+[tuning.goals]
+cadence_secs = 1.0
+hold_from = 3
+guard_from = 2
+alarm_guards = 1
+alarm = 2.5
+prefer = 1.0
+keep = 1.0
+near = 1000.0
+pull = 2.0
+hug = 0.3
+risk = 0.5
+grind = 0.1
+core = 0.7
+post = 1.6
+leash = 0.8
+block_secs = 1.0
+
 [[build]]
 name = "Wisp (Novice)"
 personality = "trapper"

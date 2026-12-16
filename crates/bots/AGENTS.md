@@ -23,9 +23,10 @@ serves every bot, whoever runs it.
   off is penalised (`[tuning.team]`), survival first.
 
 - A zone means only what the room's rules make of it (`zones::ZoneRole`,
-  derived by `game`), never the mode's name. Only a lethal edge is acted on:
-  rays, rollouts, floods, the race and the strategic map treat it as a wall
-  standing where the edge will be. `base` and `destination` are carried, unused.
+  derived by `game`), never the mode's name. A lethal edge is a wall standing
+  where it will be, for rays, rollouts, floods, the race and the strategic map.
+  A `base` (team-owned) makes the team play for it (below). `destination` is
+  carried, unused.
 
 ## Model
 
@@ -38,6 +39,12 @@ serves every bot, whoever runs it.
   steers at a time, picked from the bot's wants on `[tuning.intent]`'s cadence.
   The planner asks its guide for extra maneuvers and ratings and never looks at
   the goal's internals. Survival stays in the planner and comes first.
+- **Teams with bases** are coached (`coach`): one set of orders per room gives
+  each bot Hold, Guard or Breach, which then steers it. Teammates without a
+  brain are counted by where they are, never ordered. A zone goal drops the
+  fight terms (a guard keeps pressure on its intruder) and pulls towards a disc
+  along the room grid, only among lines good enough for survival. Without
+  bases nothing of this runs.
 - **A bot = `BotBuild`.** Rosters are TOML files: one `[tuning]` (the
   planner's global constants, every key required) shared by their `[[build]]`s.
 - **Durations are seconds in files**; `Brain::new` converts them to ticks once
@@ -51,7 +58,8 @@ serves every bot, whoever runs it.
 ## Map
 
 - `drive.rs` — one tick of decisions for a set of brains; the runners' entry point (through `game::bot`).
-- `intent.rs` — the goals, the pick, each goal's guide (cut point, target choice, figure).
+- `intent.rs` — the goals and phases, the pick, each goal's guide (cut point, target choice, figure, place to reach).
+- `coach.rs` — the team roles in rooms with bases.
 - `planner.rs`, `plan.rs` — candidates, scoring, the pick; maneuvers and the plan being followed.
 - `objective.rs` — terms, weights. `config.rs` — knobs, personalities, the difficulty curve. `spec.rs` — a build in file vocabulary. `tuning.rs` — `[tuning]`. `roster.rs` — roster files, `builtin`.
 - `atlas.rs` — the tick's read-only index: segments, rider facts, room grid.

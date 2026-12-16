@@ -26,6 +26,49 @@ pub struct Tuning {
     pub team: Team,
     pub intent: Intent,
     pub zones: Zones,
+    pub goals: Goals,
+}
+
+/// Playing for the bases (`crate::coach`, the zone goals of `crate::intent`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Goals {
+    /// Seconds between two sets of orders when nothing happens.
+    pub cadence_secs: f64,
+    /// Team size from which one rider holds, and from which one guards.
+    pub hold_from: usize,
+    pub guard_from: usize,
+    /// Guards more while the base is under attack.
+    pub alarm_guards: usize,
+    /// An opponent within this many base radii of a base's centre attacks it.
+    pub alarm: f32,
+    /// Score of a role the personality likes, and of the one already held.
+    pub prefer: f32,
+    pub keep: f32,
+    /// Units of distance to a role's base that cost one point of score.
+    pub near: f32,
+    /// Weight of the way to the goal's place in a line's score.
+    pub pull: f32,
+    /// Weight of riding tight (the flood's hug) inside that place.
+    pub hug: f32,
+    /// Survival score a bot on a zone goal gives up for it, at least.
+    pub risk: f32,
+    /// Share of the grind weight it keeps.
+    pub grind: f32,
+    /// Share of a base's radius a holder or breacher aims inside.
+    pub core: f32,
+    /// A guard's post: base radii from the centre towards the opponent, and
+    /// radius of the post.
+    pub post: f32,
+    pub leash: f32,
+    /// A cell shut for longer than this many seconds is wall on the way there.
+    pub block_secs: f64,
+    /// `cadence_secs` and `block_secs` in ticks (`Tuning::at`); not part of
+    /// the file.
+    #[serde(skip)]
+    pub cadence: u32,
+    #[serde(skip)]
+    pub block_ticks: u32,
 }
 
 /// Keeping inside lethal zones (`crate::zones`).
@@ -455,6 +498,8 @@ impl Tuning {
         self.strategy.max_ticks = t(self.strategy.max_secs, 1);
         self.intent.cadence = t(self.intent.cadence_secs, 0);
         self.zones.room_ticks = t(self.zones.room_secs, 0);
+        self.goals.cadence = t(self.goals.cadence_secs, 0);
+        self.goals.block_ticks = t(self.goals.block_secs, 0);
         self
     }
 }
@@ -473,7 +518,9 @@ enum Unit {
 /// Every duration key of `[tuning]`: where it sits, its name in seconds, the
 /// name it had in ticks (rejected now, and the name the rating id hashes) and
 /// how the value converts.
-const DURATIONS: [(&[&str], &str, &str, Unit); 23] = [
+const DURATIONS: [(&[&str], &str, &str, Unit); 25] = [
+    (&["goals"], "cadence_secs", "cadence", Unit::Ticks),
+    (&["goals"], "block_secs", "block_ticks", Unit::Ticks),
     (&["zones"], "room_secs", "room_ticks", Unit::Ticks),
     (&["intent"], "cadence_secs", "cadence", Unit::Ticks),
     (&["room"], "clear_secs", "clear_ticks", Unit::TicksF),

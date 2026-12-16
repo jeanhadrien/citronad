@@ -628,6 +628,59 @@ impl Space {
         }
     }
 
+    /// Steps (4-connected, fine cells) from every cell to the circle of `radius`
+    /// around `center`, around whatever stays shut for more than `block`
+    /// ticks; `u16::MAX` where there is no way. It stops `beyond` steps past
+    /// reaching `from`.
+    pub(crate) fn distances(
+        &self,
+        center: Vec2,
+        radius: f32,
+        block: u16,
+        from: Vec2,
+        beyond: u16,
+    ) -> Vec<u16> {
+        let grid = self.grid;
+        let open = |cell: usize| self.free_at[cell] <= block;
+        let mut steps = vec![u16::MAX; grid.cells()];
+        let low = grid.cell_index(center - Vec2::splat(radius));
+        let high = grid.cell_index(center + Vec2::splat(radius));
+        let ((x0, y0), (x1, y1)) = (grid.xy(low), grid.xy(high));
+        let mut queue = Vec::new();
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let cell = y * grid.nx + x;
+                let middle = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * grid.cell + grid.origin;
+                if middle.distance(center) <= radius && open(cell) {
+                    steps[cell] = 0;
+                    queue.push(cell as u32);
+                }
+            }
+        }
+        let start = grid.cell_index(from);
+        let mut last = u16::MAX - 1;
+        let mut head = 0;
+        while head < queue.len() {
+            let cell = queue[head] as usize;
+            head += 1;
+            let next_step = steps[cell].saturating_add(1);
+            if next_step > last {
+                break;
+            }
+            for next in grid.sides(cell) {
+                if steps[next] != u16::MAX || !(open(next) || next == start) {
+                    continue;
+                }
+                steps[next] = next_step;
+                queue.push(next as u32);
+                if next == start {
+                    last = next_step.saturating_add(beyond).min(u16::MAX - 1);
+                }
+            }
+        }
+        steps
+    }
+
     /// Per coarse cell, the tick it dies; empty in a room without a lethal zone.
     pub(crate) fn coarse_dies(&self) -> &[u16] {
         &self.coarse_dies

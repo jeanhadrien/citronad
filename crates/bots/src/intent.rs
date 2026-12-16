@@ -6,6 +6,7 @@
 use glam::Vec2;
 
 use crate::atlas::Atlas;
+use crate::coach::{self, Base, Role};
 use crate::objective::Weights;
 use crate::plan::Maneuver;
 use crate::style::{Figure, Progress};
@@ -19,6 +20,42 @@ pub enum Goal {
     Fight,
     /// Ride the figure of the build (`crate::style`).
     Draw,
+    /// Stay inside the team's own base.
+    Hold,
+    /// Stay near the own base and meet opponents heading for it.
+    Guard,
+    /// Get into an opponents' base and stay.
+    Breach,
+}
+
+/// How far along its goal a bot is, for the report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+    /// A goal without phases.
+    #[default]
+    None,
+    /// Hold, Breach: on the way to the base.
+    Approach,
+    /// Hold: inside its own base.
+    Keep,
+    /// Guard: waiting on the side the opponents come from.
+    Patrol,
+    /// Guard: between the base and an opponent heading for it.
+    Intercept,
+    /// Guard: an opponent is inside the base.
+    Defend,
+    /// Breach: inside the opponents' base.
+    Conquer,
+}
+
+impl From<Role> for Goal {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Hold => Goal::Hold,
+            Role::Guard => Goal::Guard,
+            Role::Breach => Goal::Breach,
+        }
+    }
 }
 
 impl Goal {
@@ -36,6 +73,11 @@ impl Goal {
     pub(crate) fn timed_turns(self) -> bool {
         self == Goal::Draw
     }
+
+    /// The goal plays for a base: it needs a rating at every look.
+    pub(crate) fn plays_zones(self) -> bool {
+        matches!(self, Goal::Hold | Goal::Guard | Goal::Breach)
+    }
 }
 
 /// A brain's intent, kept from one look to the next.
@@ -49,8 +91,19 @@ pub(crate) struct Intent {
 }
 
 impl Intent {
-    /// The goal steering at `tick`, picked anew every `cadence` ticks.
-    pub fn steer(&mut self, tick: u32, weights: &Weights, cadence: u32) -> Goal {
+    /// The goal steering at `tick`: the coach's `role` at once, else the
+    /// bot's own want, picked anew every `cadence` ticks.
+    pub fn steer(
+        &mut self,
+        tick: u32,
+        weights: &Weights,
+        cadence: u32,
+        role: Option<Role>,
+    ) -> Goal {
+        if let Some(role) = role {
+            self.steering = None;
+            return role.into();
+        }
         match self.steering {
             Some((goal, at)) if tick.saturating_sub(at) < cadence => goal,
             _ => {
@@ -63,13 +116,125 @@ impl Intent {
 }
 
 /// What the steering goal contributes to one look.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Guide {
     /// The bot's place in the strategic map, with the chokepoint to cut a foe
     /// off at (kill intent), when the map has one.
     Fight { map: Option<(usize, Option<Vec2>)> },
     /// The figure and where the bot stands in it.
     Draw { figure: Figure, progress: Progress },
+    /// The place a zone goal is after.
+    Zone(Place),
+}
+
+/// A disc a bot is after, with the way to it.
+#[derive(Clone, Debug)]
+pub(crate) struct Place {
+    disc: Base,
+    /// Steps to the disc from every cell (`Space::distances`).
+    steps: Vec<u16>,
+    /// The bot's own distance to it, in units.
+    from: f32,
+    pub phase: Phase,
+    /// The opponent to head off.
+    pub target: Option<u64>,
+}
+
+impl Place {
+    fn new(ask: Ask, disc: Base, phase: Phase, target: Option<u64>) -> Self {
+        let space = ask.atlas.space();
+        let pos = ask.rider.pos_f32();
+        let block = ask.tuning.goals.block_ticks.min(u32::from(u16::MAX - 1)) as u16;
+        let beyond = (ask.step * ask.horizon as f32 / space.grid().cell) as u16 + 2;
+        let steps = space.distances(disc.center, disc.radius, block, pos, beyond);
+        let mut place = Self {
+            disc,
+            steps,
+            from: 0.0,
+            phase,
+            target,
+        };
+        place.from = place.distance(ask.atlas, pos);
+        place
+    }
+
+    /// Units to the disc from `p`: the way around what is shut, or the straight
+    /// cardinal distance where there is no way.
+    fn distance(&self, atlas: &Atlas, p: Vec2) -> f32 {
+        if self.disc.contains(p) {
+            return 0.0;
+        }
+        let grid = atlas.space().grid();
+        match self.steps[grid.cell_index(p)] {
+            u16::MAX => {
+                let d = (p - self.disc.center).abs();
+                (d.x + d.y - self.disc.radius).max(grid.cell)
+            }
+            steps => f32::from(steps.max(1)) * grid.cell,
+        }
+    }
+
+    /// `1` for a line that ends in the disc, else the share of its length
+    /// gained towards it, `-1..=1`.
+    fn progress(&self, ask: Ask, end: Vec2) -> f32 {
+        let to = self.distance(ask.atlas, end);
+        if to == 0.0 {
+            1.0
+        } else {
+            ((self.from - to) / (ask.step * ask.horizon as f32)).clamp(-1.0, 1.0)
+        }
+    }
+}
+
+/// The guide of a zone goal: where it leads, by the base and the opponents.
+/// `None` when the room has no such base any more.
+fn place(goal: Goal, ask: Ask) -> Option<Place> {
+    let world = &ask.atlas.world;
+    let team = ask.rider.team?;
+    let t = &ask.tuning.goals;
+    let pos = ask.rider.pos_f32();
+    let home = coach::own_base(&world.zones, team)?;
+    let core = |base: Base| Base {
+        radius: base.radius * t.core,
+        ..base
+    };
+    Some(match goal {
+        Goal::Hold => {
+            let phase = if home.contains(pos) {
+                Phase::Keep
+            } else {
+                Phase::Approach
+            };
+            Place::new(ask, core(home), phase, None)
+        }
+        Goal::Breach => {
+            let theirs = coach::foe_base(&world.zones, team, pos)?;
+            let phase = if theirs.contains(pos) {
+                Phase::Conquer
+            } else {
+                Phase::Approach
+            };
+            Place::new(ask, core(theirs), phase, None)
+        }
+        Goal::Guard => {
+            let post = |towards: Vec2| Base {
+                center: home.center
+                    + (towards - home.center).normalize_or_zero() * home.radius * t.post,
+                radius: home.radius * t.leash,
+            };
+            match coach::threat(world, team, home, t) {
+                Some(foe) if home.contains(foe.pos_f32()) => {
+                    Place::new(ask, core(home), Phase::Defend, Some(foe.id))
+                }
+                Some(foe) => Place::new(ask, post(foe.pos_f32()), Phase::Intercept, Some(foe.id)),
+                None => {
+                    let theirs = coach::foe_base(&world.zones, team, home.center)?;
+                    Place::new(ask, post(theirs.center), Phase::Patrol, None)
+                }
+            }
+        }
+        Goal::Fight | Goal::Draw => return None,
+    })
 }
 
 /// What the goal says of one candidate, one value per term it rates; the
@@ -79,6 +244,8 @@ pub(crate) struct Rating {
     pub style: f32,
     pub waypoint: f32,
     pub domain: f32,
+    /// What a zone goal adds to the line's score, already weighted.
+    pub pull: f32,
 }
 
 /// The bot and budget of the look a guide is asked about.
@@ -112,13 +279,50 @@ impl Guide {
                     progress: figure.progress(&points),
                 }
             }
+            Goal::Hold | Goal::Guard | Goal::Breach => {
+                place(goal, ask).map_or(Guide::Fight { map: None }, Guide::Zone)
+            }
+        }
+    }
+
+    /// The bot's `weights` as this goal uses them: a zone goal keeps only what
+    /// survival and its place need, so it is not steered twice.
+    pub fn weights(&self, weights: Weights, tuning: &Tuning) -> Weights {
+        let Guide::Zone(place) = self else {
+            return weights;
+        };
+        let kill = if place.target.is_some() { 1.0 } else { 0.0 };
+        Weights {
+            pressure: weights.pressure * kill,
+            control: 0.0,
+            engage: 0.0,
+            waypoint: 0.0,
+            domain: 0.0,
+            grind: weights.grind * tuning.goals.grind,
+            risk: weights.risk.max(tuning.goals.risk),
+            ..weights
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        match self {
+            Guide::Zone(place) => place.phase,
+            _ => Phase::None,
+        }
+    }
+
+    /// The opponent the goal is about.
+    pub fn target(&self) -> Option<u64> {
+        match self {
+            Guide::Zone(place) => place.target,
+            _ => None,
         }
     }
 
     /// The goal's own maneuvers, on top of the planner's.
     pub fn candidates(&self, ask: Ask) -> Vec<Maneuver> {
         match *self {
-            Guide::Fight { .. } => Vec::new(),
+            Guide::Fight { .. } | Guide::Zone(_) => Vec::new(),
             Guide::Draw { figure, progress } => figure.candidates(progress, ask.step, ask.horizon),
         }
     }
@@ -127,16 +331,29 @@ impl Guide {
     /// `current` is what is left of its plan.
     pub fn line(&self, ask: Ask, current: Option<Maneuver>) -> Maneuver {
         match self {
-            Guide::Fight { .. } => current,
+            Guide::Fight { .. } | Guide::Zone(_) => current,
             // The figure's next turn at its exact time.
             Guide::Draw { .. } => self.candidates(ask).first().copied(),
         }
         .unwrap_or_else(Maneuver::hold)
     }
 
-    /// Rate `maneuver`, whose line ends at `end`.
-    pub fn rate(&self, ask: Ask, maneuver: &Maneuver, end: Vec2) -> Rating {
+    /// Rate `maneuver`, whose line ends at `end` and runs `hug` along
+    /// something closed.
+    pub fn rate(&self, ask: Ask, maneuver: &Maneuver, end: Vec2, hug: f32) -> Rating {
         match *self {
+            Guide::Zone(ref place) => {
+                let t = &ask.tuning.goals;
+                let inside = if place.disc.contains(end) {
+                    t.hug * hug
+                } else {
+                    0.0
+                };
+                Rating {
+                    pull: t.pull * place.progress(ask, end) + inside,
+                    ..Rating::default()
+                }
+            }
             Guide::Fight { map } => strategic(ask, map, end),
             Guide::Draw { figure, progress } => Rating {
                 style: figure.rate(progress, maneuver, ask.step, ask.horizon),
@@ -148,7 +365,7 @@ impl Guide {
     /// Ticks until the goal's next turn is due, and between two turns.
     pub fn turn_times(&self, step: f32) -> Option<(u32, u32)> {
         match *self {
-            Guide::Fight { .. } => None,
+            Guide::Fight { .. } | Guide::Zone(_) => None,
             Guide::Draw { figure, progress } => {
                 Some((figure.due(progress, step), figure.each(step)))
             }
@@ -206,6 +423,7 @@ fn strategic(ask: Ask, place: Option<(usize, Option<Vec2>)>, end: Vec2) -> Ratin
         style: 0.0,
         waypoint,
         domain,
+        pull: 0.0,
     }
 }
 
