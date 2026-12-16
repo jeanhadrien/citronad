@@ -100,8 +100,10 @@ feeds every recipe). Add a recipe rather than a script. Details:
 - Run long builds in the background with their full output; don't pipe cargo
   into `grep`/`tail`.
 - "Blocking waiting for file lock": another cargo (often `bacon`) shares
-  `target/`. Each worktree has its own `target/`; sccache shares compiled
-  dependencies.
+  `target/`. Each worktree has its own `target/`. Create worktrees with
+  `just worktree <path> <branch>` (Windows): it seeds `target/` from this
+  checkout by hardlinks, so the first build takes seconds, not minutes
+  (`docs/guides/dev.md` § Worktrees).
 - Line endings are LF except `*.bat`. Edit with the Edit tool, not rewrite scripts.
 
 ## Docs

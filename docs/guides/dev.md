@@ -48,6 +48,32 @@ rustc with that whole line instead of an argument file: builds of crates with
 many dependencies (`bevy_internal`, `web-sys`) stop with `The filename or
 extension is too long. (os error 206)`. Update with `cargo install --locked sccache`.
 
+### Worktrees
+
+A new git worktree has an empty `target/`, so its first build is a cold one
+(several minutes; sccache misses most crates, because absolute paths enter its
+keys). On Windows, start it from this checkout's build instead:
+
+```
+just worktree C:\dev\citronad-foo feat/foo          # new branch from HEAD, seeded from the main checkout
+./scripts/new-worktree.ps1 C:\dev\citronad-foo -SeedOnly -Dirs dyn   # reseed (delete target\dyn first)
+git worktree remove C:\dev\citronad-foo             # drops only its links
+```
+
+`scripts/new-worktree.ps1` hardlinks the compiled outputs of `target/dyn`,
+`debug` and `release` (shared on disk, about 0.1 GB of real copies) and copies
+what Cargo rewrites in place (fingerprints, dep-info, build-script outputs).
+It refuses while a build runs in the base (stop bacon). The first build in the
+new worktree recompiles what differs from the base and the crates that bake
+their checkout's path in (`env!("CARGO_MANIFEST_DIR")`): seconds, not minutes.
+
+- Never hardlink or junction a `target/` by hand: a build in one tree would
+  rewrite the other's fingerprints.
+- A game running from one tree locks its exe and DLLs; the other tree cannot
+  relink them until it has built its own.
+- Each tree owns only what it rebuilds. To reclaim space, delete its
+  `target\<dir>` and reseed.
+
 ### Watch loop (bacon)
 
 `bacon` re-runs a job on save and shows the errors in place. Jobs live in

@@ -178,6 +178,12 @@ test-net *args:
 
 # --- tools -----------------------------------------------------------------
 
+# New git worktree whose target/ starts from this checkout's build (hardlinks, ~0.1 GB): `just worktree C:\dev\citronad-foo feat/foo`
+[group('tools')]
+[windows]
+worktree path branch:
+    ./scripts/new-worktree.ps1 '{{ path }}' -Branch '{{ branch }}'
+
 # Bake the lightcycle (assets/lightcycle_volume.blend) into crates/client/assets/models/lightcycle.glb with Baku (`ba`)
 [group('tools')]
 [windows]
