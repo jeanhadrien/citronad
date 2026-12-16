@@ -115,7 +115,8 @@ feeds every recipe). Add a recipe rather than a script. Details:
   `fog.md`, `web.md`, `audio.md`.
 - Guides (`docs/guides/`): `run.md` (which commands for which setup; start
   here), `dev.md`, `building.md`, `release.md`. Also `server-manager/README.md`,
-  `web/README.md`, `deploy/gce/`.
+  `web/README.md`, `deploy/gce/`, `deploy/telemetry/` (the OTLP relay to
+  Grafana Cloud behind `telemetry.citron.ad`).
 - Backlogs: `NETWORK.md` (netcode and ops), `TODO.md`.
 - `PRIVACY.md` — every field the client's telemetry sends; keep it in step with
   `crates/client-lobby/src/telemetry.rs`.

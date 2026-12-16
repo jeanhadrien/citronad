@@ -1,0 +1,82 @@
+# The relay behind https://telemetry.citron.ad: an OpenTelemetry Collector on
+# Cloud Run. Takes OTLP/HTTP from the game (client JSON, server protobuf),
+# keeps only the allowed resource attributes, and forwards to Grafana Cloud.
+# Docs: README.md. What players are told: PRIVACY.md.
+#
+# Cloud Run gives CPU only while a request runs, so nothing here works in the
+# background: no batch processor, no sending queue. Each POST is forwarded
+# before it is answered.
+
+extensions:
+  basicauth/grafana:
+    client_auth:
+      username: ${env:GRAFANA_INSTANCE_ID}
+      password: ${env:GRAFANA_TOKEN}
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:${env:PORT}
+        # A client sends far less; the server's batches are the largest.
+        max_request_body_size: 4194304
+        # Off by default, said here on purpose: the sender's address never
+        # joins the data.
+        include_metadata: false
+        cors:
+          # The browser build. Native clients and the server send no Origin.
+          allowed_origins:
+            - https://play.citron.ad
+          max_age: 7200
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+
+  # Mirrors `telemetry::attr::ALLOWED` (crates/telemetry/src/lib.rs), plus
+  # `cloud.region`, which a deployment may set on the server through
+  # OTEL_RESOURCE_ATTRIBUTES. Anything else a sender attaches is dropped here.
+  transform/allowlist:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - keep_keys(attributes, ["service.name", "service.version", "service.instance.id", "os.type", "citronad.protocol_id", "citronad.git_sha", "citronad.target", "citronad.ranked", "citronad.official", "cloud.region"])
+    log_statements:
+      - context: resource
+        statements:
+          - keep_keys(attributes, ["service.name", "service.version", "service.instance.id", "os.type", "citronad.protocol_id", "citronad.git_sha", "citronad.target", "citronad.ranked", "citronad.official", "cloud.region"])
+
+exporters:
+  otlp_http/grafana:
+    endpoint: ${env:GRAFANA_OTLP_ENDPOINT}
+    auth:
+      authenticator: basicauth/grafana
+    timeout: 10s
+    sending_queue:
+      enabled: false
+    # Retries happen while the sender waits: keep them short.
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 5s
+      max_elapsed_time: 20s
+
+service:
+  extensions: [basicauth/grafana]
+  telemetry:
+    logs:
+      level: warn
+    metrics:
+      level: none
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/allowlist]
+      exporters: [otlp_http/grafana]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/allowlist]
+      exporters: [otlp_http/grafana]

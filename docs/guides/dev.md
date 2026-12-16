@@ -293,7 +293,7 @@ yourself.
 | Variable | Effect |
 |----------|--------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL (`http://localhost:4318`); `/v1/metrics` and `/v1/logs` are appended. Unset: telemetry off. |
-| `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,...` sent with every export (the production collector's bearer token). Never logged. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,...` sent with every export (a collector's token; the production relay takes none). Never logged. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric exports (60000 by default; 10000 is handy locally). |
 | `OTEL_RESOURCE_ATTRIBUTES` | Extra resource attributes, e.g. `cloud.region=europe-west1`. |
 

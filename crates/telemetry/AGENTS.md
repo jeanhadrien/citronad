@@ -30,7 +30,9 @@ client: native and wasm, flushed by the caller, JSON).
 - wasm: the `pull` paths take no thread and no `std::time` clock; the caller
   passes its clock to `flush`. Never use the periodic reader or the batch log
   processor in `pull`.
-- Privacy: resource attributes pass `attr::ALLOWED`; log records come only
+- Privacy: resource attributes pass `attr::ALLOWED`, and the production relay
+  re-applies the same list (`deploy/telemetry/collector.yaml`): change both
+  together, and `PRIVACY.md`. Log records come only
   from the caller's targets, at WARN and above, through `logs::clean` (scrubbed,
   or dropped when a field leaks). Metric labels are fixed vocabularies, never a
   player. `pull` records only metric names with the caller's prefix, and

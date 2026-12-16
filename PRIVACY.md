@@ -20,8 +20,10 @@ and the code ever disagree, the code is wrong.
   collector (`OTEL_EXPORTER_OTLP_ENDPOINT`). The browser version on a local
   page (`localhost`) sends nothing either.
 
-Release builds send to `https://telemetry.citron.ad` (an OpenTelemetry
-collector we run). If it cannot be reached, the game retries less and less
+Release builds send to `https://telemetry.citron.ad`, an OpenTelemetry
+collector we run on Google Cloud. It passes the fields below, and nothing
+else, to Grafana Cloud (Grafana Labs), where we view them; they are kept 14
+days. If it cannot be reached, the game retries less and less
 often (at most once every 15 minutes), never shows an error, and does not
 try to send on quit or crash while it is failing.
 
@@ -111,5 +113,6 @@ connection. The server's operator does see your address, as any host does.
 
 Like any web request, a send reveals your IP address and HTTP client (the
 browser's user agent, or the game's HTTP library natively) to the collector.
-The collector is to be configured not to store them (its rules are part of
-its deployment, which is not done yet).
+The collector does not pass them on, and its request log, which would record
+them, is not kept (`deploy/telemetry/`). Grafana Cloud only ever sees the
+collector's address.
