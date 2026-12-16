@@ -26,7 +26,7 @@ Free-to-edit list of things to do or keep in mind. Agents may write here.
 - AGENT: Tells (visible wind-up before a move). They conflict with optimal play, so disable them above a difficulty threshold.
 - AGENT: Mood layer: a transient state on top of the base personality that decays back (grudges, reactions).
 - AGENT: Habit tracking: model one opponent's repeated patterns to bait them. Budget item, not for low tiers.
-- AGENT: Coalitions. Floor: do not cut an ally. Ceiling: coordinated pincers. Needs an anti-dogpile bias so bots do not all target the human.
+- AGENT: Coalitions beyond teams: alliances in free for all, coordinated pincers. Needs an anti-dogpile bias so bots do not all target the human.
 - AGENT: Chat as templated narration of the planner's intent ("Cutting left."). Bots may lie. Bots stay tagged as bots by name.
 - AGENT: Decaying occupancy memory of seen trails, as a difficulty knob.
 - AGENT: Account for the bot's own input delay (reaction + ping) in the planner.
@@ -39,10 +39,16 @@ Free-to-edit list of things to do or keep in mind. Agents may write here.
 - AGENT: Persistent bot identity across matches (stats, grudges).
 - AGENT: Offline self-play to evolve personality weights.
 
+## Bots: team play
+
+- AGENT: Fortress rounds average 25 s against bots: defence (Hold, Guard) may be weak.
+- AGENT: The lab's match runner (`lab match`) and tournaments cannot play a room's zones, so team play is measured only in `crates/lab/tests/fortress.rs`.
+
 ## Bots: CPU budget
 
 - AGENT: The load tiers (`[tuning.tiers]`) and the search budget (`verify_top`, `race_top`, `reply_top`) are CPU budgets, yet they sit in the roster's tuning, hashed into every bot's rating id.
 - AGENT: Extract them into one budget piece: a cost model per decision and a per-tick budget the server owns (it knows its hardware), separate from what defines a bot.
+- AGENT: A single 18 ms bot tick was seen in a fortress run. Cause not looked into.
 - AGENT: Open question: a budget that changes with the machine makes the same rated bot play differently across servers. Decide whether ratings should care.
 
 ## Hosted server (sidecar), from the code review
@@ -77,6 +83,7 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 ## Tests
 
 - AGENT: `sim_preserves_gameplay_invariants` (`crates/shared/tests/properties.rs`) fails on its saved regression seed at HEAD; suspected geometry slack too tight. Fix it, or skip it in nextest until then.
+- AGENT: These tests failed before the bot intent work, likely from `BASE_SPEED` 200 -> 150 (inferred): `space a_trail_blocks_until_its_tail_passes` (bots); lab scenarios `turning_away_escapes`, `the_rim_grinds`, `full_speed_rubber`; tutorial `every_shipped_step`; gates `a_bot_builds_speed_to_run_a_rider_down`, `strong_bots_solve_the_puzzles`; `citronad-scene step::tests::files_are_checked_where_a_runner_would_fail_late` (speed cap assert).
 
 ## Brake: follow-ups
 

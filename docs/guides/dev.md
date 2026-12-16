@@ -88,7 +88,8 @@ bacon client          # restart the client (dev feature) on each change
 
 Inside bacon, `?` lists the keys (`c` clippy, `t` test, `q` quit);
 `bacon test -- -p citronad-lab` targets another package. Set
-`CITRONAD_BOT_DEBUG=1` first for the bot overlay. Split panes in Windows Terminal
+`CITRONAD_BOT_DEBUG=1` first for the bot overlay (each
+bot's goal and phase, a line to the rider the goal is about). Split panes in Windows Terminal
 with `Alt+Shift+D` / `Alt+Shift+-`.
 
 Typical setup: one pane on `bacon` (a clean pane means CI's lint gate passes),
@@ -484,6 +485,12 @@ risk (`Weights::risk`) of the best survival score. Bots do not grow bolder as a
 round ages: a stalled round ends on its time limit. A competent evader always
 has an open side, so kills need it boxed in; most deaths in rounds stay
 self-kills.
+
+Teams and zones: one goal steers a bot at a time (Fight or Draw; Hold, Guard or
+Breach given by the team coach in a room whose teams have bases). Teammates are
+never targets, and zones mean what the room's rules make of them. Model:
+`crates/bots/AGENTS.md`.
+
 The bots' grids follow the arena (`bots::space::Grid`, any size, non-square; `crates/lab/suites/arena-sizes.toml` measures 1000 to 12000, figures in `crates/bots/AGENTS.md`); a scenario's `[physics]` table sets the room's physics (`shared::SimParams` keys).
 
 `tier = "full"` (or `t1`, `t2`) at the top of a scenario pins the bots' level
@@ -697,7 +704,7 @@ its builds, then `[[build]]` entries with personality, every knob and every
 weight). The lab reads it with `roster = "ladder.toml"` in a suite or a pool.
 
 Roster `[tuning]` (`bots::tuning`) holds the planner's global constants: room
-and safety, search budget, engagement, targeting, cuts, lanes, the artist's rating, and the load tiers (riders alive from which
+and safety, search budget, engagement, targeting, cuts, lanes, the artist's rating, goals, teams, the lethal edge, and the load tiers (riders alive from which
 every bot plans with a shorter horizon, less variety and a smaller flood).
 Every key is required and read as written. It is part of every build's rating
 id. Builds written inline in a suite, scenario, tune or ladder file run with

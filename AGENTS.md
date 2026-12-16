@@ -29,7 +29,7 @@ Each area has its own `AGENTS.md` (purpose, boundaries, map, tests). Read the
 one for the area you work in.
 
 - `crates/shared/` — rules of the game: the sim (120 Hz), spawn, match flow, wire protocol.
-- `crates/bots/` — the bot brain: one planner; difficulty = budget, personality = weights.
+- `crates/bots/` — the bot brain: one goal steers one planner; difficulty = budget, personality = weights; team rooms are coached.
 - `crates/scene/` — scenes, tutorial steps and a room's game tables, read from TOML.
 - `crates/game/` — the game as ECS systems for any runner (wasm-safe, no transport).
 - `crates/server/` — headless authoritative server: admission, turns, match, bots, lobby announce.
