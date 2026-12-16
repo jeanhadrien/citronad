@@ -36,7 +36,7 @@ const LEAN_DAMPING: f32 = 10.0;
 /// teleport: the body snaps straight and upright.
 const SNAP_DISTANCE: f32 = 50.0;
 /// Arc length of a trail behind the head that bends into the body
-/// (`trail_head`), in world units: about 3.3 rider lengths.
+/// (`trail_head`), in world units.
 const TRAIL_BLEND_LENGTH: f32 = 30.0;
 /// How far behind the head the bent trail aims, in world units.
 const TRAIL_TAIL_OFFSET: f32 = 20.0;
