@@ -113,6 +113,9 @@ max_secs = 8.533333333
 [tuning.team]
 cut_cost = 2.0
 
+[tuning.intent]
+cadence_secs = 0.25
+
 [[build]]
 name = "Ghost (Hard)"
 personality = "survivalist"

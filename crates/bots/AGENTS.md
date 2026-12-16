@@ -27,7 +27,12 @@ serves every bot, whoever runs it.
 - **Difficulty = budget** (`config::BotKnobs`: reaction, horizon, variety,
   noise). A weak bot misjudges distances and room; it never acts at random.
 - **Personality = weight vector** (`objective::Weights`) over named terms.
-  A new goal is one field in `Terms`, one in `Weights`, one line in the planner.
+  A new measurement is one field in `Terms`, one in `Weights`, one line in the
+  planner.
+- **Intent sits between the brain and the planner.** One goal (`intent::Goal`)
+  steers at a time, picked from the bot's wants on `[tuning.intent]`'s cadence.
+  The planner asks its guide for extra maneuvers and ratings and never looks at
+  the goal's internals. Survival stays in the planner and comes first.
 - **A bot = `BotBuild`.** Rosters are TOML files: one `[tuning]` (the
   planner's global constants, every key required) shared by their `[[build]]`s.
 - **Durations are seconds in files**; `Brain::new` converts them to ticks once
@@ -41,6 +46,7 @@ serves every bot, whoever runs it.
 ## Map
 
 - `drive.rs` — one tick of decisions for a set of brains; the runners' entry point (through `game::bot`).
+- `intent.rs` — the goals, the pick, each goal's guide (cut point, target choice, figure).
 - `planner.rs`, `plan.rs` — candidates, scoring, the pick; maneuvers and the plan being followed.
 - `objective.rs` — terms, weights. `config.rs` — knobs, personalities, the difficulty curve. `spec.rs` — a build in file vocabulary. `tuning.rs` — `[tuning]`. `roster.rs` — roster files, `builtin`.
 - `atlas.rs` — the tick's read-only index: segments, rider facts, room grid.

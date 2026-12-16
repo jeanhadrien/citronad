@@ -14,6 +14,7 @@ pub mod config;
 pub mod drive;
 pub mod forecast;
 pub mod grind;
+pub mod intent;
 pub mod kernel;
 pub mod news;
 pub mod noise;
@@ -32,12 +33,12 @@ pub mod world;
 
 use atlas::Atlas;
 use config::BotBuild;
+use intent::Intent;
 use news::Seen;
 use plan::{Action, Plan};
 use planner::{Params, Report, plan as plan_maneuver, reflex, survives};
 use schedule::{Level, SchedulerConfig, Tier, period, should_redecide};
 use space::Scratch;
-use style::Figure;
 
 /// Version of the planner's behaviour. It enters every build's rating id
 /// (`config::BotBuild::rating_id`), so a change in how the bots decide starts a
@@ -63,9 +64,8 @@ pub struct Brain {
     /// Phase of this bot's planning ticks, so bots do not all plan at once.
     slot: usize,
     scratch: Scratch,
-    /// The opponent being pressured, kept from one plan to the next so the
-    /// bot does not dither between targets.
-    target: Option<u64>,
+    /// What the bot is after: its steering goal and its target.
+    intent: Intent,
     /// The last plan was to ride straight on.
     steady: bool,
     /// What the last plan saw, to tell whether the world has news since.
@@ -106,7 +106,7 @@ impl Brain {
             seed,
             slot,
             scratch: Scratch::default(),
-            target: None,
+            intent: Intent::default(),
             steady: false,
             seen: None,
             owed: 0,
@@ -197,10 +197,12 @@ impl Brain {
         let tick = atlas.world.tick;
         let mut params = Params::new(&self.build, tier, self.seed);
         params.steady = self.steady;
+        params.goal = self
+            .intent
+            .steer(tick, &params.weights, params.tuning.intent.cadence);
         self.plan.drop_before(tick);
         let cadence = self.on_cadence(tick, scheduler);
         let rest = self.plan.remaining(tick);
-        let figure = Figure::of(&params.weights, &params.tuning.artist).is_some();
         let quiet = cadence
             && self.seen.as_ref().is_some_and(|seen| {
                 !seen.news(
@@ -208,7 +210,6 @@ impl Brain {
                     index,
                     tier,
                     &params,
-                    figure,
                     period(scheduler, self.build.knobs.reaction_ticks),
                     rest.as_ref()
                         .and_then(|rest| rest.turns().first().map(|t| t.at)),
@@ -255,9 +256,10 @@ impl Brain {
                 } else {
                     params
                 };
-                plan_maneuver(atlas, index, &params, &mut self.scratch, rest, self.target)
+                let focus = self.intent.focus;
+                plan_maneuver(atlas, index, &params, &mut self.scratch, rest, focus)
             });
-            self.target = outcome.report.target;
+            self.intent.focus = outcome.report.target;
             self.steady = outcome.maneuver.kind == plan::Kind::Hold;
             self.plan = Plan::start(tick, &outcome.maneuver);
             self.seen = Some(Seen::capture(atlas, index, tier, &params, &mut outcome));

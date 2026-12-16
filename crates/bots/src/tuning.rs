@@ -24,6 +24,18 @@ pub struct Tuning {
     pub budget: Budget,
     pub strategy: Strategic,
     pub team: Team,
+    pub intent: Intent,
+}
+
+/// Choosing what a bot is after (`crate::intent`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Intent {
+    /// Seconds between two picks of the steering goal; 0 = at every look.
+    pub cadence_secs: f64,
+    /// `cadence_secs` in ticks (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub cadence: u32,
 }
 
 /// Playing in a team.
@@ -426,6 +438,7 @@ impl Tuning {
         self.strategy.cadence = t(self.strategy.cadence_secs, 0);
         self.strategy.block_ticks = t(self.strategy.block_secs, 1);
         self.strategy.max_ticks = t(self.strategy.max_secs, 1);
+        self.intent.cadence = t(self.intent.cadence_secs, 0);
         self
     }
 }
@@ -444,7 +457,8 @@ enum Unit {
 /// Every duration key of `[tuning]`: where it sits, its name in seconds, the
 /// name it had in ticks (rejected now, and the name the rating id hashes) and
 /// how the value converts.
-const DURATIONS: [(&[&str], &str, &str, Unit); 21] = [
+const DURATIONS: [(&[&str], &str, &str, Unit); 22] = [
+    (&["intent"], "cadence_secs", "cadence", Unit::Ticks),
     (&["room"], "clear_secs", "clear_ticks", Unit::TicksF),
     (
         &["room"],

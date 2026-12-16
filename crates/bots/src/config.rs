@@ -146,17 +146,22 @@ impl BotKnobs {
 /// they had as constants. A build that keeps that value is the same bot it was
 /// before the key existed, so the key stays out of the hash (adding a knob must
 /// not rename every rated bot); any other value joins it.
-const LEGACY_KEYS: [(&str, &str, i64); 2] = [
+const LEGACY_KEYS: [(&str, &str, i64); 3] = [
     ("search", "race_max_ticks", 2048),
     ("strategy", "max_ticks", 1024),
+    ("intent", "cadence", 30),
 ];
 
 fn drop_legacy_keys(table: &mut toml::Table) {
-    for (section, key, legacy) in LEGACY_KEYS {
-        if let Some(toml::Value::Table(section)) = table.get_mut(section)
+    for (name, key, legacy) in LEGACY_KEYS {
+        if let Some(toml::Value::Table(section)) = table.get_mut(name)
             && section.get(key).and_then(toml::Value::as_integer) == Some(legacy)
         {
             section.remove(key);
+            // A section made of such keys only did not exist either.
+            if section.is_empty() {
+                table.remove(name);
+            }
         }
     }
 }

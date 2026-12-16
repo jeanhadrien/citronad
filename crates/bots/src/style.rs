@@ -4,12 +4,13 @@
 //!
 //! The figure is part of the build (`Weights::motif` picks the cycle,
 //! `Weights::stride` the leg length); how much the bot cares is
-//! `Weights::style`. The planner adds the turns that continue the figure to
-//! its candidates and rates every candidate here: a turn that comes when the
-//! leg has reached the stride, on the side the cycle asks for, rates `1`; a
-//! turn at the wrong time or on the wrong side rates down to `-1`; riding on
-//! while the leg is still short rates well. Survival is not decided here: the
-//! planner only counts the rating of a line that has room.
+//! `Weights::style`. The Draw goal (`crate::intent`) adds the turns that
+//! continue the figure to the candidates and rates every candidate here: a
+//! turn that comes when the leg has reached the stride, on the side the cycle
+//! asks for, rates `1`; a turn at the wrong time or on the wrong side rates
+//! down to `-1`; riding on while the leg is still short rates well. Survival
+//! is not decided here: the planner only counts the rating of a line that has
+//! room.
 
 use glam::Vec2;
 use shared::rotate_left;
@@ -47,13 +48,13 @@ pub struct Progress {
 }
 
 impl Figure {
-    /// The figure of `weights`, `None` for a bot without style.
-    pub fn of(weights: &Weights, rating: &Artist) -> Option<Self> {
-        (weights.style > 0.0).then(|| Self {
+    /// The figure of `weights`.
+    pub fn new(weights: &Weights, rating: &Artist) -> Self {
+        Self {
             cycle: CYCLES[(weights.motif.round().max(0.0) as usize).min(CYCLES.len() - 1)],
             stride: weights.stride.max(30.0),
             rating: *rating,
-        })
+        }
     }
 
     /// Where a rider with trail `points` (tail first, head last) stands in the
@@ -200,7 +201,7 @@ mod tests {
             ..Weights::BASE
         };
         let tuning = crate::roster::builtin_tuning().unwrap();
-        Figure::of(&weights, &tuning.artist).unwrap()
+        Figure::new(&weights, &tuning.artist)
     }
 
     fn turn(at: u32, action: Action) -> Maneuver {

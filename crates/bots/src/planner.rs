@@ -18,6 +18,7 @@ use crate::atlas::Atlas;
 use crate::config::BotBuild;
 use crate::forecast::Rollout;
 use crate::grind::{self, Speed};
+use crate::intent::{self, Ask, Goal, Guide, Prey};
 use crate::news::Own;
 use crate::noise;
 use crate::objective::{Terms, Weights};
@@ -25,7 +26,6 @@ use crate::plan::{Action, Kind, MAX_TURNS, Maneuver, Turn};
 use crate::race::{self, Cells, Laid, MAX_RACERS};
 use crate::schedule::Tier;
 use crate::space::{CELL, COARSE, Foes, Scratch, Space};
-use crate::style::{Figure, Progress};
 use crate::tuning::Tuning;
 use crate::world::{RiderSnapshot, WorldSnapshot};
 
@@ -59,6 +59,8 @@ pub struct Params {
     pub steady: bool,
     /// The territory race may run (not at a Tactical look).
     pub race: bool,
+    /// The goal steering this look (`crate::intent`).
+    pub goal: Goal,
 }
 
 impl Params {
@@ -77,6 +79,7 @@ impl Params {
             seed,
             steady: false,
             race: true,
+            goal: Goal::wanted(&build.weights),
         }
     }
 
@@ -135,6 +138,8 @@ pub struct Report {
     pub horizon: u32,
     /// The opponent being pressured (entity bits), if any.
     pub target: Option<u64>,
+    /// The goal that steered.
+    pub goal: Goal,
 }
 
 /// The chosen maneuver and why.
@@ -144,9 +149,9 @@ pub struct Outcome {
     /// Where the chosen maneuver's rollout puts the bot after each tick from
     /// now (shorter than the horizon when the rollout ends in a death).
     pub trace: Vec<Own>,
-    /// For a bot with a figure: ticks until its next turn is due, and between
-    /// two turns.
-    pub figure: Option<(u32, u32)>,
+    /// For a goal with timed turns: ticks until the next one is due, and
+    /// between two turns.
+    pub turn_times: Option<(u32, u32)>,
 }
 
 /// A candidate's straight-line geometry: where it goes before the horizon or
@@ -239,11 +244,8 @@ struct Context<'a> {
     foes: Vec<Foe>,
     /// The living teammates, nearest first: obstacles, never opponents.
     mates: Vec<Foe>,
-    /// The bot's figure and where it stands in it, for a bot with style.
-    figure: Option<(Figure, Progress)>,
-    /// The bot's place in the strategic map, with the chokepoint to cut a foe
-    /// off at (kill intent), when the map has one.
-    map: Option<(usize, Option<Vec2>)>,
+    /// What the steering goal contributes.
+    guide: Guide,
 }
 
 /// An opponent as the bot sees it: where it is and where it is likely to be.
@@ -281,17 +283,12 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         scale: 1.0 + params.noise * noise::unit(params.seed, world.tick, 0, 0),
         foes: Vec::new(),
         mates: Vec::new(),
-        figure: Figure::of(&params.weights, &t.artist).map(|figure| {
-            let points = rider
-                .trail
-                .points_f32(rider.pos, world.physics.trail_max_length);
-            (figure, figure.progress(&points))
-        }),
-        map: None,
+        // Set below: it is asked about the foes.
+        guide: Guide::Fight { map: None },
     };
     cx.foes = others(&cx, false);
     cx.mates = others(&cx, true);
-    cx.map = strategy(&cx);
+    cx.guide = Guide::new(params.goal, ask(&cx), cx.foes.iter().map(|foe| foe.id));
     cx
 }
 
@@ -341,9 +338,7 @@ pub fn plan(
     }
     Outcome {
         trace,
-        figure: cx
-            .figure
-            .map(|(figure, progress)| (figure.due(progress, cx.step), figure.each(cx.step))),
+        turn_times: cx.guide.turn_times(cx.step),
         maneuver: chosen.maneuver,
         report: Report {
             kind: chosen.maneuver.kind,
@@ -354,13 +349,12 @@ pub fn plan(
             terms: chosen.terms,
             horizon: params.horizon,
             target,
+            goal: params.goal,
         },
     }
 }
 
-/// A Reflex look: the one line the bot is on (the plan it follows, or riding
-/// straight; for a bot with a figure, the figure's next turn at its exact
-/// time), measured by one small flood and verified by one rollout. `None` when
+/// A Reflex look: the one line the bot is on (`Guide::line`), measured by one small flood and verified by one rollout. `None` when
 /// that line is not plainly open and safe (blocked or cramped within the
 /// horizon, or the physics kills it): the bot needs a real look.
 pub fn reflex(
@@ -372,15 +366,7 @@ pub fn reflex(
 ) -> Option<Outcome> {
     let cx = context(atlas, me, params);
     lay_foes(&cx, scratch);
-    let maneuver = match cx.figure {
-        Some((figure, progress)) => figure
-            .candidates(progress, cx.step, params.horizon)
-            .first()
-            .copied()
-            .unwrap_or_else(Maneuver::hold),
-        None => current.unwrap_or_else(Maneuver::hold),
-    };
-    let maneuver = feasible(cx.rider, maneuver);
+    let maneuver = feasible(cx.rider, cx.guide.line(ask(&cx), current));
     let line = evaluate(&cx, 0, &maneuver, scratch);
     if line.path.blocked
         || line.reach < 0.999
@@ -405,9 +391,7 @@ pub fn reflex(
     scores[maneuver.first_action().index()] = line.score;
     Some(Outcome {
         trace,
-        figure: cx
-            .figure
-            .map(|(figure, progress)| (figure.due(progress, cx.step), figure.each(cx.step))),
+        turn_times: cx.guide.turn_times(cx.step),
         maneuver,
         report: Report {
             kind: maneuver.kind,
@@ -418,6 +402,7 @@ pub fn reflex(
             terms: line.terms,
             horizon: params.horizon,
             target: None,
+            goal: params.goal,
         },
     })
 }
@@ -443,6 +428,18 @@ pub(crate) fn cell_cost(base_step: f32, coarse_side: f32, speed: f32, min_cruise
     (coarse_side / (base_step * speed.max(min_cruise)))
         .round()
         .max(1.0) as u16
+}
+
+/// What this look asks its guide about.
+fn ask<'a>(cx: &Context<'a>) -> Ask<'a> {
+    Ask {
+        atlas: cx.atlas,
+        rider: cx.rider,
+        weights: &cx.params.weights,
+        tuning: &cx.params.tuning,
+        step: cx.step,
+        horizon: cx.params.horizon,
+    }
 }
 
 /// The living opponents (or, with `mates`, teammates) the bot perceives with
@@ -489,33 +486,6 @@ fn others(cx: &Context, mates: bool) -> Vec<Foe> {
             }
         })
         .collect()
-}
-
-/// The bot's place in the strategic map and the nearest chokepoint it can cut a
-/// perceived foe off at: where its kill intent leads (`Terms::waypoint`).
-fn strategy(cx: &Context) -> Option<(usize, Option<Vec2>)> {
-    let weights = &cx.params.weights;
-    if cx.figure.is_some() || (weights.waypoint <= 0.0 && weights.domain <= 0.0) {
-        return None;
-    }
-    let map = cx.atlas.strategy()?;
-    let me = map.index_of(cx.rider.id)?;
-    let range = cx.params.tuning.strategy.waypoint_range;
-    let cut = (weights.waypoint > 0.0)
-        .then(|| {
-            cx.foes
-                .iter()
-                .filter_map(|foe| map.waypoint(me, map.index_of(foe.id)?))
-                .filter(|cut| cut.pos.distance(cx.rider.pos_f32()) <= range)
-                .min_by_key(|cut| (cut.left, cut.arrive))
-                .map(|cut| cut.pos)
-        })
-        .flatten();
-    crate::kernel::count(crate::kernel::Kernel::MapLooks, 1);
-    if cut.is_some() {
-        crate::kernel::count(crate::kernel::Kernel::Cuts, 1);
-    }
-    Some((me, cut))
 }
 
 /// How much territory matters to a bot with the nearest opponent `near` units
@@ -651,19 +621,18 @@ fn race_top(
         .find(|(i, ..)| scored[*i].maneuver.kind == Kind::Hold)
         .or(results.first())?
         .1;
-    let vulnerability = |foe: usize| {
-        (1.0 + base[foe + 1] as f32).ln()
-            + t.target.distance * me.distance(cx.foes[foe].pos) / 1000.0
-            - t.target.rubber
-                * (1.0 - cx.foes[foe].rubber / cx.world.physics.base_rubber).clamp(0.0, 1.0)
-    };
-    let best = (0..racers.len()).min_by(|&a, &b| vulnerability(a).total_cmp(&vulnerability(b)))?;
-    // Only a foe the race covered can stay the target: the others have no cells.
-    let kept = focus.and_then(|id| racers.iter().position(|f| f.id == id));
-    let target = match kept {
-        Some(k) if vulnerability(k) <= vulnerability(best) + t.target.stick => k,
-        _ => best,
-    };
+    // Only a foe the race covered can be the target: the others have no cells.
+    let prey: Vec<Prey> = racers
+        .iter()
+        .enumerate()
+        .map(|(n, foe)| Prey {
+            id: foe.id,
+            cells: base[n + 1],
+            distance: me.distance(foe.pos),
+            rubber: foe.rubber,
+        })
+        .collect();
+    let target = intent::choose_target(t, cx.world.physics.base_rubber, &prey, focus)?;
     // The bot's share is its team's.
     let share = |cells: &Cells| {
         let team = cells[0]
@@ -986,9 +955,7 @@ fn candidates(cx: &Context, current: Option<Maneuver>, scratch: &mut Scratch) ->
     if params.variety >= 2 && params.weights.grind > 0.0 {
         list.extend(lanes(cx, scratch));
     }
-    if let Some((figure, progress)) = cx.figure {
-        list.extend(figure.candidates(progress, cx.step, horizon));
-    }
+    list.extend(cx.guide.candidates(ask(cx)));
     // Only what the sim lets the bot ride: turns pushed past its cooldown and
     // the minimum interval; a pushed one past the horizon or equal to an
     // earlier candidate is dropped (one that needed no push stays as it is).
@@ -1211,30 +1178,6 @@ fn rubber_burn(cx: &Context, path: &Path, speed: Speed) -> f32 {
     burn
 }
 
-/// What the strategic map says of a line ending at `end`: the progress it makes
-/// towards the chokepoint to cut the target off at (`-1..=1`), and the share of
-/// the cells around its end that the bot reaches first (`0..=1`).
-fn strategic_terms(cx: &Context, end: Vec2) -> (f32, f32) {
-    let (Some(map), Some((me, cut))) = (cx.atlas.strategy(), cx.map) else {
-        return (0.0, 0.0);
-    };
-    let progress = cut.map_or(0.0, |cut| {
-        let (from, to) = (cx.rider.pos_f32().distance(cut), end.distance(cut));
-        // A bot that has arrived has nothing left to approach.
-        if from < cx.space.grid().coarse_side() * cx.params.tuning.strategy.arrive_cells {
-            0.0
-        } else {
-            ((from - to) / (cx.step * cx.params.horizon as f32)).clamp(-1.0, 1.0)
-        }
-    });
-    let domain = if cx.params.weights.domain > 0.0 {
-        map.claim(me, end)
-    } else {
-        0.0
-    };
-    (progress, domain)
-}
-
 /// Measure and score one candidate.
 fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scratch) -> Scored {
     let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Evaluate);
@@ -1292,7 +1235,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     let grind_cap = t.lanes.grind_cap;
     let roomy = (area_seen / params.flood_cap as f32).clamp(0.0, 1.0);
     let safe = if path.blocked { 0.0 } else { roomy * roomy };
-    let (waypoint, domain) = strategic_terms(cx, end);
+    let rating = cx.guide.rate(ask(cx), maneuver, end);
     let terms = Terms {
         space: ((1.0 + area_seen.max(0.0)).ln() / (1.0 + params.flood_cap as f32).ln())
             .clamp(0.0, 1.0),
@@ -1311,11 +1254,9 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
             / (grind_cap - 1.0),
         rubber: -(rubber_burn(cx, &path, speed) / (cx.rider.rubber + t.room.rubber_slack))
             .clamp(0.0, 1.0),
-        style: cx.figure.map_or(0.0, |(figure, progress)| {
-            safe * figure.rate(progress, maneuver, cx.step, params.horizon)
-        }),
-        waypoint: safe * waypoint,
-        domain: safe * domain,
+        style: safe * rating.style,
+        waypoint: safe * rating.waypoint,
+        domain: safe * rating.domain,
     };
     let penalty = team_penalty(cx, &path, front);
     Scored {

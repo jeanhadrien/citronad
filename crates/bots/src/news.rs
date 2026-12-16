@@ -14,7 +14,6 @@ use glam::Vec2;
 use crate::atlas::Atlas;
 use crate::planner::{Mode, Outcome, Params};
 use crate::schedule::Tier;
-use crate::style::Figure;
 
 /// Where a plan's rollout puts the bot after a tick: position and target speed.
 #[derive(Clone, Copy, Debug)]
@@ -65,7 +64,7 @@ fn band(speed: f32, step: f32) -> i32 {
 /// How far from the bot riders are watched for news.
 fn radius(params: &Params) -> f32 {
     let tuning = &params.tuning.replan;
-    if Figure::of(&params.weights, &params.tuning.artist).is_some() {
+    if params.goal.timed_turns() {
         tuning.artist_radius
     } else {
         tuning.radius
@@ -99,7 +98,7 @@ impl Seen {
             .collect();
         let engaged = params.weights.fights() && !near.is_empty();
         let planned = outcome.maneuver.turns().len() as u32;
-        let figure_at = outcome.figure.and_then(|(due, each)| {
+        let figure_at = outcome.turn_times.and_then(|(due, each)| {
             let at = tick + due + planned * each;
             (at >= tick + params.horizon).then_some(at)
         });
@@ -122,14 +121,13 @@ impl Seen {
     /// came into the horizon; the level of detail stepped;
     /// the plan is `max_stale` ticks old, or would no longer vouch for the
     /// ticks up to the bot's next look, `period` ticks on; an artist's planned
-    /// turn (`next_turn` ticks away) is near. `figure`: the bot rides a figure.
+    /// turn (`next_turn` ticks away) is near.
     pub fn news(
         &self,
         atlas: &Atlas,
         me: usize,
         tier: Tier,
         params: &Params,
-        figure: bool,
         period: u32,
         next_turn: Option<u32>,
     ) -> bool {
@@ -156,7 +154,7 @@ impl Seen {
         {
             return true;
         }
-        if figure
+        if params.goal.timed_turns()
             && (atlas.facts(me).corner != self.own_corner
                 || next_turn.is_some_and(|at| at <= tuning.turn_watch))
         {
