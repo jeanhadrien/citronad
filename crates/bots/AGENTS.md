@@ -17,6 +17,10 @@ serves every bot, whoever runs it.
   thread count (`Run::fan`; rayon stays out of this crate).
 - Bots act only through ordinary `PlayerInput`s. Never touch physics or sim state.
 - Bots never tell people from bots.
+- A teammate (`RiderSnapshot::allied`) is never an opponent: not a target, a
+  cut-off victim or an engagement pull, and what it reaches first counts as the
+  bot's. Its trail and predicted line stay obstacles, and a line that cuts it
+  off is penalised (`[tuning.team]`), survival first.
 
 ## Model
 

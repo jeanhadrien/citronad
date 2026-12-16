@@ -84,6 +84,7 @@ mod tests {
     fn rider(pos: Vec2) -> RiderSnapshot {
         RiderSnapshot {
             id: 1,
+            team: None,
             pos: pos.as_dvec2(),
             dir: Vec2::X,
             trail: Trail(vec![(pos - Vec2::X * 30.0).as_dvec2()]),

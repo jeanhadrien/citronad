@@ -21,6 +21,7 @@
 use std::cell::RefCell;
 
 use glam::Vec2;
+use shared::TeamId;
 
 use crate::space::Grid;
 use crate::tuning::Strategic;
@@ -41,6 +42,8 @@ pub const MAX_RIDERS: usize = 200;
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
     pub id: u64,
+    /// Teammates' cells count as each other's.
+    pub team: Option<TeamId>,
     pub pos: Vec2,
     /// Ticks it needs to cross one coarse cell.
     pub cost: u16,
@@ -92,6 +95,7 @@ pub struct Map {
     grid: Grid,
     /// Riders alive, ascending: a rider's index in the map is its place here.
     ids: Vec<u64>,
+    teams: Vec<Option<TeamId>>,
     at: Vec<u32>,
     owner: Vec<u8>,
     arrive: Vec<u16>,
@@ -286,6 +290,7 @@ impl Map {
             tick,
             grid: *grid,
             ids,
+            teams: sorted.iter().map(|s| s.team).collect(),
             at,
             owner,
             arrive,
@@ -507,9 +512,14 @@ impl Map {
         self.aps.len()
     }
 
+    /// Whether `other` is a teammate of rider `r` (never itself).
+    fn teammate(&self, r: usize, other: usize) -> bool {
+        r != other && self.teams[r].is_some() && self.teams[r] == self.teams[other]
+    }
+
     /// The share of the cells around `pos` (the cell and its eight neighbours
-    /// that are open) that rider `r` reaches first, `0..=1`; `1` when none is
-    /// open.
+    /// that are open) that rider `r` or a teammate reaches first, `0..=1`; `1`
+    /// when none is open.
     pub fn claim(&self, r: usize, pos: Vec2) -> f32 {
         let (mx, my) = (self.grid.mx(), self.grid.my());
         let cell = self.grid.coarse_of(pos);
@@ -526,7 +536,8 @@ impl Map {
                     NOBODY => {}
                     o => {
                         open += 1;
-                        mine += u32::from(usize::from(o) == r);
+                        let o = usize::from(o);
+                        mine += u32::from(o == r || self.teammate(r, o));
                     }
                 }
             }
@@ -541,12 +552,19 @@ impl Map {
     /// Where bot `me` can cut `foe` off: a chokepoint that would leave the foe
     /// few cells, that the bot reaches before anyone, and that lies between
     /// them (closing it keeps the bot out of the foe's part). The tightest
-    /// wins, then the earliest.
+    /// wins, then the earliest. A chokepoint that would seal a teammate too is
+    /// no cut.
     pub fn waypoint(&self, me: usize, foe: usize) -> Option<Waypoint> {
         let mine = self.at[me];
+        let seals_a_teammate = |cell: u32| {
+            (0..self.ids.len())
+                .filter(|&r| self.teammate(me, r))
+                .any(|r| self.seals(r).iter().any(|seal| seal.cell == cell))
+        };
         self.seals(foe)
             .iter()
             .filter(|seal| usize::from(self.owner[seal.cell as usize]) == me)
+            .filter(|seal| !seals_a_teammate(seal.cell))
             .filter(|seal| {
                 let ap = &self.aps[seal.ap as usize];
                 self.comp[mine as usize] == ap.comp
@@ -618,6 +636,7 @@ mod tests {
     fn rider(id: u64, x: usize, y: usize) -> Source {
         Source {
             id,
+            team: None,
             pos: at(x, y),
             cost: 3,
         }

@@ -467,6 +467,7 @@ mod tests {
                 let trail = world.get::<Trail>(*entity).unwrap().clone();
                 RiderSnapshot {
                     id: entity.to_bits(),
+                    team: None,
                     pos: world.get::<Pose>(*entity).unwrap().position,
                     dir: world.get::<Pose>(*entity).unwrap().heading,
                     trail,

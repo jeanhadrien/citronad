@@ -164,6 +164,8 @@ pub enum EventKind {
 pub struct RiderView {
     pub name: String,
     pub index: usize,
+    /// Its team in a room with teams.
+    pub team: Option<TeamId>,
     pub alive: bool,
     pub position: Vec2,
     pub direction: Vec2,
@@ -789,6 +791,7 @@ impl LabState {
         let mut view = RiderView {
             name: rider.name.clone(),
             index,
+            team: None,
             alive: false,
             position: Vec2::ZERO,
             direction: Vec2::ZERO,
@@ -812,6 +815,7 @@ impl LabState {
         let e = self.riders[view.index].entity;
         let w = world;
         let pose = self.pose(world, view.index);
+        view.team = w.get::<Standing>(e).and_then(|standing| standing.team);
         view.alive = pose.alive;
         view.position = pose.position;
         view.direction = pose.direction;

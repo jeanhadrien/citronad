@@ -23,6 +23,17 @@ pub struct Tuning {
     pub levels: Levels,
     pub budget: Budget,
     pub strategy: Strategic,
+    pub team: Team,
+}
+
+/// Playing in a team.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Team {
+    /// Score a line loses when it would cross a teammate's path ahead of it
+    /// (within the `[tuning.cut]` margins). Above the survival terms' usual
+    /// spread, so only a line that keeps the bot alive is worth it.
+    pub cut_cost: f32,
 }
 
 /// The strategic map (`crate::strategy`): built on a slower cadence for all

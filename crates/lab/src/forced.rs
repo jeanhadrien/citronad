@@ -158,6 +158,7 @@ mod tests {
         RiderView {
             name: name.into(),
             index: 0,
+            team: None,
             alive: true,
             position: head,
             direction: Vec2::X,

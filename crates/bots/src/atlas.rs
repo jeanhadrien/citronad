@@ -301,6 +301,7 @@ impl Atlas {
             .filter(|r| r.alive)
             .map(|r| crate::strategy::Source {
                 id: r.id,
+                team: r.team,
                 pos: r.pos_f32(),
                 cost: crate::planner::cell_cost(
                     self.world.physics.base_step,
@@ -399,6 +400,7 @@ mod tests {
     fn rider(pos: Vec2, dir: Vec2, trail: Vec<Vec2>) -> RiderSnapshot {
         RiderSnapshot {
             id: 1,
+            team: None,
             pos: pos.as_dvec2(),
             dir,
             trail: Trail(trail.iter().map(|p| p.as_dvec2()).collect()),

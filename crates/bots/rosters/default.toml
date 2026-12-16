@@ -110,6 +110,9 @@ waypoint_range = 1500.0
 arrive_cells = 2.0
 max_secs = 8.533333333
 
+[tuning.team]
+cut_cost = 2.0
+
 [[build]]
 name = "Ghost (Hard)"
 personality = "survivalist"

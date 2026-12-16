@@ -12,14 +12,16 @@ use bevy_ecs::system::SystemParam;
 use glam::{DVec2, Vec2};
 use shared::physics::Segment;
 use shared::{
-    Arena, ArenaSize, Drive, Life, Player, Pose, SimParams, SpeedMult, TICK_SECS, TickParams,
-    Trail, TurnInterval, WallSegments,
+    Arena, ArenaSize, Drive, Life, Player, Pose, SimParams, SpeedMult, Standing, TICK_SECS, TeamId,
+    TickParams, Trail, TurnInterval, WallSegments,
 };
 
 #[derive(Clone, Debug)]
 pub struct RiderSnapshot {
     /// Entity bits.
     pub id: u64,
+    /// Its team (`Standing::team`); `None` in a room without teams.
+    pub team: Option<TeamId>,
     /// Exact, as the sim has it: rollouts start from it. Planning math on
     /// the grid takes [Self::spot].
     pub pos: DVec2,
@@ -37,6 +39,11 @@ pub struct RiderSnapshot {
 }
 
 impl RiderSnapshot {
+    /// Whether `other` rides for the same team. Without teams nobody does.
+    pub fn allied(&self, other: &Self) -> bool {
+        self.team.is_some() && self.team == other.team
+    }
+
     /// The head at planning precision.
     pub fn pos_f32(&self) -> Vec2 {
         self.pos.as_vec2()
@@ -155,6 +162,7 @@ pub struct WorldSnapshotBuilder<'w, 's> {
             &'static Life,
             &'static Drive,
             &'static SpeedMult,
+            Option<&'static Standing>,
         ),
         With<Player>,
     >,
@@ -176,7 +184,7 @@ impl WorldSnapshotBuilder<'_, '_> {
         let riders = self
             .riders
             .iter()
-            .map(|(entity, pose, trail, life, drive, speed)| {
+            .map(|(entity, pose, trail, life, drive, speed, standing)| {
                 let known = self.own_drive.as_ref().is_none_or(|own| own.0 == entity);
                 // Unknown `Drive`: cruise at the speed it shows, with full
                 // rubber and a turn ready.
@@ -187,6 +195,7 @@ impl WorldSnapshotBuilder<'_, '_> {
                 };
                 RiderSnapshot {
                     id: entity.to_bits(),
+                    team: standing.and_then(|standing| standing.team),
                     pos: pose.position,
                     dir: pose.heading,
                     trail: trail.clone(),

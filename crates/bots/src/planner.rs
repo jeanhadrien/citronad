@@ -212,6 +212,15 @@ struct Scored {
     /// Within the bot's risk of the best survival score: the fight terms may
     /// choose it. Ranked above every line that is not.
     eligible: bool,
+    /// What `score` loses for cutting a teammate off, `0` when it does not.
+    penalty: f32,
+}
+
+impl Scored {
+    /// Score the line by every term it has now.
+    fn rescore(&mut self, weights: &Weights) {
+        self.score = weights.value(&self.terms) - self.penalty;
+    }
 }
 
 /// Everything one decision shares between its candidates.
@@ -228,6 +237,8 @@ struct Context<'a> {
     scale: f32,
     /// The living opponents, nearest first.
     foes: Vec<Foe>,
+    /// The living teammates, nearest first: obstacles, never opponents.
+    mates: Vec<Foe>,
     /// The bot's figure and where it stands in it, for a bot with style.
     figure: Option<(Figure, Progress)>,
     /// The bot's place in the strategic map, with the chokepoint to cut a foe
@@ -269,6 +280,7 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         step: world.physics.base_step * rider.target_speed_mult.max(t.room.min_cruise),
         scale: 1.0 + params.noise * noise::unit(params.seed, world.tick, 0, 0),
         foes: Vec::new(),
+        mates: Vec::new(),
         figure: Figure::of(&params.weights, &t.artist).map(|figure| {
             let points = rider
                 .trail
@@ -277,7 +289,8 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         }),
         map: None,
     };
-    cx.foes = foes(&cx);
+    cx.foes = others(&cx, false);
+    cx.mates = others(&cx, true);
     cx.map = strategy(&cx);
     cx
 }
@@ -369,7 +382,10 @@ pub fn reflex(
     };
     let maneuver = feasible(cx.rider, maneuver);
     let line = evaluate(&cx, 0, &maneuver, scratch);
-    if line.path.blocked || line.reach < 0.999 || (line.area as f32) < params.tuning.room.need_cells
+    if line.path.blocked
+        || line.reach < 0.999
+        || (line.area as f32) < params.tuning.room.need_cells
+        || line.penalty > 0.0
     {
         return None;
     }
@@ -406,10 +422,12 @@ pub fn reflex(
     })
 }
 
-/// Lay the perceived foes' lines ahead for every flood of this look.
+/// Lay the perceived riders' lines ahead, teammates' too, for every flood of
+/// this look.
 fn lay_foes(cx: &Context, scratch: &mut Scratch) {
+    let riders = cx.foes.iter().chain(&cx.mates);
     cx.space
-        .lay_foes(scratch, cx.foes.iter().map(|foe| (foe.pos, foe.future)));
+        .lay_foes(scratch, riders.map(|foe| (foe.pos, foe.future)));
 }
 
 fn sort(scored: &mut [Scored]) {
@@ -427,10 +445,11 @@ pub(crate) fn cell_cost(base_step: f32, coarse_side: f32, speed: f32, min_cruise
         .max(1.0) as u16
 }
 
-/// The living opponents the bot perceives with their likely whereabouts,
-/// nearest first: within `perception_range`, at most `perception_foes` (and
-/// never more than a race holds). Only those get their per-rider work done.
-fn foes(cx: &Context) -> Vec<Foe> {
+/// The living opponents (or, with `mates`, teammates) the bot perceives with
+/// their likely whereabouts, nearest first: within `perception_range`, at most
+/// `perception_foes` (and never more than a race holds). Only those get their
+/// per-rider work done.
+fn others(cx: &Context, mates: bool) -> Vec<Foe> {
     let me = cx.rider.pos_f32();
     let horizon = cx.params.horizon as f32;
     let t = &cx.params.tuning;
@@ -440,7 +459,7 @@ fn foes(cx: &Context) -> Vec<Foe> {
         .riders
         .iter()
         .enumerate()
-        .filter(|&(i, r)| i != cx.me && r.alive)
+        .filter(|&(i, r)| i != cx.me && r.alive && cx.rider.allied(r) == mates)
         .map(|(i, r)| (me.distance_squared(r.pos_f32()), i))
         .filter(|&(d2, _)| d2 <= range2)
         .collect();
@@ -520,7 +539,7 @@ fn fight(
     for line in scored.iter_mut() {
         line.eligible = line.score >= floor;
         if line.eligible {
-            line.score = weights.value(&line.terms);
+            line.rescore(weights);
         }
     }
     sort(scored);
@@ -559,9 +578,13 @@ fn race_top(
     }
     // The race is the local fight: the nearest few foes.
     let racers = &cx.foes[..cx.foes.len().min(t.search.race_foes.max(1))];
-    let foe_costs: Vec<u16> = racers.iter().map(|foe| foe.cost).collect();
-    let foe_lines: Vec<Laid> = racers
+    // Teammates run after the foes: what they reach first is the team's.
+    let room = MAX_RACERS - 1 - racers.len();
+    let mates = &cx.mates[..cx.mates.len().min(t.search.race_foes).min(room)];
+    let costs_of_others: Vec<u16> = racers.iter().chain(mates).map(|r| r.cost).collect();
+    let other_lines: Vec<Laid> = racers
         .iter()
+        .chain(mates)
         .enumerate()
         .map(|(n, foe)| Laid {
             owner: n + 1,
@@ -586,7 +609,7 @@ fn race_top(
             );
             let side = cx.space.grid().coarse_side();
             let mut costs = vec![cell_cost(base_step, side, speed.end, t.room.min_cruise)];
-            costs.extend(&foe_costs);
+            costs.extend(&costs_of_others);
             let mut lines = laid_legs(path, pace);
             // The bot rides straight on after its maneuver.
             let end = path.end();
@@ -607,7 +630,7 @@ fn race_top(
                 leg.to = end + path.end_dir * far;
                 leg.tick_to = last + far / onward;
             }
-            lines.extend(foe_lines.iter().copied());
+            lines.extend(other_lines.iter().copied());
             (
                 i,
                 race::run(
@@ -641,8 +664,13 @@ fn race_top(
         Some(k) if vulnerability(k) <= vulnerability(best) + t.target.stick => k,
         _ => best,
     };
+    // The bot's share is its team's.
     let share = |cells: &Cells| {
-        cells[0] as f32 / cells[..=foe_costs.len()].iter().sum::<u32>().max(1) as f32
+        let team = cells[0]
+            + cells[1 + racers.len()..=costs_of_others.len()]
+                .iter()
+                .sum::<u32>();
+        team as f32 / cells[..=costs_of_others.len()].iter().sum::<u32>().max(1) as f32
     };
     let (base_share, base_held) = (share(&base).max(0.01), (base[target + 1] as f32).max(1.0));
     // Territory (coarse cells) under which the target is sealed in a pocket.
@@ -661,7 +689,7 @@ fn race_top(
         line.terms.control = safe * gain;
         let cut = cut_off(cx, mine, &cx.foes[target]);
         line.terms.pressure = safe * (squeeze + sealed + 2.0 * cut);
-        line.score = cx.params.weights.value(&line.terms);
+        line.rescore(&cx.params.weights);
     }
     sort(scored);
     if me.distance(cx.foes[target].pos) <= t.search.reply_range {
@@ -672,7 +700,7 @@ fn race_top(
         {
             let kill = sealing(cx, line, &cx.foes[target], scratch);
             line.terms.pressure += contact * line.safe * kill;
-            line.score = cx.params.weights.value(&line.terms);
+            line.rescore(&cx.params.weights);
         }
         sort(scored);
     }
@@ -684,26 +712,9 @@ fn race_top(
 /// foe's own arrival to be safe; up to `1` when they cross it just ahead of the
 /// foe, so little that it has time to react. The sooner the better.
 fn cut_off(cx: &Context, mine: &[Laid], foe: &Foe) -> f32 {
-    let dir = cx.world.riders[foe.index].dir;
     let cut = &cx.params.tuning.cut;
     let mut best = 0.0f32;
-    for leg in mine {
-        let Some(along) = ray_hit(
-            foe.pos.as_dvec2(),
-            dir,
-            leg.from.as_dvec2(),
-            leg.to.as_dvec2(),
-        )
-        .map(|d| d as f32) else {
-            continue;
-        };
-        if along > foe.clear {
-            continue;
-        }
-        let point = foe.pos + dir * along;
-        let span = leg.from.distance(leg.to).max(1e-3);
-        let ours = leg.tick_from + (leg.tick_to - leg.tick_from) * point.distance(leg.from) / span;
-        let margin = along / foe.pace - ours;
+    for margin in crossings(cx, mine, foe) {
         if margin < cut.min_margin {
             continue;
         }
@@ -713,6 +724,60 @@ fn cut_off(cx: &Context, mine: &[Laid], foe: &Foe) -> f32 {
         best = best.max(value);
     }
     best
+}
+
+/// Where the bot's lines cross the straight line of `rider` ahead of it: per
+/// crossing, how many ticks before that rider the bot is there.
+fn crossings<'a>(cx: &Context, mine: &'a [Laid], rider: &'a Foe) -> impl Iterator<Item = f32> + 'a {
+    let dir = cx.world.riders[rider.index].dir;
+    mine.iter().filter_map(move |leg| {
+        let along = ray_hit(
+            rider.pos.as_dvec2(),
+            dir,
+            leg.from.as_dvec2(),
+            leg.to.as_dvec2(),
+        )? as f32;
+        if along > rider.clear {
+            return None;
+        }
+        let point = rider.pos + dir * along;
+        let span = leg.from.distance(leg.to).max(1e-3);
+        let ours = leg.tick_from + (leg.tick_to - leg.tick_from) * point.distance(leg.from) / span;
+        Some(along / rider.pace - ours)
+    })
+}
+
+/// What a line costs for cutting a teammate off: it, or riding straight on from
+/// its end, gets across the teammate's path first, and too little ahead of it
+/// to be no threat.
+fn team_penalty(cx: &Context, path: &Path, front: f32) -> f32 {
+    if cx.mates.is_empty() {
+        return 0.0;
+    }
+    let cut = &cx.params.tuning.cut;
+    let mut mine = laid_legs(path, cx.step);
+    if !path.blocked {
+        let end = path.end();
+        let ahead = front.min((cut.ticks - path.free).max(0.0) * cx.step);
+        let last = mine.last().map_or(0.0, |leg| leg.tick_to);
+        mine.push(Laid {
+            owner: 0,
+            from: end,
+            to: end + path.end_dir * ahead,
+            tick_from: last,
+            tick_to: last + ahead / cx.step,
+        });
+    }
+    let threat = 0.0..cut.best_margin + cut.fade;
+    let cuts = cx
+        .mates
+        .iter()
+        .any(|mate| crossings(cx, &mine, mate).any(|margin| threat.contains(&margin)));
+    if cuts {
+        cx.params.tuning.team.cut_cost
+    } else {
+        0.0
+    }
 }
 
 /// How hard `line` leaves the target in the replies it has: nothing when it
@@ -1252,6 +1317,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         waypoint: safe * waypoint,
         domain: safe * domain,
     };
+    let penalty = team_penalty(cx, &path, front);
     Scored {
         index,
         path,
@@ -1262,7 +1328,8 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
             waypoint: 0.0,
             domain: 0.0,
             ..terms
-        }),
+        }) - penalty,
+        penalty,
         terms,
         area: room.area,
         reach,
@@ -1284,6 +1351,7 @@ mod tests {
     fn rider(pos: Vec2, dir: Vec2, trail: Vec<Vec2>) -> RiderSnapshot {
         RiderSnapshot {
             id: 1,
+            team: None,
             pos: pos.as_dvec2(),
             dir,
             trail: Trail(trail.iter().map(|p| p.as_dvec2()).collect()),
