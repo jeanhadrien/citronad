@@ -106,7 +106,10 @@ mod tests {
         foe.id = 2;
         let world = WorldSnapshot::new(walls, vec![rider(ME), foe], 10);
         let atlas = Atlas::new(world);
-        let tuning = crate::roster::builtin_tuning().unwrap();
+        let mut tuning = crate::roster::builtin_tuning().unwrap();
+        // Short of the Reflex contact distance, so that there is a gap between
+        // the two at any base speed.
+        tuning.levels.fight_range = contact_range() * 0.6;
         let build =
             BotBuild::from_difficulty("t", Personality::Adaptive, Difficulty(difficulty), tuning);
         let params = Params::new(&build, Tier::Full, 1);
@@ -115,13 +118,19 @@ mod tests {
         pick(&atlas, 0, &params, Some(&seen), build.knobs.variety)
     }
 
+    /// Distance two riders at base speed close in the Reflex contact time.
+    fn contact_range() -> f32 {
+        let levels = crate::roster::builtin_tuning().unwrap().levels;
+        2.0 * shared::BASE_SPEED * levels.reflex_contact_secs as f32
+    }
+
     #[test]
     fn the_level_follows_distance_and_the_builds_cap() {
-        // The opposite corner; inside the fight range; just beyond it (770
-        // units), sooner met than the Reflex contact time at base speed.
+        // The opposite corner; inside the fight range; just beyond it, sooner
+        // met than the Reflex contact time.
         let far = -ME;
-        let near = ME + Vec2::new(200.0, 100.0);
-        let mid = ME + Vec2::new(500.0, 585.0);
+        let near = ME + Vec2::new(0.2, 0.1) * contact_range();
+        let mid = ME + Vec2::new(0.48, 0.64) * contact_range();
         assert_eq!(level_beside(far, 2500), Level::Reflex);
         assert_eq!(level_beside(mid, 2500), Level::Tactical);
         assert_eq!(level_beside(near, 2500), Level::Full);

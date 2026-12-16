@@ -16,7 +16,7 @@ struct Setups {
 
 /// Quick size of the ladder check: seeds held out from the ones the ladder
 /// was built on (`lab ladder` uses 100000.. for its own check as well).
-const SEEDS: u64 = 4;
+const SEEDS: u64 = 12;
 
 /// Each rung of the difficulty ladder beats the rung below it in more than
 /// half of the decided 1v1 rounds. The ladder is the first five builds; later

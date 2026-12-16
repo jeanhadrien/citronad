@@ -54,7 +54,7 @@ measurements with
   default roster dies 0.00-0.01 times per 1v1 match, 0.01 in ffa4, 0.15-0.29 in
   ffa8 (8 riders, lowered level of detail) and 0.005-0.02 per rider-round in
   rounds4 (`crates/lab/suites/`, release). Open: in `rounds4` no round ends
-  by last standing any more (phases 2 and 4 added fighting terms, grinding, rubber and a round heat so rounds end, but evading bots are still rarely killed (about 6% of own-trail deaths in rounds are forced by an opponent, the rest are self-kills); see `docs/guides/dev.md` Lab), and a weak
+  by last standing any more (bots have fighting terms, grinding and rubber, but no boldness that grows with the round: stalls end on the time limit; evading bots are still rarely killed (about 6% of own-trail deaths in rounds are forced by an opponent, the rest are self-kills); see `docs/guides/dev.md` Lab), and a weak
   build (difficulty 500) still dies on its own trail by design. Tuning the
   planner changes the `bot_duel` and `rounds` goldens (bless after intent).
   Settled by JH: kills between evading bots stay rare, no rule change. The

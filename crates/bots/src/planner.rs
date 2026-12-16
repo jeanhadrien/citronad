@@ -54,11 +54,6 @@ pub struct Params {
     pub tuning: Tuning,
     /// The brain's seed: the source of its misjudgments.
     pub seed: u64,
-    /// Ticks since the brain began to look: how long the round has lasted for
-    /// this bot.
-    pub age: u32,
-    /// The bot plays last rider standing over rounds: the round heats up.
-    pub rounds: bool,
     /// The last plan was to ride straight on: riding straight still is
     /// following it.
     pub steady: bool,
@@ -80,8 +75,6 @@ impl Params {
             flood_cap: limits.flood_cap,
             tuning: build.tuning,
             seed,
-            age: 0,
-            rounds: false,
             steady: false,
             race: true,
         }
@@ -100,17 +93,6 @@ impl Params {
         self.race = false;
         self
     }
-}
-
-/// How hot the round is for the bot, `0..=heat.max` (`1` is full): a round that
-/// nobody wins by waiting has to come to an end, so riders grow bolder as it
-/// ages. Only bots told they play a round feel it.
-pub(crate) fn heat(params: &Params) -> f32 {
-    if !params.rounds {
-        return 0.0;
-    }
-    let heat = &params.tuning.heat;
-    (params.age as f32 / heat.span).clamp(0.0, heat.max)
 }
 
 /// What the bot judges its situation to be (for observation, not for choice).
@@ -230,9 +212,6 @@ struct Scored {
     /// Within the bot's risk of the best survival score: the fight terms may
     /// choose it. Ranked above every line that is not.
     eligible: bool,
-    /// Eligible only thanks to the round's heat: below the calm risk window, so
-    /// it must buy a real kill chance (`tuning.bold`) to stay eligible.
-    bold: bool,
 }
 
 /// Everything one decision shares between its candidates.
@@ -249,10 +228,6 @@ struct Context<'a> {
     scale: f32,
     /// The living opponents, nearest first.
     foes: Vec<Foe>,
-    /// Engagement's weight in this decision: it grows with the round.
-    ramp: f32,
-    /// The objective of this decision: the build's, worn down by the round.
-    weights: Weights,
     /// The bot's figure and where it stands in it, for a bot with style.
     figure: Option<(Figure, Progress)>,
     /// The bot's place in the strategic map, with the chokepoint to cut a foe
@@ -294,8 +269,6 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
         step: world.physics.base_step * rider.target_speed_mult.max(t.room.min_cruise),
         scale: 1.0 + params.noise * noise::unit(params.seed, world.tick, 0, 0),
         foes: Vec::new(),
-        ramp: 1.0 + (params.age as f32 / t.engage.ramp).min(t.engage.max - 1.0),
-        weights: params.weights,
         figure: Figure::of(&params.weights, &t.artist).map(|figure| {
             let points = rider
                 .trail
@@ -306,10 +279,6 @@ fn context<'a>(atlas: &'a Atlas, me: usize, params: &'a Params) -> Context<'a> {
     };
     cx.foes = foes(&cx);
     cx.map = strategy(&cx);
-    // An artist does not take up the fight as the round ages.
-    if !cx.foes.is_empty() && cx.figure.is_none() {
-        cx.weights = params.weights.heated(heat(params), &t.heat);
-    }
     cx
 }
 
@@ -546,30 +515,20 @@ fn fight(
     scratch: &mut Scratch,
     focus: Option<u64>,
 ) -> Option<u64> {
-    let best = scored[0].score;
-    let (floor, calm) = (best - cx.weights.risk, best - cx.params.weights.risk);
+    let weights = &cx.params.weights;
+    let floor = scored[0].score - weights.risk;
     for line in scored.iter_mut() {
         line.eligible = line.score >= floor;
-        line.bold = line.score < calm;
         if line.eligible {
-            line.score = cx.weights.value(&line.terms);
+            line.score = weights.value(&line.terms);
         }
     }
     sort(scored);
-    let target = if cx.weights.races() && cx.params.race {
+    let target = if weights.races() && cx.params.race {
         race_top(cx, scored, scratch, focus)
     } else {
         None
     };
-    // Risk beyond the calm window is only taken for a kill chance, and the
-    // later the round the smaller the chance asked for.
-    let bold = &cx.params.tuning.bold;
-    let need = bold.pressure * (1.0 - heat(cx.params) / bold.fade).max(0.0);
-    for line in scored.iter_mut() {
-        if line.bold && line.terms.pressure < need {
-            line.eligible = false;
-        }
-    }
     sort(scored);
     target
 }
@@ -702,7 +661,7 @@ fn race_top(
         line.terms.control = safe * gain;
         let cut = cut_off(cx, mine, &cx.foes[target]);
         line.terms.pressure = safe * (squeeze + sealed + 2.0 * cut);
-        line.score = cx.weights.value(&line.terms);
+        line.score = cx.params.weights.value(&line.terms);
     }
     sort(scored);
     if me.distance(cx.foes[target].pos) <= t.search.reply_range {
@@ -713,7 +672,7 @@ fn race_top(
         {
             let kill = sealing(cx, line, &cx.foes[target], scratch);
             line.terms.pressure += contact * line.safe * kill;
-            line.score = cx.weights.value(&line.terms);
+            line.score = cx.params.weights.value(&line.terms);
         }
         sort(scored);
     }
@@ -959,7 +918,7 @@ fn candidates(cx: &Context, current: Option<Maneuver>, scratch: &mut Scratch) ->
             list.push(pair(Kind::Dodge, at, gap, Action::Right, Action::Left));
         }
     }
-    if params.variety >= 2 && cx.weights.grind > 0.0 {
+    if params.variety >= 2 && params.weights.grind > 0.0 {
         list.extend(lanes(cx, scratch));
     }
     if let Some((figure, progress)) = cx.figure {
@@ -1132,7 +1091,7 @@ impl Ride<'_> {
 }
 
 /// How far a line's final heading points away from the nearest opponent,
-/// `-1..=0` times the round's ramp, as soon as that opponent is out of
+/// `-1..=0` scaled by the speeds, as soon as that opponent is out of
 /// range. The heading is judged in coarse steps, so a foe on a diagonal does
 /// not make the bot zigzag towards it. Without opponents it is nothing.
 fn engage(cx: &Context, path: &Path) -> f32 {
@@ -1149,7 +1108,7 @@ fn engage(cx: &Context, path: &Path) -> f32 {
         / cx.world.riders[foe.index]
             .target_speed_mult
             .max(cx.world.riders[foe.index].speed_mult);
-    -far * (1.0 - heading) * 0.5 * cx.ramp * pace.clamp(engage.pace_min, engage.pace_max)
+    -far * (1.0 - heading) * 0.5 * pace.clamp(engage.pace_min, engage.pace_max)
 }
 
 /// Rubber a line burns against the obstacles ahead of its turns: a rider that
@@ -1298,7 +1257,7 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         path,
         maneuver: *maneuver,
         // The fight terms join the score later, among the safe lines only.
-        score: cx.weights.value(&Terms {
+        score: params.weights.value(&Terms {
             engage: 0.0,
             waypoint: 0.0,
             domain: 0.0,
@@ -1311,7 +1270,6 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
         speed,
         front,
         eligible: true,
-        bold: false,
     }
 }
 
@@ -1501,28 +1459,6 @@ mod tests {
         );
         assert_eq!(early.terms.rubber, 0.0);
         assert!(late.terms.rubber < 0.0, "{:?}", late.terms);
-    }
-
-    #[test]
-    fn a_hot_round_trades_margin_for_the_fight() {
-        let cold = Weights::BASE;
-        let by = crate::roster::builtin_tuning().unwrap().heat;
-        assert_eq!(cold.heated(0.0, &by), cold);
-        // The fight comes first; margin and rubber's price go later.
-        let warm = cold.heated(1.0, &by);
-        assert!(warm.pressure > cold.pressure && warm.risk > cold.risk);
-        assert_eq!(warm.pocket, cold.pocket);
-        let hot = cold.heated(3.0, &by);
-        assert!(hot.clear < cold.clear && hot.pocket < cold.pocket);
-        assert!(hot.rubber < cold.rubber);
-        // Only a bot told it plays a round heats up, and not at the start.
-        let mut p = params(2000, 0.0);
-        p.age = 10_000;
-        assert_eq!(heat(&p), 0.0);
-        p.rounds = true;
-        assert!(heat(&p) > 1.0);
-        p.age = 0;
-        assert_eq!(heat(&p), 0.0);
     }
 
     #[test]

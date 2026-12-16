@@ -7,8 +7,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::tuning::Heat;
-
 /// How many terms there are; the length of both `values` arrays.
 pub const TERM_COUNT: usize = 15;
 
@@ -38,7 +36,7 @@ pub struct Terms {
     /// every opponent, `0..=1`.
     pub control: f32,
     /// Engagement: how far the bot's heading keeps it from every opponent,
-    /// `-1..=0`, scaled up as the round goes on.
+    /// `-1..=0`, scaled by the speeds.
     pub engage: f32,
     /// Speed earned by grinding: the line's average cruise speed against the
     /// bot's now, in multiples of the speed range, `-1..=1`.
@@ -156,30 +154,6 @@ impl Weights {
             grind: 0.0,
             waypoint: 0.0,
             domain: 0.0,
-            ..self
-        }
-    }
-
-    /// The same bot with a round `heat` old (`1` is full, see the planner's
-    /// `heat`): it cares less about
-    /// room and margin, wants the fight (and the risk that goes with it) more,
-    /// and spends rubber freely, so a round whose riders all play safe still
-    /// comes to an end. What a heat adds and takes off is the same for every
-    /// personality (`by`, the tuning): a round has to end. Wear starts late
-    /// (`by.wear_at`): the fight comes first, a round nobody wins is only
-    /// forced to an end afterwards.
-    pub fn heated(self, heat: f32, by: &Heat) -> Self {
-        let late = (heat - by.wear_at).clamp(0.0, 1.0);
-        let worn = 1.0 - by.wear * late;
-        Self {
-            space: self.space * worn,
-            pocket: self.pocket * worn,
-            clear: self.clear * worn,
-            pressure: self.pressure + by.pressure * heat,
-            control: self.control + by.control * heat,
-            engage: self.engage + by.engage * heat,
-            rubber: self.rubber * (1.0 - by.rubber * late),
-            risk: self.risk + by.risk * heat,
             ..self
         }
     }

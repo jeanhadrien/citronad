@@ -698,14 +698,14 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
             Some(spawn) => {
                 rider.insert(field.placed(&spawn, generation));
                 // A bot starts the round with a fresh brain: no plan, no
-                // target, and its engagement clock back at zero.
+                // target.
                 // (A runner that seats bots inserts `Draws`.)
                 if let Some(mut bot) = rider.get_mut::<BotBrain>()
                     && let Some(draws) = draws
                 {
                     let seat = RiderIndex::Seat(bot.brain.slot());
                     let brain = draws.pick(Draw::RoundBrain, begun, seat);
-                    bot.brain = bot.brain.reborn_for_round(brain);
+                    bot.brain = bot.brain.reborn(brain);
                 }
             }
             None => warn!(

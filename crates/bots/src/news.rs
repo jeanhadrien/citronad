@@ -12,10 +12,9 @@
 use glam::Vec2;
 
 use crate::atlas::Atlas;
-use crate::planner::{Mode, Outcome, Params, heat};
+use crate::planner::{Mode, Outcome, Params};
 use crate::schedule::Tier;
 use crate::style::Figure;
-use crate::tuning::Replan;
 
 /// Where a plan's rollout puts the bot after a tick: position and target speed.
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +46,6 @@ pub struct Seen {
     /// hunted, and the timing of its turns matters.
     engaged: bool,
     tier: Tier,
-    heat: u32,
     /// The riders within the radius that were alive.
     near: Vec<Watched>,
     /// The bot's own predicted track, one entry per tick after `tick`.
@@ -62,10 +60,6 @@ pub struct Seen {
 
 fn band(speed: f32, step: f32) -> i32 {
     (speed / step.max(1e-3)).floor() as i32
-}
-
-fn heat_band(params: &Params, tuning: &Replan) -> u32 {
-    (heat(params) * tuning.heat_bands).floor() as u32
 }
 
 /// How far from the bot riders are watched for news.
@@ -115,7 +109,6 @@ impl Seen {
             open: outcome.report.mode == Mode::Explore,
             engaged,
             tier,
-            heat: heat_band(params, tuning),
             near,
             track: std::mem::take(&mut outcome.trace),
             own_corner: atlas.facts(me).corner,
@@ -126,7 +119,7 @@ impl Seen {
     /// Whether the world of `atlas` shows news to bot `me` since this plan was
     /// made: a watched rider turned, died or changed speed band; a rider came
     /// within the radius; the bot is off its predicted track; a figure turn
-    /// came into the horizon; the level of detail or the round heat stepped;
+    /// came into the horizon; the level of detail stepped;
     /// the plan is `max_stale` ticks old, or would no longer vouch for the
     /// ticks up to the bot's next look, `period` ticks on; an artist's planned
     /// turn (`next_turn` ticks away) is near. `figure`: the bot rides a figure.
@@ -152,7 +145,6 @@ impl Seen {
             || age >= tuning.max_stale
             || (age + period) as f32 > tuning.horizon_share * self.horizon as f32
             || tier != self.tier
-            || heat_band(params, tuning) != self.heat
         {
             return true;
         }

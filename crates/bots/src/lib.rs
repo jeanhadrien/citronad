@@ -44,7 +44,7 @@ use style::Figure;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 11;
+pub const PLANNER_VERSION: u32 = 12;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.
@@ -63,15 +63,11 @@ pub struct Brain {
     /// Phase of this bot's planning ticks, so bots do not all plan at once.
     slot: usize,
     scratch: Scratch,
-    /// Tick of the first look: the start of this brain's round.
-    born: Option<u32>,
     /// The opponent being pressured, kept from one plan to the next so the
     /// bot does not dither between targets.
     target: Option<u64>,
     /// The last plan was to ride straight on.
     steady: bool,
-    /// Plays a round of last rider standing: the round heats up.
-    round: bool,
     /// What the last plan saw, to tell whether the world has news since.
     seen: Option<Seen>,
     /// Ticks the budget has held back this bot's cadence look (`drive`).
@@ -110,10 +106,8 @@ impl Brain {
             seed,
             slot,
             scratch: Scratch::default(),
-            born: None,
             target: None,
             steady: false,
-            round: false,
             seen: None,
             owed: 0,
             last: Level::Full,
@@ -136,18 +130,9 @@ impl Brain {
         self.slot
     }
 
-    /// The same bot for a new life: no plan, a new seed.
+    /// The same bot for a new life or round: no plan, a new seed.
     pub fn reborn(&self, seed: u64) -> Self {
         Self::new(self.build.clone(), seed, self.slot, self.hz)
-    }
-
-    /// The same bot for a new round of last rider standing: it grows bolder
-    /// as the round ages, so rounds come to an end.
-    pub fn reborn_for_round(&self, seed: u64) -> Self {
-        Self {
-            round: true,
-            ..self.reborn(seed)
-        }
     }
 
     /// Whether this tick needs a look at the world: time to plan again, or a
@@ -212,8 +197,6 @@ impl Brain {
         let tick = atlas.world.tick;
         let mut params = Params::new(&self.build, tier, self.seed);
         params.steady = self.steady;
-        params.rounds = self.round;
-        params.age = tick.saturating_sub(*self.born.get_or_insert(tick));
         self.plan.drop_before(tick);
         let cadence = self.on_cadence(tick, scheduler);
         let rest = self.plan.remaining(tick);

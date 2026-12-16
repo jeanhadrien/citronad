@@ -40,8 +40,6 @@ race_max_secs = 17.066666667
 range = 250.0
 span = 1200.0
 steps = 3.0
-ramp_secs = 5.0
-max = 4.0
 pace_min = 0.5
 pace_max = 2.0
 contact_near = 900.0
@@ -52,10 +50,6 @@ distance = 1.2
 rubber = 1.0
 stick = 0.6
 attack_pressure = 0.6
-
-[tuning.bold]
-pressure = 1.0
-fade = 6.0
 
 [tuning.cut]
 min_margin_secs = 0.025
@@ -68,17 +62,6 @@ grind_cap = 1.5
 grind_gap = 5.0
 lane_reach = 420.0
 late_gaps = [14.0, 36.0]
-
-[tuning.heat]
-span_secs = 4.166666667
-max = 3.0
-pressure = 5.0
-control = 0.5
-engage = 3.0
-risk = 2.0
-wear = 0.8
-rubber = 0.8
-wear_at = 2.0
 
 [tuning.artist]
 mirror_cost = 0.25
@@ -102,7 +85,6 @@ turn_watch_secs = 0.1
 drift = 2.0
 drift_speed = 0.05
 speed_step = 0.25
-heat_bands = 4.0
 
 [tuning.levels]
 fight_range = 700.0

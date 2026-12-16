@@ -472,23 +472,18 @@ grind to speed, pass the rider and cut it off (only the duelist at D4000 does).
 `suites/fight.toml` runs each personality (all at difficulty 2000) and Passive in
 1v1 rounds.
 
-Speed, rubber and heat (phase 4): `grind` is the speed a line earns riding
+Speed and rubber: `grind` is the speed a line earns riding
 beside trails and walls (`bots::grind`, the sim's own constants; the bot's own
 trail is left out on purpose, bots that coil along it box themselves in), and
 capped at 1.5x so the bot hunts once it is fast. `lanes` adds candidates aimed
 beside the obstacle ahead and to each side. `rubber` prices the burn a line
 causes against what it faces (late turns inside the rubber zone) as a share of
 the rubber left; personalities differ in how dear it is. A target that burned
-its rubber is prey. A bot told it plays a round (`Brain::reborn_for_round`)
-heats up with the round's age (`Weights::heated`): fight terms rise at once,
-room, margin and rubber's price fall later (`WEAR_AT`), so rounds end. Risk
-below the calm window (`Weights::risk`) is only taken for a kill chance: a
-`bold` line must reach `BOLD_PRESSURE` (fading with the heat) or it is dropped
-from the fight. Without that gate the fighters died of their own risk window and
-lost to Passive; with it they win more rounds than Passive, but fewer rounds end
-(wear is what ends them, and it hits every rider alike). Nothing in ffa (respawn)
-heats up. Measured limit: a competent evader always has an open side, so kills
-need it boxed in; most deaths in rounds stay self-kills.
+its rubber is prey. The fight terms only choose among lines within the bot's
+risk (`Weights::risk`) of the best survival score. Bots do not grow bolder as a
+round ages: a stalled round ends on its time limit. A competent evader always
+has an open side, so kills need it boxed in; most deaths in rounds stay
+self-kills.
 The bots' grids follow the arena (`bots::space::Grid`, any size, non-square; `crates/lab/suites/arena-sizes.toml` measures 1000 to 12000, figures in `crates/bots/AGENTS.md`); a scenario's `[physics]` table sets the room's physics (`shared::SimParams` keys).
 
 `tier = "full"` (or `t1`, `t2`) at the top of a scenario pins the bots' level
@@ -586,10 +581,8 @@ the worst one was. The worst tick of a run on a busy desktop is mostly noise fro
 the OS (it lands on a different tick each run): trust p99.9 more, and repeat a
 run for noise. Next come the looks per detail level (deterministic; one level,
 `full`, until the attention levels land) and the decision hash of each setup (a
-hash of every bot decision, see `crates/lab/tests/decisions.rs`). A last-standing
-setup also gets the deaths once the round heat is full against all deaths: the
-rounds that end through the heat, not through skill. The cost tables want a
-quiet machine: `--threads 2` and nothing else heavy running.
+hash of every bot decision, see `crates/lab/tests/decisions.rs`). The cost tables
+want a quiet machine: `--threads 2` and nothing else heavy running.
 
 Baseline suites live in `crates/lab/suites/` (1v1, FFA with 4, 8, 16 and 32
 riders under today's rules, and last rider standing over 5 rounds with 4, 8, 16
@@ -704,8 +697,7 @@ its builds, then `[[build]]` entries with personality, every knob and every
 weight). The lab reads it with `roster = "ladder.toml"` in a suite or a pool.
 
 Roster `[tuning]` (`bots::tuning`) holds the planner's global constants: room
-and safety, search budget, engagement, targeting, bold lines and cuts, lanes,
-round heat, the artist's rating, and the load tiers (riders alive from which
+and safety, search budget, engagement, targeting, cuts, lanes, the artist's rating, and the load tiers (riders alive from which
 every bot plans with a shorter horizon, less variety and a smaller flood).
 Every key is required and read as written. It is part of every build's rating
 id. Builds written inline in a suite, scenario, tune or ladder file run with

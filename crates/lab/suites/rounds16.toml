@@ -1,6 +1,5 @@
-# Last rider standing with 16 riders, 5 rounds per match, nobody respawns: the
-# round heat applies, so the report tells deaths by skill from deaths once the
-# round got hot. Like rounds4.
+# Last rider standing with 16 riders, 5 rounds per match, nobody respawns.
+# Like rounds4.
 seeds = 20
 quick_seeds = 2
 roster = "builtin"

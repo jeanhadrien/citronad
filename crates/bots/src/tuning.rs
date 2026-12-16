@@ -15,10 +15,8 @@ pub struct Tuning {
     pub search: Search,
     pub engage: Engage,
     pub target: Target,
-    pub bold: Bold,
     pub cut: Cut,
     pub lanes: Lanes,
-    pub heat: Heat,
     pub artist: Artist,
     pub tiers: Tiers,
     pub replan: Replan,
@@ -158,8 +156,6 @@ pub struct Replan {
     pub drift_speed: f32,
     /// Width of a speed band, in speed multiplier.
     pub speed_step: f32,
-    /// Round heat bands per unit of heat: crossing one is news.
-    pub heat_bands: f32,
     /// `max_stale_secs`, `calm_secs` and `turn_watch_secs` in ticks
     /// (`Tuning::at`); not part of the file.
     #[serde(skip)]
@@ -249,10 +245,6 @@ pub struct Engage {
     pub span: f32,
     /// Headings are told apart in steps of `1 / steps` of cosine.
     pub steps: f32,
-    /// Seconds of a bot's life for engagement to count one more time over.
-    pub ramp_secs: f64,
-    /// Engagement never counts more than this many times its weight.
-    pub max: f32,
     /// How much an opponent's speed against the bot's scales engagement.
     pub pace_min: f32,
     pub pace_max: f32,
@@ -260,9 +252,6 @@ pub struct Engage {
     /// out over `contact_span` further.
     pub contact_near: f32,
     pub contact_span: f32,
-    /// `ramp_secs` in ticks (`Tuning::at`); not part of the file.
-    #[serde(skip)]
-    pub ramp: f32,
 }
 
 /// The choice of whom to pressure.
@@ -277,16 +266,6 @@ pub struct Target {
     pub stick: f32,
     /// Pressure at which a line counts as an attack (reported mode only).
     pub attack_pressure: f32,
-}
-
-/// Lines below the calm risk window, taken only for a kill chance.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Bold {
-    /// Pressure such a line needs to stay eligible.
-    pub pressure: f32,
-    /// Heat at which it needs no kill chance at all.
-    pub fade: f32,
 }
 
 /// Cutting across the target's line.
@@ -324,28 +303,6 @@ pub struct Lanes {
     pub lane_reach: f32,
     /// Margins (units) a late turn ahead of an obstacle is aimed at.
     pub late_gaps: [f32; 2],
-}
-
-/// Round heat: bots grow bolder as a round of last rider standing ages.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Heat {
-    /// Heat is full `span_secs` after the round began, and rises to `max`.
-    pub span_secs: f64,
-    pub max: f32,
-    /// What a full heat adds to the fight weights and the risk.
-    pub pressure: f32,
-    pub control: f32,
-    pub engage: f32,
-    pub risk: f32,
-    /// Share of room, margin (`wear`) and rubber's price (`rubber`) a heat
-    /// takes off, starting at heat `wear_at` and full one heat later.
-    pub wear: f32,
-    pub rubber: f32,
-    pub wear_at: f32,
-    /// `span_secs` in ticks (`Tuning::at`); not part of the file.
-    #[serde(skip)]
-    pub span: f32,
 }
 
 /// The artist's figure rating.
@@ -442,12 +399,10 @@ impl Tuning {
         self.search.race_ticks = f(self.search.race_secs);
         self.search.race_horizon = t(self.search.race_horizon_secs, 1);
         self.search.race_max_ticks = t(self.search.race_max_secs, 1);
-        self.engage.ramp = f(self.engage.ramp_secs);
         self.cut.min_margin = f(self.cut.min_margin_secs);
         self.cut.best_margin = f(self.cut.best_margin_secs);
         self.cut.fade = f(self.cut.fade_secs);
         self.cut.ticks = f(self.cut.secs);
-        self.heat.span = f(self.heat.span_secs);
         for limits in [&mut self.tiers.full, &mut self.tiers.t1, &mut self.tiers.t2] {
             limits.max_horizon = t(limits.max_horizon_secs, 1);
         }
@@ -478,7 +433,7 @@ enum Unit {
 /// Every duration key of `[tuning]`: where it sits, its name in seconds, the
 /// name it had in ticks (rejected now, and the name the rating id hashes) and
 /// how the value converts.
-const DURATIONS: [(&[&str], &str, &str, Unit); 23] = [
+const DURATIONS: [(&[&str], &str, &str, Unit); 21] = [
     (&["room"], "clear_secs", "clear_ticks", Unit::TicksF),
     (
         &["room"],
@@ -494,12 +449,10 @@ const DURATIONS: [(&[&str], &str, &str, Unit); 23] = [
         Unit::Ticks,
     ),
     (&["search"], "race_max_secs", "race_max_ticks", Unit::Ticks),
-    (&["engage"], "ramp_secs", "ramp", Unit::TicksF),
     (&["cut"], "min_margin_secs", "min_margin", Unit::TicksF),
     (&["cut"], "best_margin_secs", "best_margin", Unit::TicksF),
     (&["cut"], "fade_secs", "fade", Unit::TicksF),
     (&["cut"], "secs", "ticks", Unit::TicksF),
-    (&["heat"], "span_secs", "span", Unit::TicksF),
     (
         &["tiers", "full"],
         "max_horizon_secs",
@@ -599,7 +552,7 @@ mod tests {
         let base = roster_tuning();
         let slow = base.at(REFERENCE_HZ / 2.0);
         assert_eq!(slow.search.race_horizon * 2, base.search.race_horizon);
-        assert_eq!(slow.heat.span * 2.0, base.heat.span);
+        assert_eq!(slow.cut.ticks * 2.0, base.cut.ticks);
         assert_eq!(slow.room.rollout_reach, base.room.rollout_reach * 2.0);
         let fast = base.at(REFERENCE_HZ * 2.0);
         assert_eq!(fast.search.race_horizon, base.search.race_horizon * 2);

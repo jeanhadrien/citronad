@@ -55,7 +55,7 @@ pub enum Draw {
     SeatBrain = 1,
     /// A bot's brain when it rides again in a round (`reborn`).
     RespawnBrain = 2,
-    /// A bot's brain at a round start (`reborn_for_round`).
+    /// A bot's brain at a round start (`reborn`).
     RoundBrain = 3,
     /// A bot's spot when it rides again in a round.
     RespawnSpot = 4,

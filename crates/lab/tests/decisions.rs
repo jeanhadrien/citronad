@@ -10,9 +10,8 @@
 //!
 //! (`just bless` re-blesses the goldens and this file together.) The matches
 //! are short, so the test stays quick; they cover 2, 4, 8 and 16 riders (every
-//! level of detail the rider count picks) and last-rider-standing rounds with
-//! the round heat. Like the goldens, the values assume one platform's float
-//! behaviour.
+//! level of detail the rider count picks) and last-rider-standing rounds. Like
+//! the goldens, the values assume one platform's float behaviour.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

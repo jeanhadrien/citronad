@@ -38,7 +38,7 @@ serves every bot, whoever runs it.
 
 - `drive.rs` — one tick of decisions for a set of brains; the runners' entry point (through `game::bot`).
 - `planner.rs`, `plan.rs` — candidates, scoring, the pick; maneuvers and the plan being followed.
-- `objective.rs` — terms, weights, round heat. `config.rs` — knobs, personalities, the difficulty curve. `spec.rs` — a build in file vocabulary. `tuning.rs` — `[tuning]`. `roster.rs` — roster files, `builtin`.
+- `objective.rs` — terms, weights. `config.rs` — knobs, personalities, the difficulty curve. `spec.rs` — a build in file vocabulary. `tuning.rs` — `[tuning]`. `roster.rs` — roster files, `builtin`.
 - `atlas.rs` — the tick's read-only index: segments, rider facts, room grid.
 - `strategy.rs` — the slower strategic map: territory, chokepoints, seals.
 - `news.rs` — replan only when the world shows something new. `attention.rs` — detail level of a look (Reflex, Tactical, Full). `schedule.rs` — cadence and `Tier`.
@@ -49,10 +49,9 @@ serves every bot, whoever runs it.
 ## Known limits (do not rediscover)
 
 - The strategic map is stale by up to its cadence and sees cells, not lines.
-  Cut points exist in about 3% of the looks, so kill intent changed little:
-  rounds still end through round heat.
-- Kills between evading riders are rare; rounds end mostly through round heat
-  making bots careless. A server-driven steering is the intended replacement.
+  Cut points exist in about 3% of the looks, so kill intent changed little.
+- Kills between evading riders are rare and bots never grow careless over a
+  round: equal bots stall until the time limit (accepted).
 - Arena size: a flood and a look do not grow with the arena; the per-tick room
   grid (the walls grid is cloned every tick) and the strategic map do. Both are
   cheap below 12000 units a side (`crates/lab/suites/arena-sizes.toml`); a

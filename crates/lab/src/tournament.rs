@@ -219,10 +219,6 @@ struct SeatResult {
     trail: u32,
     /// Wall and own-trail deaths an opponent forced (see `forced`).
     forced: u32,
-    /// Deaths (of any cause, and the direct ones among them) from the age at
-    /// which the round heat is full (`tuning.heat.span`); last-standing rounds only.
-    hot: u32,
-    direct_hot: u32,
     alive_ticks: u64,
     idle_ticks: u64,
     rubber_ticks: u64,
@@ -323,8 +319,6 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
                 own_trail: 0,
                 trail: 0,
                 forced: 0,
-                hot: 0,
-                direct_hot: 0,
                 alive_ticks: stats.alive_ticks,
                 idle_ticks: stats.idle_ticks,
                 rubber_ticks: stats.rubber_ticks,
@@ -339,24 +333,11 @@ fn play(suite: &Suite, game: &Game) -> GameResult {
             continue;
         };
         let victim = seat_of(&event.rider).expect("seat names");
-        // Hot: a last-standing round whose age reached the span that brings
-        // the round heat to full (`bots::planner::heat`).
-        let span = suite.builds[seats[victim].build].tuning.heat.span;
-        let hot = rules.end.last_standing
-            && lab
-                .rounds()
-                .iter()
-                .find(|r| (r.start..=r.end).contains(&event.tick))
-                .is_some_and(|r| (event.tick - r.start) as f32 >= span);
-        if hot {
-            seats[victim].hot += 1;
-        }
         match cause.strip_prefix("trail:") {
             None if cause == "wall" => seats[victim].wall += 1,
             None => seats[victim].own_trail += 1,
             Some(killer) => {
                 seats[victim].trail += 1;
-                seats[victim].direct_hot += u32::from(hot);
                 let killer = seat_of(killer).expect("seat names");
                 let victim_build = seats[victim].build;
                 *seats[killer].kills_on.entry(victim_build).or_default() += 1;
@@ -399,8 +380,6 @@ struct Totals {
     own_trail: u32,
     trail: u32,
     forced: u32,
-    hot: u32,
-    direct_hot: u32,
     alive_ticks: u64,
     idle_ticks: u64,
     rubber_ticks: u64,
@@ -430,10 +409,6 @@ pub struct BuildRow {
     /// Wall and own-trail deaths an opponent forced; they are among
     /// `deaths_wall` and `deaths_own_trail`.
     pub deaths_forced: u32,
-    /// Deaths from the age at which the round heat is full, and the direct
-    /// ones among them (last-standing setups; 0 elsewhere, where there is no heat).
-    pub deaths_hot: u32,
-    pub direct_hot: u32,
     /// Unforced wall and own-trail deaths / all deaths: the pure self-kills.
     pub self_kill_share: Option<f64>,
     pub median_life_ticks: Option<f64>,
@@ -659,8 +634,6 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
             t.own_trail += seat.own_trail;
             t.trail += seat.trail;
             t.forced += seat.forced;
-            t.hot += seat.hot;
-            t.direct_hot += seat.direct_hot;
             t.alive_ticks += seat.alive_ticks;
             t.idle_ticks += seat.idle_ticks;
             t.rubber_ticks += seat.rubber_ticks;
@@ -705,8 +678,6 @@ pub fn run_games(suite: &Suite, games: &[Game]) -> Result<Report, String> {
                         deaths_own_trail: t.own_trail,
                         deaths_trail: t.trail,
                         deaths_forced: t.forced,
-                        deaths_hot: t.hot,
-                        direct_hot: t.direct_hot,
                         self_kill_share: ratio(f64::from(t.wall + t.own_trail - t.forced), deaths),
                         median_life_ticks: median(&t.lifetimes),
                         idle_share: ratio(t.idle_ticks as f64, alive),
@@ -840,19 +811,6 @@ impl Report {
                     num(r.mean_speed, 3),
                     pct(r.pattern),
                 );
-            }
-            if setup.last_standing {
-                out += "\nDeaths once the round heat is full (round age >= heat span) against all deaths:\n\n| build | deaths | hot | direct | direct hot |\n|---|---:|---:|---:|---:|\n";
-                for r in &setup.rows {
-                    out += &format!(
-                        "| {} | {} | {} | {} | {} |\n",
-                        r.build,
-                        r.deaths_wall + r.deaths_own_trail + r.deaths_trail,
-                        r.deaths_hot,
-                        r.deaths_trail,
-                        r.direct_hot
-                    );
-                }
             }
             out += "\nCadence looks in a world with no news:\n\n| build | cadence looks | quiet |\n|---|---:|---:|\n";
             for r in &setup.rows {
