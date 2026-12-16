@@ -13,8 +13,10 @@ use glam::{DVec2, Vec2};
 use shared::physics::Segment;
 use shared::{
     Arena, ArenaSize, Drive, Life, Player, Pose, SimParams, SpeedMult, Standing, TICK_SECS, TeamId,
-    TickParams, Trail, TurnInterval, WallSegments,
+    TickParams, Trail, TurnInterval, WallSegments, Zone, ZoneBehavior,
 };
+
+use crate::zones::{ZoneBrief, ZoneRole};
 
 #[derive(Clone, Debug)]
 pub struct RiderSnapshot {
@@ -76,6 +78,8 @@ pub struct WorldSnapshot {
     pub physics: TickParams,
     /// The arena's size.
     pub arena: ArenaSize,
+    /// The room's zones, in the room's order.
+    pub zones: Vec<ZoneBrief>,
     obstacles: OnceLock<Vec<Segment>>,
 }
 
@@ -88,8 +92,16 @@ impl WorldSnapshot {
             tick,
             physics: TickParams::DEFAULT,
             arena: ArenaSize::default(),
+            zones: Vec::new(),
             obstacles: OnceLock::new(),
         }
+    }
+
+    /// The same snapshot with the room's zones.
+    #[must_use]
+    pub fn with_zones(mut self, zones: Vec<ZoneBrief>) -> Self {
+        self.zones = zones;
+        self
     }
 
     /// The same snapshot under another physics and arena size.
@@ -166,17 +178,36 @@ pub struct WorldSnapshotBuilder<'w, 's> {
         ),
         With<Player>,
     >,
+    zones: Query<'w, 's, (&'static Zone, &'static ZoneBehavior, &'static ZoneRole)>,
 }
 
 impl WorldSnapshotBuilder<'_, '_> {
     pub fn build(&self, tick: u32) -> WorldSnapshot {
         let arena = self.arena.iter().next();
         let walls = Arc::new(arena.map(|(w, ..)| w.0.clone()).unwrap_or_default());
+        let secs = self
+            .rate
+            .as_deref()
+            .map_or(TICK_SECS, |rate| rate.tick_secs());
+        let mut zones: Vec<ZoneBrief> = self
+            .zones
+            .iter()
+            .map(|(zone, behavior, &role)| {
+                let (shrink, min_radius) = match *behavior {
+                    ZoneBehavior::Shrink { rate, min_radius } => (rate * secs, min_radius),
+                    _ => (0.0, 0.0),
+                };
+                ZoneBrief {
+                    shape: zone.shape,
+                    shrink,
+                    min_radius,
+                    owner: zone.owner,
+                    role,
+                }
+            })
+            .collect();
+        zones.sort_by_key(|zone| zone.role.index);
         let physics = arena.map_or(TickParams::DEFAULT, |(_, params, ..)| {
-            let secs = self
-                .rate
-                .as_deref()
-                .map_or(TICK_SECS, |rate| rate.tick_secs());
             TickParams::from(params, secs)
         });
         let size = arena.map_or_else(ArenaSize::default, |(_, _, size, _)| *size);
@@ -208,6 +239,8 @@ impl WorldSnapshotBuilder<'_, '_> {
                 }
             })
             .collect();
-        WorldSnapshot::new(walls, riders, tick).with_params(physics, size)
+        WorldSnapshot::new(walls, riders, tick)
+            .with_params(physics, size)
+            .with_zones(zones)
     }
 }

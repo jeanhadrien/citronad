@@ -410,6 +410,12 @@ pub fn reflex(
 /// Lay the perceived riders' lines ahead, teammates' too, for every flood of
 /// this look.
 fn lay_foes(cx: &Context, scratch: &mut Scratch) {
+    let stay = cx
+        .atlas
+        .fenced(cx.rider.pos)
+        .then_some(cx.params.tuning.zones.room_ticks);
+    scratch.stay = stay;
+    scratch.race.stay = stay;
     let riders = cx.foes.iter().chain(&cx.mates);
     cx.space
         .lay_foes(scratch, riders.map(|foe| (foe.pos, foe.future)));
@@ -763,6 +769,7 @@ fn sealing(cx: &Context, line: &Scored, foe: &Foe, scratch: &mut Scratch) -> f32
     line.extend(Segment::trail_legs(points, cx.me as u64));
     let ride = Ride {
         atlas: cx.atlas,
+        margin: cx.params.tuning.zones.margin,
         extra: &line,
         owner: foe.index,
         pos: rider.pos,
@@ -877,8 +884,13 @@ fn first_death(
     let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Rollout);
     let radius = ticks as f32 * tuning.room.rollout_reach + tuning.room.rollout_margin;
     let mut rollout = Rollout::new(atlas, me, radius, ticks, tuning.room.rollout_stepped)?;
+    let from = atlas.world.riders[me].pos;
     (0..ticks).find(|&tick| {
-        let lives = rollout.step(maneuver.action_at(tick));
+        // Leaving a lethal zone is a death the physics knows nothing of.
+        let lives = rollout.step(maneuver.action_at(tick))
+            && !atlas.world.zones.iter().any(|zone| {
+                zone.leaves(from, rollout.me().position, tick + 1, tuning.zones.margin)
+            });
         if let (true, Some(trace)) = (lives, trace.as_deref_mut()) {
             let me = rollout.me();
             trace.push(Own {
@@ -984,7 +996,13 @@ fn lanes(cx: &Context, scratch: &mut Scratch) -> Vec<Maneuver> {
     let last = cx.params.horizon;
     let lanes = &cx.params.tuning.lanes;
     let mut list = Vec::new();
-    let front = cx.atlas.nearest(me, pos, dir, false);
+    let front = cx.atlas.nearest(me, pos, dir, false).min(cx.atlas.edge(
+        pos,
+        dir,
+        0.0,
+        cx.step,
+        cx.params.tuning.zones.margin,
+    ));
     for gap in lanes.late_gaps {
         let at = ((front - gap) / cx.step).floor();
         if at >= 1.0 && (at as u32) < last {
@@ -1045,6 +1063,7 @@ fn lanes(cx: &Context, scratch: &mut Scratch) -> Vec<Maneuver> {
 fn trace(cx: &Context, maneuver: &Maneuver) -> Path {
     let ride = Ride {
         atlas: cx.atlas,
+        margin: cx.params.tuning.zones.margin,
         extra: &[],
         owner: cx.me,
         pos: cx.rider.pos,
@@ -1058,6 +1077,8 @@ fn trace(cx: &Context, maneuver: &Maneuver) -> Path {
 /// Where a rider starts a line, and what stands in its way.
 struct Ride<'a> {
     atlas: &'a Atlas,
+    /// Kept inside a lethal edge (`[tuning.zones] margin`).
+    margin: f32,
     /// Lines laid on top of the room.
     extra: &'a [Segment],
     /// Index of the rider in the snapshot (the owner of its own trail).
@@ -1099,9 +1120,13 @@ impl Ride<'_> {
             let until = turns.peek().map_or(horizon, |t| t.at);
             let length = (until - tick) as f32 * self.step;
             if length > 0.0 {
-                let hit =
-                    self.atlas
-                        .nearest_with(self.extra, Some(self.owner as u64), pos, dir, false);
+                let hit = self
+                    .atlas
+                    .nearest_with(self.extra, Some(self.owner as u64), pos, dir, false)
+                    .min(
+                        self.atlas
+                            .edge(pos, dir, tick as f32, self.step, self.margin),
+                    );
                 if hit < length {
                     pos += dir.as_dvec2() * f64::from(hit);
                     path.free += hit / self.step;
@@ -1207,6 +1232,13 @@ fn evaluate(cx: &Context, index: usize, maneuver: &Maneuver, scratch: &mut Scrat
     } else {
         cx.atlas
             .nearest(Some(cx.me as u64), end.as_dvec2(), path.end_dir, false)
+            .min(cx.atlas.edge(
+                end.as_dvec2(),
+                path.end_dir,
+                path.free,
+                cx.step,
+                t.zones.margin,
+            ))
     };
     let clear = if path.blocked {
         0.0

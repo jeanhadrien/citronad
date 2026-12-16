@@ -628,7 +628,7 @@ pub fn sync_walls(world: &mut World) {
 /// life so their previous round's commands are stale. Then the zones reset.
 fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
     let tick = world.get_resource::<SessionTick>().copied();
-    let (round, begun, layout, zones) = {
+    let (round, begun, layout, zones, roles) = {
         let mut state = world.resource_mut::<MatchState>();
         state.begun += 1;
         if new_match {
@@ -647,6 +647,7 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
             state.begun,
             state.mode.layout.clone(),
             state.mode.zones.clone(),
+            zone::zone_roles(state.mode.director.rules(), &state.mode.zones),
         )
     };
     emit(world, MatchEvent::Begun { round, new_match });
@@ -714,7 +715,7 @@ fn begin_round(world: &mut World, riders: &Riders, new_match: bool) {
             ),
         }
     }
-    zone::reset_zones(world, &zones);
+    zone::reset_zones(world, &zones, &roles);
 }
 
 /// Mirror the match into the status entity: [`MatchStatus`], [`Announcement`],

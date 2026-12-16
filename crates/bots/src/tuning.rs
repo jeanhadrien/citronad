@@ -25,6 +25,21 @@ pub struct Tuning {
     pub strategy: Strategic,
     pub team: Team,
     pub intent: Intent,
+    pub zones: Zones,
+}
+
+/// Keeping inside lethal zones (`crate::zones`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Zones {
+    /// Units a bot keeps inside a lethal edge.
+    pub margin: f32,
+    /// Room counts only if it stays inside a closing edge this many seconds
+    /// after the bot gets there.
+    pub room_secs: f64,
+    /// `room_secs` in ticks (`Tuning::at`); not part of the file.
+    #[serde(skip)]
+    pub room_ticks: u32,
 }
 
 /// Choosing what a bot is after (`crate::intent`).
@@ -439,6 +454,7 @@ impl Tuning {
         self.strategy.block_ticks = t(self.strategy.block_secs, 1);
         self.strategy.max_ticks = t(self.strategy.max_secs, 1);
         self.intent.cadence = t(self.intent.cadence_secs, 0);
+        self.zones.room_ticks = t(self.zones.room_secs, 0);
         self
     }
 }
@@ -457,7 +473,8 @@ enum Unit {
 /// Every duration key of `[tuning]`: where it sits, its name in seconds, the
 /// name it had in ticks (rejected now, and the name the rating id hashes) and
 /// how the value converts.
-const DURATIONS: [(&[&str], &str, &str, Unit); 22] = [
+const DURATIONS: [(&[&str], &str, &str, Unit); 23] = [
+    (&["zones"], "room_secs", "room_ticks", Unit::Ticks),
     (&["intent"], "cadence_secs", "cadence", Unit::Ticks),
     (&["room"], "clear_secs", "clear_ticks", Unit::TicksF),
     (

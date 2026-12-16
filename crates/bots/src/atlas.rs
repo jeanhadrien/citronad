@@ -247,6 +247,10 @@ impl Atlas {
             strategy: None,
             world,
         };
+        if atlas.world.zones.iter().any(|zone| zone.role.lethal_edge) {
+            let zones = &atlas.world.zones;
+            atlas.space.set_dies(|p| crate::zones::dies_at(zones, p));
+        }
         atlas.facts = atlas
             .world
             .riders
@@ -254,7 +258,11 @@ impl Atlas {
             .enumerate()
             .map(|(i, r)| RiderFacts {
                 clear: if r.alive {
-                    atlas.nearest(Some(i as u64), r.pos, r.dir, false)
+                    let speed = r.speed_mult.max(r.target_speed_mult);
+                    let pace = atlas.world.physics.base_step * speed;
+                    atlas
+                        .nearest(Some(i as u64), r.pos, r.dir, false)
+                        .min(atlas.edge(r.pos, r.dir, 0.0, pace, 0.0))
                 } else {
                     f32::INFINITY
                 },
@@ -263,6 +271,24 @@ impl Atlas {
             })
             .collect();
         atlas
+    }
+
+    /// [`crate::zones::ZoneBrief::exit`] over the zones: how far to the
+    /// nearest lethal edge. Infinite in a room without one.
+    pub fn edge(&self, origin: DVec2, dir: Vec2, delay: f32, pace: f32, margin: f32) -> f32 {
+        self.world
+            .zones
+            .iter()
+            .map(|zone| zone.exit(origin, dir, delay, pace, margin))
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Whether a lethal edge binds a rider at `pos`.
+    pub fn fenced(&self, pos: DVec2) -> bool {
+        self.world
+            .zones
+            .iter()
+            .any(|zone| zone.role.lethal_edge && zone.shape.contains(pos))
     }
 
     /// The room grid: every wall and every live trail.

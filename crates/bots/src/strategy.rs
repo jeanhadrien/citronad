@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use glam::Vec2;
 use shared::TeamId;
 
-use crate::space::Grid;
+use crate::space::{Grid, lasts};
 use crate::tuning::Strategic;
 
 /// Owner of a cell nobody reaches.
@@ -173,12 +173,26 @@ impl Map {
         sources: &[Source],
         tuning: &Strategic,
     ) -> Self {
+        Self::build_mortal(tick, grid, free_at, (&[], 0), sources, tuning)
+    }
+
+    /// [`Map::build`] where cells die: `mortal` is each coarse cell's last tick
+    /// inside the lethal zones (empty without one) and how long a cell must
+    /// stay inside to be worth holding.
+    pub fn build_mortal(
+        tick: u32,
+        grid: &Grid,
+        free_at: &[u16],
+        mortal: (&[u16], u32),
+        sources: &[Source],
+        tuning: &Strategic,
+    ) -> Self {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Strategy);
         debug_assert_eq!(free_at.len(), grid.coarse_cells());
         let ticks = (tuning.max_ticks as usize).clamp(1, TICKS_CEILING);
         WORK.with_borrow_mut(|work| {
             work.fit(grid.coarse_cells(), ticks);
-            Self::build_with(work, tick, grid, free_at, sources, tuning)
+            Self::build_with(work, tick, grid, free_at, mortal, sources, tuning)
         })
     }
 
@@ -187,6 +201,7 @@ impl Map {
         tick: u32,
         grid: &Grid,
         free_at: &[u16],
+        (dies, stay): (&[u16], u32),
         sources: &[Source],
         tuning: &Strategic,
     ) -> Self {
@@ -203,11 +218,22 @@ impl Map {
         for (pass, &frees) in work.pass.iter_mut().zip(free_at) {
             *pass = frees <= block;
         }
+        for (pass, &end) in work.pass.iter_mut().zip(dies) {
+            *pass &= lasts(end, 0, stay);
+        }
         for &cell in &at {
             work.pass[cell as usize] = true;
         }
 
-        let (owner, arrive, territory) = Self::arrival(work, grid, free_at, &sorted, &at);
+        let (mut owner, arrive, mut territory) =
+            Self::arrival(work, grid, free_at, dies, &sorted, &at);
+        // What dies soon was a way through, not territory.
+        for (cell, &end) in dies.iter().enumerate() {
+            if owner[cell] != NOBODY && !lasts(end, u32::from(arrive[cell]), stay) {
+                territory[usize::from(owner[cell])] -= 1;
+                owner[cell] = NOBODY;
+            }
+        }
 
         // One search per region: entry times, low points, subtree sizes.
         work.tin.fill(NO);
@@ -313,6 +339,7 @@ impl Map {
         work: &mut Work,
         grid: &Grid,
         free_at: &[u16],
+        dies: &[u16],
         sources: &[Source],
         at: &[u32],
     ) -> (Vec<u8>, Vec<u16>, Vec<u32>) {
@@ -344,7 +371,10 @@ impl Map {
                     continue;
                 }
                 for next in grid.around(cell) {
-                    if owner[next] == NOBODY && usize::from(free_at[next]) <= next_tick {
+                    let alive = dies
+                        .get(next)
+                        .is_none_or(|&end| lasts(end, next_tick as u32, 0));
+                    if owner[next] == NOBODY && usize::from(free_at[next]) <= next_tick && alive {
                         work.buckets[next_tick].push(next as u32 | (r as u32) << CELL_BITS);
                         pending += 1;
                     }

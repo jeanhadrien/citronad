@@ -29,6 +29,12 @@ pub trait ModeDirector: Debug + Send + Sync {
     /// One `Playing` tick; the actions run in order.
     fn on_tick(&mut self, snapshot: &TickSnapshot) -> Vec<DirectorAction>;
 
+    /// The declarative rules the rounds follow, if the director has any: what
+    /// the zones' meanings are read from.
+    fn rules(&self) -> Option<&ModeRules> {
+        None
+    }
+
     /// Points the winner of a round earns.
     fn round_win_points(&self) -> i32 {
         0
@@ -76,6 +82,10 @@ impl ModeDirector for DeclarativeDirector {
         let effects = outcome.effects.into_iter().map(DirectorAction::Effect);
         let call = outcome.call.map(DirectorAction::EndRound);
         effects.chain(call).collect()
+    }
+
+    fn rules(&self) -> Option<&ModeRules> {
+        Some(&self.rules)
     }
 
     fn round_win_points(&self) -> i32 {

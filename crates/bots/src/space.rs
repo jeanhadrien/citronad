@@ -11,6 +11,8 @@
 use glam::Vec2;
 use shared::{ARENA_HEIGHT, ARENA_WIDTH, ArenaSize, TickParams};
 
+use crate::zones::NEVER;
+
 /// Cell side in world units.
 pub const CELL: f32 = 20.0;
 /// A cell that never frees up.
@@ -251,6 +253,15 @@ pub struct Space {
     coarse: Vec<u16>,
     /// Ticks to cross one cell at base speed (`cell / base_step`).
     cell_ticks: f32,
+    /// Per fine and per coarse cell, the tick it leaves the lethal zones
+    /// (`zones::dies_at`); both empty in a room without one.
+    dies: Vec<u16>,
+    coarse_dies: Vec<u16>,
+}
+
+/// Whether a cell that dies at `end` is still room `stay` ticks after `arrive`.
+pub(crate) fn lasts(end: u16, arrive: u32, stay: u32) -> bool {
+    end == NEVER || u32::from(end) > arrive + stay
 }
 
 /// Cells the segment `a..b` passes through, sampled twice per cell. A segment
@@ -594,7 +605,32 @@ impl Space {
             free_at,
             coarse,
             cell_ticks,
+            dies: Vec::new(),
+            coarse_dies: Vec::new(),
         }
+    }
+
+    /// Date every cell by `dies` (of its middle): a coarse cell dies with the
+    /// first of its fine cells.
+    pub(crate) fn set_dies(&mut self, dies: impl Fn(Vec2) -> u16) {
+        let grid = self.grid;
+        self.dies = (0..grid.cells())
+            .map(|cell| {
+                let (x, y) = grid.xy(cell);
+                dies(Vec2::new(x as f32 + 0.5, y as f32 + 0.5) * grid.cell + grid.origin)
+            })
+            .collect();
+        self.coarse_dies = vec![NEVER; grid.coarse_cells()];
+        for (cell, &end) in self.dies.iter().enumerate() {
+            let (x, y) = grid.xy(cell);
+            let at = &mut self.coarse_dies[y / COARSE * grid.mx() + x / COARSE];
+            *at = (*at).min(end);
+        }
+    }
+
+    /// Per coarse cell, the tick it dies; empty in a room without a lethal zone.
+    pub(crate) fn coarse_dies(&self) -> &[u16] {
+        &self.coarse_dies
     }
 
     /// Per coarse cell, the tick it frees up (see `race`).
@@ -622,6 +658,9 @@ pub struct Scratch {
     foe_stamp: u32,
     foe: Vec<u32>,
     foe_cells: Vec<u32>,
+    /// The look's bot is inside a lethal zone, and counts as room only what
+    /// stays inside this many ticks after it gets there.
+    pub stay: Option<u32>,
     pub race: crate::race::RaceScratch,
     /// Obstacles gathered for one query of the planner.
     pub gather: Vec<shared::physics::Segment>,
@@ -725,6 +764,8 @@ impl Space {
         let cell_ticks = self.cell_ticks;
         let (grid, nx, ny) = (self.grid, self.grid.nx, self.grid.ny);
         let mut arrive = at + cell_ticks as u32;
+        let dies: &[u16] = scratch.stay.map_or(&[], |_| &self.dies);
+        let stay = scratch.stay.unwrap_or(0);
         'flood: while head < scratch.queue.len() && area < cap {
             if head == level_end {
                 level_end = scratch.queue.len();
@@ -746,9 +787,14 @@ impl Space {
                 {
                     continue;
                 }
+                // Dead by then: no way through. Dying soon: a way, not room.
+                let end = dies.get(next).copied().unwrap_or(NEVER);
+                if !lasts(end, arrive, 0) {
+                    continue;
+                }
                 scratch.seen[next] = stamp;
                 scratch.queue.push(next as u32);
-                area += 1;
+                area += u32::from(lasts(end, arrive, stay));
                 // Strict: the count never passes the cap.
                 if area >= cap {
                     break 'flood;

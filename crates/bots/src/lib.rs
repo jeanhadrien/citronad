@@ -30,6 +30,7 @@ pub mod strategy;
 pub mod style;
 pub mod tuning;
 pub mod world;
+pub mod zones;
 
 use atlas::Atlas;
 use config::BotBuild;
@@ -45,7 +46,7 @@ use space::Scratch;
 /// fresh rating history. Bump it with every behaviour change of this crate (and
 /// re-bless the goldens and the lab's decision hashes); never for a refactor
 /// that keeps every decision.
-pub const PLANNER_VERSION: u32 = 13;
+pub const PLANNER_VERSION: u32 = 14;
 
 /// One bot's decision state across a life (or a round). A fresh life or round
 /// gets a fresh brain.

@@ -116,6 +116,10 @@ cut_cost = 2.0
 [tuning.intent]
 cadence_secs = 0.25
 
+[tuning.zones]
+margin = 5.0
+room_secs = 16.0
+
 [[build]]
 name = "Ghost (Hard)"
 personality = "survivalist"

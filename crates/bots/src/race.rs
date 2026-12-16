@@ -12,7 +12,9 @@
 
 use glam::Vec2;
 
+use crate::space::lasts;
 use crate::space::{Grid, Space};
+use crate::zones::NEVER;
 
 /// Most riders in one race; the rest of the field is ignored.
 pub const MAX_RACERS: usize = 8;
@@ -42,6 +44,8 @@ pub type Cells = [u32; MAX_RACERS];
 /// last run (allocation happens when either changes, never per tick).
 #[derive(Clone, Debug, Default)]
 pub struct RaceScratch {
+    /// As `space::Scratch::stay`, set for the look.
+    pub stay: Option<u32>,
     stamp: u32,
     claimed: Vec<u32>,
     laid: Vec<u32>,
@@ -103,6 +107,9 @@ pub fn run(
     scratch.stamp += 1;
     let stamp = scratch.stamp;
     let free_at = space.coarse();
+    let dies: &[u16] = scratch.stay.map_or(&[], |_| space.coarse_dies());
+    let stay = scratch.stay.unwrap_or(0);
+    let end_of = |cell: usize| dies.get(cell).copied().unwrap_or(NEVER);
     let mut pending = 0usize;
     // Sample every line once.
     scratch.samples.clear();
@@ -144,13 +151,16 @@ pub fn run(
                 continue;
             }
             scratch.claimed[cell] = stamp;
-            cells[r] += 1;
+            cells[r] += u32::from(lasts(end_of(cell), tick as u32, stay));
             let arrive = tick + usize::from(costs[r]);
             if arrive >= horizon {
                 continue;
             }
             for next in grid.around(cell) {
-                if scratch.claimed[next] == stamp || usize::from(free_at[next]) > arrive {
+                if scratch.claimed[next] == stamp
+                    || usize::from(free_at[next]) > arrive
+                    || !lasts(end_of(next), arrive as u32, 0)
+                {
                     continue;
                 }
                 let closed = scratch.laid[next] == stamp

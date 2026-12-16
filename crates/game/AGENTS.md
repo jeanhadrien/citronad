@@ -32,6 +32,7 @@ metrics, entropy.
 - `rider.rs` — `Human`, `Seated` (every non-human rider), `InitialSpawn`, `Respawns`, `Riders`, `retire`.
 - `respawn.rs` — the rules half of a human's respawn and first spawn; the runner resolves who asks and replies.
 - `round.rs` — the match: `MatchState`, `advance_match`, `may_spawn`, scores, walls, `sim_running` (countdown pause), `publish_status`, `drain_deaths`.
+- `zone.rs` also derives what each zone means to a bot (`zone_roles`, from the director's rules).
 - `director.rs` — `RoomMode` (a room's mode tables) and the `ModeDirector` seam: who judges a round. `DeclarativeDirector` runs the file's rules; scripting would be another implementation.
 - `zone.rs` — zone entities, reset at each countdown, stepped while `Playing`, `ZoneLog`. `team.rs` — team assignment and balance.
 - `bot/` — seats, the roster, `add_drive` (bot driving), `respawn_bots`, `place_bot`; `debug`, `valve` (`BotValve`, the load cap).

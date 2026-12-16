@@ -3,10 +3,11 @@
 //! rule itself is `shared::step_zone`.
 
 use bevy_ecs::prelude::*;
+use bots::zones::ZoneRole;
 use scene::room::ZoneSetup;
 use shared::{
-    Life, MatchPhase, Pose, Standing, Zone, ZoneBehavior, ZoneEvent, ZoneMemory, ZoneMeter,
-    ZoneOwner, ZoneRider, step_zone,
+    Life, MatchPhase, ModeAction, ModeRules, Pose, Standing, Target, Trigger, Zone, ZoneBehavior,
+    ZoneEvent, ZoneMemory, ZoneMeter, ZoneOwner, ZoneRider, step_zone,
 };
 
 use crate::rider::Riders;
@@ -56,10 +57,42 @@ pub fn despawn_zones(world: &mut World) {
     }
 }
 
+/// What the room's rules make of each zone, for the bots: by the triggers and
+/// actions, never by the mode's name. What is not understood means nothing.
+pub(crate) fn zone_roles(rules: Option<&ModeRules>, setups: &[ZoneSetup]) -> Vec<ZoneRole> {
+    let rules = rules.map_or(&[][..], |rules| &rules.rules);
+    (0..=u8::MAX)
+        .zip(setups)
+        .map(|(index, setup)| {
+            let on = |zone: Option<u8>| zone.is_none_or(|zone| zone == index);
+            let lethal_edge = rules.iter().any(|rule| {
+                matches!(rule.on, Trigger::ZoneExited(zone) if on(zone))
+                    && rule.then.contains(&ModeAction::Retire(Target::Actor))
+            });
+            let destination = rules.iter().any(|rule| {
+                matches!(rule.on, Trigger::ZoneEntered(zone) if on(zone))
+                    && rule.then.iter().any(|action| match *action {
+                        ModeAction::EndRound { ref winner, .. } => *winner == Some(Target::Actor),
+                        ModeAction::AddPoints { to, points } => to == Target::Actor && points > 0,
+                        _ => false,
+                    })
+            });
+            let base = matches!(setup.behavior, ZoneBehavior::Conquest { .. })
+                && matches!(setup.zone.owner, ZoneOwner::Team(_));
+            ZoneRole {
+                index,
+                lethal_edge,
+                base,
+                destination,
+            }
+        })
+        .collect()
+}
+
 /// Put every zone in its initial state (ZONE-3), the riders just placed inside
 /// remembered, so they do not "enter". Entities are reused while the room keeps
 /// its number of zones.
-pub(crate) fn reset_zones(world: &mut World, setups: &[ZoneSetup]) {
+pub(crate) fn reset_zones(world: &mut World, setups: &[ZoneSetup], roles: &[ZoneRole]) {
     let mut entities = zone_entities(world);
     if entities.len() != setups.len() {
         despawn_zones(world);
@@ -69,7 +102,7 @@ pub(crate) fn reset_zones(world: &mut World, setups: &[ZoneSetup]) {
             .collect();
     }
     let riders = zone_riders(world);
-    for (entity, setup) in entities.into_iter().zip(setups) {
+    for ((entity, setup), &role) in entities.into_iter().zip(setups).zip(roles) {
         let (mut zone, mut meter) = (setup.zone, ZoneMeter::default());
         let mut memory = ZoneMemory::new(zone.shape);
         // A step of no time that changes nothing: it only records who is inside.
@@ -83,7 +116,7 @@ pub(crate) fn reset_zones(world: &mut World, setups: &[ZoneSetup]) {
         );
         world
             .entity_mut(entity)
-            .insert((zone, meter, setup.style, setup.behavior, memory));
+            .insert((zone, meter, setup.style, setup.behavior, memory, role));
     }
 }
 
@@ -130,5 +163,28 @@ pub fn step_zones(world: &mut World) {
     }
     if let Some(mut out) = world.get_resource_mut::<ZoneLog>() {
         out.0.extend(log);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use scene::room::{FORTRESS, GameConfig, SUMO};
+
+    use super::*;
+
+    fn roles(room: &str) -> Vec<(bool, bool, bool)> {
+        let (config, _) = GameConfig::parse(room, Path::new("")).unwrap();
+        zone_roles(Some(&config.mode_rules()), &config.zones())
+            .iter()
+            .map(|role| (role.lethal_edge, role.base, role.destination))
+            .collect()
+    }
+
+    #[test]
+    fn the_shipped_rooms_give_their_zones_a_meaning() {
+        assert_eq!(roles(SUMO), [(true, false, false)]);
+        assert_eq!(roles(FORTRESS), [(false, true, false); 2]);
     }
 }

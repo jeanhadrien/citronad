@@ -159,15 +159,18 @@ fn pick(
     // The map's tuning is the first looking seat's, as the budget's is.
     let strategic = order
         .first()
-        .map(|&i| seats[i].brain.build.tuning.strategy)
-        .filter(|strategic| strategic.cadence > 0);
+        .map(|&i| {
+            let tuning = &seats[i].brain.build.tuning;
+            (tuning.strategy, tuning.zones.room_ticks)
+        })
+        .filter(|(strategic, _)| strategic.cadence > 0);
     let snapshot = {
         let _time = crate::kernel::Timer::start(crate::kernel::Kernel::Snapshot);
         builder.build(tick)
     };
     let mut atlas = Atlas::remember(snapshot, memory);
-    if let Some(strategic) = strategic {
-        refresh_strategy(seats, &mut atlas, tick, &strategic);
+    if let Some((strategic, stay)) = strategic {
+        refresh_strategy(seats, &mut atlas, tick, &strategic, stay);
     }
     let alive = atlas.world.riders.iter().filter(|r| r.alive).count();
     let looks = order
@@ -200,6 +203,7 @@ fn refresh_strategy(
     atlas: &mut Atlas,
     tick: u32,
     strategic: &crate::tuning::Strategic,
+    stay: u32,
 ) {
     let mut alive: Vec<u64> = atlas
         .world
@@ -219,10 +223,11 @@ fn refresh_strategy(
         let min_cruise = seats
             .first()
             .map_or(0.0, |seat| seat.brain.build.tuning.room.min_cruise);
-        Arc::new(Map::build(
+        Arc::new(Map::build_mortal(
             tick,
             atlas.space().grid(),
             atlas.space().coarse(),
+            (atlas.space().coarse_dies(), stay),
             &atlas.sources(min_cruise),
             strategic,
         ))

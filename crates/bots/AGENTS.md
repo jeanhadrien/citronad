@@ -22,6 +22,11 @@ serves every bot, whoever runs it.
   bot's. Its trail and predicted line stay obstacles, and a line that cuts it
   off is penalised (`[tuning.team]`), survival first.
 
+- A zone means only what the room's rules make of it (`zones::ZoneRole`,
+  derived by `game`), never the mode's name. Only a lethal edge is acted on:
+  rays, rollouts, floods, the race and the strategic map treat it as a wall
+  standing where the edge will be. `base` and `destination` are carried, unused.
+
 ## Model
 
 - **Difficulty = budget** (`config::BotKnobs`: reaction, horizon, variety,
@@ -52,7 +57,7 @@ serves every bot, whoever runs it.
 - `atlas.rs` — the tick's read-only index: segments, rider facts, room grid.
 - `strategy.rs` — the slower strategic map: territory, chokepoints, seals.
 - `news.rs` — replan only when the world shows something new. `attention.rs` — detail level of a look (Reflex, Tactical, Full). `schedule.rs` — cadence and `Tier`.
-- `space.rs` — the bot grid and the flood fill. `race.rs` — who reaches which territory first. `grind.rs` — grind speed. `forecast.rs` — best candidates checked with the real physics. `noise.rs` — seeded misjudgment. `style.rs` — the artist's figure. `world.rs` — the snapshot.
+- `space.rs` — the bot grid and the flood fill. `race.rs` — who reaches which territory first. `grind.rs` — grind speed. `forecast.rs` — best candidates checked with the real physics. `noise.rs` — seeded misjudgment. `style.rs` — the artist's figure. `world.rs` — the snapshot. `zones.rs` — zones in the snapshot, the lethal edge's geometry.
 - `kernel.rs` — timers and work counters, empty unless feature `timing`; feature `tracy` opens zones. `tracy-client`/`tracy-client-sys` are pinned to the Tracy GUI they speak to (0.15.0).
 - `lib.rs` — `PLANNER_VERSION`.
 
