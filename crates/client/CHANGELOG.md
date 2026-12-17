@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.5.0](https://github.com/jeanhadrien/citronad/compare/client-v1.4.2...client-v1.5.0) (2026-12-17)
+
+
+### Features
+
+* **bots:** drop round heat and the engagement ramp ([a6cb7ae](https://github.com/jeanhadrien/citronad/commit/a6cb7aef2dccce3f95fcf08de5307c2ffc1ec309))
+* **bots:** fortress goals and a team coach ([88ddfa7](https://github.com/jeanhadrien/citronad/commit/88ddfa77d168d9b5f717feaa11fb8f4231816e57))
+* **bots:** team-aware bots ([3f71f2f](https://github.com/jeanhadrien/citronad/commit/3f71f2f491adf01fce506d0fe25a6616a4e01568))
+* **bots:** zones read from the room's rules, lethal edges as moving walls ([a3554bd](https://github.com/jeanhadrien/citronad/commit/a3554bd8f1accc091a7f7c525de80769e48ace1e))
+* **client-render:** integrate lightcycle GLB and trail-head visual coherency ([fd40354](https://github.com/jeanhadrien/citronad/commit/fd40354087885824ec02eddfc84ab255e619b248))
+* **client-render:** shorten the trail-head blend to 30 units ([30ba4e4](https://github.com/jeanhadrien/citronad/commit/30ba4e4ba0aaa3760c33a47de96cfccde51f4eb7))
+* **client:** raise the desktop process to above-normal priority on Windows ([298849d](https://github.com/jeanhadrien/citronad/commit/298849dc0c4d9fbe244394452df7c20582a1f9c1))
+* **debug:** show each bot's goal, phase and goal target in the overlay ([b17918b](https://github.com/jeanhadrien/citronad/commit/b17918b47dae5a01b52f43349d511c8470638d9b))
+* **deploy:** add the telemetry relay to Grafana Cloud ([acd17f1](https://github.com/jeanhadrien/citronad/commit/acd17f168a788d12dc34e2f7da1f68945934b1c1))
+* **tools:** seed new worktrees' target from the main checkout ([c7f4bc0](https://github.com/jeanhadrien/citronad/commit/c7f4bc0e00b940f1c231f7740f19c01bcf85b7be))
+
+
+### Bug Fixes
+
+* **bots:** review fixes for the intent work ([b0815f9](https://github.com/jeanhadrien/citronad/commit/b0815f9c03bdd348d43fd4450db497379bcc85b4))
+* **client-render:** draw a just-placed rider straight on its spawn ([ec42ddb](https://github.com/jeanhadrien/citronad/commit/ec42ddbefe07db1a6b4c603edfbbc5be5a325609))
+* **client-session:** reset rollback metadata on disconnect and add reconnect trail test ([a40938f](https://github.com/jeanhadrien/citronad/commit/a40938fd759c6f58c265df8784b7a6ac2d8a799f))
+* stuff ([57ebc38](https://github.com/jeanhadrien/citronad/commit/57ebc388f25b632bd2e3ae116574afbed89738f9))
+
 ## [1.4.2](https://github.com/jeanhadrien/citronad/compare/client-v1.4.1...client-v1.4.2) (2026-12-14)
 
 
