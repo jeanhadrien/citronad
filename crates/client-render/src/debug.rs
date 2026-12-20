@@ -11,7 +11,7 @@ use shared::{Arena, ArenaSize, BotDebug, Life, Pose, SimParams, TICK_SECS, TickP
 
 use client_core::play::room_physics;
 pub use client_core::play::{
-    BOT_DEBUG_ENV, DebugBot, DebugOverlay, LocalPlayer, debug_anchor, is_truthy, mode_name,
+    BOT_DEBUG_ENV, DebugBot, DebugOverlay, LocalPawn, debug_anchor, is_truthy, mode_name,
     select_debug_bot,
 };
 
@@ -124,7 +124,7 @@ pub fn draw_bot_debug(
     arena: Query<&SimParams, With<Arena>>,
     rate: Option<Res<shared::TickRate>>,
     sizes: Query<&ArenaSize, With<Arena>>,
-    locals: Query<&Rendered, LocalPlayer>,
+    locals: Query<&Rendered, LocalPawn>,
     bots: Query<(Entity, &Rendered, &Pose, &BotDebug, &Life), DebugBot>,
     camera: Res<CameraFocus>,
     riders: Query<&Rendered>,

@@ -33,14 +33,14 @@ use shared::WallSegments;
 use shared::physics::Segment;
 use shared::visibility::{Vertex, clip_to_circle, visibility_polygon, visible_parts};
 use shared::{
-    Arena, ArenaSize, Contact, FogRules, Grinding, Life, Player, Pose, Profile, SimParams,
+    Arena, ArenaSize, Contact, FogRules, Grinding, Life, Pose, Profile, Rider, SimParams,
 };
 
 use super::arena::ArenaLookParams;
 use super::camera::LiveViewHeight;
 use super::player::RiderLookParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
-use client_core::play::{FogVisibility, TutorialView};
+use client_core::play::{FogVisibility, RiderPlayers, TutorialView};
 use client_core::theme::Theme;
 use client_core::ui::UiCamera;
 
@@ -304,12 +304,12 @@ fn update_fog(
     theme: Res<Theme>,
     view: Res<FogViewParams>,
     // A tuple: the system is at Bevy's 16-parameter limit.
-    (look, rider_look): (Res<ArenaLookParams>, Res<RiderLookParams>),
+    (look, rider_look, players): (Res<ArenaLookParams>, Res<RiderLookParams>, RiderPlayers),
     view_height: Res<LiveViewHeight>,
     window: Query<&Window, With<PrimaryWindow>>,
     rules: Query<&FogRules>,
-    own: Query<(Entity, &Rendered, &Pose, &Life), (With<Player>, With<OwnRider>)>,
-    riders: Query<(Entity, &Rendered, &Grinding, &Life, &Profile), With<Player>>,
+    own: Query<(Entity, &Rendered, &Pose, &Life), (With<Rider>, With<OwnRider>)>,
+    riders: Query<(Entity, &Rendered, &Grinding, &Life), With<Rider>>,
     arena: Query<(&WallSegments, &ArenaSize, &SimParams), With<Arena>>,
     mut ghosts: Gizmos<FogGizmos>,
     mut quad: Query<&mut Transform, With<FogQuad>>,
@@ -374,10 +374,13 @@ fn update_fog(
     let mut segments: Vec<Segment> = Vec::new();
     // Per trail leg: ghost key and color; `None` for the own trail.
     let mut legs: Vec<Option<(GhostKey, Color)>> = Vec::new();
-    for (entity, rendered, _, _, profile) in &riders {
+    for (entity, rendered, ..) in &riders {
         if !rendered.is_finite() {
             continue;
         }
+        let color = players
+            .profile(entity)
+            .map_or_else(|| Profile::default().color.0, |profile| profile.color.0);
         let from = segments.len();
         segments.extend(Segment::trail_legs(&rendered.trail, entity.to_bits()));
         let mine = own.is_some_and(|o| o.0 == entity);
@@ -386,7 +389,7 @@ fn update_fog(
                 // shortcut: the oldest leg's start moves while the tail is cut,
                 // so it never keeps a ghost; upgrade if that shows.
                 let key = (entity, s.a.as_vec2().to_array().map(f32::to_bits));
-                (key, Color::srgb_u32(profile.color.0))
+                (key, Color::srgb_u32(color))
             })
         }));
     }
@@ -458,9 +461,7 @@ fn update_fog(
             riders
                 .iter()
                 .filter(|(_, r, ..)| r.is_finite())
-                .map(|(e, r, grinding, life, _)| {
-                    (e, r.head, life.alive && sparks_on(grinding, me))
-                }),
+                .map(|(e, r, grinding, life)| (e, r.head, life.alive && sparks_on(grinding, me))),
         );
         for (at, radius) in scene.sparks.circles(rules.sparks_radius, rules.sparks_secs) {
             mask.circle(at, radius);

@@ -129,7 +129,7 @@ fn sync_zones(
     colors: RiderColors,
     goal: Option<Res<TutorialGoal>>,
     zones: Query<(Entity, &Zone, &ZoneMeter, &ZoneStyle)>,
-    riders: Query<(&Profile, Option<&Standing>), With<Player>>,
+    players: Query<(&Profile, Option<&Standing>), With<Player>>,
     mut visuals: Query<(
         Entity,
         &mut ZoneVisual,
@@ -144,8 +144,8 @@ fn sync_zones(
         let owner = match zone.owner {
             ZoneOwner::Neutral => None,
             ZoneOwner::Team(team) => colors.team(team),
-            ZoneOwner::Rider(rider) => riders
-                .get(rider)
+            ZoneOwner::Rider(player) => players
+                .get(player)
                 .ok()
                 .map(|(profile, standing)| colors.of(profile, standing)),
         };

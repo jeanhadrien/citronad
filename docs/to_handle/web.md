@@ -19,13 +19,13 @@ play.
 
 ## Performance model
 
-The browser runs the same `simulate_players` at 120 Hz with prediction and
+The browser runs the same `simulate_riders` at 120 Hz with prediction and
 rollback. Where the time goes, in order:
 
 1. **Rollback re-simulation.** On a mispredict the client re-runs up to
    RTT worth of ticks in one frame. wasm is single-threaded (no Bevy task
    pool on web without `SharedArrayBuffer` + COOP/COEP), so this cost lands on
-   the main thread. Keep `simulate_players` allocation-free; it already uses
+   the main thread. Keep `simulate_riders` allocation-free; it already uses
    `+ - * /` only, which compiles to straight wasm f32 ops (bit-identical to
    native, so prediction matches the server).
 2. **Trail rendering.** Trail mesh rebuilds per frame; same as native.

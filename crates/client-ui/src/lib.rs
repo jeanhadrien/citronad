@@ -15,7 +15,7 @@ pub mod widgets;
 // Module aliases preserving flat paths used by `client`.
 pub use dev::{debug_panel, perf};
 pub use menu::host_configs;
-pub use overlay::{chat, death, hud, nametags, round, scoreboard, tutorial};
+pub use overlay::{chat, death, hud, nametags, round, scoreboard, sight, tutorial};
 
 pub use dev::debug_panel::debug_panel_ui;
 pub use dev::perf::{OverlayLevel, add_perf, cycle_overlay, perf_overlay_ui};
@@ -30,5 +30,6 @@ pub use overlay::hud::add_hud;
 pub use overlay::nametags::add_name_tags;
 pub use overlay::round::add_round;
 pub use overlay::scoreboard::add_scoreboard;
+pub use overlay::sight::add_sight;
 pub use overlay::tutorial::add_tutorial;
 pub use shell::add_ui_shell;

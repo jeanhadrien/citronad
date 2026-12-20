@@ -16,12 +16,13 @@ it, and what goes on the wire.
 
 ## Map
 
-- `systems/` — `simulate_players`: turn → sense → move → rubber. The order is load-bearing.
+- `systems/rider.rs` — `simulate_riders`: turn → sense → move → rubber. The order is load-bearing.
+- `systems/soldier.rs` — `simulate_soldiers`, right after it: walk (predicted), then the server's shots (`ShotOrders` in, `ShotLog` out) and splats. `soldier.rs` — its pure physics. Spec: `docs/specs/gameplay/soldier.md`.
 - `physics.rs` — `step_rider` and `step_riders*`, pure. Contacts are exact; the rubber approach never reaches an obstacle. Its law lives here once, for the sim and the bots.
 - `params.rs` — `SimParams` (tunable physics), `NetParams` (turn timing), `TickParams` (what the physics reads, derived at the tick length).
 - `constants.rs` — every gameplay number: the defaults, fingerprinted in `PROTOCOL_ID`.
 - `tick_rate.rs` — `TickRate`: seconds to ticks at the session's rate.
-- `components/` — player, trail (rollbackable corners), arena, round (`MatchStatus`, `Score` in `Standing`, `Announcement`, `FogRules`), teams (`Teams`, balance helpers), zone (`Zone` state and `step_zone`; spec `docs/specs/gameplay/zones.md`).
+- `components/` — player (the seat: `Player`, `Profile`, `Standing`, `PawnOf`/`Pawn`), rider (the lightcycle pawn: `Rider`, `Pose`, `Life`, `Drive`, `PlayerInput`), soldier (the on-foot pawn: `Soldier`, `SoldierOf`/`OnFoot`, `Footing`, `SoldierState`, `Aim`, `Walk`), trail (rollbackable corners), arena, round (`MatchStatus`, `Score` in `Standing`, `Announcement`, `FogRules`), teams (`Teams`, balance helpers), zone (`Zone` state and `step_zone`; spec `docs/specs/gameplay/zones.md`).
 - `spawn.rs` — safe-spawn search, placement and `SpawnLayout`. `math.rs` — rotations, arena walls.
 - `match_rules.rs` — `MatchRules` and `MatchFlow`, the pure match state machine. Outside the sim and `PROTOCOL_ID`. Spec: `docs/specs/gameplay/match.md`.
 - `mode.rs` — mode rules: triggers and actions, evaluated before the flow advances.
@@ -37,26 +38,37 @@ it, and what goes on the wire.
   `+ - * /` only (no `powi`/`exp`).
 - **Physics params:** every physics function takes `&TickParams`. Callers with
   no arena (unit tests, scene validators) pass the defaults.
-- **System order:** a new `FixedUpdate` system declares `.after(simulate_players)`
+- **System order:** a new `FixedUpdate` system declares `.after(simulate_riders)`
   / `.before(...)` with a comment saying why. Build the obstacle snapshot in one
   piece before any mutation.
 - **Replication:** every replicated component gets one line in `protocol.rs`
   with its reason: `predict()`, `replicate_once()`, `replicate_diff()` (`Trail`, below), plain `replicate()` (room
   values change only while every rider is retired, with a hold longer than a
   rollback), or local-only.
-- **Few components per rider:** every replicated component costs replication work
-  per rider, so state that changes together lives together (`Pose`, `Life`,
-  `Drive`, `Profile`, `Standing`). A new rider field joins the group with the
+- **Player vs pawn:** a player is a room seat (identity, look, standing,
+  team) and outlives its pawns; a rider is the lightcycle a player drives,
+  linked by `PawnOf` (the player's `Pawn` is always its rider); a soldier is
+  its on-foot pawn, its own entity linked by `SoldierOf`. What the sim steps,
+  predicts or collides goes on the pawn; what a seat keeps across lives and
+  rounds goes on the player. The sim and the `DeathLog` name pawns; match
+  facts (scores, sides, zone owners) name players.
+- **Trigonometry:** never in predicted state. A soldier walks along a
+  world-space `Walk` the client computed; only the server's shots turn an
+  `Aim` into a direction.
+- **Few components per entity:** every replicated component costs replication
+  work, so state that changes together lives together (rider: `Pose`, `Life`,
+  `Drive`; player: `Profile`, `Standing`). A new field joins the group with the
   same cadence and prediction need before it becomes a component of its own.
 - **Change detection is bandwidth:** replicon sends every component change
   detection flags, so sim systems write replicated state with `set_if_neq`,
   never an unconditional write through `Mut`.
-- **Trail diffs:** on the server, `simulate_players` changes a replicated rider's
+- **Trail diffs:** on the server, `simulate_riders` changes a replicated rider's
   `Trail` only through `apply_diff` (`TrailDiff`). Any other write to it in the
   tick resets replicon's diff history and sends a snapshot: keep new writers to
   spawn and death.
-- **Messages vs inputs:** a held state (the brake) is a `PlayerInput` field; a
-  one-shot action is a Lightyear message, never a `PlayerInput` field.
+- **Messages vs inputs:** a held state (the brake, a soldier's walk and aim)
+  is a `PlayerInput` field; a one-shot action (a shot) is a Lightyear message,
+  never a `PlayerInput` field.
 - **Protocol:** new messages and channels go at the end of `register_protocol`,
   so the hello ids stay stable. `PROTOCOL_ID` = hand-bumped `PROTOCOL_VERSION`
   plus a fingerprint of the sim constants. A constant change bumps it by

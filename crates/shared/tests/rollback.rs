@@ -77,6 +77,7 @@ fn input(rider: usize, tick: usize) -> PlayerInput {
     PlayerInput {
         turn,
         brake: rider == 0 && BRAKE_HELD.contains(&tick),
+        ..PlayerInput::default()
     }
 }
 
@@ -93,7 +94,7 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
     world.insert_resource(SimulationRole::Server);
     world.spawn((Arena, WallSegments(arena_walls(ARENA_WIDTH, ARENA_HEIGHT))));
     let mut schedule = Schedule::default();
-    schedule.add_systems(simulate_players);
+    schedule.add_systems(simulate_riders);
 
     // Three riders that grind, turn and cross trails; the last one runs into
     // the east wall inside the replay window so death cleanup is replayed too.
@@ -107,7 +108,7 @@ fn replaying_from_a_predicted_snapshot_is_bit_identical() {
         .map(|&(position, direction)| {
             world
                 .spawn((
-                    Player,
+                    Rider,
                     Pose::new(position.as_dvec2(), direction),
                     Life::living(Some(LIFE)),
                     ShouldHandleDeath(true),

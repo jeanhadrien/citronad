@@ -1,12 +1,12 @@
 //! Bot seats and the look → plan → emit AI loop, as ECS systems.
 //!
 //! The brain itself lives in the `bots` crate; this module owns the ECS side:
-//! driving (`add_drive`: `bot_brain_input` before `simulate_players` writes
+//! driving (`add_drive`: `bot_brain_input` before `simulate_riders` writes
 //! every alive bot's `ActionState` each tick, whoever seated the bot), the
 //! seats (`seat`, `setup_bots`, `swap_roster`) and the `BotDebug` writer. A
-//! roster bot is one entity for the life of the game: it dies, waits, and is
-//! placed again on a safe spot, like a human (`RespawnIn`, `BotLives`; the
-//! runner's respawn system does it). A director may seat its own bots per
+//! roster bot is one player (its brain, its seat) and one rider for the life of
+//! the game: the rider dies, waits, and is placed again on a safe spot, like a
+//! human's (`RespawnIn`, `BotLives`; the runner's respawn system does it). A director may seat its own bots per
 //! attempt (the tutorial).
 //!
 //! What a runner brings: the debug gate ([`BotDebugConfig`]), a [`BotFan`]
@@ -30,7 +30,9 @@ use bots::{Brain, Decision};
 use shared::TickRate;
 use shared::match_rules::{RESPAWN_DELAY_SECS, RESPAWN_DELAY_TICKS};
 use shared::spawn::SpawnField;
-use shared::{ActionState, Life, Player, PlayerColor, PlayerInput, Profile, RiderShape, Standing};
+use shared::{
+    ActionState, Life, Pawn, Player, PlayerColor, PlayerInput, Profile, Rider, RiderShape, Standing,
+};
 use tracing::{debug, info, warn};
 
 pub use bots::schedule::SchedulerConfig;
@@ -39,25 +41,26 @@ pub use valve::BotValve;
 
 use crate::GameSet;
 use crate::draws::{Draw, Draws, RiderIndex};
-use crate::rider::Riders;
+use crate::player::Players;
 use crate::round::{MatchState, may_spawn};
 
 pub const BOT_COLORS: [u32; 8] = [
     0xFF4444, 0x44FF44, 0x4488FF, 0xFFCC00, 0xFF44FF, 0x44FFFF, 0xFF8800, 0x8844FF,
 ];
 
-/// Per-bot AI state. A respawn recreates it from the same `BotBuild`.
+/// Per-bot AI state, on the bot's player. A respawn recreates it from the
+/// same `BotBuild`.
 #[derive(Component)]
 pub struct BotBrain {
     pub brain: Brain,
 }
 
-/// Ticks left before a dead bot is placed again.
+/// Ticks left before a dead bot is placed again. On the player.
 #[derive(Component)]
 pub struct RespawnIn(pub u32);
 
 /// Times a roster bot was placed again: the life its seeded draws use
-/// (absent: none yet).
+/// (absent: none yet). On the player.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct BotLives(pub u64);
 
@@ -112,7 +115,8 @@ pub struct BotLooks {
     pub looks: Vec<BotLook>,
 }
 
-/// One look of a tick: who, what it decided and what it cost.
+/// One look of a tick: who (the bot's rider), what it decided and what it
+/// cost.
 pub struct BotLook {
     pub entity: Entity,
     pub decision: Decision,
@@ -141,7 +145,7 @@ struct DriveAdded;
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BotDrive;
 
-/// Drive every rider with a `BotBrain`, whoever seated it: staggered
+/// Drive the rider of every player with a `BotBrain`, whoever seated it: staggered
 /// decisions (one epoch per reaction period), input written before the shared
 /// simulation (`BotDrive`, in `GameSet::Input`, after the runner's human input
 /// and the scripts it orders before the set).
@@ -165,7 +169,7 @@ pub fn add_drive(app: &mut App, debug: BotDebugConfig) {
         FixedUpdate,
         bot_brain_input
             .in_set(BotDrive)
-            .before(shared::simulate_players)
+            .before(shared::simulate_riders)
             // Bots do not think while a countdown holds the sim.
             .run_if(crate::round::sim_running),
     );
@@ -195,13 +199,14 @@ pub fn add_bots_systems(app: &mut App) {
     );
 }
 
-/// What every seated rider carries (a bot, or a tutorial's scripted rider):
-/// identity, color and score; seat `slot` picks the color. The rider starts
-/// dead until someone places it. The runner adds whatever the network needs.
+/// What every seated player carries (a bot, or a tutorial's scripted rider):
+/// identity, color and score; seat `slot` picks the color. Its rider
+/// (`crate::rider::rider`, no generation) starts dead until someone places it.
+/// The runner adds whatever the network needs.
 pub fn seat(id: String, name: String, slot: usize) -> impl Bundle {
     (
         Player,
-        crate::rider::Seated,
+        crate::player::Seated,
         shared::PlayerId(id),
         Profile {
             name,
@@ -209,7 +214,6 @@ pub fn seat(id: String, name: String, slot: usize) -> impl Bundle {
             shape: RiderShape::default(),
         },
         Standing::default(),
-        Life::unplaced(None),
     )
 }
 
@@ -239,7 +243,8 @@ pub fn seat_roster(world: &mut World, roster: Vec<BotBuild>) {
     world.insert_resource(BotRoster(roster));
 }
 
-/// Take the roster away: the seats are the runner's to despawn. The bots' clock
+/// Take the roster away: the seats (players, with their riders) are the
+/// runner's to despawn. The bots' clock
 /// and memory start over for the next game.
 pub fn unseat_roster(world: &mut World) {
     world.remove_resource::<BotRoster>();
@@ -251,15 +256,19 @@ pub fn unseat_roster(world: &mut World) {
 /// One seat: a dead bot due at once, brain seeded from the seat.
 fn spawn_bot(world: &mut World, build: &BotBuild, slot: usize, hz: f64, draws: Draws, debug: bool) {
     let seed = draws.pick(Draw::SeatBrain, 0, RiderIndex::Seat(slot));
-    let mut rider = world.spawn((
-        seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
-        BotBrain {
-            brain: Brain::new(build.clone(), seed, slot, hz),
-        },
-        RespawnIn(1),
-    ));
+    let (_, rider) = crate::rider::spawn_player(
+        world,
+        (
+            seat(format!("bot-{}", slot + 1), build.name.clone(), slot),
+            BotBrain {
+                brain: Brain::new(build.clone(), seed, slot, hz),
+            },
+            RespawnIn(1),
+        ),
+        None,
+    );
     if debug {
-        rider.insert(shared::BotDebug::default());
+        world.entity_mut(rider).insert(shared::BotDebug::default());
     }
 }
 
@@ -276,7 +285,7 @@ pub struct Reseated {
 
 /// Replace the room's roster in the world, at a break (every rider is
 /// retired): the bot in seat `i` gets a brain rebuilt from build `i`, with the
-/// seed its brain had (a rebuilt bot is the same rider with new knobs), a
+/// seed its brain had (a rebuilt bot is the same player with new knobs), a
 /// longer roster seats new bots the way [`setup_bots`] does, a shorter one
 /// removes the last seats. `BotMemory` starts over.
 pub fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated {
@@ -296,11 +305,11 @@ pub fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated {
     let mut done = Reseated::default();
     for (slot, build) in builds.iter().enumerate() {
         if let Some((entity, seed)) = seats.remove(&slot) {
-            let mut rider = world.entity_mut(entity);
-            if let Some(mut bot) = rider.get_mut::<BotBrain>() {
+            let mut player = world.entity_mut(entity);
+            if let Some(mut bot) = player.get_mut::<BotBrain>() {
                 bot.brain = Brain::new(build.clone(), seed, slot, hz);
             }
-            if let Some(mut profile) = rider.get_mut::<Profile>() {
+            if let Some(mut profile) = player.get_mut::<Profile>() {
                 profile.name = build.name.clone();
             }
             done.rebuilt += 1;
@@ -309,7 +318,7 @@ pub fn swap_roster(world: &mut World, builds: Vec<BotBuild>) -> Reseated {
             done.added += 1;
         }
     }
-    // Seats past the new roster's end.
+    // Seats past the new roster's end (their riders go with them).
     for (entity, _) in seats.into_values() {
         world.despawn(entity);
         done.removed += 1;
@@ -328,8 +337,8 @@ pub fn bot_brain_input(
     mut ticks: ResMut<DriveTick>,
     mut memory: ResMut<BotMemory>,
     builder: WorldSnapshotBuilder,
-    mut brains: Query<(Entity, &mut BotBrain, &Life), With<Player>>,
-    mut inputs: Query<&mut ActionState<PlayerInput>, With<BotBrain>>,
+    mut brains: Query<(&mut BotBrain, &Pawn), With<Player>>,
+    mut riders: Query<(&Life, &mut ActionState<PlayerInput>), With<Rider>>,
     mut cost: ResMut<BotTickCost>,
     fan: Option<Res<BotFan>>,
     mut valve: Option<ResMut<BotValve>>,
@@ -339,9 +348,13 @@ pub fn bot_brain_input(
     let tick = ticks.0;
     ticks.0 = tick.wrapping_add(1);
 
+    // A bot looks as its rider: the snapshot names riders.
     let mut bots: Vec<_> = brains
         .iter_mut()
-        .map(|(entity, brain, alive)| (entity, alive.alive, brain))
+        .filter_map(|(brain, pawn)| {
+            let (life, _) = riders.get(pawn.get()).ok()?;
+            Some((pawn.get(), life.alive, brain))
+        })
         .collect();
     // In seat order, not the query's: a respawn moves a bot to another
     // archetype and so within the query, and the planner's room-wide choices
@@ -437,38 +450,45 @@ pub fn bot_brain_input(
     }
     let actions = outcome.actions;
     for (seat, action) in seats.iter().zip(actions) {
-        if let Ok(mut input) = inputs.get_mut(seat.entity) {
+        if let Ok((_, mut input)) = riders.get_mut(seat.entity) {
             input.0 = action.to_input();
         }
     }
 }
 
 /// Place dead bots again when the match allows it: the rules' respawn delay
-/// after the death, the same entity gets a safe spawn (the search humans use)
-/// and a fresh brain. Otherwise the round start places them. Exclusive: a
+/// after the death, the same rider gets a safe spawn (the search humans use)
+/// and the player a fresh brain. Otherwise the round start places them. Exclusive: a
 /// spawn must see the riders placed a moment ago, humans' included.
 pub fn respawn_bots(world: &mut World) {
     let draws = *world.resource::<Draws>();
     // In seat order, so seeded respawns of one tick place in the same order
     // whatever the entities' order.
-    let mut bots: Vec<(usize, Entity, bool, Option<u32>, u64)> = world
+    let seats: Vec<(usize, Entity, Entity, Option<u32>, u64)> = world
         .query_filtered::<(
             Entity,
             &BotBrain,
-            &Life,
+            &Pawn,
             Option<&RespawnIn>,
             Option<&BotLives>,
         ), With<Player>>()
         .iter(world)
-        .map(|(entity, bot, life, timer, lives)| {
+        .map(|(entity, bot, pawn, timer, lives)| {
             let lives = lives.map_or(0, |lives| lives.0);
             (
                 bot.brain.slot(),
                 entity,
-                life.alive,
+                pawn.get(),
                 timer.map(|t| t.0),
                 lives,
             )
+        })
+        .collect();
+    let mut bots: Vec<(usize, Entity, bool, Option<u32>, u64)> = seats
+        .into_iter()
+        .map(|(slot, entity, rider, timer, lives)| {
+            let alive = world.get::<Life>(rider).is_some_and(|life| life.alive);
+            (slot, entity, alive, timer, lives)
         })
         .collect();
     // Every bot rides and none waits: nothing to place or to cancel (most
@@ -479,8 +499,8 @@ pub fn respawn_bots(world: &mut World) {
     {
         return;
     }
-    let riders = Riders::of(world);
-    let allowed = may_spawn(world, false, &riders);
+    let players = Players::of(world);
+    let allowed = may_spawn(world, false, &players);
     // The rule's own delay, else two seconds of the session's ticks.
     let default_delay = world
         .get_resource::<TickRate>()
@@ -511,8 +531,9 @@ pub fn respawn_bots(world: &mut World) {
     }
 }
 
-/// Place the dead bot `entity` (seat `slot`, placed again `lives` times so far)
-/// on a safe spawn, the search humans use, with a fresh brain: the spot and the
+/// Place the rider of the dead bot `entity` (a player in seat `slot`, placed
+/// again `lives` times so far) on a safe spawn, the search humans use, with a
+/// fresh brain: the spot and the
 /// brain come from `draws` for its next life. The rules' delay and whether the
 /// match allows it are the caller's ([`respawn_bots`]; a runner that brings a
 /// bot back by its own schedule calls this). `false`, with nothing changed,
@@ -531,11 +552,12 @@ pub fn place_bot(world: &mut World, entity: Entity, slot: usize, lives: u64, dra
         let spawn = field.place_by(&layout, team, usize::MAX, spot)?;
         Some(field.placed(&spawn, None))
     });
-    let Some(spawn) = spawn else {
+    let (Some(spawn), Some(pawn)) = (spawn, crate::rider::rider_of(world, entity)) else {
         return false;
     };
+    world.entity_mut(pawn).insert(spawn);
     let mut bot = world.entity_mut(entity);
-    bot.insert((spawn, BotLives(life)));
+    bot.insert(BotLives(life));
     bot.remove::<RespawnIn>();
     if let Some(mut bot) = bot.get_mut::<BotBrain>() {
         bot.brain = bot
@@ -548,9 +570,11 @@ pub fn place_bot(world: &mut World, entity: Entity, slot: usize, lives: u64, dra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rider::Respawns;
+    use crate::player::Respawns;
+    use crate::rider::rider_of;
 
-    /// An arena and one dead bot due at once, in a round with respawns.
+    /// An arena and one dead bot due at once, in a round with respawns:
+    /// (world, the bot's rider).
     fn arena_with_bot() -> (World, Entity) {
         let mut world = World::new();
         world.insert_resource(Respawns::ByMatch);
@@ -568,25 +592,27 @@ mod tests {
             )),
         ));
         let build = bots::roster::builtin().unwrap().remove(0);
-        let bot = world
-            .spawn((
+        let (bot, _) = crate::rider::spawn_player(
+            &mut world,
+            (
                 Player,
                 BotBrain {
                     brain: Brain::new(build, 1, 0, shared::TICK_HZ),
                 },
-                Life::unplaced(None),
                 RespawnIn(1),
-            ))
-            .id();
+            ),
+            None,
+        );
         (world, bot)
     }
 
     #[test]
     fn a_dead_bot_is_placed_again_as_the_same_entity_on_a_safe_spot() {
-        let (mut world, bot) = arena_with_bot();
+        let (mut world, player) = arena_with_bot();
+        let bot = rider_of(&world, player).unwrap();
         let rival = world
             .spawn((
-                Player,
+                Rider,
                 Life::living(None),
                 shared::Pose::new(glam::DVec2::new(200.0, 0.0), glam::Vec2::X),
                 shared::Trail::new(glam::DVec2::new(200.0, 0.0)),
@@ -594,7 +620,7 @@ mod tests {
             .id();
         respawn_bots(&mut world);
         assert!(world.get::<Life>(bot).unwrap().alive);
-        assert!(world.get::<RespawnIn>(bot).is_none());
+        assert!(world.get::<RespawnIn>(player).is_none());
         let at = world.get::<shared::Pose>(bot).unwrap().pos_f32();
         let heading = world.get::<shared::Pose>(bot).unwrap().heading;
         let rival_at = world.get::<shared::Pose>(rival).unwrap().pos_f32();
@@ -624,7 +650,8 @@ mod tests {
 
     #[test]
     fn a_bot_waits_after_its_death_and_is_never_replaced_while_alive() {
-        let (mut world, bot) = arena_with_bot();
+        let (mut world, player) = arena_with_bot();
+        let bot = rider_of(&world, player).unwrap();
         respawn_bots(&mut world);
         // Alive for far longer than a death delay: same entity, same place.
         let at = world.get::<shared::Pose>(bot).unwrap().pos_f32();

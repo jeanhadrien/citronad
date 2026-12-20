@@ -69,6 +69,21 @@ pub const CAN_HOST: bool = cfg!(not(target_family = "wasm"));
 /// The browser build: fewer rider voices (audio runs on the main thread).
 pub const IS_WEB: bool = cfg!(target_family = "wasm");
 
+/// Whether the page holds the pointer lock, in the browser: it grants a lock
+/// only on a click and drops it on its own (Escape, a tab switch), and the
+/// window reports neither. `None` natively, where a grab holds until released.
+pub fn pointer_locked() -> Option<bool> {
+    #[cfg(target_family = "wasm")]
+    {
+        let document = web_sys::window()?.document()?;
+        Some(document.pointer_lock_element().is_some())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        None
+    }
+}
+
 /// Part of a shipped asset file and the file's whole length.
 pub struct AssetRange {
     pub bytes: Vec<u8>,

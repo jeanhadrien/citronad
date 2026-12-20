@@ -13,14 +13,14 @@ fn setup() -> (World, Schedule) {
     world.insert_resource(SimulationRole::Server);
     world.spawn((Arena, WallSegments(arena_walls(ARENA_WIDTH, ARENA_HEIGHT))));
     let mut schedule = Schedule::default();
-    schedule.add_systems(simulate_players);
+    schedule.add_systems(simulate_riders);
     (world, schedule)
 }
 
 fn cycle(world: &mut World, position: DVec2, direction: Vec2) -> Entity {
     world
         .spawn((
-            Player,
+            Rider,
             Pose::new(position, direction),
             SpeedMult::base(),
             Life::living(None),
@@ -687,7 +687,7 @@ fn riding_straight_flags_neither_trail_nor_drive() {
     }
     let (mut world, mut schedule) = setup();
     world.init_resource::<Flagged>();
-    schedule.add_systems(count.after(simulate_players));
+    schedule.add_systems(count.after(simulate_riders));
     let entity = cycle(&mut world, DVec2::ZERO, Vec2::X);
     schedule.run(&mut world); // the spawn itself counts as a change
     *world.resource_mut::<Flagged>() = Flagged::default();

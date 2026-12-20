@@ -1,14 +1,17 @@
-//! Rider name tags: `bevy_ui` text placed every frame over the rider's drawn
-//! head, projected through the world camera.
+//! Name tags: `bevy_ui` text placed every frame over each living rider's
+//! drawn head and each living soldier, projected through the world camera.
+//! The own soldier has none: the view is its eyes.
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
-use shared::{Life, Player, Profile, Standing};
+use shared::{Life, Rider, Soldier, SoldierState};
 
 use crate::shell::{OverlayLayer, ink};
 use crate::widgets::set_visible;
-use client_core::play::{GameView, MenuState, Rendered, shown_name};
+use client_core::play::{
+    GameView, LocalSoldier, MenuState, Rendered, RenderedSoldier, RiderPlayers, shown_name,
+};
 use client_core::team::RiderColors;
 use client_core::theme::Rgb;
 use client_core::ui::UiCamera;
@@ -18,6 +21,9 @@ use client_core::ui::UiCamera;
 const NAME_LIFT: f32 = 24.0;
 /// Gap between the anchor and the bottom of the tag, in UI pixels.
 const NAME_GAP: f32 = 4.0;
+/// How high above the floor a soldier's tag anchor is, in world units (over
+/// its head).
+const SOLDIER_NAME_LIFT: f32 = 12.0;
 
 /// The name tags' numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
@@ -26,6 +32,8 @@ pub struct NameTagParams {
     pub name_lift: f32,
     #[reflect(@0.0..=40.0)]
     pub name_gap: f32,
+    #[reflect(@0.0..=100.0)]
+    pub soldier_name_lift: f32,
 }
 
 impl Default for NameTagParams {
@@ -33,13 +41,15 @@ impl Default for NameTagParams {
         Self {
             name_lift: NAME_LIFT,
             name_gap: NAME_GAP,
+            soldier_name_lift: SOLDIER_NAME_LIFT,
         }
     }
 }
 
 #[derive(Component)]
 pub struct NameTag {
-    rider: Entity,
+    /// The rider or soldier it names.
+    pawn: Entity,
     /// The color (packed RGB) its inline style draws it in.
     color: u32,
 }
@@ -58,7 +68,8 @@ fn tag_place(anchor: Vec2, viewport: Vec2, ui_scale: f32, tag: Vec2, gap: f32) -
     Some(Vec2::new(at.x - tag.x * 0.5, at.y - gap - tag.y))
 }
 
-/// Place, show and hide one tag per living rider over its drawn head. Runs
+/// Place, show and hide one tag per living rider over its drawn head and per
+/// living soldier but the own one over its body. Runs
 /// after the camera has followed this frame's rider (`render::follow_player`,
 /// ordered in `main.rs`), so tags neither jitter against the riders nor lag.
 pub fn sync_name_tags(
@@ -68,8 +79,9 @@ pub fn sync_name_tags(
     params: Res<NameTagParams>,
     ui_scale: Res<UiScale>,
     camera: Query<(&Camera, &Transform), (With<Camera3d>, Without<UiCamera>)>,
-    colors: RiderColors,
-    riders: Query<(Entity, &Profile, &Rendered, &Life, Option<&Standing>), With<Player>>,
+    (colors, players): (RiderColors, RiderPlayers),
+    riders: Query<(Entity, &Rendered, &Life), With<Rider>>,
+    soldiers: Query<(Entity, &RenderedSoldier, &SoldierState, Has<LocalSoldier>), With<Soldier>>,
     layers: Query<Entity, With<OverlayLayer>>,
     mut tags: Query<(
         Entity,
@@ -85,7 +97,7 @@ pub fn sync_name_tags(
     };
     let mut by_rider: HashMap<Entity, Entity> = HashMap::new();
     for (entity, tag, ..) in &tags {
-        by_rider.insert(tag.rider, entity);
+        by_rider.insert(tag.pawn, entity);
     }
 
     let shown = view.live() && !menu.open;
@@ -103,18 +115,27 @@ pub fn sync_name_tags(
     let cam_global = GlobalTransform::from(*cam_at);
     let viewport = cam.logical_viewport_size().unwrap_or(Vec2::ZERO);
 
-    for (rider, profile, rendered, life, standing) in &riders {
+    // Every pawn with a player, and where its tag hangs while it is shown.
+    let rider_tags = riders.iter().filter_map(|(rider, rendered, life)| {
+        let anchor =
+            (life.alive && rendered.is_finite()).then(|| rendered.head.extend(params.name_lift));
+        Some((rider, players.of(rider)?, anchor))
+    });
+    let soldier_tags = soldiers.iter().filter_map(|(soldier, drawn, state, mine)| {
+        let anchor = (state.alive && !mine && drawn.position.is_finite())
+            .then(|| drawn.position.extend(params.soldier_name_lift));
+        Some((soldier, players.soldier_of(soldier)?, anchor))
+    });
+    for (rider, (profile, standing), anchor) in rider_tags.chain(soldier_tags) {
         let label = shown_name(profile);
         let color = colors.of(profile, standing);
-        let anchor = (life.alive && rendered.is_finite())
-            .then(|| rendered.head.extend(params.name_lift))
-            .and_then(|world| cam.world_to_viewport(&cam_global, world).ok());
+        let anchor = anchor.and_then(|world| cam.world_to_viewport(&cam_global, world).ok());
 
         let Some(tag_entity) = by_rider.remove(&rider) else {
             // A new tag shows from its second frame, once laid out and placed.
             commands.entity(layer).with_children(|root| {
                 root.spawn((
-                    NameTag { rider, color },
+                    NameTag { pawn: rider, color },
                     Node {
                         position_type: PositionType::Absolute,
                         ..default()

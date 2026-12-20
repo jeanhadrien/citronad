@@ -1,138 +1,124 @@
-//! Riders as the ECS runners see them: who is a human, who is not placed yet,
-//! the world's roster for the match flow, retiring riders.
+//! Riders as the ECS runners see them: the pawn each player plays with,
+//! spawning it next to its player, finding one from the other, stopping it.
 
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use shared::protocol::KillLine;
 use shared::{
-    Braking, Drive, Grinding, IsColliding, Life, Player, Roster, ShouldHandleDeath, SpeedMult,
-    Standing, TeamId, Trail,
+    Braking, DeathRecord, Drive, Grinding, IsColliding, Life, LifeGeneration, Pawn, PawnOf,
+    Profile, Rider, ShouldHandleDeath, SoldierOf, SpeedMult, Trail,
 };
 
-use crate::bot::BotBrain;
-use crate::draws::{JoinOrder, RiderIndex};
-
-/// A rider a person drives (the others are bots or scripted riders). Its
-/// `Life` carries a generation (the runner spawns it so: `Life::unplaced(Some(..))`);
-/// a human with none could not be asked for a respawn.
-#[derive(Component)]
-pub struct Human;
-
-/// A rider that is not a human: a bot, or a tutorial's scripted rider. Added
-/// by [`crate::bot::seat`], so every non-human rider carries it; a runner keys
-/// non-human handling on it (the server replicates these to every client)
-/// rather than on the absence of [`Human`].
-#[derive(Component)]
-pub struct Seated;
-
-/// Debug guard: every new rider is a [`Human`] or [`Seated`], in the bundle it
-/// is spawned with (observers on `Add` run once the whole bundle is in). A
-/// rider that is neither would silently miss a runner's non-human handling.
-/// Runners register it where they spawn riders themselves; a client that
-/// receives replicated riders does not (they carry neither marker).
-pub fn assert_rider_is_classified(
-    add: On<Add<Player>>,
-    classified: Query<(), Or<(With<Human>, With<Seated>)>>,
-) {
-    debug_assert!(
-        classified.contains(add.entity),
-        "rider {:?} is neither Human nor Seated: spawn bots through `game::bot::seat`",
-        add.entity
-    );
+/// What a new rider of `player` carries: the pawn, not placed yet, on
+/// `generation` (a human's; `None` for a bot or a scripted rider). The runner
+/// adds whatever the network needs.
+pub fn rider(player: Entity, generation: Option<LifeGeneration>) -> impl Bundle {
+    (Rider, PawnOf(player), Life::unplaced(generation))
 }
 
-/// A human rider that has not been placed yet (placed on the next fixed tick
-/// when the match allows it, else when the next round starts).
-#[derive(Component)]
-pub struct InitialSpawn;
-
-/// Whether respawns happen, set by the runner from its director: a match lets
-/// riders respawn by its flow; the tutorial places riders itself.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Respawns {
-    ByMatch,
-    Never,
+/// Spawn `player` (a bundle with `shared::Player`) and its rider, not placed
+/// yet: (player, rider).
+pub fn spawn_player(
+    world: &mut World,
+    player: impl Bundle,
+    generation: Option<LifeGeneration>,
+) -> (Entity, Entity) {
+    let player = world.spawn(player).id();
+    let rider = world.spawn(rider(player, generation)).id();
+    (player, rider)
 }
 
-/// Every rider in the arena, sorted so placement is stable: what the flow
-/// sees of the world.
-#[derive(Debug, Default)]
-pub struct Riders {
-    /// (rider, alive, human).
-    pub all: Vec<(Entity, bool, bool)>,
-    pub alive: Vec<Entity>,
-    /// Each rider's team, in the order of `all`.
-    pub teams: Vec<Option<TeamId>>,
+/// The rider `player` plays with, if it has one.
+pub fn rider_of(world: &World, player: Entity) -> Option<Entity> {
+    world.get::<Pawn>(player).map(Pawn::get)
 }
 
-impl Riders {
-    pub fn of(world: &mut World) -> Self {
-        let mut found: Vec<(Entity, bool, bool, Option<TeamId>)> = world
-            .query_filtered::<(Entity, &Life, Has<Human>, Option<&Standing>), With<Player>>()
-            .iter(world)
-            .map(|(entity, life, human, standing)| {
-                let team = standing.and_then(|s| s.team);
-                (entity, life.alive, human, team)
-            })
-            .collect();
-        found.sort_by_key(|(entity, ..)| *entity);
-        let all: Vec<(Entity, bool, bool)> = found
+/// The player `pawn` (a rider or a soldier) belongs to, if it has one.
+pub fn player_of(world: &World, pawn: Entity) -> Option<Entity> {
+    world
+        .get::<PawnOf>(pawn)
+        .map(|of| of.0)
+        .or_else(|| world.get::<SoldierOf>(pawn).map(|of| of.0))
+}
+
+/// [`player_of`] for systems: the player of a rider or a soldier.
+#[derive(SystemParam)]
+pub struct PawnOwners<'w, 's> {
+    riders: Query<'w, 's, &'static PawnOf>,
+    soldiers: Query<'w, 's, &'static SoldierOf>,
+}
+
+impl PawnOwners<'_, '_> {
+    pub fn player_of(&self, pawn: Entity) -> Option<Entity> {
+        self.riders
+            .get(pawn)
+            .map(|of| of.0)
+            .or_else(|_| self.soldiers.get(pawn).map(|of| of.0))
+            .ok()
+    }
+}
+
+/// The pawns that left the world this tick, each with its player: a soldier
+/// that rode again (SOL-8, GUN-11) is gone before the director names the
+/// tick's killers. Kept by a match (`round::begin_match`), filled by
+/// `soldier::step_soldiers`, emptied with the tick's logs
+/// (`round::drain_deaths`).
+#[derive(Resource, Default, Debug)]
+pub struct LeftPawns(Vec<(Entity, Entity)>);
+
+impl LeftPawns {
+    pub fn record(&mut self, pawn: Entity, player: Entity) {
+        self.0.push((pawn, player));
+    }
+
+    pub fn player_of(&self, pawn: Entity) -> Option<Entity> {
+        self.0
             .iter()
-            .map(|&(entity, alive, human, _)| (entity, alive, human))
-            .collect();
-        let alive = all
-            .iter()
-            .filter(|(_, alive, _)| *alive)
-            .map(|(entity, ..)| *entity)
-            .collect();
-        let teams = found.into_iter().map(|(.., team)| team).collect();
-        Self { all, alive, teams }
+            .find(|(left, _)| *left == pawn)
+            .map(|&(_, player)| player)
     }
 
-    /// Every rider in the stable order rules are judged in: bots by seat, then
-    /// humans by join order, so entity bits decide nothing in a real room.
-    pub fn ordered(&self, world: &World) -> Vec<Entity> {
-        let mut order: Vec<Entity> = self.all.iter().map(|&(entity, ..)| entity).collect();
-        order.sort_by_key(|&entity| {
-            let index = rider_index(world, entity);
-            (index.is_none(), index, entity)
-        });
-        order
-    }
-
-    /// What `shared::MatchFlow` reads of the riders, without teams.
-    pub fn roster(&self) -> Roster<'_> {
-        let humans = |alive_only: bool| {
-            self.all
-                .iter()
-                .filter(|(_, alive, human)| *human && (*alive || !alive_only))
-                .count()
-        };
-        Roster {
-            riders: self.all.len(),
-            humans: humans(false),
-            alive: &self.alive,
-            humans_alive: humans(true),
-            team_sizes: &[],
-            teams_alive: &[],
-        }
+    pub fn clear(&mut self) {
+        self.0.clear();
     }
 }
 
-/// The index a rider's seeded draws use: a bot's seat, a human's join
-/// order; `None` for a rider with neither (only in bare test worlds).
-pub(crate) fn rider_index(world: &World, entity: Entity) -> Option<RiderIndex> {
-    let rider = world.get_entity(entity).ok()?;
-    if let Some(bot) = rider.get::<BotBrain>() {
-        return Some(RiderIndex::Seat(bot.brain.slot()));
-    }
-    rider
-        .get::<JoinOrder>()
-        .map(|order| RiderIndex::Admitted(order.0))
+/// The tick's deaths with their victims and killers named by their players
+/// (`player_of` a pawn), what the match scores and judges. A pawn with no
+/// player (a bare test world's) keeps its own entity.
+pub fn deaths_by_player(
+    deaths: &[DeathRecord],
+    player_of: impl Fn(Entity) -> Option<Entity>,
+) -> Vec<DeathRecord> {
+    let player = |pawn| player_of(pawn).unwrap_or(pawn);
+    deaths
+        .iter()
+        .map(|death| DeathRecord {
+            victim: player(death.victim),
+            cause: death.cause.map(player),
+            ..*death
+        })
+        .collect()
 }
 
-/// Stop riders where they are: dead, trail gone, as after a crash. Used on the
-/// round's survivors, who would otherwise keep riding through the break (and
-/// could die in it, which would reach the ranked reports).
-pub fn retire(world: &mut World, riders: &[Entity]) {
+/// The kill-feed lines of `deaths`, each pawn named by its player's
+/// profile: what the server sends and what a local game logs.
+pub fn kill_lines<'a>(
+    deaths: &'a [DeathRecord],
+    owners: &'a PawnOwners,
+    names: &'a Query<&Profile>,
+) -> impl Iterator<Item = KillLine> + 'a {
+    let name = move |pawn: Entity| {
+        let profile = names.get(owners.player_of(pawn)?).ok()?;
+        Some((profile.name.clone(), profile.color.0))
+    };
+    deaths
+        .iter()
+        .filter_map(move |record| KillLine::of(record, name))
+}
+
+/// Stop riders where they are: dead, trail gone, as after a crash.
+pub fn stop(world: &mut World, riders: &[Entity]) {
     for &entity in riders {
         let mut rider = world.entity_mut(entity);
         if let Some(mut life) = rider.get_mut::<Life>() {

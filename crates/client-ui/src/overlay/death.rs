@@ -4,11 +4,14 @@
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
 use shared::protocol::RespawnOutcome;
-use shared::{Life, MatchPhase, MatchStatus, Player, Profile, Standing};
+use shared::{Life, MatchPhase, MatchStatus, Rider};
 
 use super::scoreboard::ScoreboardShown;
 use crate::shell::{OverlayLayer, ink};
-use client_core::play::{GameView, LocalRider, MenuState, SpectatorView, TutorialView, shown_name};
+use client_core::play::{
+    FirstPerson, GameView, LocalRider, MenuState, RiderPlayers, SpectatorView, TutorialView,
+    shown_name,
+};
 use client_core::settings::{TurnBindings, key_label};
 use client_core::team::RiderColors;
 use client_core::theme::Rgb;
@@ -40,15 +43,19 @@ pub fn prompt(alive: bool, respawn: &RespawnUi, key: Option<&str>) -> String {
     }
 }
 
+/// The text under a dead local rider. `on_foot`: the player lives on as its
+/// soldier (soldier.md SOL-1), so its rider's death says nothing: it can
+/// neither respawn nor wait while it stands.
 pub fn death_message(
     live: bool,
     menu_open: bool,
     alive: Option<bool>,
+    on_foot: bool,
     respawn: &RespawnUi,
     round: Option<&MatchStatus>,
     key: Option<&str>,
 ) -> String {
-    if menu_open || !live {
+    if menu_open || !live || on_foot {
         return String::new();
     }
     match (alive, round) {
@@ -101,10 +108,10 @@ fn draw_death(
     respawn: Res<RespawnUi>,
     bindings: Res<TurnBindings>,
     spectator: Res<SpectatorView>,
-    colors: RiderColors,
+    first_person: Res<FirstPerson>,
+    (colors, players): (RiderColors, RiderPlayers),
     round: Option<Single<&MatchStatus>>,
-    local: Query<&Life, (With<Player>, With<LocalRider>)>,
-    watched: Query<(&Profile, Option<&Standing>), With<Player>>,
+    local: Query<&Life, (With<Rider>, With<LocalRider>)>,
     layers: Query<Entity, With<OverlayLayer>>,
     existing: Query<Entity, With<DeathRoot>>,
     mut last: Local<Option<DeathView>>,
@@ -114,6 +121,7 @@ fn draw_death(
     };
     let hidden = scoreboard.0 || tutorial.active();
     let alive = local.iter().next().map(|l| l.alive);
+    let on_foot = first_person.active();
     let msg = if hidden {
         String::new()
     } else {
@@ -121,18 +129,23 @@ fn draw_death(
             view.live(),
             menu.open,
             alive,
+            on_foot,
             &respawn,
             round.as_deref().copied(),
             brake_label(&bindings),
         )
     };
 
-    let spectating =
-        !hidden && view.live() && !menu.open && alive == Some(false) && spectator.active;
+    let spectating = !hidden
+        && view.live()
+        && !menu.open
+        && !on_foot
+        && alive == Some(false)
+        && spectator.active;
     let watching = if spectating {
         spectator
             .target
-            .and_then(|e| watched.get(e).ok())
+            .and_then(|rider| players.of(rider))
             .map(|(p, s)| (shown_name(p).to_owned(), colors.of(p, s)))
     } else {
         None
@@ -271,6 +284,7 @@ mod tests {
                 true,
                 false,
                 Some(false),
+                false,
                 &respawn,
                 Some(&status(phase, respawn_now)),
                 Some("Space"),
@@ -287,8 +301,53 @@ mod tests {
         refused.outcome = Some(RespawnOutcome::WaitForNextRound);
         assert!(prompt(false, &refused, Some("Space")).contains("next round"));
         // Hidden over the menu and outside a game.
-        let over_menu = death_message(true, true, Some(false), &respawn, None, Some("Space"));
+        let over_menu = death_message(
+            true,
+            true,
+            Some(false),
+            false,
+            &respawn,
+            None,
+            Some("Space"),
+        );
         assert!(over_menu.is_empty());
-        assert!(death_message(false, false, Some(false), &respawn, None, None).is_empty());
+        assert!(death_message(false, false, Some(false), false, &respawn, None, None).is_empty());
+    }
+
+    #[test]
+    fn a_player_on_foot_sees_no_death_card() {
+        let respawn = RespawnUi::default();
+        let status = |phase, respawn_now| MatchStatus {
+            rounds: 3,
+            round: 1,
+            phase,
+            respawn_now,
+            ..MatchStatus::default()
+        };
+        // Its rider is dead, but the player stands: neither the wait nor the
+        // respawn prompt is true while it does.
+        for respawn_now in [false, true] {
+            let on_foot = death_message(
+                true,
+                false,
+                Some(false),
+                true,
+                &respawn,
+                Some(&status(MatchPhase::Playing, respawn_now)),
+                Some("Space"),
+            );
+            assert!(on_foot.is_empty(), "{respawn_now}: {on_foot}");
+        }
+        // Once the soldier falls, the card is back.
+        let fallen = death_message(
+            true,
+            false,
+            Some(false),
+            false,
+            &respawn,
+            Some(&status(MatchPhase::Playing, false)),
+            Some("Space"),
+        );
+        assert!(fallen.contains("next round"));
     }
 }

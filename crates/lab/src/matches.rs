@@ -46,7 +46,7 @@ pub struct MatchReport {
     /// Every bot decision of every match, folded in match order.
     pub decisions: DecisionHash,
     /// Per tick, nanoseconds: the bots' `drive_with` call (0 when no bot
-    /// looked), and `simulate_players`.
+    /// looked), and `simulate_riders`.
     pub bot_nanos: Vec<u32>,
     pub sim_nanos: Vec<u32>,
 }

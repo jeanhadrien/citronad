@@ -73,7 +73,7 @@ measurements with
   correctly rounded sqrt, no FMA), not measured (run the lab goldens on
   wasm32-wasip1 to verify).
 - [ ] **Per-tick replication.** `Trail` carries corners only and
-  `simulate_players` writes every component with `set_if_neq`, so only real
+  `simulate_riders` writes every component with `set_if_neq`, so only real
   changes replicate: 58 → 13 KB/s per client with two riders
   (`measure.rs::downlink_bandwidth_with_long_trails`). What is left changes
   every tick (`Pose`, and `Drive` (rubber, target speed) and `SpeedMult` while

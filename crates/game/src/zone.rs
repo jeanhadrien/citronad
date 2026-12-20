@@ -10,7 +10,8 @@ use shared::{
     ZoneEvent, ZoneMemory, ZoneMeter, ZoneOwner, ZoneRider, step_zone,
 };
 
-use crate::rider::Riders;
+use crate::player::Players;
+use crate::rider::rider_of;
 use crate::round::MatchState;
 
 /// A zone's place in the room's list, what a rule's `zone` names. Local.
@@ -18,21 +19,23 @@ use crate::round::MatchState;
 pub struct ZoneIndex(pub u8);
 
 /// This tick's zone events with the zone's index and owner, for the director.
+/// Events and owners name players.
 /// Inserted by `begin_match`; drained with the `DeathLog`.
 #[derive(Resource, Debug, Default)]
 pub struct ZoneLog(pub Vec<(u8, ZoneOwner, ZoneEvent)>);
 
-/// Every rider as a zone sees it, in the stable rider order.
+/// Every player as a zone sees it, at its rider, in the stable player order:
+/// zone events name players.
 fn zone_riders(world: &mut World) -> Vec<ZoneRider> {
-    let riders = Riders::of(world);
-    riders
+    let players = Players::of(world);
+    players
         .ordered(world)
         .into_iter()
         .filter_map(|entity| {
-            let rider = world.get_entity(entity).ok()?;
+            let rider = world.get_entity(rider_of(world, entity)?).ok()?;
             Some(ZoneRider {
                 entity,
-                team: rider.get::<Standing>().and_then(|s| s.team),
+                team: world.get::<Standing>(entity).and_then(|s| s.team),
                 position: rider.get::<Pose>()?.position,
                 alive: rider.get::<Life>()?.alive,
             })

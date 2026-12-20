@@ -2,7 +2,7 @@
 //!
 //! A scenario (TOML) places riders and scripts their turns per tick, or hands
 //! them to the server's bot brain; the lab
-//! steps the real `simulate_players` system like the server does and emits a
+//! steps the real `simulate_riders` system like the server does and emits a
 //! JSONL event trace and PNG snapshots. Built for agents and tests that can't
 //! play at 120 Hz: edit the scenario, re-run from tick 0, read the outcome.
 

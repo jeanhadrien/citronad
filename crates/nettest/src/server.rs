@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use citronad_server as ts;
-use game::rider::Human;
+use game::player::Human;
 use glam::Vec2;
 use lightyear::prelude::input::native::NativeBuffer;
 use lightyear::prelude::*;
@@ -22,7 +22,7 @@ pub struct ServerTick {
     pub position: glam::DVec2,
     pub direction: Vec2,
     pub alive: bool,
-    /// The `ActionState` `simulate_players` consumed: the executed turn.
+    /// The `ActionState` `simulate_riders` consumed: the executed turn.
     pub executed: PlayerInput,
     /// What the native Lightyear input buffer held for this tick. The server
     /// ignores it for humans; recorded as an oracle for the shared timeline.
@@ -297,15 +297,22 @@ impl TestServer {
     /// interpolated like a bot (`replicate_riders`) but is only a reduced stand-in for
     /// `spawn_bot_entity`'s bundle (no bot components).
     pub fn spawn_bot_rider(&mut self, name: &str, color: u32, shape: shared::RiderShape) {
-        self.app.world_mut().spawn((
-            shared::Player,
-            game::Seated,
-            shared::PlayerId("bot-test".into()),
-            shared::Profile {
-                name: name.into(),
-                color: shared::PlayerColor(color),
-                shape,
-            },
+        let world = self.app.world_mut();
+        let player = world
+            .spawn((
+                shared::Player,
+                game::Seated,
+                shared::PlayerId("bot-test".into()),
+                shared::Profile {
+                    name: name.into(),
+                    color: shared::PlayerColor(color),
+                    shape,
+                },
+            ))
+            .id();
+        world.spawn((
+            shared::Rider,
+            shared::PawnOf(player),
             Pose::default(),
             Life::living(None),
         ));
@@ -314,11 +321,12 @@ impl TestServer {
     /// Rider entity and its owning link, by player id.
     pub fn rider(&mut self, player_id: &str) -> Option<(Entity, Entity)> {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<(Entity, &PlayerId, &ControlledBy), With<Human>>();
+        let mut query =
+            world.query_filtered::<(&shared::Pawn, &PlayerId, &ControlledBy), With<Human>>();
         query
             .iter(world)
             .find(|(_, id, _)| id.0 == player_id)
-            .map(|(rider, _, controlled)| (rider, controlled.owner))
+            .map(|(pawn, _, controlled)| (pawn.get(), controlled.owner))
     }
 
     /// Put a rider at a known pose with a fresh trail, so scripted turns stay
@@ -347,7 +355,7 @@ impl TestServer {
         self.app.world().get::<Trail>(rider).cloned()
     }
 
-    /// Record a death in the sim's death log, as `simulate_players` would
+    /// Record a death in the sim's death log, as `simulate_riders` would
     /// (the rider itself is left as it is): `killer` is the owner of the trail
     /// hit, `None` for a wall.
     pub fn log_death(&mut self, victim: &str, killer: Option<&str>) {
@@ -365,6 +373,54 @@ impl TestServer {
                 victim,
                 cause,
             });
+    }
+
+    /// Crash a rider at `at`, riding along `heading`, as the sim would: dead,
+    /// stopped, and its death in the log the match reads this tick (on foot,
+    /// a human goes on as a soldier there).
+    pub fn crash_rider(&mut self, player_id: &str, at: Vec2, heading: Vec2) {
+        let (rider, _) = self.rider(player_id).expect("rider exists");
+        let world = self.app.world_mut();
+        world
+            .entity_mut(rider)
+            .insert(Pose::new(at.as_dvec2(), heading));
+        game::rider::stop(world, &[rider]);
+        world.resource_mut::<DeathLog>().0.push(DeathRecord {
+            tick: None,
+            victim: rider,
+            cause: DeathCause::Wall,
+        });
+    }
+
+    /// Whether the rider of `player_id` lives, as the server has it.
+    pub fn rider_alive(&mut self, player_id: &str) -> bool {
+        let (rider, _) = self.rider(player_id).expect("rider exists");
+        self.app.world().get::<Life>(rider).is_some_and(|l| l.alive)
+    }
+
+    /// The soldier of `player_id`, alive or fallen, with its state.
+    pub fn soldier_of(
+        &mut self,
+        player_id: &str,
+    ) -> Option<(Entity, shared::Footing, shared::SoldierState)> {
+        let world = self.app.world_mut();
+        let mut query = world.query::<(&PlayerId, &shared::OnFoot)>();
+        let soldier = query
+            .iter(world)
+            .find(|(id, _)| id.0 == player_id)
+            .map(|(_, on_foot)| on_foot.get())?;
+        let footing = *world.get::<shared::Footing>(soldier)?;
+        let state = *world.get::<shared::SoldierState>(soldier)?;
+        Some((soldier, footing, state))
+    }
+
+    /// Soldiers in the server's world, alive or fallen.
+    pub fn soldier_count(&mut self) -> usize {
+        let world = self.app.world_mut();
+        world
+            .query_filtered::<(), With<shared::Soldier>>()
+            .iter(world)
+            .count()
     }
 
     /// Kill a rider as if it had crashed (the queue and life rules must cope).
@@ -400,20 +456,21 @@ fn count_sent_bytes(
 
 fn record_server_tick(
     timeline: Res<LocalTimeline>,
-    riders: Query<
-        (
-            &PlayerId,
-            &Pose,
-            &Life,
-            &ActionState<PlayerInput>,
-            Option<&NativeBuffer<PlayerInput>>,
-        ),
-        With<Human>,
-    >,
+    riders: Query<(
+        &shared::PawnOf,
+        &Pose,
+        &Life,
+        &ActionState<PlayerInput>,
+        Option<&NativeBuffer<PlayerInput>>,
+    )>,
+    humans: Query<&PlayerId, With<Human>>,
     mut trace: ResMut<ServerTrace>,
 ) {
     let tick = timeline.tick();
-    for (id, pose, life, action, native) in &riders {
+    for (of, pose, life, action, native) in &riders {
+        let Ok(id) = humans.get(of.0) else {
+            continue;
+        };
         trace.0.insert(
             (id.0.clone(), tick.0),
             ServerTick {

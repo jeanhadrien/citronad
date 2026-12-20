@@ -10,21 +10,18 @@ use shared::{DeathLog, Profile};
 use crate::admission::AwaitingHello;
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
-use game::rider::Human;
+use game::player::Human;
 
 /// Tell every admitted link about this tick's deaths (the kill feed). Reads
 /// the death log (`game` drains it at the end of the tick); names are the
-/// riders' display names.
+/// display names of the pawns' players.
 pub fn broadcast_kills(
     deaths: Res<DeathLog>,
+    owners: game::rider::PawnOwners,
     names: Query<&Profile>,
     mut outgoing: Query<&mut MessageSender<KillLine>, (With<Connected>, Without<AwaitingHello>)>,
 ) {
-    let name = |e: Entity| names.get(e).ok().map(|p| (p.name.clone(), p.color.0));
-    for record in &deaths.0 {
-        let Some(line) = KillLine::of(record, name) else {
-            continue;
-        };
+    for line in game::rider::kill_lines(&deaths.0, &owners, &names) {
         for mut sender in &mut outgoing {
             sender.send::<ChatChannel>(line.clone());
         }
@@ -33,9 +30,9 @@ pub fn broadcast_kills(
 
 /// Collect this frame's chat lines from all admitted links and broadcast them.
 ///
-/// The sender is never client-supplied: the name comes from the link's rider.
+/// The sender is never client-supplied: the name comes from the link's player.
 /// Messages over the soft rate limit, empty after sanitizing, or from a link
-/// without a rider yet are dropped silently; a flood far above any human rate
+/// without a player yet are dropped silently; a flood far above any human rate
 /// closes the link like the other message kinds.
 pub fn collect_chat(
     time: Res<Time<Real>>,
@@ -48,7 +45,7 @@ pub fn collect_chat(
         ),
         (With<Connected>, Without<AwaitingHello>),
     >,
-    riders: Query<(&ControlledBy, &Profile), With<Human>>,
+    players: Query<(&ControlledBy, &Profile), With<Human>>,
     mut outgoing: Query<&mut MessageSender<ChatLine>, (With<Connected>, Without<AwaitingHello>)>,
 ) {
     let now = time.elapsed_secs_f64();
@@ -70,7 +67,7 @@ pub fn collect_chat(
             let Some(text) = sanitize_chat(&message.text) else {
                 continue;
             };
-            let Some((_, profile)) = riders.iter().find(|(owner, ..)| owner.owner == link) else {
+            let Some((_, profile)) = players.iter().find(|(owner, ..)| owner.owner == link) else {
                 continue;
             };
             lines.push(ChatLine {

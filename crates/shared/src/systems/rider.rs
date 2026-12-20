@@ -15,7 +15,7 @@ pub enum SimulationRole {
 }
 
 impl SimulationRole {
-    fn simulates(self, predicted: bool) -> bool {
+    pub(crate) fn simulates(self, predicted: bool) -> bool {
         self == Self::Server || predicted
     }
 }
@@ -23,11 +23,11 @@ impl SimulationRole {
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub struct Cycle {
-    entity: Entity,
-    pose: &'static mut Pose,
-    speed: &'static mut SpeedMult,
+    pub(crate) entity: Entity,
+    pub(crate) pose: &'static mut Pose,
+    pub(crate) speed: &'static mut SpeedMult,
     drive: &'static mut Drive,
-    life: &'static mut Life,
+    pub(crate) life: &'static mut Life,
     grinding: &'static mut Grinding,
     colliding: &'static mut IsColliding,
     braking: &'static mut Braking,
@@ -40,7 +40,7 @@ pub struct Cycle {
 }
 
 #[derive(QueryData)]
-pub struct ObstaclePlayer {
+pub struct ObstacleRider {
     entity: Entity,
     trail: &'static Trail,
     pose: &'static Pose,
@@ -51,18 +51,47 @@ pub struct ObstaclePlayer {
     life_history: Option<&'static ConfirmedHistory<Life>>,
 }
 
-type ObstacleQuery<'w, 's> = Query<'w, 's, ObstaclePlayer, With<Player>>;
-type CycleQuery<'w, 's> = Query<'w, 's, Cycle, With<Player>>;
+pub(crate) type ObstacleQuery<'w, 's> = Query<'w, 's, ObstacleRider, With<Rider>>;
+pub(crate) type CycleQuery<'w, 's> = Query<'w, 's, Cycle, With<Rider>>;
 
-/// What a rider died against: the owner of the contact it was draining on.
+/// What a pawn died of: what a rider was draining on, or what a soldier did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeathCause {
     Wall,
     OwnTrail,
     /// Another rider's trail; that rider gets the kill.
     Trail(Entity),
+    /// A soldier's shot (GUN-7, GUN-10); that soldier gets the kill.
+    Shot(Entity),
+    /// A rider's head (SOL-6, SOL-7); that rider gets the kill.
+    Splat(Entity),
 }
 
+impl DeathCause {
+    /// The pawn credited with the death, if another pawn caused it (it may be
+    /// the victim itself only for a trail named by a test).
+    pub fn killer(self) -> Option<Entity> {
+        match self {
+            Self::Wall | Self::OwnTrail => None,
+            Self::Trail(killer) | Self::Shot(killer) | Self::Splat(killer) => Some(killer),
+        }
+    }
+
+    /// The same cause with its killer mapped by `f`.
+    pub fn map(self, f: impl FnOnce(Entity) -> Entity) -> Self {
+        match self {
+            Self::Wall => Self::Wall,
+            Self::OwnTrail => Self::OwnTrail,
+            Self::Trail(killer) => Self::Trail(f(killer)),
+            Self::Shot(killer) => Self::Shot(f(killer)),
+            Self::Splat(killer) => Self::Splat(f(killer)),
+        }
+    }
+}
+
+/// One pawn's death. `victim` and the killer are pawns (riders or soldiers);
+/// whoever scores or names it maps them to their players ([`crate::PawnOf`],
+/// [`crate::SoldierOf`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeathRecord {
     pub tick: Option<u32>,
@@ -70,7 +99,7 @@ pub struct DeathRecord {
     pub cause: DeathCause,
 }
 
-/// Deaths in simulation order, filled by `simulate_players` when present.
+/// Deaths in simulation order, filled by `simulate_riders` when present.
 /// Only the server inserts it: the system re-runs during client rollback, so
 /// a client must never accumulate (or replicate) these. The consumer drains it
 /// every tick.
@@ -87,16 +116,57 @@ fn death_cause(victim: Entity, front: Option<Contact>) -> DeathCause {
     }
 }
 
+/// Append the trail legs of every living rider to `obstacles`, as this peer
+/// knows them at `tick`: what the riders and the soldiers collide with.
+pub(crate) fn living_trails(
+    role: SimulationRole,
+    tick: Option<lightyear::prelude::Tick>,
+    riders: &ObstacleQuery,
+    trail_cap: f32,
+    obstacles: &mut Vec<Segment>,
+) {
+    let mut points = Vec::new();
+    for rider in riders {
+        let (trail, head, life) = if role == SimulationRole::Client && !rider.predicted {
+            // Never use an opponent's rendered (interpolated) state: read its
+            // newest confirmed state at or before the tick being simulated.
+            // Corners and head of one tick agree: replicon never splits an
+            // entity's mutations, and resends every change since the last ack.
+            if let Some(tick) = tick {
+                let Some(trail) = rider.trail_history.and_then(|h| h.get_present(tick)) else {
+                    continue;
+                };
+                let Some(head) = rider.pose_history.and_then(|h| h.get_present(tick)) else {
+                    continue;
+                };
+                let Some(life) = rider.life_history.and_then(|h| h.get_present(tick)) else {
+                    continue;
+                };
+                (trail, head, life)
+            } else {
+                (rider.trail, rider.pose, rider.life)
+            }
+        } else {
+            (rider.trail, rider.pose, rider.life)
+        };
+        if !life.alive {
+            continue;
+        }
+        trail.points_into(head.position, trail_cap, &mut points);
+        obstacles.extend(Segment::trail_legs(&points, rider.entity.to_bits()));
+    }
+}
+
 /// Turns, sensing, rubber, speed and trails are one tick transaction.
-/// On clients only Predicted players advance; interpolated opponents remain
+/// On clients only Predicted riders advance; interpolated opponents remain
 /// obstacles. Lightyear 0.28 keeps confirmed histories on the same entity,
 /// not separate confirmed/predicted copies.
-pub fn simulate_players(
+pub fn simulate_riders(
     role: Res<SimulationRole>,
     arena: Query<(&WallSegments, &SimParams, &TurnInterval), With<Arena>>,
     timeline: Option<Res<LocalTimeline>>,
     rate: Option<Res<TickRate>>,
-    mut players: ParamSet<(ObstacleQuery, CycleQuery)>,
+    mut riders: ParamSet<(ObstacleQuery, CycleQuery)>,
     mut deaths: Option<ResMut<DeathLog>>,
     mut commands: Commands,
 ) {
@@ -120,36 +190,13 @@ pub fn simulate_players(
         .map(|(.., interval)| interval.0)
         .next()
         .unwrap_or(TurnInterval::default().0);
-    let mut points = Vec::new();
-    for player in &players.p0() {
-        let (trail, head, life) = if *role == SimulationRole::Client && !player.predicted {
-            // Never use an opponent's rendered (interpolated) state: read its
-            // newest confirmed state at or before the tick being simulated.
-            // Corners and head of one tick agree: replicon never splits an
-            // entity's mutations, and resends every change since the last ack.
-            if let Some(tick) = tick {
-                let Some(trail) = player.trail_history.and_then(|h| h.get_present(tick)) else {
-                    continue;
-                };
-                let Some(head) = player.pose_history.and_then(|h| h.get_present(tick)) else {
-                    continue;
-                };
-                let Some(life) = player.life_history.and_then(|h| h.get_present(tick)) else {
-                    continue;
-                };
-                (trail, head, life)
-            } else {
-                (player.trail, player.pose, player.life)
-            }
-        } else {
-            (player.trail, player.pose, player.life)
-        };
-        if !life.alive {
-            continue;
-        }
-        trail.points_into(head.position, tick_params.trail_max_length, &mut points);
-        obstacles.extend(Segment::trail_legs(&points, player.entity.to_bits()));
-    }
+    living_trails(
+        *role,
+        tick,
+        &riders.p0(),
+        tick_params.trail_max_length,
+        &mut obstacles,
+    );
 
     // Riders entering the tick alive; trails move into the transaction and
     // come back with its outcome. The move bypasses change detection: only a
@@ -160,40 +207,40 @@ pub fn simulate_players(
     // snapshot). The commands are applied before `Observe`, see `GameSet`.
     let mut entities = Vec::new();
     let mut steps = Vec::new();
-    for mut player in &mut players.p1() {
-        if !role.simulates(player.predicted) {
+    for mut rider in &mut riders.p1() {
+        if !role.simulates(rider.predicted) {
             continue;
         }
-        if !player.life.alive {
-            if player.death.0 || !player.trail.0.is_empty() {
-                disable(&mut player);
+        if !rider.life.alive {
+            if rider.death.0 || !rider.trail.0.is_empty() {
+                disable(&mut rider);
             }
             continue;
         }
-        if player.drive.rubber <= 0.0 {
-            disable(&mut player);
+        if rider.drive.rubber <= 0.0 {
+            disable(&mut rider);
             continue;
         }
-        player.death.set_if_neq(ShouldHandleDeath(true));
-        entities.push((player.entity, player.trail.shape(), player.replicated));
+        rider.death.set_if_neq(ShouldHandleDeath(true));
+        entities.push((rider.entity, rider.trail.shape(), rider.replicated));
         steps.push(RiderStep {
-            owner: Some(player.entity.to_bits()),
+            owner: Some(rider.entity.to_bits()),
             state: RiderState {
-                position: player.pose.position,
-                direction: player.pose.heading,
-                target_speed: player.drive.target_speed,
-                rubber: player.drive.rubber,
-                rubber_regen_cooldown: player.drive.rubber_regen_cooldown,
-                cooldown: player.drive.cooldown,
+                position: rider.pose.position,
+                direction: rider.pose.heading,
+                target_speed: rider.drive.target_speed,
+                rubber: rider.drive.rubber,
+                rubber_regen_cooldown: rider.drive.rubber_regen_cooldown,
+                cooldown: rider.drive.cooldown,
                 interval,
-                brake_tank: player.drive.brake_tank,
+                brake_tank: rider.drive.brake_tank,
             },
-            turn: player.input.0.turn.eligible_turn(player.life.generation),
-            brake: player.input.0.brake,
-            trail: if player.replicated {
-                player.trail.clone()
+            turn: rider.input.0.turn.eligible_turn(rider.life.generation),
+            brake: rider.input.0.brake,
+            trail: if rider.replicated {
+                rider.trail.clone()
             } else {
-                std::mem::take(player.trail.bypass_change_detection())
+                std::mem::take(rider.trail.bypass_change_detection())
             },
         });
     }
@@ -201,11 +248,11 @@ pub fn simulate_players(
     // On clients only the own rider is stepped, so crossings with opponents
     // are not predicted; the server's resolution arrives as a correction.
     let outcomes = step_riders(&tick_params, &mut steps, &obstacles);
-    let mut cycles = players.p1();
+    let mut cycles = riders.p1();
     for (((entity, before, replicated), step), outcome) in
         entities.into_iter().zip(steps).zip(outcomes)
     {
-        let Ok(mut player) = cycles.get_mut(entity) else {
+        let Ok(mut rider) = cycles.get_mut(entity) else {
             continue;
         };
         // Every write is `set_if_neq` (or an explicit change check):
@@ -220,65 +267,66 @@ pub fn simulate_players(
                 commands.entity(entity).apply_diff::<Trail>(diff);
             }
         } else {
-            *player.trail.bypass_change_detection() = step.trail;
+            *rider.trail.bypass_change_detection() = step.trail;
             if diff.is_some() {
-                player.trail.set_changed();
+                rider.trail.set_changed();
             }
         }
         // A rider that died turned on its last tick but never moved.
         let position = if outcome.died {
-            player.pose.position
+            rider.pose.position
         } else {
             outcome.position
         };
-        player
+        rider
             .pose
             .set_if_neq(Pose::new(position, outcome.direction));
         if outcome.died {
             if let Some(deaths) = deaths.as_mut() {
                 deaths.0.push(DeathRecord {
                     tick: tick.map(|t| t.0),
-                    victim: player.entity,
-                    cause: death_cause(player.entity, outcome.front),
+                    victim: rider.entity,
+                    cause: death_cause(rider.entity, outcome.front),
                 });
             }
-            disable(&mut player);
+            disable(&mut rider);
             continue;
         }
-        player.colliding.set_if_neq(IsColliding(outcome.colliding));
-        player.braking.set_if_neq(Braking(outcome.braking));
+        rider.colliding.set_if_neq(IsColliding(outcome.colliding));
+        rider.braking.set_if_neq(Braking(outcome.braking));
         let [left, right] = outcome
             .grind
             .map(|side| side.map(|c| c.map(Entity::from_bits)));
-        player.grinding.set_if_neq(Grinding { left, right });
+        rider.grinding.set_if_neq(Grinding { left, right });
         // JS inertia lives in `Drive::target_speed`: collision changes actual
         // speed, but preserves accumulated boost for escape; boost affects
         // next tick.
-        player.drive.set_if_neq(Drive {
+        rider.drive.set_if_neq(Drive {
             target_speed: outcome.target_speed,
             rubber: outcome.rubber,
             brake_tank: outcome.brake_tank,
             cooldown: outcome.cooldown,
             rubber_regen_cooldown: outcome.rubber_regen_cooldown,
         });
-        player.speed.set_if_neq(SpeedMult(outcome.speed));
+        rider.speed.set_if_neq(SpeedMult(outcome.speed));
     }
 }
 
-fn disable(player: &mut CycleItem<'_, '_>) {
-    player.life.set_if_neq(Life {
+/// A rider dies: stopped, trail gone. Also the soldiers' shots (GUN-7).
+pub(crate) fn disable(rider: &mut CycleItem<'_, '_>) {
+    rider.life.set_if_neq(Life {
         alive: false,
-        ..*player.life
+        ..*rider.life
     });
-    player.death.set_if_neq(ShouldHandleDeath(false));
-    player.speed.set_if_neq(SpeedMult(0.0));
-    player.drive.set_if_neq(Drive::DEAD);
-    player.grinding.set_if_neq(Grinding::default());
-    player.colliding.set_if_neq(IsColliding(false));
-    player.braking.set_if_neq(Braking(false));
-    player.trail.set_if_neq(Trail::default());
+    rider.death.set_if_neq(ShouldHandleDeath(false));
+    rider.speed.set_if_neq(SpeedMult(0.0));
+    rider.drive.set_if_neq(Drive::DEAD);
+    rider.grinding.set_if_neq(Grinding::default());
+    rider.colliding.set_if_neq(IsColliding(false));
+    rider.braking.set_if_neq(Braking(false));
+    rider.trail.set_if_neq(Trail::default());
 }
 
 #[cfg(test)]
-#[path = "player_tests.rs"]
+#[path = "rider_tests.rs"]
 mod tests;

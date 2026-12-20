@@ -3,11 +3,11 @@
 //! never reaches the server.
 
 use bevy::prelude::*;
-use shared::{Life, Player};
+use shared::{Life, Rider};
 
 use super::camera::CameraParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
-use client_core::play::{SpectateSteps, SpectatorView, TutorialView};
+use client_core::play::{FirstPerson, SpectateSteps, SpectatorView, TutorialView};
 
 /// Who the dead local rider is watching.
 #[derive(Resource, Default, Debug)]
@@ -59,11 +59,14 @@ pub fn update_spectator(
     mut steps: ResMut<SpectateSteps>,
     mut spectator: ResMut<Spectator>,
     mut view: ResMut<SpectatorView>,
-    own: Query<&Life, (With<Player>, With<OwnRider>)>,
-    others: Query<(Entity, &Life, &Rendered), (With<Player>, Without<OwnRider>)>,
+    first_person: Option<Res<FirstPerson>>,
+    own: Query<&Life, (With<Rider>, With<OwnRider>)>,
+    others: Query<(Entity, &Life, &Rendered), (With<Rider>, Without<OwnRider>)>,
 ) {
     let presses = std::mem::take(&mut steps.0);
-    let out = !tutorial.active() && own.iter().next().is_some_and(|life| !life.alive);
+    // On foot, the player still plays (soldier.md SOL-11): nobody to watch.
+    let on_foot = first_person.is_some_and(|view| view.active());
+    let out = !tutorial.active() && !on_foot && own.iter().next().is_some_and(|life| !life.alive);
     if !out {
         let idle = Spectator::default();
         if spectator.active || spectator.target.is_some() || spectator.dead_secs > 0.0 {

@@ -2,7 +2,6 @@
 //! same lines the server sends online.
 
 use bevy::prelude::*;
-use shared::protocol::KillLine;
 use shared::{DeathLog, Profile};
 
 use crate::chat::{ChatLog, ChatParams, KillNotice, push_kill};
@@ -11,26 +10,24 @@ use crate::chat::{ChatLog, ChatParams, KillNotice, push_kill};
 /// them (`game` drains it in `Publish`).
 pub fn kill_feed(
     deaths: Res<DeathLog>,
+    owners: game::rider::PawnOwners,
     names: Query<&Profile>,
     time: Res<Time<Real>>,
     params: Res<ChatParams>,
     mut log: ResMut<ChatLog>,
     mut notices: MessageWriter<KillNotice>,
 ) {
-    let name = |entity: Entity| names.get(entity).ok().map(|p| (p.name.clone(), p.color.0));
-    for record in &deaths.0 {
-        if let Some(line) = KillLine::of(record, name) {
-            push_kill(&mut log, &line, time.elapsed_secs_f64(), params.log_cap);
-            notices.write(KillNotice(line));
-        }
+    for line in game::rider::kill_lines(&deaths.0, &owners, &names) {
+        push_kill(&mut log, &line, time.elapsed_secs_f64(), params.log_cap);
+        notices.write(KillNotice(line));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::DeathRecord;
-    use shared::systems::player::DeathCause;
+    use shared::systems::rider::DeathCause;
+    use shared::{DeathRecord, PawnOf};
 
     #[test]
     fn one_notice_per_death_line() {
@@ -42,13 +39,15 @@ mod tests {
             .add_message::<KillNotice>()
             .add_systems(Update, kill_feed);
         let mut rider = |name: &str| {
-            app.world_mut()
+            let player = app
+                .world_mut()
                 .spawn(Profile {
                     name: name.into(),
                     color: shared::PlayerColor(1),
                     ..Profile::default()
                 })
-                .id()
+                .id();
+            app.world_mut().spawn(PawnOf(player)).id()
         };
         let (a, b) = (rider("a"), rider("b"));
         let death = |victim, cause| DeathRecord {

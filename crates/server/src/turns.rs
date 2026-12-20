@@ -59,11 +59,10 @@ use shared::protocol::{
     TurnAck, TurnAckChannel, TurnBatch, TurnCommand, TurnDirection, TurnOutcome, TurnRejectReason,
     TurnVerdict,
 };
-use shared::{ActionState, Arena, Drive, Life, NetParams, PlayerInput, Turn, TurnInterval};
+use shared::{ActionState, Arena, Drive, Life, NetParams, PlayerInput, Rider, Turn, TurnInterval};
 
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
-use game::rider::Human;
 
 /// An accepted command waiting for its execution tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -409,7 +408,7 @@ pub fn collect_turn_commands(
         ),
         With<Connected>,
     >,
-    riders: Query<(&ControlledBy, &Life), With<Human>>,
+    riders: Query<(&ControlledBy, &Life), With<Rider>>,
     arena: Query<&NetParams, With<Arena>>,
     intervals: Query<&TurnInterval, With<Arena>>,
     mut log: Option<ResMut<TurnLog>>,
@@ -471,13 +470,13 @@ pub fn collect_turn_commands(
 /// scheduled for it. The brake stays as Lightyear's input buffer delivered it:
 /// a held state, repeated on a gap.
 ///
-/// FixedUpdate, before `simulate_players` and therefore after Lightyear's
-/// `UpdateActionState` (FixedPreUpdate), whose turn this overrides. Bots are
-/// not `Human` and keep writing their own input.
+/// FixedUpdate, before `simulate_riders` and therefore after Lightyear's
+/// `UpdateActionState` (FixedPreUpdate), whose turn this overrides. A bot's
+/// rider has no `ControlledBy` and keeps its own input.
 pub fn apply_turn_commands(
     timeline: Res<LocalTimeline>,
     mut links: Query<&mut TurnQueue>,
-    mut riders: Query<(&ControlledBy, &Life, &Drive, &mut ActionState<PlayerInput>), With<Human>>,
+    mut riders: Query<(&ControlledBy, &Life, &Drive, &mut ActionState<PlayerInput>), With<Rider>>,
     arena: Query<&NetParams, With<Arena>>,
     intervals: Query<&TurnInterval, With<Arena>>,
     mut log: Option<ResMut<TurnLog>>,
@@ -959,7 +958,7 @@ mod tests {
         let rider = app
             .world_mut()
             .spawn((
-                Human,
+                Rider,
                 ControlledBy {
                     owner: link,
                     lifetime: Lifetime::SessionBased,
@@ -1004,7 +1003,7 @@ mod tests {
         let rider = app
             .world_mut()
             .spawn((
-                Human,
+                Rider,
                 ControlledBy {
                     owner: link,
                     lifetime: Lifetime::SessionBased,
@@ -1077,11 +1076,12 @@ mod tests {
         let held = PlayerInput {
             turn: Turn::LeftFor(GEN),
             brake: true,
+            ..PlayerInput::default()
         };
         let rider = app
             .world_mut()
             .spawn((
-                Human,
+                Rider,
                 ControlledBy {
                     owner: link,
                     lifetime: Lifetime::SessionBased,
@@ -1105,7 +1105,8 @@ mod tests {
             input(&app),
             PlayerInput {
                 turn: Turn::None,
-                brake: true
+                brake: true,
+                ..PlayerInput::default()
             }
         );
         let mut queue = app.world_mut().get_mut::<TurnQueue>(link).unwrap();
@@ -1126,7 +1127,7 @@ mod tests {
         let rider = app
             .world_mut()
             .spawn((
-                Human,
+                Rider,
                 ControlledBy {
                     owner: link,
                     lifetime: Lifetime::SessionBased,

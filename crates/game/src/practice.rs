@@ -90,7 +90,7 @@ pub fn begin_practice(world: &mut World, text: &str, hz: f64) -> Result<(), Stri
 }
 
 /// End the practice match: the state and the roster go, the bots'
-/// clock starts over. The riders, the arena and the status entity are the
+/// clock starts over. The players, the arena and the status entity are the
 /// runner's to despawn.
 pub fn end_practice(world: &mut World) {
     round::end_match(world);
@@ -171,8 +171,8 @@ mod tests {
         }
 
         testing::assert_same_resources(&resources, &testing::resource_names(app.world()));
-        // The seats, the arena and the status entity are the runner's to
-        // despawn: they are all that is left.
+        // The seats with their riders, the arena and the status entity are the
+        // runner's to despawn: they are all that is left.
         let left: Vec<Entity> = testing::entity_set(app.world_mut())
             .difference(&entities)
             .copied()
@@ -181,6 +181,7 @@ mod tests {
             let e = app.world().entity(*entity);
             assert!(
                 e.contains::<bot::BotBrain>()
+                    || e.contains::<shared::Rider>()
                     || e.contains::<shared::Arena>()
                     || e.contains::<shared::MatchStatus>(),
                 "an entity the end leaves that is not a seat, the arena or the status"

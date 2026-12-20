@@ -5,7 +5,7 @@ Native `bevy_ui` + `bevy_flair` client UI (desktop + `wasm32`) and egui dev over
 ## Layering & rendering invariants
 
 - `UiRoot` (`shell.rs`) mounts on the main 3D world camera (`order: 0`, `IsDefaultUiCamera`, `Msaa::Sample4`) with three stacked full-screen layers in paint order:
-  1. `OverlayLayer` — in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `tutorial`).
+  1. `OverlayLayer` — in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`).
   2. `MenuLayer` — Arena Command menu (`menu/`: `mod`, `state`, `actions`, `input`, `play`, `rooms`, `host`, `host_configs`, `board`, `rider`, `settings`).
   3. `NoticeLayer` — global blocking `Alert` modals and corner `Toast` stack (`notice.rs`).
 - Shared UI primitives live in `widgets.rs` (`spawn_box`, `spawn_icon`, `spawn_button`, `spawn_icon_button`, `spawn_text_button`, `spawn_card_header`, `spawn_selectable_row`, `spawn_toggle_row`, `spawn_slider_row`, `spawn_stepper_row`, `spawn_edited_text`, `blink_carets`, `set_visible`) alongside `icons.rs`.

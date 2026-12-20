@@ -29,7 +29,7 @@ use bots::world::{OwnDriveOnly, WorldSnapshotBuilder};
 use citronad_client_session::connection::ConnectionPhase;
 use lightyear::prelude::*;
 use serde_json::{Map, Value, json};
-use shared::{Life, MatchPhase, Player};
+use shared::{Life, MatchPhase, Rider};
 
 use crate::Impairment;
 use crate::client::{LEFT, RIGHT, TestClient};
@@ -181,7 +181,7 @@ fn play_bot(human: &mut Human, now: f64) {
         .client
         .app
         .world_mut()
-        .query_filtered::<Entity, (With<Player>, With<Predicted>, With<Controlled>)>()
+        .query_filtered::<Entity, (With<Rider>, With<Predicted>, With<Controlled>)>()
         .iter(human.client.app.world())
         .next();
     if let Some(own) = own {
@@ -205,7 +205,7 @@ fn decide(
     mut hands: ResMut<Hands>,
     builder: WorldSnapshotBuilder,
     timeline: Res<LocalTimeline>,
-    me: Query<(Entity, &Life), (With<Player>, With<Predicted>, With<Controlled>)>,
+    me: Query<(Entity, &Life), (With<Rider>, With<Predicted>, With<Controlled>)>,
 ) -> Option<Action> {
     let tick = timeline.tick().0;
     if hands.last_tick == Some(tick) {

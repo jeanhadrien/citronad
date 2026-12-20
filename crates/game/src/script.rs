@@ -44,7 +44,7 @@ pub fn script_input(
 }
 
 /// Put [`script_input`] in `Input`, before the bots' [`BotDrive`] (so before
-/// `simulate_players`), and the clock it reads. The runner has configured the
+/// `simulate_riders`), and the clock it reads. The runner has configured the
 /// sets ([`crate::configure_sets`]).
 pub fn add_script_systems(app: &mut App) {
     app.init_resource::<DriveTick>();

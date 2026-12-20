@@ -6,7 +6,7 @@
 //! human) and [`stop`] puts the world back as it was.
 //!
 //! Wiring, once at build ([`add_local`]): the rules of `game` (`GameRules`)
-//! run only while `PlayMode::Local` holds; `simulate_players` sits outside
+//! run only while `PlayMode::Local` holds; `simulate_riders` sits outside
 //! them (`add_input_and_prediction`) and runs in both modes. This module
 //! knows `game` and the client's key queue; the render code reads
 //! `GameView` and `LocalRider` only.
@@ -14,19 +14,21 @@
 mod feed;
 mod input;
 
-use input::{spawn_humans, write_turns};
+use input::{shot_tracers, spawn_humans, write_soldier, write_turns};
 
 use bevy::prelude::*;
 use game::GameSet;
 use shared::{
-    Arena, ArenaSize, DeathLog, Drive, Life, LifeGeneration, MatchStatus, NetParams, Player,
-    PlayerColor, PlayerId, Profile, SimParams, SimulationRole, SpeedMult, Standing, TurnInterval,
+    Arena, ArenaSize, DeathLog, Drive, LifeGeneration, MatchStatus, NetParams, PawnOf, Player,
+    PlayerColor, PlayerId, Profile, ShotLog, ShotOrders, SimParams, SimulationRole, SoldierOf,
+    SpeedMult, Standing, TurnInterval,
 };
 
 use crate::input::{InputLifecycle, PendingInput, RespawnUi, SpectateSteps};
 use crate::look::Look;
 use client_core::play::{
-    LocalKind, LocalRider, MenuState, PlayMode, RespawnRefused, StopLocalGame,
+    FirstPerson, LocalKind, LocalRider, LocalSoldier, MenuState, PlayMode, RespawnRefused,
+    ShotSeen, StopLocalGame,
 };
 use client_core::settings::PlayerName;
 use tracing::info;
@@ -48,6 +50,9 @@ pub fn add_local(app: &mut App) {
     app.init_resource::<RespawnUi>();
     app.init_resource::<SpectateSteps>();
     app.init_resource::<crate::input::BrakeHold>();
+    app.init_resource::<FirstPerson>();
+    app.init_resource::<crate::input::SoldierHold>();
+    app.add_message::<ShotSeen>();
     game::configure_sets(app);
     // The game's rules are the local game's; online they stay off while the
     // simulation still predicts.
@@ -66,16 +71,18 @@ pub fn add_local(app: &mut App) {
     app.add_systems(
         FixedUpdate,
         (
-            write_turns.in_set(GameSet::Input),
+            (write_turns, write_soldier).in_set(GameSet::Input),
             // Humans are placed before the bots, as the server does.
             spawn_humans
                 .in_set(GameSet::Spawn)
                 .before(game::bot::respawn_bots),
             // The tutorial fails often and says so in its panel: no feed.
             feed::kill_feed.in_set(GameSet::Observe).run_if(practice),
+            shot_tracers.in_set(GameSet::Observe),
         ),
     );
     app.add_observer(tag_local_game);
+    app.add_observer(tag_local_soldier);
     app.add_observer(on_stop_local_game);
     app.add_systems(Update, pause_with_menu);
     app.add_systems(Last, stop_at_exit);
@@ -99,8 +106,8 @@ pub fn stop_if_running(world: &mut World) {
     }
 }
 
-/// Tags what the game spawns (riders, the arena, the match status) so `stop`
-/// despawns it. An entity it misses is caught by the entity count of the
+/// Tags what the game spawns (players, the arena, the match status) so `stop`
+/// despawns it; a player's rider goes with it. An entity it misses is caught by the entity count of the
 /// "left clean" tests in `tests/local_tutorial.rs` (`snapshot`).
 fn tag_local_game(
     add: On<Add<(Player, Arena, MatchStatus)>>,
@@ -109,6 +116,26 @@ fn tag_local_game(
 ) {
     if local.is_some() {
         commands.entity(add.entity).insert(LocalGame);
+    }
+}
+
+/// The local human went on foot: its soldier is "mine" (the online client
+/// learns it from `Controlled`).
+fn tag_local_soldier(
+    add: On<Add<SoldierOf>>,
+    local: Option<Res<LocalKind>>,
+    soldiers: Query<&SoldierOf>,
+    mine: Query<&PawnOf, With<LocalRider>>,
+    mut commands: Commands,
+) {
+    if local.is_none() {
+        return;
+    }
+    let Ok(of) = soldiers.get(add.entity) else {
+        return;
+    };
+    if mine.iter().any(|rider| rider.0 == of.0) {
+        commands.entity(add.entity).insert(LocalSoldier);
     }
 }
 
@@ -151,6 +178,8 @@ pub fn start_tutorial(world: &mut World, steps: Vec<game::tutorial::Step>) -> Re
     // the deaths (a predicting client never holds either).
     world.insert_resource(SimulationRole::Server);
     world.insert_resource(DeathLog::default());
+    // No shot resources: soldiers live only in a match, and only the match
+    // drains the shot log (`game::round::drain_deaths`).
     world.insert_resource(game::Draws::Seeded(game::tutorial::SEED));
     game::tutorial::begin_tutorial(world, steps);
 
@@ -192,6 +221,7 @@ pub fn start_practice_with(world: &mut World, room: &str, hz: f64) -> Result<(),
     world.insert_resource(LocalKind::Practice);
     world.insert_resource(SimulationRole::Server);
     world.insert_resource(DeathLog::default());
+    insert_shots(world);
     world.insert_resource(game::Draws::Entropy(rand::random));
     if let Err(error) = game::practice::begin_practice(world, room, hz) {
         stop(world);
@@ -205,35 +235,46 @@ pub fn start_practice_with(world: &mut World, room: &str, hz: f64) -> Result<(),
     Ok(())
 }
 
-/// The player's rider: dead until the director places it, with the name and
-/// look from the settings.
+/// The soldiers' shots, as a server holds them: the input orders them, the
+/// sim fires them into the log, the match drains it (soldier.md). A practice
+/// only: the tutorial has no match, so no soldier.
+fn insert_shots(world: &mut World) {
+    world.insert_resource(ShotOrders::default());
+    world.insert_resource(ShotLog::default());
+}
+
+/// The local player, with the name and look from the settings, and its
+/// rider: dead until the director places it.
 fn spawn_human(world: &mut World) {
     let name = world
         .get_resource::<PlayerName>()
         .map_or_else(|| PlayerName::default().0, |name| name.0.clone());
     let look = world.get_resource::<Look>().copied().unwrap_or_default();
-    world.spawn((
-        Player,
-        game::Human,
-        game::InitialSpawn,
+    let (_, rider) = game::rider::spawn_player(
+        world,
+        (
+            Player,
+            game::Human,
+            game::InitialSpawn,
+            game::JoinOrder(0),
+            PlayerId("local".to_owned()),
+            Profile {
+                name,
+                color: PlayerColor(look.color),
+                shape: look.shape,
+            },
+            // The local player has a link to measure, like a hosted human.
+            Standing {
+                round_trip: Some(0),
+                ..Standing::default()
+            },
+        ),
         // A constant: nothing here needs a nonce, and the sim has no rand.
-        Life::unplaced(Some(LifeGeneration::for_session(0))),
-        game::JoinOrder(0),
-        PlayerId("local".to_owned()),
-        SpeedMult(0.0),
-        Drive::DEAD,
-        LocalRider,
-        Profile {
-            name,
-            color: PlayerColor(look.color),
-            shape: look.shape,
-        },
-        // The local rider has a link to measure, like a hosted human.
-        Standing {
-            round_trip: Some(0),
-            ..Standing::default()
-        },
-    ));
+        Some(LifeGeneration::for_session(0)),
+    );
+    world
+        .entity_mut(rider)
+        .insert((SpeedMult(0.0), Drive::DEAD, LocalRider));
 }
 
 /// End the local game, whatever its kind: every `LocalGame` entity goes, the
@@ -258,6 +299,8 @@ pub fn stop(world: &mut World) {
     game::tutorial::end_tutorial(world);
     game::practice::end_practice(world);
     world.remove_resource::<DeathLog>();
+    world.remove_resource::<ShotOrders>();
+    world.remove_resource::<ShotLog>();
     world.remove_resource::<game::Draws>();
     world.insert_resource(SimulationRole::Client);
     world.remove_resource::<LocalKind>();

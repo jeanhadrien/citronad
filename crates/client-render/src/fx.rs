@@ -14,11 +14,11 @@
 use bevy::color::Mix;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use shared::{Grinding, Life, Player, Pose, Profile, SpeedMult, Standing};
+use shared::{Grinding, Life, Pose, Rider, SpeedMult};
 
 use super::player::RiderLookParams;
 use super::smooth::{RenderSet, Rendered};
-use client_core::play::PlayThresholds;
+use client_core::play::{PlayThresholds, RiderPlayers};
 use client_core::team::RiderColors;
 use client_core::theme::Theme;
 
@@ -137,7 +137,14 @@ impl Fx {
     }
 
     /// The rider's color bursts outward.
-    fn derez(&mut self, at: Vec2, color: Color, scale: f32, p: &WorldFxParams, radius: f32) {
+    pub(crate) fn derez(
+        &mut self,
+        at: Vec2,
+        color: Color,
+        scale: f32,
+        p: &WorldFxParams,
+        radius: f32,
+    ) {
         for _ in 0..(p.derez_streaks * scale).round() as u32 {
             let angle = self.range(0.0, std::f32::consts::TAU);
             let speed = self.range(120.0, 320.0);
@@ -217,20 +224,8 @@ fn emit_fx(
     params: Res<WorldFxParams>,
     thresholds: Res<PlayThresholds>,
     look: Res<RiderLookParams>,
-    colors: RiderColors,
-    riders: Query<
-        (
-            Entity,
-            &Rendered,
-            &Pose,
-            &Profile,
-            &Life,
-            &Grinding,
-            &SpeedMult,
-            Option<&Standing>,
-        ),
-        With<Player>,
-    >,
+    (colors, players): (RiderColors, RiderPlayers),
+    riders: Query<(Entity, &Rendered, &Pose, &Life, &Grinding, &SpeedMult), With<Rider>>,
     mut fx: ResMut<Fx>,
 ) {
     if fx.max_particles != params.max_particles {
@@ -239,7 +234,7 @@ fn emit_fx(
     }
     let radius = look.reach();
     let dt = time.delta_secs().min(params.max_step_secs);
-    for (entity, rendered, pose, profile, life, grinding, speed, standing) in &riders {
+    for (entity, rendered, pose, life, grinding, speed) in &riders {
         let was_alive = fx.seen.insert(entity, life.alive);
         if !settings.enabled {
             continue;
@@ -247,7 +242,7 @@ fn emit_fx(
         if !rendered.is_finite() {
             continue;
         }
-        let color = Color::srgb_u32(colors.of(profile, standing));
+        let color = Color::srgb_u32(players.color(&colors, entity));
         match (was_alive, life.alive) {
             (Some(true), false) => fx.derez(rendered.head, color, theme.fx_scale, &params, radius),
             (Some(false), true) => fx.rezz(rendered.head, color, &params, radius),
@@ -320,7 +315,6 @@ pub fn add_fx(app: &mut App) {
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use shared::PlayerColor;
 
     fn streak(life: f32) -> Particle {
         Particle {
@@ -377,16 +371,12 @@ mod tests {
 
     fn rider(trail: Vec<Vec2>, alive: bool) -> impl Bundle {
         (
-            Player,
+            Rider,
             Rendered {
                 head: Vec2::ZERO,
                 trail,
             },
             Pose::default(),
-            Profile {
-                color: PlayerColor(0xff0000),
-                ..Profile::default()
-            },
             Life {
                 alive,
                 generation: None,

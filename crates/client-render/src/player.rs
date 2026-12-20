@@ -3,13 +3,14 @@
 //! are UI (`client-ui`'s `nametags`).
 
 use bevy::prelude::*;
-use shared::{Braking, Life, Player, Pose, Profile, Standing};
+use shared::{Braking, Life, Pose, Rider};
 
 use super::poise::Poise;
 use super::rider::{self, BrakeLight, RiderMeshes};
 use super::smooth::Rendered;
 use super::trail::{self, TrailMaterial, TrailParams};
 use super::{trail_head, wall};
+use client_core::play::RiderPlayers;
 use client_core::team::RiderColors;
 use client_core::theme::Theme;
 
@@ -49,7 +50,8 @@ const TRAIL_LEAN_SHEAR: f32 = 1.0;
 /// How long a dead rider's trail head takes to settle into a plain trail, in
 /// seconds.
 const TRAIL_DEATH_SETTLE_SECS: f32 = 0.3;
-/// Height of a trail above the plane, in world units.
+/// Height of a trail above the plane, in world units: drawn as high as a shot
+/// meets it (`shared::TRAIL_HEIGHT`).
 pub const TRAIL_HEIGHT: f32 = 10.0;
 /// Thickness of a trail, in world units: visible from a steep top view.
 pub const TRAIL_THICKNESS: f32 = 0.5;
@@ -201,8 +203,8 @@ pub fn sync_trails(
         Res<Theme>,
         Res<Time>,
     ),
-    colors: RiderColors,
-    riders: Query<(Entity, &Rendered, &Pose, &Profile, &Life, Option<&Standing>), With<Player>>,
+    (colors, players): (RiderColors, RiderPlayers),
+    riders: Query<(Entity, &Rendered, &Pose, &Life), With<Rider>>,
     bodies: Query<&RiderBody>,
     mut trails: Query<(
         Entity,
@@ -218,9 +220,9 @@ pub fn sync_trails(
         by_rider.insert(trail.rider, (entity, mesh.0.clone(), material.0.clone()));
     }
 
-    for (rider, rendered, pose, profile, life, standing) in &riders {
+    for (rider, rendered, pose, life) in &riders {
         let color = if life.alive {
-            Color::srgb_u32(colors.of(profile, standing))
+            Color::srgb_u32(players.color(&colors, rider))
         } else {
             theme.dead_trail.bevy()
         };
@@ -305,19 +307,8 @@ pub fn sync_riders(
     brake: Res<BrakeLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     (look, time): (Res<RiderLookParams>, Res<Time>),
-    colors: RiderColors,
-    riders: Query<
-        (
-            Entity,
-            &Rendered,
-            &Pose,
-            &Profile,
-            &Life,
-            &Braking,
-            Option<&Standing>,
-        ),
-        With<Player>,
-    >,
+    (colors, players): (RiderColors, RiderPlayers),
+    riders: Query<(Entity, &Rendered, &Pose, &Life, &Braking), With<Rider>>,
     mut bodies: Query<(
         Entity,
         &mut RiderBody,
@@ -334,7 +325,7 @@ pub fn sync_riders(
     rider::recolor(&mut materials, &brake.material, look.brake_color());
     let lamp_at = rider::brake_light_at(&look);
 
-    for (rider, rendered, pose, profile, life, braking, standing) in &riders {
+    for (rider, rendered, pose, life, braking) in &riders {
         let lamp = if braking.0 {
             Visibility::Inherited
         } else {
@@ -349,7 +340,7 @@ pub fn sync_riders(
             }
             continue;
         }
-        let color = Color::srgb_u32(colors.of(profile, standing));
+        let color = Color::srgb_u32(players.color(&colors, rider));
         let heading = rendered.heading(pose.heading);
         // Dead, the body keeps its last poise and starts over when it is back.
         let pose_of = |poise: &mut Poise| {

@@ -12,7 +12,7 @@ use crate::look::LinkLook;
 use crate::session::SessionLease;
 use game::draws::JoinOrder;
 
-use game::rider::{Human, InitialSpawn};
+use game::player::{Human, InitialSpawn};
 
 /// Address the game's UDP listener binds.
 #[derive(Resource, Debug, Clone, Copy)]
@@ -91,7 +91,7 @@ pub fn spawn_server_arena_and_start(
 }
 
 /// When a new client's link-of entity becomes connected, set up its session
-/// state. Nothing is replicated to it and no rider is spawned yet: both happen
+/// state. Nothing is replicated to it and no player is spawned yet: both happen
 /// once the client's hello is accepted (`admission::handle_hello`), because a
 /// raw UDP "connection" exists as soon as any packet arrives from an address.
 /// Past [`MAX_UNADMITTED_LINKS`] links waiting for a hello, new ones are closed.
@@ -119,9 +119,10 @@ pub fn on_client_connected(
     ));
 }
 
-/// Spawn the controlled rider for an admitted client link. Spawn allocation
-/// is serialized in FixedUpdate against live geometry (`InitialSpawn`); the
-/// rider exists even when the arena has no safe space yet.
+/// Spawn the player of an admitted client link and the rider it controls:
+/// (player, rider). Spawn allocation is serialized in FixedUpdate against
+/// live geometry (`InitialSpawn`); the rider exists even when the arena has no
+/// safe space yet.
 pub(crate) fn spawn_human(
     commands: &mut Commands,
     link: Entity,
@@ -129,34 +130,20 @@ pub(crate) fn spawn_human(
     name: String,
     look: LinkLook,
     order: JoinOrder,
-) -> Entity {
-    commands
+) -> (Entity, Entity) {
+    // The link owns both: either one despawns when it disconnects.
+    let owned = || ControlledBy {
+        owner: link,
+        lifetime: Lifetime::SessionBased,
+    };
+    let player = commands
         .spawn((
             shared::Player,
             Human,
             InitialSpawn,
-            shared::Life::unplaced(Some(shared::LifeGeneration::for_session(rand::random()))),
             // Opaque: `PlayerId` is replicated to every client, so it must
             // never carry the peer's address. `JoinOrder` is unique per run.
             shared::PlayerId(format!("human-{}", order.0)),
-            shared::SpeedMult(0.0),
-            shared::Drive::DEAD,
-            Replicate::to_clients(NetworkTarget::All),
-            // The owning client predicts this entity.
-            PredictionTarget::to_clients(NetworkTarget::Single(peer)),
-            // All other clients interpolate it.
-            InterpolationTarget::to_clients(NetworkTarget::AllExceptSingle(peer)),
-            // Its `Drive` goes to the owner only; the owner's prediction
-            // computes the tick outputs itself, so those go to the others.
-            crate::replicate::DriveFor(Some(link)),
-            crate::replicate::OutputsNotFor(link),
-            // Routes this client's inputs to this entity's ActionState.
-            ControlledBy {
-                owner: link,
-                lifetime: Lifetime::SessionBased,
-            },
-        ))
-        .insert((
             shared::Profile {
                 name,
                 color: shared::PlayerColor(look.color),
@@ -168,20 +155,44 @@ pub(crate) fn spawn_human(
                 ..Default::default()
             },
             order,
+            Replicate::to_clients(NetworkTarget::All),
+            owned(),
         ))
-        .id()
+        .id();
+    let rider = commands
+        .spawn((
+            game::rider::rider(
+                player,
+                Some(shared::LifeGeneration::for_session(rand::random())),
+            ),
+            shared::SpeedMult(0.0),
+            shared::Drive::DEAD,
+            Replicate::to_clients(NetworkTarget::All),
+            // The owning client predicts the rider.
+            PredictionTarget::to_clients(NetworkTarget::Single(peer)),
+            // All other clients interpolate it.
+            InterpolationTarget::to_clients(NetworkTarget::AllExceptSingle(peer)),
+            // Its `Drive` goes to the owner only; the owner's prediction
+            // computes the tick outputs itself, so those go to the others.
+            crate::replicate::DriveFor(Some(link)),
+            crate::replicate::OutputsNotFor(link),
+            // Routes this client's inputs to the rider's ActionState.
+            owned(),
+        ))
+        .id();
+    (player, rider)
 }
 
-/// Seconds between two updates of the riders' [`shared::Standing::round_trip`]: often
+/// Seconds between two updates of the players' [`shared::Standing::round_trip`]: often
 /// enough for a scoreboard, rare enough not to replicate every frame.
 const ROUND_TRIP_PERIOD: f64 = 1.0;
 
-/// Copy each human's link round-trip time onto its rider for the scoreboard.
+/// Copy each human's link round-trip time onto its player for the scoreboard.
 pub fn publish_round_trips(
     time: Res<Time<Real>>,
     mut next: Local<f64>,
     links: Query<&Link>,
-    mut riders: Query<(&ControlledBy, &mut shared::Standing), With<Human>>,
+    mut riders: Query<(&ControlledBy, &mut shared::Standing), (With<Human>, With<shared::Player>)>,
 ) {
     let now = time.elapsed_secs_f64();
     if now < *next {
@@ -206,8 +217,8 @@ pub fn handle_respawns(world: &mut World) {
     // The match decides whether a human may be placed now; when not, the
     // round start places late joiners and the dead.
     let allowed = game::respawn::allowed(world);
-    // A human not yet placed that has no link (never the case on a server)
-    // keeps waiting.
+    // A human player not yet placed that has no link (never the case on a
+    // server) keeps waiting.
     let attempts = game::respawn::place_waiting(world, allowed, |world, entity, generation| {
         let owner = world.get::<ControlledBy>(entity)?.owner;
         Some(try_respawn(world, owner, RespawnRequest { generation }))
@@ -259,20 +270,20 @@ pub fn handle_respawns(world: &mut World) {
     }
 }
 
-/// The link's rider asks to live again; the caller has checked the match
-/// allows it (`game::respawn::allowed`).
+/// The link's player asks for its rider to live again; the caller has checked
+/// the match allows it (`game::respawn::allowed`).
 fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> RespawnOutcome {
     if world.get::<Connected>(owner).is_none() {
         return RespawnOutcome::NotEligible;
     }
-    let riders: Vec<Entity> = world
+    let players: Vec<Entity> = world
         .query_filtered::<(Entity, &ControlledBy), (With<Human>, With<shared::Player>)>()
         .iter(world)
         .filter(|(_, controlled)| controlled.owner == owner)
         .map(|(entity, _)| entity)
         .collect();
     // An ambiguous/missing owner mapping must never create another rider.
-    let [entity] = riders.as_slice() else {
+    let [entity] = players.as_slice() else {
         return RespawnOutcome::NotEligible;
     };
     // The rules (dead, the current life, a safe spot) are `game`'s; without a
@@ -280,16 +291,17 @@ fn try_respawn(world: &mut World, owner: Entity, request: RespawnRequest) -> Res
     game::respawn::place_human(world, *entity, request.generation, owner.to_bits())
 }
 
-/// When a client disconnects (Connected removed), find their player entity
-/// via `ControlledBy.owner` and despawn it along with its trail component.
+/// When a client disconnects (Connected removed), find what it owns via
+/// `ControlledBy.owner` (its player and rider) and despawn it. The player
+/// takes its rider along, so either may already be gone.
 pub fn on_client_disconnected(
     trigger: On<Remove<Connected>>,
-    players: Query<(Entity, &ControlledBy)>,
+    owned: Query<(Entity, &ControlledBy)>,
     mut commands: Commands,
 ) {
-    for (entity, controlled_by) in &players {
+    for (entity, controlled_by) in &owned {
         if controlled_by.owner == trigger.entity {
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 }
@@ -357,30 +369,37 @@ mod tests {
         assert!(world.get_entity(dropped).is_err());
     }
 
+    /// A human of `owner` in life `generation`, as `spawn_human` makes one
+    /// without the network: its rider.
+    fn human(world: &mut World, owner: Entity, generation: u128) -> Entity {
+        let owned = ControlledBy {
+            owner,
+            lifetime: Lifetime::SessionBased,
+        };
+        let (_, rider) = game::rider::spawn_player(
+            world,
+            (Player, Human, owned),
+            Some(LifeGeneration(generation)),
+        );
+        world.entity_mut(rider).insert(owned);
+        rider
+    }
+
+    /// The world, the link and its human's rider.
     fn setup() -> (World, Entity, Entity) {
         let mut world = World::new();
         world.init_resource::<PendingRespawns>();
-        world.insert_resource(game::rider::Respawns::ByMatch);
+        world.insert_resource(game::player::Respawns::ByMatch);
         world.insert_resource(game::round::MatchState::new(MatchRules::default()));
         world.spawn((Arena, WallSegments(arena_walls(ARENA_WIDTH, ARENA_HEIGHT))));
         let owner = world.spawn((RemoteId(PeerId::Local(1)), Connected)).id();
-        let player = world
-            .spawn((
-                Player,
-                Human,
-                Life::unplaced(Some(LifeGeneration(7))),
-                ControlledBy {
-                    owner,
-                    lifetime: Lifetime::SessionBased,
-                },
-            ))
-            .id();
-        (world, owner, player)
+        let rider = human(&mut world, owner, 7);
+        (world, owner, rider)
     }
 
     #[test]
     fn only_connected_owner_of_dead_human_can_respawn_current_life() {
-        let (mut world, owner, player) = setup();
+        let (mut world, owner, rider) = setup();
         let stranger = world.spawn((RemoteId(PeerId::Local(2)), Connected)).id();
         let request = RespawnRequest { generation: 7 };
         assert_eq!(
@@ -391,19 +410,20 @@ mod tests {
             try_respawn(&mut world, owner, RespawnRequest { generation: 6 }),
             RespawnOutcome::NotEligible
         );
-        world.get_mut::<Life>(player).unwrap().alive = true;
+        world.get_mut::<Life>(rider).unwrap().alive = true;
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
         );
-        world.get_mut::<Life>(player).unwrap().alive = false;
+        world.get_mut::<Life>(rider).unwrap().alive = false;
         world.entity_mut(owner).remove::<Connected>();
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
         );
         world.entity_mut(owner).insert(Connected);
-        world.entity_mut(player).remove::<Human>();
+        let seat = game::rider::player_of(&world, rider).unwrap();
+        world.entity_mut(seat).remove::<Human>();
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
@@ -412,8 +432,8 @@ mod tests {
 
     #[test]
     fn respawn_resets_same_entity_and_duplicate_is_ineligible_even_after_next_death() {
-        let (mut world, owner, player) = setup();
-        world.entity_mut(player).insert((
+        let (mut world, owner, rider) = setup();
+        world.entity_mut(rider).insert((
             Pose::new(bevy::math::DVec2::splat(999.0), Vec2::NEG_Y),
             SpeedMult(20.0),
             Drive {
@@ -429,18 +449,19 @@ mod tests {
             ShouldHandleDeath(false),
             Trail(vec![bevy::math::DVec2::ZERO, bevy::math::DVec2::X]),
             ActionState(PlayerInput::from(Turn::LeftFor(7))),
-            Profile {
-                color: PlayerColor(0x123456),
-                shape: RiderShape::Hexagon,
-                ..Profile::default()
-            },
         ));
+        let seat = game::rider::player_of(&world, rider).unwrap();
+        world.entity_mut(seat).insert(Profile {
+            color: PlayerColor(0x123456),
+            shape: RiderShape::Hexagon,
+            ..Profile::default()
+        });
         let request = RespawnRequest { generation: 7 };
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::Accepted
         );
-        let profile = world.get::<Profile>(player).unwrap();
+        let profile = world.get::<Profile>(seat).unwrap();
         assert_eq!(profile.color.0, 0x123456);
         assert_eq!(profile.shape, RiderShape::Hexagon);
         assert_eq!(
@@ -450,26 +471,26 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(world.get::<ControlledBy>(player).unwrap().owner, owner);
-        assert_eq!(world.get::<Life>(player).unwrap().generation.unwrap().0, 8);
-        assert!(world.get::<Life>(player).unwrap().alive);
-        assert!(world.get::<ShouldHandleDeath>(player).unwrap().0);
-        assert!(!world.get::<Grinding>(player).unwrap().any());
-        assert!(!world.get::<IsColliding>(player).unwrap().0);
-        assert_eq!(world.get::<Drive>(player).unwrap().rubber, BASE_RUBBER);
-        assert_eq!(world.get::<SpeedMult>(player).unwrap().0, 1.0);
-        assert_eq!(world.get::<Drive>(player).unwrap().target_speed, 1.0);
+        assert_eq!(world.get::<ControlledBy>(rider).unwrap().owner, owner);
+        assert_eq!(world.get::<Life>(rider).unwrap().generation.unwrap().0, 8);
+        assert!(world.get::<Life>(rider).unwrap().alive);
+        assert!(world.get::<ShouldHandleDeath>(rider).unwrap().0);
+        assert!(!world.get::<Grinding>(rider).unwrap().any());
+        assert!(!world.get::<IsColliding>(rider).unwrap().0);
+        assert_eq!(world.get::<Drive>(rider).unwrap().rubber, BASE_RUBBER);
+        assert_eq!(world.get::<SpeedMult>(rider).unwrap().0, 1.0);
+        assert_eq!(world.get::<Drive>(rider).unwrap().target_speed, 1.0);
         assert_eq!(
-            world.get::<ActionState<PlayerInput>>(player).unwrap().0,
+            world.get::<ActionState<PlayerInput>>(rider).unwrap().0,
             PlayerInput::default()
         );
-        let pos = world.get::<Pose>(player).unwrap().position;
-        assert_eq!(world.get::<Trail>(player).unwrap().0, Trail::new(pos).0);
+        let pos = world.get::<Pose>(rider).unwrap().position;
+        assert_eq!(world.get::<Trail>(rider).unwrap().0, Trail::new(pos).0);
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
         );
-        world.get_mut::<Life>(player).unwrap().alive = false;
+        world.get_mut::<Life>(rider).unwrap().alive = false;
         assert_eq!(
             try_respawn(&mut world, owner, request),
             RespawnOutcome::NotEligible
@@ -478,7 +499,7 @@ mod tests {
 
     #[test]
     fn no_safe_space_leaves_dead_state_and_identity_unchanged() {
-        let (mut world, owner, player) = setup();
+        let (mut world, owner, rider) = setup();
         let arena = world
             .query_filtered::<Entity, With<Arena>>()
             .single(&world)
@@ -491,8 +512,8 @@ mod tests {
             try_respawn(&mut world, owner, RespawnRequest { generation: 7 }),
             RespawnOutcome::NoSafeSpace
         );
-        assert!(!world.get::<Life>(player).unwrap().alive);
-        assert_eq!(world.get::<Life>(player).unwrap().generation.unwrap().0, 7);
+        assert!(!world.get::<Life>(rider).unwrap().alive);
+        assert_eq!(world.get::<Life>(rider).unwrap().generation.unwrap().0, 7);
         assert_eq!(
             world
                 .query_filtered::<Entity, With<Player>>()
@@ -504,19 +525,9 @@ mod tests {
 
     #[test]
     fn allocations_observe_freshly_spawned_riders() {
-        let (mut world, owner, player) = setup();
+        let (mut world, owner, rider) = setup();
         let owner2 = world.spawn((RemoteId(PeerId::Local(2)), Connected)).id();
-        let player2 = world
-            .spawn((
-                Player,
-                Human,
-                Life::unplaced(Some(LifeGeneration(0))),
-                ControlledBy {
-                    owner: owner2,
-                    lifetime: Lifetime::SessionBased,
-                },
-            ))
-            .id();
+        let rider2 = human(&mut world, owner2, 0);
         assert_eq!(
             try_respawn(&mut world, owner, RespawnRequest { generation: 7 }),
             RespawnOutcome::Accepted
@@ -525,14 +536,14 @@ mod tests {
             try_respawn(&mut world, owner2, RespawnRequest { generation: 0 }),
             RespawnOutcome::Accepted
         );
-        let pos1 = world.get::<Pose>(player).unwrap().position;
-        let pos2 = world.get::<Pose>(player2).unwrap().position;
+        let pos1 = world.get::<Pose>(rider).unwrap().position;
+        let pos2 = world.get::<Pose>(rider2).unwrap().position;
         assert!(pos1.distance(pos2) >= f64::from(shared::spawn::SPAWN_CLEARANCE));
     }
 
     #[test]
     fn queued_request_cannot_outlive_its_connected_session() {
-        let (mut world, owner, player) = setup();
+        let (mut world, owner, rider) = setup();
         world
             .resource_mut::<PendingRespawns>()
             .0
@@ -542,17 +553,17 @@ mod tests {
         world.entity_mut(owner).remove::<Connected>();
         handle_respawns(&mut world);
         assert!(world.resource::<PendingRespawns>().0.is_empty());
-        assert!(!world.get::<Life>(player).unwrap().alive);
-        assert_eq!(world.get::<Life>(player).unwrap().generation.unwrap().0, 7);
+        assert!(!world.get::<Life>(rider).unwrap().alive);
+        assert_eq!(world.get::<Life>(rider).unwrap().generation.unwrap().0, 7);
     }
 
     #[test]
     fn previous_connection_life_cannot_match_reconnected_human() {
-        let (mut world, owner, player) = setup();
+        let (mut world, owner, rider) = setup();
         let old_life = LifeGeneration::for_session(123).next().unwrap();
         let new_life = LifeGeneration::for_session(456).next().unwrap();
         world
-            .entity_mut(player)
+            .entity_mut(rider)
             .insert(Life::unplaced(Some(new_life)));
         assert_eq!(
             try_respawn(
@@ -564,9 +575,9 @@ mod tests {
             ),
             RespawnOutcome::NotEligible
         );
-        assert!(!world.get::<Life>(player).unwrap().alive);
+        assert!(!world.get::<Life>(rider).unwrap().alive);
         assert_eq!(
-            world.get::<Life>(player).unwrap().generation.unwrap().0,
+            world.get::<Life>(rider).unwrap().generation.unwrap().0,
             new_life.0
         );
         assert_eq!(
@@ -584,48 +595,38 @@ mod tests {
             RespawnOutcome::Accepted
         );
         assert_eq!(
-            world.get::<Life>(player).unwrap().generation.unwrap().0,
+            world.get::<Life>(rider).unwrap().generation.unwrap().0,
             new_life.0 + 1
         );
     }
 
     #[test]
     fn exhausted_life_counter_is_rejected_without_changing_session_nonce() {
-        let (mut world, owner, player) = setup();
+        let (mut world, owner, rider) = setup();
         let generation = LifeGeneration::for_session(123).0 | u64::MAX as u128;
         world
-            .entity_mut(player)
+            .entity_mut(rider)
             .insert(Life::unplaced(Some(LifeGeneration(generation))));
         assert_eq!(
             try_respawn(&mut world, owner, RespawnRequest { generation }),
             RespawnOutcome::NotEligible
         );
-        assert!(!world.get::<Life>(player).unwrap().alive);
+        assert!(!world.get::<Life>(rider).unwrap().alive);
         assert_eq!(
-            world.get::<Life>(player).unwrap().generation.unwrap().0,
+            world.get::<Life>(rider).unwrap().generation.unwrap().0,
             generation
         );
     }
 
     #[test]
     fn ambiguous_owner_mapping_does_not_reset_or_create_any_rider() {
-        let (mut world, owner, player) = setup();
-        let duplicate = world
-            .spawn((
-                Player,
-                Human,
-                Life::unplaced(Some(LifeGeneration(7))),
-                ControlledBy {
-                    owner,
-                    lifetime: Lifetime::SessionBased,
-                },
-            ))
-            .id();
+        let (mut world, owner, rider) = setup();
+        let duplicate = human(&mut world, owner, 7);
         assert_eq!(
             try_respawn(&mut world, owner, RespawnRequest { generation: 7 }),
             RespawnOutcome::NotEligible
         );
-        for entity in [player, duplicate] {
+        for entity in [rider, duplicate] {
             assert!(!world.get::<Life>(entity).unwrap().alive);
             assert_eq!(world.get::<Life>(entity).unwrap().generation.unwrap().0, 7);
         }

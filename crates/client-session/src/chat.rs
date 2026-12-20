@@ -87,6 +87,8 @@ pub(crate) fn kill_text(kill: &KillLine) -> String {
         KillCause::Wall => format!("> {victim} hit a wall"),
         KillCause::OwnTrail => format!("> {victim} hit their own trail"),
         KillCause::Trail { killer, .. } => format!("> {victim} derezzed by {killer}"),
+        KillCause::Shot { killer, .. } => format!("> {victim} shot by {killer}"),
+        KillCause::Splat { killer, .. } => format!("> {victim} run over by {killer}"),
     }
 }
 

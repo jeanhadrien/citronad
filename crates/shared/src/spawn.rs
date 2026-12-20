@@ -338,7 +338,7 @@ impl SpawnField {
     pub fn with_living(world: &mut World) -> Option<Self> {
         let mut field = Self::walls(world)?;
         for (life, pose, trail) in world
-            .query_filtered::<(&Life, &Pose, &Trail), With<crate::Player>>()
+            .query_filtered::<(&Life, &Pose, &Trail), With<crate::Rider>>()
             .iter(world)
         {
             if life.alive {
@@ -358,6 +358,21 @@ impl SpawnField {
     pub fn occupy_trail(&mut self, points: &[DVec2]) {
         self.segments
             .extend(points.windows(2).map(|p| [p[0].as_vec2(), p[1].as_vec2()]));
+    }
+
+    /// `spawn` itself, if it is safe (SPAWN-7); the spot is then kept like any
+    /// other. For a placement whose spot the rules fix (a soldier back on its
+    /// cycle at a wall, `docs/specs/gameplay/soldier.md` SOL-9).
+    pub fn place_at(&mut self, spawn: SafeSpawn) -> Option<SafeSpawn> {
+        spawn_is_safe(&self.rules, spawn, self.size, &self.segments, &self.heads).then(|| {
+            self.heads.push(spawn.position);
+            spawn
+        })
+    }
+
+    /// The arena's size this field was gathered with.
+    pub fn size(&self) -> ArenaSize {
+        self.size
     }
 
     /// A safe spawn for `seed`. The spot is kept: the next one stays clear of it.
@@ -520,14 +535,14 @@ mod tests {
         ));
         let alive = world
             .spawn((
-                crate::Player,
+                crate::Rider,
                 Life::living(None),
                 Pose::new(DVec2::ZERO, Vec2::X),
                 Trail::new(DVec2::ZERO),
             ))
             .id();
         world.spawn((
-            crate::Player,
+            crate::Rider,
             Life::unplaced(None),
             Pose::new(DVec2::new(500.0, 0.0), Vec2::X),
             Trail(vec![DVec2::new(500.0, -300.0), DVec2::new(500.0, 0.0)]),

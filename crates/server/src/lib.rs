@@ -23,6 +23,7 @@ pub mod replicate;
 pub mod roster;
 pub mod seed;
 pub mod session;
+pub mod shots;
 pub mod stats;
 pub mod systems;
 pub mod tuning;
@@ -202,15 +203,20 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     app.insert_resource(systems::UdpBind(bind));
     // New client observer — runs after RawConnectionPlugin sets up Connected + ClientOf.
     app.add_observer(systems::on_client_connected);
-    // Disconnect observer — cleans up zombie player entities.
+    // Disconnect observer — cleans up zombie players and their riders.
     app.add_observer(systems::on_client_disconnected);
     app.init_resource::<systems::PendingRespawns>();
     // `add_game` inserts the configured cap first; the default only serves tests.
     app.init_resource::<admission::MaxPlayers>();
-    // Bots and scene riders get their replication when seated (`replicate`).
-    app.add_observer(replicate::replicate_riders);
-    // A rider that is neither a human nor seated would reach no client.
-    app.add_observer(::game::rider::assert_rider_is_classified);
+    // Bots and scene riders get their replication when seated (`replicate`):
+    // the player, then its rider.
+    app.add_observer(replicate::replicate_seated);
+    app.add_observer(replicate::replicate_seated_riders);
+    // Soldiers, spawned by `game` when a human goes on foot.
+    app.add_observer(replicate::replicate_soldiers);
+    app.init_resource::<shots::PendingShots>();
+    // A player that is neither a human nor seated would reach no client.
+    app.add_observer(::game::player::assert_player_is_classified);
     // Discovery probes are answered before the transport parses them as packets.
     app.add_systems(
         PreUpdate,
@@ -223,6 +229,7 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
         (
             systems::collect_respawn_requests,
             turns::collect_turn_commands,
+            shots::collect_shots,
             chat::collect_chat,
             session::receive_session_requests,
             // Before the hello is answered: a look sent with it is on the link
@@ -252,13 +259,16 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     // (FixedPreUpdate) and overwrites its native-input fallback for human
     // riders, so only sequenced turn commands can turn a human.
     app.insert_resource(shared::SimulationRole::Server);
-    // Only the server collects deaths: simulate_players re-runs on client
+    // Only the server collects deaths: simulate_riders re-runs on client
     // rollback, so a client must never hold a DeathLog.
     app.init_resource::<shared::DeathLog>();
+    // Shots too are the server's alone: orders in, fired shots out.
+    app.init_resource::<shared::ShotOrders>();
+    app.init_resource::<shared::ShotLog>();
     app.init_resource::<elimination::Eliminations>();
     // The tick is `::game::GameSet`: Spawn, Input, Simulate, Observe, Direct,
     // Break, Publish, chained. Every FixedUpdate system below states its set,
-    // which is its order against `simulate_players` (Input before it, Observe
+    // which is its order against `simulate_riders` (Input before it, Observe
     // and after, behind it).
     ::game::configure_sets(app);
     app.add_observer(replicate::replicate_status);
@@ -278,13 +288,22 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
                 .in_set(GameSet::Input)
                 .before(::game::bot::BotDrive)
                 .run_if(::game::sim_running),
-            shared::simulate_players.in_set(GameSet::Simulate),
+            // A link's shots become its soldier's orders, like turns before
+            // the sim that fires them.
+            shots::order_shots.in_set(GameSet::Input),
+            shared::simulate_riders.in_set(GameSet::Simulate),
+            // Soldiers walk among the riders' new trails, and shots and
+            // splats meet their new heads.
+            shared::simulate_soldiers
+                .in_set(GameSet::Simulate)
+                .after(shared::simulate_riders),
             // Everything that reads the death log, after `count_scores` of
             // `game` (a match): the log is drained only at the end of
             // `Publish`. `resolve_deaths` reads the end-of-tick state before
             // anything is despawned.
             (
                 chat::broadcast_kills,
+                shots::broadcast_shots,
                 game::count_deaths,
                 elimination::resolve_deaths,
             )

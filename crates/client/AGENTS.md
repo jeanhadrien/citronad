@@ -25,15 +25,15 @@ same code. It also plays the tutorial and a practice match as a local game
 
 The client is split across 8 focused subcrates plus this thin assembly shell (`main.rs`, `lib.rs`, `config.rs`, desktop `bench.rs` and `priority.rs`, `assets/`, `examples/export_smoke.rs`):
 
-- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team`, `ui` (`UiCamera`, `LOOK_LAYER`, `InterfaceScale`, `PreviewParams`).
+- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `FirstPerson`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team`, `ui` (`UiCamera`, `LOOK_LAYER`, `InterfaceScale`, `PreviewParams`).
 - `crates/client-audio/` — `bevy_seedling` graph, sound bank (`crates/client/assets/audio/sounds.toml`), cues, one-shot player, listener/rider voices, music director/ducks, streamed bed. Feature `diagnostics` forwards `bevy_seedling/diagnostics` and `CueLog`. Spec: `docs/to_handle/audio.md`.
-- `crates/client-render/` — pure 3D world rendering, smoothing, camera, spectate, fog (`fog.wesl`), trail (`trail.wesl` + `wall`), rider meshes, `zone` (zones and the tutorial goal), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
+- `crates/client-render/` — pure 3D world rendering, smoothing, camera (follow and first-person), spectate, fog (`fog.wesl`), trail (`trail.wesl` + `wall`), rider meshes, `soldier` (soldier bodies and raygun tracers), `zone` (zones and the tutorial goal), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
 - `crates/client-session/` — headless client runtime (network, `connection`, `sim`, `input/`, `look`, `local/`, `stats`, headless `chat`; desktop + wasm32, zero GPU/audio/UI). Also drives `nettest` and `tests/local_tutorial.rs`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
 - `crates/client-lobby/` — LAN discovery (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
-- `crates/client-ui/` — `bevy_ui` + `bevy_flair` foundation (`shell`, `icons`, `widgets`, `notice`, `assets/ui/app.css`), Arena Command menus (`menu/`: tabs + `host_configs`, spec `docs/specs/menu.md`), in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `tutorial`), and egui dev overlays (`dev/`: `perf`, `debug_panel`); desktop + wasm32 (zero `client-render`, `client-audio`, `client-host`).
+- `crates/client-ui/` — `bevy_ui` + `bevy_flair` foundation (`shell`, `icons`, `widgets`, `notice`, `assets/ui/app.css`), Arena Command menus (`menu/`: tabs + `host_configs`, spec `docs/specs/menu.md`), in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`), and egui dev overlays (`dev/`: `perf`, `debug_panel`); desktop + wasm32 (zero `client-render`, `client-audio`, `client-host`).
 - `crates/client-workbench/` — desktop-only optional crate (feature `workbench` on `citronad-client`): F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs) and source/TOML savers (`source`). Client `*Params` structs are registered in `add_client_workbench` (`crates/client/src/lib.rs`).
-- `crates/client/src/` — `main.rs` (plugin & system wiring), `lib.rs` (re-exports + `add_client_workbench`), `config.rs` (persisted preferences), `bench.rs` (desktop `CITRONAD_BENCH_*` frame benchmark), `priority.rs` (desktop process priority: above normal on Windows, against background CPU load and ProBalance-style throttling).
+- `crates/client/src/` — `main.rs` (plugin & system wiring), `lib.rs` (re-exports + `add_client_workbench`), `config.rs` (persisted preferences), `cursor.rs` (cursor grab while a soldier is controlled), `bench.rs` (desktop `CITRONAD_BENCH_*` frame benchmark), `priority.rs` (desktop process priority: above normal on Windows, against background CPU load and ProBalance-style throttling).
 
 ## Rules
 
@@ -66,8 +66,20 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
 - **Menu input:** the key that ends a rebind capture belongs to the capture. A
   text edit or capture ends when the menu closes, changes screen or a game
   comes or goes.
-- **My rider:** every "my rider" query is `With<LocalRider>`. Draw systems use
-  `GameView`/`PlayMode`, not `ConnectionPhase` or a Controlled match.
+- **My rider:** every "my rider" query is `With<LocalRider>`, "my soldier"
+  `With<LocalSoldier>`; whether it lives (first-person view) is
+  `FirstPerson::active`. Draw systems use `GameView`/`PlayMode`, not
+  `ConnectionPhase` or a Controlled match.
+- **On foot** (`docs/specs/gameplay/soldier.md`): while the own soldier lives
+  the keys and the mouse are its own; the dead rider's turn, spectate and
+  respawn keys stand aside. The aim lives in `FirstPerson` at frame rate (the
+  camera reads it, never the tick's quantized `Aim`). The cursor is grabbed
+  only while `FirstPerson::engaged`; `pointer_free` gates aiming and firing,
+  so a click that asks a browser for the pointer lock never fires.
+- **Rider vs player:** what is drawn or heard is a rider (`shared::Rider`) or
+  a soldier (`shared::Soldier`); its name, look and team are its player's,
+  read through `client_core::play::RiderPlayers` (`soldier_*` for soldiers).
+  A query never mixes the two.
 - **Room values** (`SimParams`, `NetParams`, `ArenaSize`) are read from the
   replicated Arena, never from `constants.rs`.
 - **Fog:** its rendering is off during the 3D switch (`render/fog.rs` header);

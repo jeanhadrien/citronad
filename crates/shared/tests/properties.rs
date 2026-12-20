@@ -1,5 +1,5 @@
 //! Property tests for the shared sim: random arenas, riders and turn scripts
-//! driven through the real `simulate_players` system, checked against
+//! driven through the real `simulate_riders` system, checked against
 //! invariants from `docs/specs/gameplay/mechanics.md` with an independent
 //! geometric oracle (no reuse of `physics::nearest` / `ray_hit`).
 
@@ -98,14 +98,14 @@ fn run_and_check(walls: Vec<[f32; 4]>, plans: Vec<RiderPlan>) -> Result<(), Test
     all_walls.extend(walls);
     world.spawn((Arena, WallSegments(all_walls.clone())));
     let mut schedule = Schedule::default();
-    schedule.add_systems(simulate_players);
+    schedule.add_systems(simulate_riders);
 
     let riders: Vec<Entity> = plans
         .iter()
         .map(|plan| {
             world
                 .spawn((
-                    Player,
+                    Rider,
                     Pose::new(plan.position.as_dvec2(), plan.direction),
                     Drive {
                         target_speed: plan.target_speed,

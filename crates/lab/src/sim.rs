@@ -1,4 +1,4 @@
-//! The lab world: a runner of `game`. The real `simulate_players` and `game`'s
+//! The lab world: a runner of `game`. The real `simulate_riders` and `game`'s
 //! match and bot respawns in `game`'s sets of the fixed tick, plus the lab's
 //! scripted or bot inputs (both `game`'s), its fixtures' respawns and an event log.
 
@@ -199,6 +199,9 @@ pub struct ForcedDeath {
 
 struct LabRider {
     name: String,
+    /// The seat: identity, standing, a bot's brain.
+    player: Entity,
+    /// The pawn: what the sim steps and the deaths name.
     entity: Entity,
     deaths: Vec<Vec2>,
     was_colliding: bool,
@@ -272,7 +275,7 @@ struct LabState {
     /// A tick's bot time is the whole drive, as the server's figure (see
     /// [`ServerPath`]); else the sum of its looks.
     server_path: bool,
-    /// Wall-clock nanoseconds of each tick's `Simulate` set (`simulate_players`
+    /// Wall-clock nanoseconds of each tick's `Simulate` set (`simulate_riders`
     /// alone: from the end of the lab's input system to the start of its
     /// observer). Not deterministic: for cost reports only.
     sim_nanos: Vec<u32>,
@@ -302,7 +305,7 @@ impl Lab {
     /// single-threaded executor (a tick is a handful of systems; fanning them
     /// out would cost more than it saves). The sets are `game::GameSet`s:
     /// `game`'s match and bot respawns where the scenario has a `[match]`,
-    /// `shared::simulate_players` in `Simulate`, and the lab's own systems
+    /// `shared::simulate_riders` in `Simulate`, and the lab's own systems
     /// (its respawns, bot driving and scripts in `Input`, the trace in
     /// `Observe`, the round log in `Break`).
     pub fn with_seed(scenario: &Scenario, seed: u64) -> Self {
@@ -341,7 +344,11 @@ impl Lab {
                     .chain()
                     .in_set(GameSet::Input)
                     .before(BotDrive),
-                simulate_players.in_set(GameSet::Simulate),
+                simulate_riders.in_set(GameSet::Simulate),
+                // A room on foot plays its soldiers as the server does.
+                shared::simulate_soldiers
+                    .in_set(GameSet::Simulate)
+                    .after(simulate_riders),
                 lab_observe.in_set(GameSet::Observe),
                 lab_flow.in_set(GameSet::Break),
             ),
@@ -394,32 +401,40 @@ impl Lab {
             let human =
                 placement.brain.is_none() && spec.script.values().any(|a| *a == Action::Respawn);
             let generation = human.then(LifeGeneration::default);
-            let mut rider = world.spawn((
+            let mut player = world.spawn((
                 Player,
                 Profile::named(spec.name.clone()),
                 Standing::default(),
-                placed_at(&placement.start, generation),
             ));
             let rated_id = placement
                 .brain
                 .as_ref()
                 .map_or_else(|| spec.name.clone(), |b| b.build.rating_id());
             if human {
-                rider.insert((Human, JoinOrder(index as u64)));
+                player.insert((Human, JoinOrder(index as u64)));
             } else {
-                rider.insert(Seated);
+                player.insert(Seated);
             }
+            let has_brain = placement.brain.is_some();
+            if let Some(brain) = placement.brain {
+                player.insert(BotBrain { brain });
+            }
+            let player = player.id();
+            // Placed at once: the placement brings the rider's life.
+            let mut rider = world.spawn((
+                Rider,
+                PawnOf(player),
+                placed_at(&placement.start, generation),
+            ));
             // Scripts are `game`'s (`game::script`): every rider that is not a
             // bot holds when its script is silent; a bot's script only asks to
             // respawn.
-            if placement.brain.is_none() || !spec.script.is_empty() {
+            if !has_brain || !spec.script.is_empty() {
                 rider.insert(Script(spec.script.clone()));
-            }
-            if let Some(brain) = placement.brain {
-                rider.insert(BotBrain { brain });
             }
             riders.push(LabRider {
                 name: spec.name.clone(),
+                player,
                 entity: rider.id(),
                 deaths: Vec::new(),
                 was_colliding: false,
@@ -523,13 +538,20 @@ impl Lab {
     /// no humans.
     #[must_use]
     pub fn with_humans(mut self, count: usize) -> Self {
-        let entities: Vec<Entity> = self.state().riders.iter().map(|r| r.entity).collect();
+        let entities: Vec<(Entity, Entity)> = self
+            .state()
+            .riders
+            .iter()
+            .map(|r| (r.player, r.entity))
+            .collect();
         let first = entities.len().saturating_sub(count);
-        for (order, &entity) in entities[first..].iter().enumerate() {
-            let mut rider = self.app.world_mut().entity_mut(entity);
-            rider
+        for (order, &(player, entity)) in entities[first..].iter().enumerate() {
+            self.app
+                .world_mut()
+                .entity_mut(player)
                 .remove::<Seated>()
                 .insert((Human, JoinOrder(order as u64)));
+            let mut rider = self.app.world_mut().entity_mut(entity);
             // A human is on a life: it has a generation.
             if let Some(mut life) = rider.get_mut::<Life>() {
                 life.generation.get_or_insert_with(LifeGeneration::default);
@@ -615,7 +637,7 @@ impl Lab {
         &self.state().tick_nanos
     }
 
-    /// Wall-clock nanoseconds of `simulate_players`, one entry per tick run.
+    /// Wall-clock nanoseconds of `simulate_riders`, one entry per tick run.
     /// Not deterministic: for cost reports only.
     pub fn sim_nanos(&self) -> &[u32] {
         &self.state().sim_nanos
@@ -737,7 +759,7 @@ impl Lab {
     }
 
     /// One tick of the game: `FixedUpdate`, in the order of `game::GameSet`
-    /// (respawns, the lab's inputs, `simulate_players`, the trace, the match,
+    /// (respawns, the lab's inputs, `simulate_riders`, the trace, the match,
     /// the round log).
     pub fn step(&mut self) {
         self.app.world_mut().run_schedule(FixedUpdate);
@@ -759,7 +781,7 @@ fn lab_pre_tick(world: &mut World) {
 }
 
 /// `Input`, after `BotDrive`: what the bots' looks decided and cost, and the
-/// start of the `simulate_players` clock.
+/// start of the `simulate_riders` clock.
 fn lab_looks(world: &mut World) {
     world.resource_scope(|world, mut state: Mut<LabState>| state.looks(world));
 }
@@ -787,7 +809,6 @@ impl LabState {
 
     fn view(&self, world: &World, index: usize) -> RiderView {
         let rider = &self.riders[index];
-        let e = rider.entity;
         let mut view = RiderView {
             name: rider.name.clone(),
             index,
@@ -802,7 +823,7 @@ impl LabState {
             colliding: false,
             trail: Vec::new(),
             deaths: rider.deaths.clone(),
-            is_bot: world.get::<BotBrain>(e).is_some(),
+            is_bot: world.get::<BotBrain>(rider.player).is_some(),
         };
         self.refresh(world, &mut view);
         view
@@ -815,7 +836,9 @@ impl LabState {
         let e = self.riders[view.index].entity;
         let w = world;
         let pose = self.pose(world, view.index);
-        view.team = w.get::<Standing>(e).and_then(|standing| standing.team);
+        view.team = w
+            .get::<Standing>(self.riders[view.index].player)
+            .and_then(|standing| standing.team);
         view.alive = pose.alive;
         view.position = pose.position;
         view.direction = pose.direction;
@@ -891,21 +914,21 @@ impl LabState {
     /// stands in for a human by `game::respawn::place_human`. Both draw the
     /// spot (and the bot's new brain) from the game's seeded `Draws`.
     fn respawn(&mut self, world: &mut World, index: usize) {
-        let entity = self.riders[index].entity;
+        let (player, entity) = (self.riders[index].player, self.riders[index].entity);
         if world.get::<Life>(entity).unwrap().alive {
             self.push(index, EventKind::RespawnFailed { reason: "alive" });
             return;
         }
-        let placed = if let Some(slot) = world.get::<BotBrain>(entity).map(|b| b.brain.slot()) {
-            let lives = world.get::<BotLives>(entity).map_or(0, |lives| lives.0);
+        let placed = if let Some(slot) = world.get::<BotBrain>(player).map(|b| b.brain.slot()) {
+            let lives = world.get::<BotLives>(player).map_or(0, |lives| lives.0);
             let draws = *world.resource::<Draws>();
-            game::bot::place_bot(world, entity, slot, lives, draws)
+            game::bot::place_bot(world, player, slot, lives, draws)
         } else {
             let generation = world
                 .get::<Life>(entity)
                 .and_then(|life| life.generation)
                 .map_or(0, |g| g.0);
-            game::respawn::place_human(world, entity, generation, 0)
+            game::respawn::place_human(world, player, generation, 0)
                 == shared::protocol::RespawnOutcome::Accepted
         };
         if !placed {
@@ -994,7 +1017,7 @@ impl LabState {
         self.sim_started = Some(Instant::now());
     }
 
-    /// The tick's trace, between `simulate_players` and the match.
+    /// The tick's trace, between `simulate_riders` and the match.
     fn observe(&mut self, world: &mut World) {
         if self.paused {
             self.sim_nanos.push(0);
@@ -1213,17 +1236,18 @@ impl LabState {
 
     /// Trace label for a death cause reported by the sim.
     fn cause_label(&self, cause: DeathCause) -> String {
+        let name = |owner: Entity| {
+            self.riders
+                .iter()
+                .find(|r| r.entity == owner)
+                .map_or("?", |r| r.name.as_str())
+        };
         match cause {
             DeathCause::Wall => "wall".into(),
             DeathCause::OwnTrail => "own_trail".into(),
-            DeathCause::Trail(owner) => {
-                let name = self
-                    .riders
-                    .iter()
-                    .find(|r| r.entity == owner)
-                    .map_or("?", |r| r.name.as_str());
-                format!("trail:{name}")
-            }
+            DeathCause::Trail(owner) => format!("trail:{}", name(owner)),
+            DeathCause::Shot(owner) => format!("shot:{}", name(owner)),
+            DeathCause::Splat(owner) => format!("splat:{}", name(owner)),
         }
     }
 }

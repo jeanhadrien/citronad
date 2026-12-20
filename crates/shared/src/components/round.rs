@@ -1,13 +1,13 @@
 //! Replicated state of the match (server-authoritative display data).
 //!
-//! Never read by `simulate_players`: the match is decided by `MatchFlow` and
+//! Never read by `simulate_riders`: the match is decided by `MatchFlow` and
 //! only shown by clients.
 
 use bevy_ecs::prelude::*;
 use bevy_reflect::Reflect;
 use serde::{Deserialize, Serialize};
 
-use crate::{DeathCause, DeathRecord, TeamId};
+use crate::{DeathRecord, TeamId};
 
 /// Where the match is, as clients see it (`docs/specs/gameplay/match.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
@@ -139,9 +139,10 @@ impl Score {
         }
     }
 
-    /// What one tick's deaths earn: each victim a death, the owner of the
-    /// trail it hit a kill (both riders of a mutual crash get one of each).
-    /// A wall, its own trail or a teammate's (TEAM-8) is a death only.
+    /// What one tick's deaths earn: each victim a death, its killer (the
+    /// owner of the trail it hit, the soldier who shot it, the rider who
+    /// splatted it) a kill (both riders of a mutual crash get one of each).
+    /// A wall, its own trail or a teammate (TEAM-8) is a death only.
     pub fn credits<'a>(
         records: &'a [DeathRecord],
         team_of: impl Fn(Entity) -> Option<TeamId> + 'a,
@@ -149,12 +150,11 @@ impl Score {
         records.iter().flat_map(move |record| {
             let teammate =
                 |killer| team_of(killer).is_some_and(|t| team_of(record.victim) == Some(t));
-            let kill = match record.cause {
-                DeathCause::Trail(killer) if killer != record.victim && !teammate(killer) => {
-                    Some((killer, Credit::Kill))
-                }
-                _ => None,
-            };
+            let kill = record
+                .cause
+                .killer()
+                .filter(|&killer| killer != record.victim && !teammate(killer))
+                .map(|killer| (killer, Credit::Kill));
             std::iter::once((record.victim, Credit::Death)).chain(kill)
         })
     }
@@ -163,6 +163,7 @@ impl Score {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DeathCause;
 
     #[test]
     fn a_mutual_crash_is_a_kill_and_a_death_for_both_and_a_wall_only_a_death() {

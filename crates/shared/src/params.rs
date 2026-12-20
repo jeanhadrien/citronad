@@ -47,6 +47,22 @@ pub struct SimParams {
     pub brake_decel_per_sec: f32,
     pub brake_drain_per_sec: f32,
     pub brake_refill_per_sec: f32,
+    /// A human rider that dies while `Playing` goes on as a soldier (SOL-1).
+    /// Read by the match rules, not by the physics.
+    pub on_foot: bool,
+    /// Soldiers carry a raygun (GUN-1, GUN-2).
+    pub raygun: bool,
+    pub walk_speed: f32,
+    pub reload_duration_secs: f32,
+    pub soldier_radius: f32,
+    pub rider_radius: f32,
+    /// What a shot meets in height: walls and trails, a rider's and a
+    /// soldier's body, from the floor; and the eye a soldier sees and fires
+    /// from.
+    pub trail_height: f32,
+    pub rider_height: f32,
+    pub soldier_height: f32,
+    pub eye_height: f32,
 }
 
 impl SimParams {
@@ -76,6 +92,17 @@ impl SimParams {
         brake_decel_per_sec: BRAKE_DECEL_PER_SEC,
         brake_drain_per_sec: BRAKE_DRAIN_PER_SEC,
         brake_refill_per_sec: BRAKE_REFILL_PER_SEC,
+        // A room plays on foot only when its file says so.
+        on_foot: false,
+        raygun: true,
+        walk_speed: WALK_SPEED,
+        reload_duration_secs: RELOAD_DURATION_SECS,
+        soldier_radius: SOLDIER_RADIUS,
+        rider_radius: RIDER_RADIUS,
+        trail_height: TRAIL_HEIGHT,
+        rider_height: RIDER_HEIGHT,
+        soldier_height: SOLDIER_HEIGHT,
+        eye_height: EYE_HEIGHT,
     };
 }
 
@@ -183,6 +210,18 @@ pub struct TickParams {
     pub brake_drain: f32,
     /// Brake tank refilled by one tick with the brake released.
     pub brake_refill: f32,
+    /// Soldiers may fire.
+    pub raygun: bool,
+    /// `walk_speed * tick_secs`: the farthest a soldier walks in one tick.
+    pub walk_step: f32,
+    /// Ticks a soldier waits after hitting a rider.
+    pub reload_ticks: u16,
+    pub soldier_radius: f32,
+    pub rider_radius: f32,
+    pub trail_height: f32,
+    pub rider_height: f32,
+    pub soldier_height: f32,
+    pub eye_height: f32,
 }
 
 impl TickParams {
@@ -216,6 +255,15 @@ impl TickParams {
             brake_decel: p.brake_decel_per_sec * tick_secs,
             brake_drain: p.brake_drain_per_sec * tick_secs,
             brake_refill: p.brake_refill_per_sec * tick_secs,
+            raygun: p.raygun,
+            walk_step: p.walk_speed * tick_secs,
+            reload_ticks: secs_to_ticks(p.reload_duration_secs, tick_secs),
+            soldier_radius: p.soldier_radius,
+            rider_radius: p.rider_radius,
+            trail_height: p.trail_height,
+            rider_height: p.rider_height,
+            soldier_height: p.soldier_height,
+            eye_height: p.eye_height,
         }
     }
 }

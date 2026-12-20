@@ -99,6 +99,68 @@ pub enum PlaySet {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct LocalRider;
 
+/// The soldier this client controls (`docs/specs/gameplay/soldier.md`).
+/// Inserted next to `InputMarker` by `attach_local_input` online and when the
+/// local game's human goes on foot. At most one soldier carries it, alive or
+/// fallen: "is my soldier alive" is [`FirstPerson::active`].
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct LocalSoldier;
+
+/// The first-person view of the local soldier (SOL-2). The session's input
+/// writes it every frame (the aim follows the mouse at frame rate, never the
+/// tick), the window glue writes [`FirstPerson::pointer_free`]; the camera,
+/// the HUD and the cursor read it.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct FirstPerson {
+    /// The local soldier while it lives: the view is first-person.
+    pub soldier: Option<Entity>,
+    /// The game has the mouse and the walk keys: a soldier lives and neither
+    /// the menu nor the chat has the input.
+    pub engaged: bool,
+    /// The window shows a free cursor, so mouse motion and clicks are the
+    /// desktop's or the page's, not the aim's. Written by the window glue; a
+    /// headless client has none and leaves it `false`.
+    pub pointer_free: bool,
+    /// Where the view looks, in radians: yaw counterclockwise from +X, pitch
+    /// up from the floor (the units of `shared::Aim`).
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl FirstPerson {
+    /// The local soldier lives: the camera is first-person.
+    pub fn active(&self) -> bool {
+        self.soldier.is_some()
+    }
+
+    /// The mouse aims and fires: engaged, and the cursor is captured.
+    pub fn aiming(&self) -> bool {
+        self.engaged && !self.pointer_free
+    }
+
+    /// The unit direction of the view, Z up.
+    pub fn forward(&self) -> Vec3 {
+        let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
+        let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
+        Vec3::new(cos_yaw * cos_pitch, sin_yaw * cos_pitch, sin_pitch)
+    }
+}
+
+/// Where a soldier is drawn this frame (smoothed between ticks for a soldier
+/// this world steps, interpolated for the others) and which way it faces.
+/// Produced by `render`, read by the draw systems and the name tags.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct RenderedSoldier {
+    pub position: Vec2,
+    /// Radians counterclockwise from +X.
+    pub yaw: f32,
+}
+
+/// A shot was fired, once per shot, for its tracer (online from the server's
+/// `ShotFired`, local from the game's shot log). Render reads it.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ShotSeen(pub shared::protocol::ShotFired);
+
 /// What feeds the game on screen.
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PlayMode {
@@ -543,10 +605,79 @@ pub fn add_menu_follow(app: &mut App) {
     app.add_systems(OnExit(OnScreen::Game), open_on_main);
 }
 
-/// Fallback label when a rider's name is empty (pre-replication).
+/// Fallback label when a player's name is empty (pre-replication).
 const FALLBACK_NAME: &str = "Player";
 
-/// The name to show for a rider: its own, or a fallback while it has not
+/// What every display of a rider reads of its player: name, look and
+/// standing. A rider names its player ([`shared::PawnOf`]); the player may
+/// arrive a little after it, and a reader then draws the defaults. A soldier
+/// names its player too ([`shared::SoldierOf`]): the `soldier_*` methods.
+#[derive(SystemParam)]
+pub struct RiderPlayers<'w, 's> {
+    riders: Query<'w, 's, &'static shared::PawnOf>,
+    soldiers: Query<'w, 's, &'static shared::SoldierOf>,
+    players: Query<
+        'w,
+        's,
+        (&'static shared::Profile, Option<&'static shared::Standing>),
+        With<shared::Player>,
+    >,
+}
+
+impl RiderPlayers<'_, '_> {
+    /// The player `rider` belongs to.
+    pub fn player(&self, rider: Entity) -> Option<Entity> {
+        self.riders.get(rider).ok().map(|of| of.0)
+    }
+
+    /// The profile and standing of `rider`'s player.
+    pub fn of(&self, rider: Entity) -> Option<(&shared::Profile, Option<&shared::Standing>)> {
+        self.players.get(self.player(rider)?).ok()
+    }
+
+    /// The profile of `rider`'s player.
+    pub fn profile(&self, rider: Entity) -> Option<&shared::Profile> {
+        self.of(rider).map(|(profile, _)| profile)
+    }
+
+    /// The standing of `rider`'s player.
+    pub fn standing(&self, rider: Entity) -> Option<&shared::Standing> {
+        self.of(rider).and_then(|(_, standing)| standing)
+    }
+
+    /// The color (packed RGB) to draw `rider` in: its player's, in its team's
+    /// band; the default look while the player has not arrived.
+    pub fn color(&self, colors: &crate::team::RiderColors, rider: Entity) -> u32 {
+        tinted(colors, self.of(rider))
+    }
+
+    /// The profile and standing of `soldier`'s player.
+    pub fn soldier_of(
+        &self,
+        soldier: Entity,
+    ) -> Option<(&shared::Profile, Option<&shared::Standing>)> {
+        let player = self.soldiers.get(soldier).ok()?.0;
+        self.players.get(player).ok()
+    }
+
+    /// The color (packed RGB) to draw `soldier` in, as [`Self::color`].
+    pub fn soldier_color(&self, colors: &crate::team::RiderColors, soldier: Entity) -> u32 {
+        tinted(colors, self.soldier_of(soldier))
+    }
+}
+
+/// A player's color in its team's band, the default look without a player.
+fn tinted(
+    colors: &crate::team::RiderColors,
+    player: Option<(&shared::Profile, Option<&shared::Standing>)>,
+) -> u32 {
+    match player {
+        Some((profile, standing)) => colors.of(profile, standing),
+        None => colors.of(&shared::Profile::default(), None),
+    }
+}
+
+/// The name to show for a player: its own, or a fallback while it has not
 /// replicated.
 pub fn shown_name(profile: &shared::Profile) -> &str {
     if profile.name.is_empty() {
@@ -638,11 +769,13 @@ pub fn select_debug_bot(anchor: Vec2, bots: &[(Entity, Vec2)]) -> Option<Entity>
         .map(|(entity, _)| *entity)
 }
 
-pub type LocalPlayer = (With<shared::Player>, With<LocalRider>);
+/// The rider this client controls.
+pub type LocalPawn = (With<shared::Rider>, With<LocalRider>);
 
-pub type DebugBot = (With<shared::Player>, With<shared::BotDebug>);
+/// A bot's rider with a debug snapshot.
+pub type DebugBot = (With<shared::Rider>, With<shared::BotDebug>);
 
 /// Resolve the bot-debug selection anchor: local rider, else the camera focus.
-pub fn debug_anchor(locals: &Query<&Rendered, LocalPlayer>, camera: CameraFocus) -> Vec2 {
+pub fn debug_anchor(locals: &Query<&Rendered, LocalPawn>, camera: CameraFocus) -> Vec2 {
     locals.iter().next().map_or(camera.0, |pos| pos.head)
 }

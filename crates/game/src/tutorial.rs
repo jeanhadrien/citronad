@@ -4,7 +4,7 @@
 //! entity; the runner adds replication to it, if it replicates).
 //!
 //! An attempt: retire everyone, set the step's walls and seat its other
-//! riders, hold a countdown, apply the scene (every rider placed where the
+//! players (each with its rider), hold a countdown, apply the scene (every rider placed where the
 //! scene says, the player in a new life so stale turns die, the bot and script
 //! clock back to 0), then judge every tick after the deaths are resolved: pass
 //! or fail, show the result for a moment, then the next step or the same step
@@ -21,8 +21,8 @@ use bevy_math::{Rect, Vec2};
 use scene::step::{Area, Death, Judge, PLAYER, RiderState};
 use shared::spawn::{SpawnField, placed_at};
 use shared::{
-    Arena, ArenaSize, DeathCause, DeathLog, DeathRecord, IsColliding, Life, LifeGeneration,
-    MatchPhase, MatchStatus, Player, Pose, SpeedMult, TICK_HZ, WallSegments,
+    Arena, ArenaSize, DeathLog, DeathRecord, IsColliding, Life, LifeGeneration, MatchPhase,
+    MatchStatus, Pawn, Pose, Rider, SpeedMult, TICK_HZ, WallSegments,
 };
 use tracing::{info, warn};
 
@@ -33,7 +33,8 @@ pub use scene::step::{BUILTIN as TUTORIAL, Fail, SEED, Step};
 
 use crate::GameSet;
 use crate::bot::{BotBrain, DriveTick};
-use crate::rider::{Human, InitialSpawn, Respawns, retire};
+use crate::player::{Human, InitialSpawn, Respawns};
+use crate::rider::{deaths_by_player, player_of, rider_of};
 use crate::round::drain_deaths;
 use crate::script::Script;
 
@@ -58,8 +59,8 @@ pub fn load(text: &str) -> Result<Vec<Step>, String> {
     Ok(steps)
 }
 
-/// A rider the scene seats besides the player, by its index in the step's
-/// scene. Lives for one attempt.
+/// A player the scene seats besides the human, by its index in the step's
+/// scene. Lives for one attempt, with its rider.
 #[derive(Component)]
 struct SceneRider(usize);
 
@@ -73,7 +74,7 @@ struct TickDeaths(Vec<DeathRecord>);
 /// ([`crate::bot::add_drive`]; a runner that adds its own figures to the drive
 /// does so after this call), scripts, the deaths copied for the judge and the
 /// director itself. The runner has configured the sets
-/// ([`crate::configure_sets`]) and puts `simulate_players` in `Simulate`.
+/// ([`crate::configure_sets`]) and puts `simulate_riders` in `Simulate`.
 pub fn add_tutorial(app: &mut App, steps: Vec<Step>) {
     add_tutorial_systems(app);
     begin_tutorial(app.world_mut(), steps);
@@ -115,8 +116,8 @@ pub fn begin_tutorial(world: &mut World, steps: Vec<Step>) {
     world.init_resource::<DriveTick>();
 }
 
-/// Stop the tutorial: the director, its status and the bot clock go. The riders
-/// and the status entity are the runner's to despawn.
+/// Stop the tutorial: the director, its status and the bot clock go. The
+/// players and the status entity are the runner's to despawn.
 pub fn end_tutorial(world: &mut World) {
     world.remove_resource::<Tutorial>();
     world.remove_resource::<TutorialStatus>();
@@ -229,10 +230,14 @@ fn rect(area: Area) -> Rect {
 /// `Direct`, after the tick's simulation and the readers of its deaths.
 pub fn advance_tutorial(world: &mut World) {
     let human = world
-        .query_filtered::<(Entity, &Life), With<Human>>()
+        .query_filtered::<(Entity, &Pawn), With<Human>>()
         .iter(world)
         .next()
-        .map(|(entity, life)| (entity, life.alive));
+        .map(|(entity, pawn)| (entity, pawn.get()));
+    let human = human.map(|(entity, rider)| {
+        let alive = world.get::<Life>(rider).is_some_and(|life| life.alive);
+        (entity, alive)
+    });
     let (phase, ticks) = {
         let mut tutorial = world.resource_mut::<Tutorial>();
         tutorial.ticks += 1;
@@ -267,8 +272,8 @@ pub fn advance_tutorial(world: &mut World) {
     publish(world);
 }
 
-/// Retire every rider, set the step's walls, seat its other riders (dead
-/// until placed) and hold the countdown of a new attempt. Seating them now
+/// Retire every rider, set the step's walls, seat its other players (their
+/// riders dead until placed) and hold the countdown of a new attempt. Seating them now
 /// gives their replicated entities the countdown to reach the client.
 fn start_attempt(world: &mut World) {
     clear_scene(world);
@@ -279,10 +284,10 @@ fn start_attempt(world: &mut World) {
             continue;
         }
         let seat = crate::bot::seat(format!("scene-{index}"), rider.name.clone(), index);
-        let mut entity = world.spawn((seat, SceneRider(index)));
+        let (_, pawn) = crate::rider::spawn_player(world, (seat, SceneRider(index)), None);
         // A bot gets its brain when placed; any other rider rides its script.
         if rider.bot.is_none() {
-            entity.insert(Script(rider.script.clone()));
+            world.entity_mut(pawn).insert(Script(rider.script.clone()));
         }
     }
     let mut tutorial = world.resource_mut::<Tutorial>();
@@ -320,7 +325,8 @@ fn step_walls(step: &Step, size: ArenaSize) -> Vec<[f32; 4]> {
     walls
 }
 
-/// Retire every living rider and remove the riders the scene seated.
+/// Retire every living rider and remove the players the scene seated (their
+/// riders go with them).
 fn clear_scene(world: &mut World) {
     retire_all(world);
     let seated: Vec<Entity> = world
@@ -334,17 +340,17 @@ fn clear_scene(world: &mut World) {
 
 fn retire_all(world: &mut World) {
     let alive: Vec<Entity> = world
-        .query_filtered::<(Entity, &Life), With<Player>>()
+        .query_filtered::<(Entity, &Life), With<Rider>>()
         .iter(world)
         .filter(|(_, life)| life.alive)
         .map(|(entity, _)| entity)
         .collect();
-    retire(world, &alive);
+    crate::rider::stop(world, &alive);
 }
 
-/// Place every rider of the step where the scene says: the player (`human`)
-/// in a new life, so turns sent for an earlier attempt are stale; the seated
-/// riders, bots with a fresh brain. Restart the bot and script clock and the
+/// Place every rider of the step where the scene says: the human player's
+/// (`human`) in a new life, so turns sent for an earlier attempt are stale;
+/// the seated players', bots with a fresh brain. Restart the bot and script clock and the
 /// judge. Runs at the end of a tick: the next tick is placement tick 0.
 fn apply_scene(world: &mut World, human: Entity) {
     let step = world.resource::<Tutorial>().current().clone();
@@ -375,28 +381,30 @@ fn apply_scene(world: &mut World, human: Entity) {
         } else {
             seated.iter().find(|(_, i)| *i == index).map(|(e, _)| *e)
         };
-        let Some(entity) = entity else {
+        let Some((entity, pawn)) = entity.and_then(|e| Some((e, rider_of(world, e)?))) else {
             warn!(index, "Tutorial: a scene rider was not seated");
             continue;
         };
-        let mut rider = world.entity_mut(entity);
+        if index == step.player {
+            world.entity_mut(entity).remove::<InitialSpawn>();
+        }
+        if let Some(brain) = placement.brain {
+            world.entity_mut(entity).insert(BotBrain { brain });
+        }
+        let mut rider = world.entity_mut(pawn);
         // The scene's player starts a new life; scripted riders have none.
         let mut generation = rider.get::<Life>().and_then(|life| life.generation);
-        if index == step.player {
-            rider.remove::<InitialSpawn>();
-            if let Some(next) = generation.and_then(LifeGeneration::next) {
-                generation = Some(next);
-            }
+        if index == step.player
+            && let Some(next) = generation.and_then(LifeGeneration::next)
+        {
+            generation = Some(next);
         }
         rider.insert(placed_at(&placement.start, generation));
-        if let Some(brain) = placement.brain {
-            rider.insert(BotBrain { brain });
-        }
     }
 }
 
-/// The scene name of `entity`: the player for `human`, a seated rider's own
-/// name, `None` for anything else.
+/// The scene name of the player `entity`: the scene's player for `human`, a
+/// seated player's own name, `None` for anything else.
 fn scene_name<'a>(world: &World, step: &'a Step, human: Entity, entity: Entity) -> Option<&'a str> {
     if entity == human {
         return Some(PLAYER);
@@ -405,9 +413,11 @@ fn scene_name<'a>(world: &World, step: &'a Step, human: Entity, entity: Entity) 
     step.scene.riders.get(index).map(|r| r.name.as_str())
 }
 
-/// Pass or fail the attempt on this tick's state.
+/// Pass or fail the attempt on this tick's state: the human player `entity`'s
+/// rider and the tick's deaths.
 fn judge(world: &mut World, entity: Entity, alive: bool) {
-    let player = world.entity(entity);
+    let rider = rider_of(world, entity).unwrap_or(entity);
+    let player = world.entity(rider);
     let state = RiderState {
         alive,
         position: player.get::<Pose>().map_or(Vec2::ZERO, |p| p.pos_f32()),
@@ -418,16 +428,17 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
     let outcome = world.resource_scope(|world, mut tutorial: Mut<Tutorial>| {
         let tutorial = &mut *tutorial;
         let step = &tutorial.steps[tutorial.step];
-        let deaths: Vec<Death> = world
-            .resource::<TickDeaths>()
-            .0
+        let deaths = deaths_by_player(&world.resource::<TickDeaths>().0, |rider| {
+            player_of(world, rider)
+        });
+        let deaths: Vec<Death> = deaths
             .iter()
             .filter_map(|death| {
                 let victim = scene_name(world, step, entity, death.victim)?;
-                let killer = match death.cause {
-                    DeathCause::Trail(owner) => scene_name(world, step, entity, owner),
-                    DeathCause::Wall | DeathCause::OwnTrail => None,
-                };
+                let killer = death
+                    .cause
+                    .killer()
+                    .and_then(|owner| scene_name(world, step, entity, owner));
                 Some(Death { victim, killer })
             })
             .collect();
@@ -498,15 +509,17 @@ mod tests {
                 shared::ARENA_HEIGHT,
             )),
         ));
-        let human = world
-            .spawn((
-                Player,
-                Human,
-                InitialSpawn,
-                Life::unplaced(Some(LifeGeneration(7))),
-            ))
-            .id();
+        let (human, _) = crate::rider::spawn_player(
+            &mut world,
+            (shared::Player, Human, InitialSpawn),
+            Some(LifeGeneration(7)),
+        );
         (world, human)
+    }
+
+    /// The rider of the player `entity`.
+    fn pawn(world: &World, player: Entity) -> Entity {
+        rider_of(world, player).unwrap()
     }
 
     fn status(world: &World) -> TutorialStatus {
@@ -527,11 +540,12 @@ mod tests {
         assert_eq!(status(&world).attempt, 1);
         run(&mut world, COUNTDOWN_TICKS);
         assert_eq!(status(&world).phase, Phase::Playing);
-        assert!(world.get::<Life>(human).unwrap().alive);
+        let rider = pawn(&world, human);
+        assert!(world.get::<Life>(rider).unwrap().alive);
         assert!(world.get::<InitialSpawn>(human).is_none());
-        assert_eq!(world.get::<Life>(human).unwrap().generation.unwrap().0, 8);
+        assert_eq!(world.get::<Life>(rider).unwrap().generation.unwrap().0, 8);
         assert_eq!(
-            world.get::<Pose>(human).unwrap().pos_f32(),
+            world.get::<Pose>(rider).unwrap().pos_f32(),
             Vec2::new(-500.0, -400.0)
         );
         // The match status says: playing, nobody respawns.
@@ -542,6 +556,7 @@ mod tests {
     #[test]
     fn a_death_fails_and_restarts_the_same_step_in_another_life() {
         let (mut world, human) = setup();
+        let human = pawn(&world, human);
         run(&mut world, 1 + COUNTDOWN_TICKS);
         world.get_mut::<Life>(human).unwrap().alive = false;
         run(&mut world, 1);
@@ -557,6 +572,7 @@ mod tests {
     #[test]
     fn reaching_the_area_passes_and_idling_times_out() {
         let (mut world, human) = setup();
+        let human = pawn(&world, human);
         run(&mut world, 1 + COUNTDOWN_TICKS);
         world
             .entity_mut(human)
@@ -589,7 +605,7 @@ mod tests {
             (
                 crate::script::script_input,
                 crate::bot::bot_brain_input,
-                shared::simulate_players,
+                shared::simulate_riders,
                 copy_deaths,
                 // `drain_deaths` empties the log at the end of the tick.
                 |mut log: ResMut<DeathLog>| log.0.clear(),
@@ -619,6 +635,7 @@ mod tests {
         (world, schedule, human)
     }
 
+    /// The player named `name`.
     fn rider(world: &mut World, name: &str) -> Entity {
         world
             .query::<(Entity, &shared::Profile)>()
@@ -632,6 +649,7 @@ mod tests {
     fn a_scripted_rider_follows_its_script_from_the_placement_tick() {
         let (mut world, mut schedule, _) = placed(0);
         let guide = rider(&mut world, "guide");
+        let guide = pawn(&world, guide);
         assert_eq!(
             world.get::<Pose>(guide).unwrap().pos_f32(),
             Vec2::new(0.0, 400.0)
@@ -681,12 +699,13 @@ mod tests {
     fn a_scene_bot_is_placed_with_a_brain_and_rides() {
         let (mut world, mut schedule, _) = placed(3);
         let bot = rider(&mut world, "rival");
+        let ridden = pawn(&world, bot);
         assert!(world.get::<BotBrain>(bot).is_some());
-        assert!(world.get::<Script>(bot).is_none());
+        assert!(world.get::<Script>(ridden).is_none());
         for _ in 0..60 {
             schedule.run(&mut world);
         }
-        assert!(world.get::<Life>(bot).unwrap().alive);
+        assert!(world.get::<Life>(ridden).unwrap().alive);
     }
 
     #[test]
@@ -712,12 +731,11 @@ mod tests {
             shared::TurnInterval::default(),
         );
         app.world_mut().flush();
-        app.world_mut().spawn((
-            Player,
-            Human,
-            InitialSpawn,
-            Life::unplaced(Some(LifeGeneration(7))),
-        ));
+        crate::rider::spawn_player(
+            app.world_mut(),
+            (shared::Player, Human, InitialSpawn),
+            Some(LifeGeneration(7)),
+        );
         // Long enough for the director to publish its status and place the scene.
         for _ in 0..(COUNTDOWN_TICKS + 5) {
             app.world_mut().run_schedule(FixedUpdate);
@@ -734,8 +752,9 @@ mod tests {
         }
 
         testing::assert_same_resources(&resources, &testing::resource_names(app.world()));
-        // The riders (the human, the scene's), the arena and the status entity
-        // are the runner's to despawn: they are all that is left.
+        // The players (the human, the scene's) with their riders, the arena
+        // and the status entity are the runner's to despawn: they are all
+        // that is left.
         let left: Vec<Entity> = testing::entity_set(app.world_mut())
             .difference(&entities)
             .copied()
@@ -744,7 +763,8 @@ mod tests {
         for entity in left {
             let e = app.world().entity(entity);
             assert!(
-                e.contains::<Player>()
+                e.contains::<shared::Player>()
+                    || e.contains::<Rider>()
                     || e.contains::<shared::Arena>()
                     || e.contains::<MatchStatus>(),
                 "an entity the end leaves that is not a rider, the arena or the status"

@@ -19,3 +19,6 @@ kill = 1
 
 [bots]
 roster = "builtin"
+
+[physics]
+on_foot = true

@@ -5,7 +5,7 @@ Root rules: `../../AGENTS.md`.
 ## Purpose
 
 The rules of the game that need an ECS world and hold whoever runs it: who is
-a human, how riders are seated and placed, how bots are driven, how the match
+a human, how players are seated and their riders placed, how bots are driven, how the match
 and the tutorial run, how a seeded draw is made. Three runners use it: the
 `server` (online), the `client` (local play: tutorial and practice) and the
 `lab` (headless). Each runner adds what is its own: transport, sessions,
@@ -29,7 +29,9 @@ metrics, entropy.
 
 - `lib.rs` — `GameSet`, the fixed tick in order: `Spawn`, `Input`, `Simulate`, `Observe`, `Direct`, `Break`, `Publish`. `GameRules` is every set but `Simulate`.
 - `arena.rs` — `spawn_arena`.
-- `rider.rs` — `Human`, `Seated` (every non-human rider), `InitialSpawn`, `Respawns`, `Riders`, `retire`.
+- `player.rs` — `Human`, `Seated` (every non-human player), `InitialSpawn`, `Respawns`, `Players` (the match's lineup), `retire`.
+- `rider.rs` — a player's rider: spawning both, finding one from the other, deaths and kill lines named by players, `stop`.
+- `soldier.rs` — a human's on-foot life (`step_soldiers`, in `Direct` before `advance_match`, so the round's end sees who stands): going on foot at a rider's death, back on a cycle at a wall or after shooting a soldier (`RideOwed` retries an unsafe spot), retiring soldiers outside `Playing`, the `ShotFired` of each shot. A soldier it removes is named in `rider::LeftPawns`, so the director still credits its kills. The sim's half is `shared::simulate_soldiers`.
 - `respawn.rs` — the rules half of a human's respawn and first spawn; the runner resolves who asks and replies.
 - `round.rs` — the match: `MatchState`, `advance_match`, `may_spawn`, scores, walls, `sim_running` (countdown pause), `publish_status`, `drain_deaths`.
 - `director.rs` — `RoomMode` (a room's mode tables) and the `ModeDirector` seam: who judges a round. `DeclarativeDirector` runs the file's rules; scripting would be another implementation.
@@ -50,7 +52,12 @@ metrics, entropy.
   `end_*` forgets fails there.
 - `add_drive` is idempotent, so the tutorial's and the practice's registrations coexist.
 - Seeded order never depends on entity bits: humans by `JoinOrder`, bots by seat.
-- Nothing drains the `DeathLog` or the `ZoneLog` before `drain_deaths` at the end of `Publish`.
+- The match (lineup, scores, sides, teams, zones, director facts) works on
+  player entities; the sim's pawn facts reach it through `rider::deaths_by_player`
+  (`PawnOwners` finds the player of a rider or a soldier). A player on foot is
+  alive (`player::is_alive`).
+  Bots plan on riders (`Seat.entity`, `BotDebug.goal_target`).
+- Nothing drains the `DeathLog`, the `ShotLog`, the `ZoneLog` or `LeftPawns` before `drain_deaths` at the end of `Publish`.
 - Sim systems go in `GameSet::Simulate`: that set is what a countdown pauses.
 - Walls change only while every rider is retired, followed by a countdown.
 

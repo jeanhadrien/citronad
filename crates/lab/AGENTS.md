@@ -4,7 +4,7 @@ Root rules: `../../AGENTS.md`. Usage and metric definitions: `docs/guides/dev.md
 
 ## Purpose
 
-Run the game (the real `simulate_players` and `game`'s systems) without a
+Run the game (the real `simulate_riders` and `game`'s systems) without a
 window or a network, deterministically, and observe it. This is how an agent
 "plays" the game: edit a scenario, re-run from tick 0, read the trace and the
 PNG. It also measures bots.

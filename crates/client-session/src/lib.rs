@@ -118,13 +118,21 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.init_resource::<chat::ChatLog>();
     // receive_chat reads it; `add_chat` inits it too.
     app.init_resource::<chat::ChatParams>();
+    // On foot: the view, the held walk and the tracers (`input::soldier`).
+    app.init_resource::<play::FirstPerson>();
+    app.init_resource::<input::SoldierHold>();
+    app.init_resource::<input::AimParams>();
+    app.add_message::<play::ShotSeen>();
     app.add_systems(
         PreUpdate,
         (
             input::follow_room_net,
             chat::receive_chat,
+            input::receive_shots,
             input::receive_respawn_replies,
             input::receive_turn_acks,
+            // Before the rider's keys: they stand aside while a soldier lives.
+            input::follow_soldier,
             input::buffer_keyboard_input,
             // A brake key on a dead rider: online, the server places it again.
             input::send_respawn_request.run_if(in_state(play::PlayMode::Online)),
@@ -142,7 +150,7 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.add_observer(input::follow_timeline_resync);
     app.add_systems(
         FixedPreUpdate,
-        input::read_keyboard
+        (input::read_keyboard, input::write_soldier_input)
             .in_set(lightyear::prelude::client::input::InputSystems::WriteClientInputs),
     );
 
@@ -153,9 +161,15 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.insert_resource(shared::SimulationRole::Client);
     // In `GameSet::Simulate`, outside `GameRules`: it predicts online and
     // steps every rider in a local game (`local::start_*` sets the role).
+    // The soldiers' sim right after: online it walks the own predicted
+    // soldier only (shots and splats are the server's); a local game runs it
+    // whole.
     app.add_systems(
         FixedUpdate,
-        shared::simulate_players
+        (
+            shared::simulate_riders,
+            shared::simulate_soldiers.after(shared::simulate_riders),
+        )
             .in_set(game::GameSet::Simulate)
             .run_if(prediction_running),
     );
@@ -188,13 +202,15 @@ fn prediction_running(
     !frozen(status, timeline.tick().0)
 }
 
-/// Reconcile after replication, regardless of Player/Controlled arrival order.
+/// Reconcile after replication, regardless of pawn/Controlled arrival order.
+/// The player entity is controlled too (it is this client's seat) but takes no
+/// input: only its pawns do, the rider and, while on foot, the soldier.
 pub fn attach_local_input(
     mut commands: Commands,
     players: Query<
-        (Entity, Option<&ControlledBy>),
+        (Entity, Option<&ControlledBy>, Has<shared::Soldier>),
         (
-            With<shared::Player>,
+            Or<(With<shared::Rider>, With<shared::Soldier>)>,
             With<Controlled>,
             Without<InputMarker<shared::PlayerInput>>,
         ),
@@ -204,12 +220,15 @@ pub fn attach_local_input(
     let Ok(client) = clients.single() else {
         return;
     };
-    for (entity, owner) in &players {
+    for (entity, owner, soldier) in &players {
         if owner.is_none_or(|owner| owner.owner == client) {
-            commands.entity(entity).insert((
-                play::LocalRider,
-                InputMarker::<shared::PlayerInput>::default(),
-            ));
+            let mut pawn = commands.entity(entity);
+            pawn.insert(InputMarker::<shared::PlayerInput>::default());
+            if soldier {
+                pawn.insert(play::LocalSoldier);
+            } else {
+                pawn.insert(play::LocalRider);
+            }
         }
     }
 }
@@ -247,7 +266,7 @@ mod tests {
             if control_first {
                 world.entity_mut(player).insert(Controlled);
             } else {
-                world.entity_mut(player).insert(shared::Player);
+                world.entity_mut(player).insert(shared::Rider);
             }
             world.run_system_once(attach_local_input).unwrap();
             assert!(
@@ -256,7 +275,7 @@ mod tests {
                     .is_none()
             );
             if control_first {
-                world.entity_mut(player).insert(shared::Player);
+                world.entity_mut(player).insert(shared::Rider);
             } else {
                 world.entity_mut(player).insert(Controlled);
             }

@@ -7,17 +7,20 @@ use std::collections::{BTreeMap, VecDeque};
 use bevy::ecs::system::RunSystemOnce;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput, NativeKey};
+use bevy::input::mouse::MouseButtonInput;
 use bevy::prelude::*;
-use cc::play::MenuState;
+use cc::play::{FirstPerson, LocalSoldier, MenuState, ShotSeen};
 use citronad_client_core as cc;
 use citronad_client_session as tc;
 use glam::Vec2;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::*;
-use shared::protocol::{ChatChannel, ChatSend, TurnBatch, TurnChannel};
+use shared::protocol::{
+    ChatChannel, ChatSend, FireShot, ShotChannel, ShotFired, TurnBatch, TurnChannel,
+};
 use shared::{
-    ActionState, Arena, ArenaSize, Life, NetParams, Player, PlayerId, PlayerInput, Pose, Profile,
-    RiderShape, SimParams, Turn,
+    ActionState, Arena, ArenaSize, Life, NetParams, PawnOf, Player, PlayerId, PlayerInput, Pose,
+    Profile, Rider, RiderShape, SimParams, Turn,
 };
 use tc::connection::{ConnectionPhase, Session};
 use tc::input::{PendingInput, TurnAckState};
@@ -139,6 +142,8 @@ impl TestClient {
         tc::add_input_and_prediction(&mut app);
         app.init_resource::<ClientTrace>();
         app.init_resource::<ArenaSeen>();
+        app.init_resource::<ShotsSeen>();
+        app.add_systems(Update, record_shots);
         app.add_systems(FixedLast, record_client_tick);
         // First in the tick, where the sim reads them.
         app.add_systems(FixedFirst, record_arena_values);
@@ -313,15 +318,18 @@ impl TestClient {
     pub fn rider_roles(&mut self) -> Vec<RiderRole> {
         let world = self.app.world_mut();
         let mut query = world.query_filtered::<(
-            &Profile,
+            &PawnOf,
             Has<Predicted>,
             Has<Controlled>,
             Has<Interpolated>,
-        ), With<Player>>();
+        ), With<Rider>>();
         let mut roles: Vec<RiderRole> = query
             .iter(world)
-            .map(|(profile, predicted, controlled, interpolated)| RiderRole {
-                name: profile.name.clone(),
+            .map(|(of, predicted, controlled, interpolated)| RiderRole {
+                name: world
+                    .get::<Profile>(of.0)
+                    .map(|profile| profile.name.clone())
+                    .unwrap_or_default(),
                 predicted,
                 controlled,
                 interpolated,
@@ -331,33 +339,37 @@ impl TestClient {
         roles
     }
 
-    /// Replicated id of the local rider, once it exists.
+    /// Replicated id of the local rider's player, once both exist.
     pub fn player_id(&mut self) -> Option<String> {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<&PlayerId, (With<Predicted>, With<Controlled>)>();
-        query.iter(world).next().map(|id| id.0.clone())
+        let mut query =
+            world.query_filtered::<&PawnOf, (With<Rider>, With<Predicted>, With<Controlled>)>();
+        let player = query.iter(world).next()?.0;
+        world.get::<PlayerId>(player).map(|id| id.0.clone())
+    }
+
+    /// Every rider this client knows, with its player's id.
+    fn rider_ids(&mut self) -> Vec<(Entity, String)> {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(Entity, &PawnOf), With<Rider>>();
+        query
+            .iter(world)
+            .filter_map(|(rider, of)| Some((rider, world.get::<PlayerId>(of.0)?.0.clone())))
+            .collect()
     }
 
     /// This client's current `Trail` corners for the rider `player_id`: the
     /// predicted value for its own rider, the interpolated one for others.
     pub fn trail_of(&mut self, player_id: &str) -> Option<shared::Trail> {
-        let world = self.app.world_mut();
-        let mut query = world.query_filtered::<(&PlayerId, &shared::Trail), With<Player>>();
-        query
-            .iter(world)
-            .find(|(id, _)| id.0 == player_id)
-            .map(|(_, trail)| trail.clone())
+        let rider = self.rider_entity(player_id)?;
+        self.app.world().get::<shared::Trail>(rider).cloned()
     }
 
     /// Riders whose `Trail` diffs reached this client but wait in Lightyear's
     /// `HistoryDiffReceiver` for a base they cannot find. Empty on a settled link.
     pub fn stuck_trail_diffs(&mut self) -> Vec<String> {
-        let world = self.app.world_mut();
-        let mut query = world.query_filtered::<(Entity, &PlayerId), With<Player>>();
-        let riders: Vec<(Entity, String)> = query
-            .iter(world)
-            .map(|(rider, id)| (rider, id.0.clone()))
-            .collect();
+        let riders = self.rider_ids();
+        let world = self.app.world();
         let Some(storage) = world.get_resource::<bevy_replicon::prelude::ReplicationStorage>()
         else {
             return Vec::new();
@@ -384,11 +396,9 @@ impl TestClient {
 
     /// This client's entity for the rider `player_id`.
     pub fn rider_entity(&mut self, player_id: &str) -> Option<Entity> {
-        let world = self.app.world_mut();
-        let mut query = world.query_filtered::<(Entity, &PlayerId), With<Player>>();
-        query
-            .iter(world)
-            .find(|(_, id)| id.0 == player_id)
+        self.rider_ids()
+            .into_iter()
+            .find(|(_, id)| id == player_id)
             .map(|(rider, _)| rider)
     }
 
@@ -612,15 +622,15 @@ impl TestClient {
             .map(|profile| (profile.color.0, profile.shape))
     }
 
-    /// Color and shape on this client's own predicted, controlled rider (the
-    /// one the renderer draws for the local player).
+    /// Color and shape of the player of this client's own predicted,
+    /// controlled rider (the one the renderer draws for the local player).
     pub fn own_look(&mut self) -> Option<(u32, RiderShape)> {
         let world = self.app.world_mut();
-        let mut query = world.query_filtered::<&Profile, (With<Predicted>, With<Controlled>)>();
-        query
-            .iter(world)
-            .next()
-            .map(|profile| (profile.color.0, profile.shape))
+        let mut query =
+            world.query_filtered::<&PawnOf, (With<Rider>, With<Predicted>, With<Controlled>)>();
+        let player = query.iter(world).next()?.0;
+        let profile = world.get::<Profile>(player)?;
+        Some((profile.color.0, profile.shape))
     }
 
     /// Cheat: put a hand-made chat message on the wire (what a modified client
@@ -631,6 +641,100 @@ impl TestClient {
         for mut sender in senders.iter_mut(world) {
             sender.send::<ChatChannel>(ChatSend { text: text.into() });
         }
+    }
+
+    /// Cheat: put a hand-made `FireShot` on the wire (what a modified client
+    /// would send, whether it stands on foot or not).
+    pub fn send_raw_fire(&mut self, aim: shared::Aim) {
+        let world = self.app.world_mut();
+        let mut senders = world.query_filtered::<&mut MessageSender<FireShot>, With<Client>>();
+        for mut sender in senders.iter_mut(world) {
+            sender.send::<ShotChannel>(FireShot { aim });
+        }
+    }
+
+    /// Hold a key down until [`TestClient::release`] (a walk key).
+    pub fn hold(&mut self, key: KeyCode) {
+        self.key_event(key, ButtonState::Pressed);
+    }
+
+    pub fn release(&mut self, key: KeyCode) {
+        self.key_event(key, ButtonState::Released);
+    }
+
+    fn key_event(&mut self, key: KeyCode, state: ButtonState) {
+        self.app.world_mut().write_message(KeyboardInput {
+            key_code: key,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+
+    /// One left click, down and up in the same frame (a soldier fires).
+    pub fn click(&mut self) {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            self.app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window: Entity::PLACEHOLDER,
+            });
+        }
+    }
+
+    /// The first-person view as the session keeps it.
+    pub fn first_person(&self) -> FirstPerson {
+        *self.app.world().resource::<FirstPerson>()
+    }
+
+    /// Turn the first-person view, as the mouse would.
+    pub fn look(&mut self, yaw: f32, pitch: f32) {
+        let mut view = self.app.world_mut().resource_mut::<FirstPerson>();
+        view.yaw = yaw;
+        view.pitch = pitch;
+    }
+
+    /// The local soldier as this client predicts it, alive or fallen.
+    pub fn own_soldier(&mut self) -> Option<(shared::Footing, shared::SoldierState)> {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(&shared::Footing, &shared::SoldierState), (
+            With<LocalSoldier>,
+            With<Predicted>,
+            With<Controlled>,
+        )>();
+        query.iter(world).next().map(|(f, s)| (*f, *s))
+    }
+
+    /// How this client classifies each soldier it knows, sorted by name.
+    pub fn soldier_roles(&mut self) -> Vec<RiderRole> {
+        let world = self.app.world_mut();
+        let mut query = world.query_filtered::<(
+            &shared::SoldierOf,
+            Has<Predicted>,
+            Has<Controlled>,
+            Has<Interpolated>,
+        ), With<shared::Soldier>>();
+        let mut roles: Vec<RiderRole> = query
+            .iter(world)
+            .map(|(of, predicted, controlled, interpolated)| RiderRole {
+                name: world
+                    .get::<Profile>(of.0)
+                    .map(|profile| profile.name.clone())
+                    .unwrap_or_default(),
+                predicted,
+                controlled,
+                interpolated,
+            })
+            .collect();
+        roles.sort_by(|a, b| a.name.cmp(&b.name));
+        roles
+    }
+
+    /// Every shot this client was told of (its tracers), oldest first.
+    pub fn shots_seen(&self) -> &[ShotFired] {
+        &self.app.world().resource::<ShotsSeen>().0
     }
 
     /// Set the performance overlay level, as F3 or Settings do (`Full`
@@ -707,6 +811,14 @@ impl TestClient {
         }
         self.app.update();
     }
+}
+
+/// The shots behind [`TestClient::shots_seen`].
+#[derive(Resource, Default)]
+struct ShotsSeen(Vec<ShotFired>);
+
+fn record_shots(mut seen: MessageReader<ShotSeen>, mut shots: ResMut<ShotsSeen>) {
+    shots.0.extend(seen.read().map(|shot| shot.0));
 }
 
 #[derive(Resource)]

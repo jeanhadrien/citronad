@@ -27,7 +27,7 @@ use lightyear::prelude::{
     NetworkTimeline, RollbackSystems, Tick, interpolation_fraction,
 };
 use shared::polyline::{arc_to_end, interpolate_trail, truncate_back};
-use shared::{Arena, Life, LifeGeneration, Player, Pose, SimParams, Trail};
+use shared::{Arena, Life, LifeGeneration, Pose, Rider, SimParams, Trail};
 
 /// Time constant of the rollback-correction catch-up (4x it is about 100 ms).
 const LAG_DECAY_SECS: f32 = 0.025;
@@ -76,8 +76,8 @@ pub enum RenderSet {
 
 // `LocalRider` alone marks mine: a predicted rider online, the human of a local
 // game (which has no `Predicted`).
-type LocalPlayer = (With<Player>, With<LocalRider>);
-type OtherPlayer = (With<Player>, Without<LocalRider>);
+type LocalPlayer = (With<Rider>, With<LocalRider>);
+type OtherPlayer = (With<Rider>, Without<LocalRider>);
 type SteppedPlayer = OtherPlayer;
 
 /// The sim trail as is, with the rider at `head` (snaps, opponents' fallback).
@@ -92,14 +92,14 @@ fn snap_rendered(rendered: &mut Rendered, trail: &Trail, head: DVec2, cap: f32) 
 /// them (one tick of visual delay, no extrapolation). Shared by the own rider
 /// and by riders a local game steps.
 #[derive(Clone, Copy)]
-struct TickLerp {
+pub(crate) struct TickLerp {
     tick_start: Vec2,
     prev: Vec2,
     curr: Vec2,
 }
 
 impl TickLerp {
-    fn at(position: Vec2) -> Self {
+    pub(crate) fn at(position: Vec2) -> Self {
         Self {
             tick_start: position,
             prev: position,
@@ -108,18 +108,18 @@ impl TickLerp {
     }
 
     /// Before a tick: where the rider stands.
-    fn begin_tick(&mut self, position: Vec2) {
+    pub(crate) fn begin_tick(&mut self, position: Vec2) {
         self.tick_start = position;
     }
 
     /// After a tick: the tick that just ran is `prev` to `position`.
-    fn end_tick(&mut self, position: Vec2) {
+    pub(crate) fn end_tick(&mut self, position: Vec2) {
         self.prev = self.tick_start;
         self.curr = position;
     }
 
     /// The head `fraction` (0 to 1) of the way through the last tick.
-    fn head(&self, fraction: f32) -> Vec2 {
+    pub(crate) fn head(&self, fraction: f32) -> Vec2 {
         self.prev.lerp(self.curr, fraction)
     }
 }
@@ -579,7 +579,7 @@ mod tests {
         let start = DVec2::new(100.0, 50.0);
         let bot = world
             .spawn((
-                Player,
+                Rider,
                 Pose::new(start, Vec2::X),
                 Trail::new(start),
                 Life::living(None),
@@ -624,7 +624,7 @@ mod tests {
         let (old, spot) = (DVec2::new(100.0, 50.0), DVec2::new(130.0, 50.0));
         let bot = world
             .spawn((
-                Player,
+                Rider,
                 Pose::new(old, Vec2::X),
                 Trail::new(old - DVec2::X * 40.0),
                 Life::living(None),

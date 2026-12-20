@@ -5,7 +5,7 @@
 
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
-use shared::{MatchPhase, MatchStatus, Player, Profile, Score, Standing, TeamId};
+use shared::{MatchPhase, MatchStatus, Pawn, Player, Profile, Score, Standing, TeamId};
 
 use super::round::PanelParams;
 use crate::shell::{OverlayLayer, ink};
@@ -148,7 +148,8 @@ fn draw_scoreboard(
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
     colors: RiderColors,
-    riders: Query<(&Profile, Option<&Standing>, Has<LocalRider>), With<Player>>,
+    players: Query<(&Profile, Option<&Standing>, Option<&Pawn>), With<Player>>,
+    local: Query<(), With<LocalRider>>,
     layers: Query<Entity, With<OverlayLayer>>,
     existing: Query<Entity, With<ScoreboardRoot>>,
     mut shown: ResMut<ScoreboardShown>,
@@ -175,15 +176,15 @@ fn draw_scoreboard(
         return;
     }
 
-    let player_rows: Vec<Row> = riders
+    let player_rows: Vec<Row> = players
         .iter()
-        .map(|(profile, standing, me)| Row {
+        .map(|(profile, standing, pawn)| Row {
             name: profile.name.clone(),
             color: colors.of(profile, standing),
             score: standing.map(|s| s.score).unwrap_or_default(),
             // No sample yet reads 0: show nothing, like the HUD.
             ping: standing.and_then(|s| s.round_trip).filter(|ms| *ms > 0),
-            me,
+            me: pawn.is_some_and(|pawn| local.contains(pawn.get())),
             team: standing.and_then(|s| s.team),
             head: false,
         })

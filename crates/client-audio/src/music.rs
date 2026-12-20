@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy_seedling::node::DiffTimestamp;
 use bevy_seedling::pool::Sampler;
 use bevy_seedling::prelude::*;
-use shared::{Arena, Drive, Life, MatchPhase, MatchStatus, Player, SimParams};
+use shared::{Arena, Drive, Life, MatchPhase, MatchStatus, Rider, SimParams};
 use tracing::info;
 
 use super::bank::{Bank, Change, Duck, Layers, Music, Sounds, States};
@@ -489,7 +489,7 @@ fn duck_levels(
     menu: Res<MenuState>,
     view: GameView,
     arena: Query<&SimParams, With<Arena>>,
-    own: Query<(&Life, &Drive), (With<Player>, With<LocalRider>)>,
+    own: Query<(&Life, &Drive), (With<Rider>, With<LocalRider>)>,
     playing: Query<(&Playing, &Sampler)>,
     mut ducks: ResMut<Ducks>,
 ) {

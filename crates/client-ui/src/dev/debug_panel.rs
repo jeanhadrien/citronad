@@ -3,11 +3,11 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
-use shared::{BotDebug, Life, Profile};
+use shared::{BotDebug, Life};
 
 use client_core::play::{
-    CameraFocus, DebugBot, DebugOverlay, GameView, LocalPlayer, MenuState, Rendered, debug_anchor,
-    goal_label, mode_name, select_debug_bot, shown_name,
+    CameraFocus, DebugBot, DebugOverlay, GameView, LocalPawn, MenuState, Rendered, RiderPlayers,
+    debug_anchor, goal_label, mode_name, select_debug_bot, shown_name,
 };
 use client_core::ui::UiCamera;
 
@@ -25,11 +25,11 @@ pub fn debug_panel_ui(
     overlay: Res<DebugOverlay>,
     view: GameView,
     menu: Res<MenuState>,
-    locals: Query<&Rendered, LocalPlayer>,
-    bots: Query<(Entity, &Rendered, &BotDebug, &Profile, &Life), DebugBot>,
+    locals: Query<&Rendered, LocalPawn>,
+    bots: Query<(Entity, &Rendered, &BotDebug, &Life), DebugBot>,
     camera: Res<CameraFocus>,
     world_camera: Query<(&Camera, &Transform), (With<Camera3d>, Without<UiCamera>)>,
-    profiles: Query<&Profile>,
+    players: RiderPlayers,
 ) {
     if !overlay.enabled || menu.open || !view.live() {
         return;
@@ -38,7 +38,7 @@ pub fn debug_panel_ui(
         return;
     };
     let goal_of = |dbg: &BotDebug| {
-        let target = dbg.goal_target.and_then(|e| profiles.get(e).ok());
+        let target = dbg.goal_target.and_then(|rider| players.profile(rider));
         goal_label(dbg.goal, dbg.phase, target.map(shown_name))
     };
     if let Ok((cam, cam_at)) = world_camera.single() {
@@ -47,7 +47,7 @@ pub fn debug_panel_ui(
             egui::Order::Background,
             "bot_goal_labels".into(),
         ));
-        for (_, rendered, dbg, _, life) in &bots {
+        for (_, rendered, dbg, life) in &bots {
             if !life.alive || !rendered.is_finite() {
                 continue;
             }
@@ -66,8 +66,8 @@ pub fn debug_panel_ui(
     let anchor = debug_anchor(&locals, *camera);
     let alive: Vec<(Entity, Vec2)> = bots
         .iter()
-        .filter(|(_, _, _, _, life)| life.alive)
-        .map(|(entity, pos, _, _, _)| (entity, pos.head))
+        .filter(|(.., life)| life.alive)
+        .map(|(entity, pos, ..)| (entity, pos.head))
         .collect();
     let selected = select_debug_bot(anchor, &alive).and_then(|e| bots.get(e).ok());
     egui::Area::new("bot_debug_panel".into())
@@ -80,12 +80,12 @@ pub fn debug_panel_ui(
                 .show(ui, |ui| {
                     ui.set_min_width(220.0);
                     ui.set_max_width(220.0);
-                    let Some((_, _, dbg, profile, _)) = selected else {
+                    let Some((bot, _, dbg, _)) = selected else {
                         ui.label(egui::RichText::new("BOT DEBUG").size(14.0).strong());
                         ui.label("no debug data");
                         return;
                     };
-                    let title = profile.name.as_str();
+                    let title = players.profile(bot).map_or("", |p| p.name.as_str());
                     ui.label(
                         egui::RichText::new(format!("BOT {title}"))
                             .size(14.0)

@@ -34,10 +34,14 @@ pub enum Meter {
     /// `FiguresSubscription` messages: one per overlay level change or
     /// reconnect, so a few per second at most even when F3 is mashed.
     FigureSubscriptions,
+    /// `FireShot` messages: a soldier fires once per press, and the game
+    /// refuses all but one per tick and any while empty or reloading; this
+    /// only bounds a flood.
+    FireShots,
 }
 
 impl Meter {
-    const COUNT: usize = 8;
+    const COUNT: usize = 9;
 
     /// The `kind` label of a refusal (`metric::BUDGET_DENIED_TOTAL`).
     fn label(self) -> &'static str {
@@ -50,6 +54,7 @@ impl Meter {
             Self::ChatMessages => "chat_messages",
             Self::LookChanges => "look_changes",
             Self::FigureSubscriptions => "figure_subscriptions",
+            Self::FireShots => "fire_shots",
         }
     }
 
@@ -61,7 +66,7 @@ impl Meter {
             | Self::RespawnRequests
             | Self::Handshake
             | Self::FigureSubscriptions => 10,
-            Self::ChatMessages | Self::LookChanges => 20,
+            Self::ChatMessages | Self::LookChanges | Self::FireShots => 20,
         }
     }
 }

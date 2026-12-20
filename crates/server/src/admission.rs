@@ -18,7 +18,7 @@ use crate::ranked::{AccountId, RankedMode, RankedState, TicketClaims, now_ms, ve
 use crate::session::SessionLease;
 use crate::stats::{label, metric};
 use crate::systems::spawn_human;
-use game::rider::Human;
+use game::player::Human;
 
 /// Human capacity, from `server.max_players` in the config file. Bots do not count against it: they
 /// are a fixed roster, so counting them would make capacity flicker as they
@@ -184,9 +184,10 @@ fn unique_name(base: &str, taken: &[String]) -> String {
 /// skipped by the first and predates the second, so the link would see that
 /// rider with default (everything visible) markers, i.e. as its own. Dropping
 /// and re-adding `ClientVisibility` re-runs lightyear's late-joiner pass over
-/// every existing rider. Nothing has been sent to the link yet, so no
+/// every existing entity. Nothing has been sent to the link yet, so no
 /// replication state is lost. Call after `ReplicationSender` is inserted and
-/// before this link's own rider is spawned (whose hooks then handle it).
+/// before this link's own player and rider are spawned (whose hooks then
+/// handle them).
 fn refresh_link_visibility(commands: &mut Commands, link: Entity) {
     commands
         .entity(link)
@@ -194,7 +195,7 @@ fn refresh_link_visibility(commands: &mut Commands, link: Entity) {
         .insert(ClientVisibility::default());
 }
 
-/// Answer each link's first hello: spawn the rider, start replicating to the
+/// Answer each link's first hello: spawn the player, start replicating to the
 /// link and confirm the final name, or reject with a reason and close the link
 /// once the refusal has had time to arrive. Links that never say hello are
 /// closed after the session timeout.
@@ -217,7 +218,7 @@ pub(crate) fn handle_hello(
         With<Connected>,
     >,
     humans: Query<(), With<Human>>,
-    names: Query<&shared::Profile>,
+    names: Query<&shared::Profile, With<shared::Player>>,
     accounts: Query<&AccountId>,
     ranked: Option<Res<RankedMode>>,
     mut nonces: Local<HashMap<String, u64>>,
@@ -291,7 +292,7 @@ pub(crate) fn handle_hello(
                     .remove::<AwaitingHello>()
                     .insert((ReplicationSender, crate::figures::LinkTraffic::new(now)));
                 refresh_link_visibility(&mut commands, link);
-                let rider = spawn_human(
+                let (player, _) = spawn_human(
                     &mut commands,
                     link,
                     remote.0,
@@ -302,7 +303,7 @@ pub(crate) fn handle_hello(
                 *admitted += 1;
                 if let Some(account) = account {
                     connected.push(account.id.clone());
-                    commands.entity(rider).insert(account);
+                    commands.entity(player).insert(account);
                 }
                 human_count += 1;
                 taken.push(name.clone());

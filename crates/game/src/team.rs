@@ -1,15 +1,15 @@
 //! Who is on which team (`docs/specs/gameplay/match.md`, TEAM rules): the
-//! world side of `shared`'s balance helpers. A rider's team is in its
+//! world side of `shared`'s balance helpers. A player's team is in its
 //! `Standing`.
 
 use bevy_ecs::prelude::*;
 use shared::{Standing, TeamId, rebalance, reshuffle, smallest_team};
 
 use crate::draws::{Draw, Draws, RiderIndex};
-use crate::rider::Riders;
+use crate::player::Players;
 
-pub(crate) fn team_of(world: &World, rider: Entity) -> Option<TeamId> {
-    world.get::<Standing>(rider)?.team
+pub(crate) fn team_of(world: &World, player: Entity) -> Option<TeamId> {
+    world.get::<Standing>(player)?.team
 }
 
 fn set_team(world: &mut World, rider: Entity, team: TeamId) {
@@ -20,12 +20,12 @@ fn set_team(world: &mut World, rider: Entity, team: TeamId) {
     }
 }
 
-/// Keep `joined` (the room's riders, oldest first) up to date and give each
-/// newcomer the smallest team (TEAM-4). Riders seen first on the same tick
-/// join in the stable rider order.
+/// Keep `joined` (the room's players, oldest first) up to date and give each
+/// newcomer the smallest team (TEAM-4). Players seen first on the same tick
+/// join in the stable player order.
 pub(crate) fn assign(world: &mut World, teams: &[TeamId], joined: &mut Vec<Entity>) {
-    let riders = Riders::of(world);
-    let ordered = riders.ordered(world);
+    let players = Players::of(world);
+    let ordered = players.ordered(world);
     joined.retain(|rider| ordered.contains(rider));
     for rider in ordered {
         if !joined.contains(&rider) {
@@ -41,7 +41,7 @@ pub(crate) fn assign(world: &mut World, teams: &[TeamId], joined: &mut Vec<Entit
 }
 
 /// The balance of a break: a new match deals everybody again (TEAM-7), else
-/// the newest riders move only as needed (TEAM-5, TEAM-6). `count` varies the
+/// the newest players move only as needed (TEAM-5, TEAM-6). `count` varies the
 /// deal from match to match.
 pub(crate) fn balance(
     world: &mut World,

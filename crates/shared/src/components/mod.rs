@@ -1,7 +1,9 @@
 pub mod arena;
 pub mod debug;
 pub mod player;
+pub mod rider;
 pub mod round;
+pub mod soldier;
 pub mod teams;
 pub mod trail;
 pub mod zone;

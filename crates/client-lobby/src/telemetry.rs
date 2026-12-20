@@ -20,7 +20,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::PrimaryWindow;
-use shared::{Life, Player};
+use shared::{Life, Rider};
 use telemetry::KeyValue;
 use telemetry::pull::{ClientExport, PullConfig};
 pub use telemetry::session_id;
@@ -464,7 +464,7 @@ fn publish_samples(
     frame: Res<FrameStats>,
     net: Res<NetStats>,
     session: Res<Session>,
-    riders: Query<&Life, (With<Player>, With<LocalRider>)>,
+    riders: Query<&Life, (With<Rider>, With<LocalRider>)>,
     window: Query<&Window, With<PrimaryWindow>>,
     adapter: Option<Res<RenderAdapterInfo>>,
     mut last: Local<Option<f64>>,

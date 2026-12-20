@@ -1005,7 +1005,7 @@ pub fn monitor_connection(
     players: Query<
         (Option<&ControlledBy>, &shared::Life),
         (
-            With<shared::Player>,
+            With<shared::Rider>,
             // Mine: `attach_local_input` (controlled, owned by this client, with its
             // input marker) ran just before this system.
             With<client_core::play::LocalRider>,
@@ -1803,7 +1803,7 @@ mod tests {
         // Everything else being ready, an unaccepted join still holds play back.
         world.spawn((shared::Arena, shared::WallSegments::default()));
         world.spawn((
-            shared::Player,
+            shared::Rider,
             shared::Life::living(Some(shared::LifeGeneration(1))),
             Controlled,
             Predicted,

@@ -1,8 +1,8 @@
 //! The game as ECS systems, for any runner (the server, and the client's
 //! local game: the tutorial and a practice match).
 //!
-//! Rules of the game that hold whoever runs it and need an ECS world: riders
-//! and their markers, seeded draws, seats, bot driving, the match and the
+//! Rules of the game that hold whoever runs it and need an ECS world: players,
+//! their riders and their markers, seeded draws, seats, bot driving, the match and the
 //! placement of humans. No transport, no replication, no `rand`, no metrics,
 //! no env vars, no wall clock outside `bevy_platform`: the runner injects them.
 //! Wasm-safe.
@@ -14,11 +14,13 @@ pub mod arena;
 pub mod bot;
 pub mod director;
 pub mod draws;
+pub mod player;
 pub mod practice;
 pub mod respawn;
 pub mod rider;
 pub mod round;
 pub mod script;
+pub mod soldier;
 mod team;
 pub mod tutorial;
 pub mod zone;
@@ -32,7 +34,7 @@ use bevy_ecs::prelude::*;
 pub use arena::spawn_arena;
 pub use director::{DeclarativeDirector, DirectorAction, ModeDirector, RoomMode, TickSnapshot};
 pub use draws::{Draw, Draws, JoinOrder, RiderIndex, draw};
-pub use rider::{Human, InitialSpawn, Respawns, Riders, Seated, retire};
+pub use player::{Human, InitialSpawn, Players, Respawns, Seated, retire};
 pub use round::{MatchEvent, MatchState, SessionTick, sim_running};
 pub use zone::{ZoneIndex, ZoneLog};
 
@@ -46,7 +48,7 @@ pub enum GameSet {
     /// Every rider's input for this tick: the runner's humans, then scripts,
     /// then bots ([`bot::BotDrive`]).
     Input,
-    /// `shared::simulate_players`; the runner puts it here. A match pauses the
+    /// `shared::simulate_riders`; the runner puts it here. A match pauses the
     /// set during a countdown ([`round::sim_running`]).
     Simulate,
     /// Whatever reads the tick's result: zones, scores, the runner's kill feed,

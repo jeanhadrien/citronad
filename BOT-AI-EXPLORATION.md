@@ -179,16 +179,292 @@ Sources: [Beyond State Machines (Socratopia)](https://www.socratopia.app/library
 [Choosing BT vs GOAP (Davide Aversa)](https://www.davideaversa.it/blog/choosing-behavior-tree-goap-planning/),
 [BT survey (ScienceDirect)](https://www.sciencedirect.com/science/article/pii/S0921889022000513).
 
-## 8. Difficulty and player experience
+## 8. Goal-directed control (orders, intent, guides)
+
+Added 2026-12-16. Research for the "orders → intent → guides" direction: how
+shipped games and papers let something outside the bot give it a goal, and
+how several goals mix without dithering. "Source says" and "Fit" are kept
+apart: the Fit column and the "Assessment" lines are our own reading, not the
+sources'. Influence maps, a1k0n, MCTS/CFR, ORCA and the BT/utility/GOAP
+overview are in §1–§7 and are not repeated.
+
+### 8.1 Fields as the guide format (cost-to-go, composable, invertible)
+
+| Technique | What the source says | Fit |
+|---|---|---|
+| **Dijkstra map** (Brogue) | Integer grid, goal cells = 0, every cell = 1 + lowest neighbour, repeat. "Roll downhill" to the goal. | The basic **Field** guide. Cheap on the coarse grid. |
+| **Weighted sum of maps** | One map per desire; a creature has a signed coefficient per desire; sum `coefficient × cell value` per direction and take the best. Negative coefficient uses the "flee" version of the same map. | Matches **Tilts**: orders set coefficients, the planner reads one summed field. |
+| **Flee map** | Plain negation sends monsters into corners. Multiply the map by about -1.2, then **rescan** it. Cells near a far-away place become attractive, so the monster runs past the threat to open space. Coefficient 1.2 sets how far a distant escape is worth it; too high and only the farthest cell matters. | Real fix for "flee/avoid that player". Needs care: see assessment. |
+| **Flow field tiles** (Supreme Commander 2) | Per-sector cost field → integration field (cost to goal, Eikonal wavefront) → flow field (direction). Many agents share one field per goal, so cost does not grow with agent count. A line-of-sight pass near the goal removes diamond artefacts. | Sharing one field per order across several bots is the useful part. The tiling is not needed on a small coarse grid. |
+
+Assessment:
+- A distance-only field is not enough for chase and trap. These are races, so
+  the useful field is **arrival-time difference** (own arrival minus target's
+  arrival), which is the Voronoi/territory field from §3 and the existing
+  "arrival field". Treat "Field" as a family: distance-to-goal, arrival margin,
+  danger, and so on.
+- Summing fields can create **local minima between goals** (two goals pull in
+  opposite directions and the bot parks between them). Brogue accepts this;
+  with cardinal turns and trails it means a bot that hovers. Mitigation is in §8.3.
+- Rescanning a flee map is a second full pass. On the coarse grid this is cheap.
+
+Sources: [Brogue "The Incredible Power of Dijkstra Maps" (RogueBasin)](https://www.roguebasin.com/index.php/The_Incredible_Power_of_Dijkstra_Maps),
+[Dijkstra Maps Visualized](http://www.roguebasin.com/index.php/Dijkstra_Maps_Visualized),
+[BeauPrime: combining maps for goal-based AI](https://blog.beauprime.com/2013/12/dijkstra-maps-and-simulating-goal-based.html),
+[Emerson, Flow Field Tiles (Game AI Pro Ch23)](https://www.gameaipro.com/GameAIPro/GameAIPro_Chapter23_Crowd_Pathfinding_and_Steering_Using_Flow_Field_Tiles.pdf).
+
+### 8.2 Orders and phases in shipped bot systems
+
+**Killzone 2/3 multiplayer bots** (closest prior art to the direction):
+- Three layers: a **commander** assigns squads and issues objectives (attack
+  area, defend area, escort, regroup); a **squad** turns objectives into
+  member orders and watches progress; the **bot** follows orders but "has
+  freedom in how". Orders go down, information goes up (completion, imminent
+  failure).
+- Each squad and bot has a **command queue**, like RTS units: a new order
+  **overwrites** the current one unless it is part of a **sequence**, which is
+  queued.
+- Planner is HTN with branches tried **in listed order**, so priority is
+  explicit and self-preservation sits first. Plans are re-run at a fixed rate
+  (bots 5 Hz, squads 2 Hz) and **replace the current plan only if the new one
+  uses a branch higher in the list**. A "continue" branch (continuation
+  conditions) keeps the current plan and prevents twitching, e.g. "attack
+  nearest" flipping between targets. When the same task is still the best, it
+  is **updated** (new cover position) rather than replanned.
+- Squad bots are told to stay inside areas the squad pathfinder gives them
+  ("restrict bots to specific areas").
+- F.E.A.R.: squad behaviours send orders that arrive at the member as a
+  **goal that competes with its own goals** by normal priority. Complex
+  manoeuvres (flanking) were not scripted; they emerged from simple squad
+  behaviours.
+
+**Quake III bots** (orders given by humans):
+- Orders: follow, accompany, help, go to / get, patrol, camp, defend/guard
+  (key area), kill, "dismissed". Many take a duration ("for 5 minutes") or
+  "forever"; without one, the bot "gets sick of it" and does its own thing.
+- A bot **ignores an order for the moment when a pressing task appears**
+  (carrying the flag overrides "accompany").
+- One **team leader** (human or bot) gives all orders, so there is no conflict
+  resolution between several commanders.
+
+**Counter-Strike bots**: radio commands (hold position, follow me, fall back,
+go). A per-bot teamwork setting (75% default) makes some bots **refuse**
+("bots can go rogue" option).
+
+**Halo 5** ("Pointer System"): a few preset "plays" (formations) on the
+d-pad, a second press cancels and returns to normal AI. Several formations
+are generic behaviours that read position and line of sight.
+
+Assessment:
+- This confirms the shape: orders are **data with a small vocabulary**, the
+  executor keeps autonomy, survival-type behaviours sit first, and phases run
+  on a **slow cadence (2–5 Hz) with a "continue" rule**.
+- Settle early: **overwrite vs queue** (Killzone: overwrite unless declared a
+  sequence), **expiry** (Quake: duration or the bot drifts away), **who may
+  command whom** (Quake: one leader), **cancel** ("dismissed" / Halo second
+  press), and **refusal or override** by survival (Quake, Counter-Strike).
+- Our "survival always gates; each goal declares how much survival it may
+  spend" is the Quake "ignore the order when pressing" rule made explicit and
+  graded. No source found describes a graded version; this part is ours.
+
+Sources: [Straatman et al., Hierarchical AI for Multiplayer Bots in Killzone 3 (Game AI Pro 3 Ch29)](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter29_Hierarchical_AI_for_Multiplayer_Bots_in_Killzone_3.pdf),
+[Verweij, hierarchically-layered MP bot system (Killzone 2 / F.E.A.R.)](https://www.guerrilla-games.com/media/News/Files/VUA07_Verweij_Hierarchically-Layered-MP-Bot_System.pdf),
+[Killzone 2 bots, GAIC09 slides](https://www.guerrilla-games.com/media/News/Files/GAIC09_Killzone2Bots_StraatmanChampandard.pdf),
+[Armstrong notes on the Killzone 2 talk](https://aarmstrong.org/notes/paris-2009/the-ai-of-killzone-2s-multiplayer-bots),
+[MrElusive, The Quake III Arena Bot](https://fabiensanglard.net/fd_proxy/quake3/The-Quake-III-Arena-Bot.pdf),
+[Quake III bot commands](https://static.classicmacdemos.com/demos/quake-iii-arena/BotCommands.htm),
+[Counter-Strike radio commands](https://counterstrike.fandom.com/wiki/Radio_Commands),
+[Cohen, Halo 5 squad commands](https://www.gamedeveloper.com/design/the-playbook-how-to-improve-squad-commands-in-halo-5-and-other-shooters-).
+Horizon Zero Dawn and a Rocket League/MOBA ping survey were not covered.
+
+### 8.3 Arbitrating several goals without dithering
+
+| Technique | Summary | Fit |
+|---|---|---|
+| **Bucketing / dual utility** | Actions sit in priority buckets with their own score; the highest bucket with any valid action always wins. Buckets can be re-scored at runtime (The Sims motives). | Fits "survival gates, then goals": survival is the top bucket by construction. |
+| **Inertia / commitment bonus** | Add weight to the running action so it stays until something is clearly better. Sims Medieval instead only decides when the action queue is empty. Utility Intelligence suggests a momentum multiplier of 1.1–1.25 on the last decision-target pair. | Needed on every blended choice (target choice, order choice). |
+| **Cooldown / runtime considerations** | A decision scores near zero until a timer ends, or after too many repeats. Also used to build sequences (each next step weighted slightly lower). | Useful for order phases. |
+| **Hysteresis in role switching** | RoboCup teams add a fixed utility to the current role, or forbid switches for a while, or only re-allocate when the play changes and keep existing roles (role-preserving). Too much hysteresis misses chances. | Same fix for "who traps whom" and phase changes. |
+| **Weighted random among near-best** | Pick randomly among actions within, say, 10% of the best. | Good for variety, but breaks reproducibility unless seeded; see Determinism rule. |
+
+Source warnings, worth keeping: commitment bonuses and weights "do not
+eliminate the possibility of two decisions oscillating, they simply shift
+where the scores land" (Game AI Pro 3 Ch13). The suggested fix is to add a
+consideration that separates the two, or reshape the curves, and to test with
+sliders.
+
+Assessment:
+- A two-level structure fits best: **priority buckets for coarse choices**
+  (survive, then active order, then default style) and **blended weights only
+  inside a bucket**. The existing "fight terms choose among lines near the best
+  survival score" already is a bucket; the new layer extends it.
+- Put inertia on **phase and target choices** (slow cadence), not on the
+  per-tick maneuver scoring, where it would blunt reactions.
+- Mixed fields from several orders are the dithering risk (§8.1). Prefer: one
+  **primary** order drives the Field; others contribute **Tilts** or a
+  **Region** constraint.
+
+Sources: [Game AI Pro Ch9, An Introduction to Utility Theory](http://www.gameaipro.com/GameAIPro/GameAIPro_Chapter09_An_Introduction_to_Utility_Theory.pdf),
+[Game AI Pro 3 Ch13, Choosing Effective Utility-Based Considerations](http://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter13_Choosing_Effective_Utility-Based_Considerations.pdf),
+[Utility Intelligence (Unity) tips](https://uintel-go.utilityworlds.com/Documentation/TipsAndTricks/Decisions/),
+[Gerkey & Mataric, role allocation in RoboCup](https://ai.stanford.edu/~gerkey/research/final_papers/robocup03.pdf),
+[McMillen & Veloso, role-preserving allocation](http://www.cs.cmu.edu/~mmv/papers/06dars-colin.pdf),
+[Multi-agent role allocation survey (Gerkey/Parker context)](http://www.cs.ucf.edu/~ecl/papers/1004.jaamas.pdf).
+
+### 8.4 Trapping and enclosure in trail games
+
+- **Territory games (paper.io, splix.io), Mini AI Cup 4 "Paper IO"
+  write-ups.** The strong bots plan a route and check it against a
+  **time map**: for each cell, the earliest tick an opponent can reach it.
+  A route is safe if, at every cell of the own trail, our arrival time is
+  earlier than the opponent's. The second-place write-up builds random safe
+  routes under this constraint (bias 0.9 to go straight, left and right equal),
+  simulates and scores them. The other write-up scores each route as points
+  per tick plus a **risk** (ticks missing to finish before an opponent can
+  cut the tail). Its author notes the first version "went mad" when every
+  path was dangerous because all dangerous paths scored equally bad; graded
+  risk fixed it. Misjudging the opponent's tail length or speed was a common
+  cause of death.
+- **Tron bots beyond a1k0n.** crAB (2010 Google AI contest): alpha-beta with
+  iterative deepening, transposition table, bitboards, Voronoi territory and a
+  tree of 2-connected chambers; when players are separated it stops modelling
+  the opponent. Other entries combine Voronoi margin with trap flags (own
+  next cell with one exit, opponent with one exit and small flood). A common
+  trapping idea is to **reach an articulation point first** when it splits
+  the board in your favour. A Waterloo-challenge write-up shows the failure:
+  chasing aggressively lets the opponent close you off first.
+- **Curve Fever / Achtung**: only minimax-style academic projects found; no
+  useful trapping write-up.
+
+Assessment:
+- The time map is the "arrival field" already in the strategic layer. It
+  gives a **reach-avoid test for a Route**: a route is allowed only while our
+  arrival time at each cell beats the target's, with a margin in ticks. That
+  margin is a natural unit for "how much survival this goal may spend".
+- Use **graded risk** (ticks of margin), not a binary gate; one bad branch
+  should not make all options equal.
+- A "trap that player" intent is: Target stance + arrival-margin Field + an
+  articulation or cut-point **Region** on the route; abort when our margin
+  drops or when the target's reachable area is no longer shrinking.
+- Licensing: janzert's crAB and the Mini AI Cup repos are public code of
+  unverified licence. Read the ideas only.
+
+Sources: [spaceorc, Mini AI Cup 2019 Paper IO (time map, safe paths)](https://github.com/spaceorc/aicup2019-paperio),
+[volk1674, Paper IO strategy (score and risk)](https://github.com/volk1674/paperio),
+[splix.io multiplayer AI (heuristic bot knobs)](https://github.com/Kacper-Pietkun/splix.io-multiplayer-AI),
+[Janzert, Tron crAB](https://janzert.com/tron/),
+[Macuyiko, Tron minimax and articulation points](https://blog.macuyiko.com/post/2010/the-university-of-waterloo-cs-club-tron-challenge-and-some-minimax-in-general-part-2.html),
+[a1k0n tronbot, cut-off search in `MyTronBot.cc`](https://github.com/a1k0n/tronbot/blob/master/cpp/MyTronBot.cc).
+
+### 8.5 Interception, pursuit, and area defense
+
+| Technique | What the source says | Fit |
+|---|---|---|
+| **Reynolds pursuit / offset pursuit / interpose** | Pursuit seeks the quarry's predicted position (linear predictor, `T = D·c`, `T` near 0 when aligned in front). Offset pursuit aims at a point at radius `R` from the predicted position. Interpose aims between two moving characters. | Cheap target-point generators for a **Target** stance; predictor must respect cardinal turns and trails. |
+| **Dominance region** (differential games) | The set of points a player reaches before every other, regardless of their best play. Voronoi cell when speeds are equal, Apollonius circle for unequal speeds. | This **is** our arrival field. Equal speeds make the Voronoi cell the right one. |
+| **Voronoi pursuit strategies** | Area-based: move to minimise the evader's Voronoi cell. Point-based: move toward a chosen point inside the evader's dominance region (farthest from it, or closest to the goal). Relay: hand off by who dominates. | Direct recipes for "trap" (shrink target's cell) and "intercept" (go to a point in its region). |
+| **Target guarding / reach-avoid** | Defenders keep the intruder's dominant set disjoint from the target region; fixed defenders yield a barrier line beyond which capture is guaranteed. Pursuers faster than the evader give a provable guarantee. | **Region hold/deny**: keep arrival margin positive on the protected cells. No speed advantage here, so no guarantee, only a good heuristic. |
+| **Cops and robbers** | Cop number is 2 for solid grids and at most 3 for planar graphs; one cop can guard an isometric path. | Low fit: alternating moves, no trails, no walls that grow. Skip, apart from "guard a shortest path". |
+
+Assessment:
+- These results assume simple motion (free heading). Cardinal turns with a
+  cooldown and fixed speed break the clean guarantees; keep the **ideas**
+  (dominance region, shrink the opponent's cell, aim at a point in its region)
+  and validate them in the lab.
+- Region defense with equal speed and no guarantee means "hold" must be a soft
+  Tilt plus a margin check, not a promise. Expect a skilled attacker to beat it.
+
+Sources: [Reynolds, Steering Behaviors (GDC 1999)](https://www.red3d.com/cwr/papers/1999/gdc99steer.pdf),
+[Yan et al., Multiplayer reach-avoid games review](https://www.frontiersin.org/journals/control-engineering/articles/10.3389/fcteg.2022.1093186/full),
+[Moll et al., multi-pursuer single-evader (Voronoi)](https://link.springer.com/article/10.1007/s10846-018-0963-9),
+[Fu & Liu, guarding a territory (dominant region)](https://doi.org/10.1109/tmech.2020.2996901),
+[Bonato, What is... Cop Number](https://doi.org/10.1090/noti885),
+[Akhtar et al., cops and robber on grids](https://digitalcommons.isical.ac.in/journal-articles/4684/).
+
+### 8.6 Directors and who issues orders
+
+- **L4D AI Director** does not give orders to bots. It places and times
+  threats from a **crude per-player intensity value** (rises on damage and
+  nearby kills, decays over time, does not decay while engaged) through four
+  states: build up, sustain peak (3–5 s), peak fade, relax (30–45 s). Valve
+  states "algorithm adjusts pacing, not difficulty". Spawn points use a "flow
+  distance" along a path, e.g. 75% of mobs from behind.
+- Valve's survivor bots show the **trust rules** a teammate bot needs: they
+  prioritise human teammates, cannot hurt allies, and are teleported back near
+  the team when out of place and unseen.
+- Quake III and Counter-Strike (§8.2) are the player-to-bot command prior art.
+
+Assessment:
+- A server director for Citronad fits the same pattern: it **issues orders at
+  a throttled rate** from an intensity estimate (for example, repeated
+  deaths of a human lowers pressure for a while) and never changes sim rules.
+- Human teammates need a tiny vocabulary with **explicit cancel and expiry**;
+  the single-leader rule avoids conflicting commanders.
+- No source found on ping systems in MOBAs or Rocket League. Not covered.
+
+Sources: [Booth, The AI Systems of Left 4 Dead](https://cdn.fastly.steamstatic.com/apps/valve/2009/ai_systems_of_l4d_mike_booth.pdf),
+[Serviss, The Discomfort Zone](https://www.gamedeveloper.com/design/the-discomfort-zone-the-hidden-potential-of-valve-s-ai-director).
+
+### 8.7 Coordinating several bots
+
+- **Optimal assignment.** Role allocation is an assignment problem. The
+  Hungarian method is `O(n^3)` and fast enough for RoboCup (n ≤ 11); greedy
+  can be as bad as half of optimal in the worst case. Players still
+  oscillate when utilities are close: fixes are a bonus for keeping the
+  current role, a minimum time between switches, and re-allocating only when
+  the "play" changes, keeping existing role holders.
+- **Squad bookkeeping** (Killzone): squads are balanced, formed by proximity
+  to the objective, and persist after the objective, then bots return to
+  autonomous behaviour.
+- **Pincers**: F.E.A.R. found that flanking can **emerge** from simple squad
+  behaviours when one member happens to end up in a flanking position,
+  instead of being scripted.
+
+Assessment (ours, no direct source on lightcycle pincers or on dog-piling):
+- Anti-dogpile is an assignment with a **cap of one or two chasers per
+  target**, solved on arrival margin, with the RoboCup stickiness bonus. A
+  small Hungarian on at most 8 riders is cheap, run at order cadence.
+- A pincer is two orders sharing a Target, with different Route or Region
+  slots (cut-off point ahead, pursuer behind). Keep it explicit; emergence is
+  hard to tune and to test in the lab.
+
+Sources: [Gerkey & Mataric, RoboCup role allocation](https://ai.stanford.edu/~gerkey/research/final_papers/robocup03.pdf),
+[McMillen & Veloso](http://www.cs.cmu.edu/~mmv/papers/06dars-colin.pdf),
+[CS Freiburg role hysteresis](https://gki.informatik.uni-freiburg.de/papers/weigel-et-al-ieee-tra-02.pdf),
+[Verweij, F.E.A.R. squads](https://www.guerrilla-games.com/media/News/Files/VUA07_Verweij_Hierarchically-Layered-MP-Bot_System.pdf).
+
+### 8.8 Synthesis for the orders → intent → guides direction
+
+1. **Field = a family.** Distance, arrival-margin and danger fields, summed
+   with signed coefficients (Brogue). Flee needs the rescan trick, not plain
+   negation.
+2. **Route and Region are validated by the arrival field**, using ticks of
+   margin; the same number is the survival budget of a goal.
+3. **One primary order per bot** drives the Field; others only tilt or
+   constrain. Priority buckets for coarse choices, blending inside a bucket.
+4. **Intent runs at 2–5 Hz** with a continue rule, plan-update-in-place and
+   inertia on phase and target choice.
+5. **Orders carry expiry, cancel and a defined overwrite rule**; survival can
+   override and the bot reports completion or failure upward.
+6. **Allocation is a small assignment problem** with stickiness.
+7. **Not covered or unverified:** tracing a drawn shape with cardinal turns
+   (no prior art found; treat as new design), a graded "survival spend" in
+   any shipped game, Horizon Zero Dawn, ping systems.
+
+Execution difficulty (below, §9) applies to all of this: it limits what the
+planner and the Intent can do, not what an order says.
+
+## 9. Difficulty and player experience
 
 - **DDA / flow** — adjust to keep the player between boredom and frustration ([Zohaib review](https://doi.org/10.1155/2018/5681652), [Hunicke 2005](https://doi.org/10.1145/1178477.1178573), [Flow in Games](https://www.jenovachen.com/flowingames/Flow_in_games_final.pdf)).
 - **Tune policy, not physics.** Prefer planning horizon, reaction delay, mistake probability, target greediness, strategy mix — visible knobs. Hidden speed/resource handicaps read as cheating.
 - **Perception of AI** ([Game AI Pro 3 Ch1/Ch4](https://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter04_Player_Perception_of_AI_Opponents.pdf)) and **deliberate reaction time** ([Game AI Pro 2 Ch5](https://www.gameaipro.com/GameAIPro2/GameAIPro2_Chapter05_Agent_Reaction_Time_How_Fast_Should_An_AI_React.pdf)); L4D AI Director for pacing.
 - **Personalities** — map `CUT_OFF/BOX_IN/SPEED_DEMON/TRAPPER` to legible styles with graded skill.
 - **Rubber-banding** already exists mechanically (rubber + slide boost); prefer it to hidden bot buffs.
+- **Intentional mistakes** (Lidén, Game AI Pro 1 Ch1.4): make errors plausible and visible. Warn before attacking, "miss the first time", design a few vulnerabilities in, and **tell the player what the AI is doing** because players miss complex behaviour. For goal bots this suggests a visible intent label (nametag or cue) for orders such as "hunting X", and imprecise **execution** (late turn, wide margin) rather than a dumber goal. [Lidén](https://citeseerx.ist.psu.edu/viewdoc/summary?doi=10.1.1.84.8206). See §8 for goal control.
 - The game is lethal and >2-player zero-sum: one weak bot gets farmed. Grade difficulty across bots, and let the player survive longer rather than handing them free kills.
 
-## 9. Time-budget and anytime engineering (critical)
+## 10. Time-budget and anytime engineering (critical)
 
 Total fixed timestep is 8.33 ms, shared with the deterministic sim. Assume
 **~0.5–1.5 ms/bot** for 3+ bots.
@@ -208,7 +484,7 @@ Sources: [Anytime algorithm](https://en.wikipedia.org/wiki/Anytime_algorithm),
 [Game AI Pro Ch14 LOD Trader](https://www.gameaipro.com/GameAIPro/GameAIPro_Chapter14_Phenomenal_AI_Level-of-Detail_Control_with_the_LOD_Trader.pdf),
 [Game AI Pro 3 Ch34 1000 NPCs](https://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter34_1000_NPCs_at_60_FPS.pdf).
 
-## 10. Rust / Bevy ecosystem
+## 11. Rust / Bevy ecosystem
 
 | Crate | Use |
 |---|---|
@@ -222,7 +498,7 @@ Sources: [Anytime algorithm](https://en.wikipedia.org/wiki/Anytime_algorithm),
 
 Experimental Bevy AI crates (`bevy_behavior`, `bevy_thinker`) are new — treat cautiously.
 
-## 11. Candidate roadmap (synthesis)
+## 12. Candidate roadmap (synthesis)
 
 Ordered by leverage/cost. Effort is relative to the current Rust code (S/M/L).
 
@@ -236,13 +512,14 @@ Ordered by leverage/cost. Effort is relative to the current Rust code (S/M/L).
 | 6 | **Macro-action planning + shallow α-β/MCTS** | Real look-ahead beyond 4 ticks | M–L | #5 |
 | 7 | **Regret-matching strategy mix + opponent modelling** | Cheap adaptation; exploits predictable opponents | S–M | #1 |
 | 8 | **Difficulty tiers & personalities** (policy knobs: horizon, reaction delay, mistake prob, strategy mix) | Player-facing value; no hidden handicaps | M | #1/#6 |
-| 9 | **Optional: ORCA anticipatory avoidance** | Better head-on/pairwise avoidance | M | Project onto 3 actions |
-| 10 | **Optional: learned hard bot** (self-play league, ship via `tract`) | Ceiling-raising, research track | L | Offline training infra |
+| 9 | **Goal layer: orders → intent → guides** (§8) | Lets scenes, directors and teammates direct bots; reuses arrival field and survival gating | L | #3/#4 (arrival field, fields), #5; start with Target + Region guides, then Route |
+| 10 | **Optional: ORCA anticipatory avoidance** | Better head-on/pairwise avoidance | M | Project onto 3 actions |
+| 11 | **Optional: learned hard bot** (self-play league, ship via `tract`) | Ceiling-raising, research track | L | Offline training infra |
 
-Suggested first slice: **#1 + #5 + #4**, then **#2/#3**, then **#8**. That gives a
+Suggested first slice: **#1 + #5 + #4**, then **#2/#3**, then **#8**, then **#9** (suggested order inside it: one Target-stance order validated by arrival margin, then Region, then Route; the Route guide has the least prior art). That gives a
 solid, cheap, tunable bot before any search or learning.
 
-## 12. Caveats
+## 13. Caveats
 
 - Online cost estimates are order-of-magnitude, not benchmarks; profile in
   `--release` before committing to MCTS/RHEA.
@@ -253,5 +530,6 @@ solid, cheap, tunable bot before any search or learning.
   invalidates some assumptions (non-stationarity, infinite state space).
 - No technique here requires touching player-visible physics; keep bots
   server-only and input-emitting.
+- Goal-control research (§8) is mostly from FPS squads and robotics; the pursuit and reach-avoid guarantees assume free heading and a speed edge, which riders do not have. Use them as ideas, validate in the lab. No shipped example of a graded "survival spend" or of tracing a shape with cardinal turns was found.
 - Licensing: Armagetron (GPL-2.0-or-later) and a1k0n's MIT bot are references for
   behavior/architecture; this repo is Apache-2.0 — reimplement, don't copy source.

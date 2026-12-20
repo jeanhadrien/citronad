@@ -18,7 +18,7 @@ use lightyear::prelude::*;
 
 use crate::admission::AwaitingHello;
 use crate::figures::LinkTraffic;
-use game::rider::Human;
+use game::player::Human;
 
 /// Every metric name the server emits (Lightyear's own `transport/*`,
 /// `channel/*` and `packets/*` aside). All start with `server.`, so a
@@ -510,7 +510,7 @@ pub fn update_stats(
     mut stats: ResMut<ServerStats>,
     humans: Query<&ControlledBy, (With<Human>, With<shared::Player>)>,
     bots: Query<(), (With<game::bot::BotBrain>, With<shared::Player>)>,
-    trails: Query<(&shared::Trail, &shared::Life), With<shared::Player>>,
+    trails: Query<(&shared::Trail, &shared::Life), With<shared::Rider>>,
     mut links: Query<
         (
             Entity,
@@ -835,12 +835,12 @@ mod tests {
         app.init_resource::<ServerStats>();
         app.add_systems(Update, update_stats);
         app.world_mut().spawn((
-            shared::Player,
+            shared::Rider,
             shared::Life::living(None),
             shared::Trail(vec![bevy::math::DVec2::ZERO; 12]),
         ));
         app.world_mut().spawn((
-            shared::Player,
+            shared::Rider,
             shared::Life::unplaced(None),
             shared::Trail(vec![bevy::math::DVec2::ZERO; 99]),
         ));

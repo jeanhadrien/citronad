@@ -5,7 +5,7 @@
 
 use bevy_ecs::entity::Entity;
 
-use crate::{DeathCause, DeathRecord, RoundCall, Score, Side, TeamId, ZoneEvent, ZoneOwner};
+use crate::{DeathRecord, RoundCall, Score, Side, TeamId, ZoneEvent, ZoneOwner};
 
 /// What a rule waits for. A zone trigger names a zone by its index in the
 /// room's list, `None` for any.
@@ -417,7 +417,7 @@ pub fn evaluate(rules: &ModeRules, state: &mut ModeState, facts: &TickFacts) -> 
         if rules.scoring.death != 0 {
             eval.add_points(victim, rules.scoring.death);
         }
-        let DeathCause::Trail(killer) = death.cause else {
+        let Some(killer) = death.cause.killer() else {
             continue;
         };
         if killer == death.victim {
@@ -492,6 +492,7 @@ pub fn evaluate(rules: &ModeRules, state: &mut ModeState, facts: &TickFacts) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DeathCause;
 
     fn id(n: u32) -> Entity {
         Entity::from_raw_u32(n).unwrap()

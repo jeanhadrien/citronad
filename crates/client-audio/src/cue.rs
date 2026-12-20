@@ -5,15 +5,15 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use game::tutorial::{Phase, TutorialStatus};
 use shared::protocol::KillCause;
-use shared::{Arena, Drive, Life, MatchPhase, MatchStatus, Player, Profile, SimParams, SpeedMult};
+use shared::{Arena, Drive, Life, MatchPhase, MatchStatus, Player, Rider, SimParams, SpeedMult};
 
 use super::bank::{Bank, Music, Tiers};
 use super::music::MusicDirector;
 use super::{AudioSet, AudioSettings, Bus, Fader};
 use client_core::play::{
     ChatReceived, ConnectionPhase, FogVisibility, GameView, KillNotice, LocalRider, MenuScreen,
-    MenuState, PlayThresholds, Rendered, RespawnRefused, SessionSnapshot, SpectatorView,
-    TurnPlayed, TutorialView, UiSound, room_physics, rubber_fraction,
+    MenuState, PlayThresholds, Rendered, RespawnRefused, RiderPlayers, SessionSnapshot,
+    SpectatorView, TurnPlayed, TutorialView, UiSound, room_physics, rubber_fraction,
 };
 use client_core::settings::RebindState;
 
@@ -331,7 +331,8 @@ fn match_cues(
     bank: Res<Bank>,
     tutorial: TutorialView,
     status: Query<&MatchStatus>,
-    riders: Query<(&Life, Option<&Profile>, Has<LocalRider>), With<Player>>,
+    riders: Query<(Entity, &Life, Has<LocalRider>), With<Rider>>,
+    players: RiderPlayers,
     mut edges: Local<MatchEdges>,
     mut director: ResMut<MusicDirector>,
     mut cues: MessageWriter<Cue>,
@@ -344,9 +345,9 @@ fn match_cues(
     let name = riders
         .iter()
         .find(|(.., own)| *own)
-        .and_then(|(_, profile, _)| profile)
+        .and_then(|(rider, ..)| players.profile(rider))
         .map(|p| p.name.as_str());
-    let alive = riders.iter().filter(|(life, ..)| life.alive).count();
+    let alive = riders.iter().filter(|(_, life, _)| life.alive).count();
     let music = &bank.music;
     for sfx in edges.step(status, name, alive, music) {
         let mut pitch = 1.0;
@@ -450,7 +451,8 @@ fn life_cues(
     fog: Option<Res<FogVisibility>>,
     status: Query<&MatchStatus>,
     mut notices: MessageReader<KillNotice>,
-    riders: Query<(Entity, &Rendered, &Life, Option<&Profile>, Has<LocalRider>), With<Player>>,
+    riders: Query<(Entity, &Rendered, &Life, Has<LocalRider>), With<Rider>>,
+    players: RiderPlayers,
     mut lives: Local<LifeEdges>,
     mut own: Local<OwnDerez>,
     mut victims: Local<Vec<(String, f64)>>,
@@ -469,7 +471,8 @@ fn life_cues(
         .single()
         .is_ok_and(|s| !matches!(s.phase, MatchPhase::Free | MatchPhase::Playing));
     let mut own_edge = None;
-    for (rider, rendered, life, profile, mine) in &riders {
+    for (rider, rendered, life, mine) in &riders {
+        let profile = players.profile(rider);
         let fresh = !lives.0.contains_key(&rider)
             && shared::polyline::length(&rendered.trail) < thresholds.fresh_spawn_trail;
         let mut edge = lives.step(rider, *life, fresh);
@@ -520,7 +523,7 @@ fn tier(level: usize, speed: f32, tiers: &Tiers) -> usize {
 /// The own rider whooshes when its speed passes a tier upward.
 fn tier_cues(
     bank: Res<Bank>,
-    own: Query<(Entity, &SpeedMult, &Life), (With<Player>, With<LocalRider>)>,
+    own: Query<(Entity, &SpeedMult, &Life), (With<Rider>, With<LocalRider>)>,
     mut was: Local<Option<(Entity, usize)>>,
     mut cues: MessageWriter<Cue>,
 ) {
@@ -560,7 +563,7 @@ fn alarm_cues(
     thresholds: Res<PlayThresholds>,
     view: GameView,
     arena: Query<&SimParams, With<Arena>>,
-    own: Query<(&Drive, &Life), (With<Player>, With<LocalRider>)>,
+    own: Query<(&Drive, &Life), (With<Rider>, With<LocalRider>)>,
     mut next: Local<f64>,
     mut cues: MessageWriter<Cue>,
 ) {
@@ -637,7 +640,8 @@ fn semitones(n: i32) -> f32 {
 fn kill_cues(
     mut notices: MessageReader<KillNotice>,
     bank: Res<Bank>,
-    own: Query<(&Profile, &Life), With<LocalRider>>,
+    own: Query<(Entity, &Life), (With<Rider>, With<LocalRider>)>,
+    players: RiderPlayers,
     mut streak: Local<usize>,
     mut cues: MessageWriter<Cue>,
 ) {
@@ -645,12 +649,13 @@ fn kill_cues(
     if own.is_none_or(|(_, life)| !life.alive) {
         *streak = 0;
     }
+    let me = own.and_then(|(rider, _)| players.profile(rider));
     for KillNotice(line) in notices.read() {
         cues.write(Cue::play(Sfx::Feed));
         let KillCause::Trail { killer, .. } = &line.cause else {
             continue;
         };
-        if own.is_some_and(|(me, _)| &me.name == killer) {
+        if me.is_some_and(|me| &me.name == killer) {
             let scale = &bank.music.kill_scale;
             let step = scale.get((*streak).min(scale.len().saturating_sub(1)));
             *streak += 1;
@@ -711,11 +716,11 @@ fn chat_cues(mut received: MessageReader<ChatReceived>, mut cues: MessageWriter<
     }
 }
 
-/// Seconds after a session starts in which arriving riders are not "joins":
-/// the room's riders all appear then.
+/// Seconds after a session starts in which arriving players are not "joins":
+/// the room's players all appear then.
 const JOIN_QUIET_SECS: f64 = 2.0;
 
-/// Online session edges (connected, lost) and riders joining or leaving it.
+/// Online session edges (connected, lost) and players joining or leaving it.
 fn session_cues(
     session: Res<SessionSnapshot>,
     time: Res<Time<Real>>,
@@ -807,8 +812,8 @@ fn tutorial_cues(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::LifeGeneration;
     use shared::protocol::KillLine;
+    use shared::{LifeGeneration, PawnOf, Profile};
 
     const FRAME: f64 = 1.0 / 60.0;
 
@@ -978,18 +983,16 @@ mod tests {
             .world_mut()
             .spawn(status(1, MatchPhase::Playing, 30, None))
             .id();
-        let rider = |name: &str| {
-            (
-                Player,
-                racing(Vec2::ZERO),
-                Life::living(None),
-                Profile::named(name),
-            )
+        let mut rider = |name: &str| {
+            let world = app.world_mut();
+            let player = world.spawn((Player, Profile::named(name))).id();
+            let pawn = (Rider, PawnOf(player), racing(Vec2::ZERO));
+            world.spawn((pawn, Life::living(None))).id()
         };
-        let own = (rider("me"), LocalRider);
-        let own = app.world_mut().spawn(own).id();
-        let crasher = app.world_mut().spawn(rider("ann")).id();
-        let survivor = app.world_mut().spawn(rider("bob")).id();
+        let own = rider("me");
+        let crasher = rider("ann");
+        let survivor = rider("bob");
+        app.world_mut().entity_mut(own).insert(LocalRider);
         assert_eq!(drain(&mut app), []);
 
         // One server tick: ann crashes, the round ends, you and bob are retired.
@@ -1019,13 +1022,13 @@ mod tests {
         let mut app = life_app();
         let other_head = Vec2::new(300.0, -40.0);
         let own = (
-            Player,
+            Rider,
             LocalRider,
             racing(Vec2::ZERO),
             Life::living(Some(LifeGeneration(1))),
         );
         let own = app.world_mut().spawn(own).id();
-        let other = (Player, racing(other_head), Life::living(None));
+        let other = (Rider, racing(other_head), Life::living(None));
         let other = app.world_mut().spawn(other).id();
         app.update();
         for rider in [own, other] {
@@ -1055,8 +1058,9 @@ mod tests {
             .add_message::<KillNotice>()
             .add_message::<Cue>()
             .add_systems(Update, kill_cues);
+        let me = app.world_mut().spawn((Player, Profile::named("me"))).id();
         app.world_mut()
-            .spawn((LocalRider, Profile::named("me"), Life::living(None)));
+            .spawn((Rider, PawnOf(me), LocalRider, Life::living(None)));
         app
     }
 

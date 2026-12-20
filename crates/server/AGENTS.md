@@ -24,7 +24,8 @@ match, seat bots, announce to the lobby, report ranked results.
 - `lib.rs` — `new_app` (its runner wakes once per fixed tick, `run_per_tick`) and `add_game`, the one way to build a server (`main.rs` and `embedded`); `add_core` places each system in a `game::GameSet`.
 - `main.rs` — telemetry, logging, env, announcer, web, ranked, signals.
 - `admission`, `session`, `turns` (sequenced commands, acks; timing from the Arena's `NetParams`), `budget` (per-link abuse limits).
-- `replicate` — observers adding the network to what `game` spawns (keyed on `Seated`, never on the absence of `Human`; the status entity and zones) and the per-link visibility filters of a rider's components (`Drive` owner only; `Grinding`/`Braking`/`SpeedMult` everyone but the owner).
+- `replicate` — observers adding the network to what `game` spawns (keyed on `Seated` players and their riders, never on the absence of `Human`; the status entity and zones) and the per-link visibility filters of a rider's components (`Drive` owner only; `Grinding`/`Braking`/`SpeedMult` everyone but the owner). A soldier is predicted by its owner, interpolated for the rest.
+- `shots` — a soldier's `FireShot` into the sim's `ShotOrders` (none during a countdown), and the sim's `ShotLog` out as `ShotFired`.
 - `systems` — connect/disconnect, arena, the respawn queue. `game` — match counters only.
 - `config` — the server config file: game tables through `scene::room::GameConfig`, the server's own tables (`[server]`, `[session]`, `[net]`, `[fog]`) from the rest. `config/official.toml` is embedded; `local.toml` (`just play`) and `dev-cloud.toml` (`just dev-cloud`) are local.
 - `tuning` — live tuning of a room (physics, arena, net, rules, fog), applied at a break. `roster` — roster swap at a break, `roster_changes`.
@@ -50,6 +51,9 @@ match, seat bots, announce to the lobby, report ranked results.
   Replicon still authorizes every connected link (Lightyear's `AuthMethod::None`),
   so unadmitted links receive empty per-tick mutate heartbeats (no world state);
   clients must wait for replicon `ClientState::Disconnected` before re-dialling.
+- **A human's two entities:** the player and its rider both carry
+  `ControlledBy` (the link's seat, its disconnect lifetime); only the rider is
+  predicted and takes input. Despawning the player despawns its rider.
 - **Native turns:** Lightyear repeats a human's last native input when none
   arrived; the server overwrites every human's turn each tick (turns come only
   from `TurnCommand`s). The brake keeps the repeat.

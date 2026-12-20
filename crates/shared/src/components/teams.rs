@@ -41,7 +41,8 @@ pub struct TeamInfo {
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct Teams(pub Vec<TeamInfo>);
 
-/// Who can win, own or score: a rider on its own, or a team.
+/// Who can win, own or score: a rider on its own (named by its player
+/// entity), or a team.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Rider(Entity),

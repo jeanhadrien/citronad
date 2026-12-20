@@ -15,12 +15,12 @@ use serde::{Deserialize, Serialize};
 /// [`SIM_CONSTANTS`] need no bump: they change [`PROTOCOL_ID`] by themselves.
 ///
 /// Physics/simulation *logic* changes (grind rules, collision, rubber, turn
-/// handling, anything in `simulate_players`) are NOT captured by the constant
+/// handling, anything in `simulate_riders`) are NOT captured by the constant
 /// fingerprint and REQUIRE a manual bump here: otherwise mixed builds connect
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -85,6 +85,14 @@ sim_constants! {
     BRAKE_DECEL_PER_SEC: f32,
     BRAKE_DRAIN_PER_SEC: f32,
     BRAKE_REFILL_PER_SEC: f32,
+    WALK_SPEED: f32,
+    RELOAD_DURATION_SECS: f32,
+    SOLDIER_RADIUS: f32,
+    RIDER_RADIUS: f32,
+    TRAIL_HEIGHT: f32,
+    RIDER_HEIGHT: f32,
+    SOLDIER_HEIGHT: f32,
+    EYE_HEIGHT: f32,
     TURN_LATE_WINDOW_TICKS: u32,
     TURN_MAX_LEAD_TICKS: i32,
     TURN_QUEUE_CAP: usize,
@@ -148,7 +156,7 @@ pub const MAX_NAME_CHARS: usize = 16;
 pub const DEFAULT_NAME: &str = "Player";
 
 /// First message of every session (client -> server): who is joining, on which
-/// protocol. The server only spawns a rider after accepting it.
+/// protocol. The server only spawns a player after accepting it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionHello {
     /// The sender's [`session_protocol_id`]: [`PROTOCOL_ID`] at the default rate.
@@ -330,13 +338,38 @@ pub struct ChatLine {
     pub color: u32,
 }
 
-/// What a rider died against, with the killer's name and color (packed RGB)
-/// when another rider's trail did it.
+/// What a pawn died of, with the killer's name and color (packed RGB) when
+/// another player did it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KillCause {
     Wall,
     OwnTrail,
-    Trail { killer: String, color: u32 },
+    Trail {
+        killer: String,
+        color: u32,
+    },
+    /// A soldier's shot.
+    Shot {
+        killer: String,
+        color: u32,
+    },
+    /// A soldier under a rider's head.
+    Splat {
+        killer: String,
+        color: u32,
+    },
+}
+
+impl KillCause {
+    /// The killer's name, when another player did it.
+    pub fn killer(&self) -> Option<&str> {
+        match self {
+            Self::Wall | Self::OwnTrail => None,
+            Self::Trail { killer, .. } | Self::Shot { killer, .. } | Self::Splat { killer, .. } => {
+                Some(killer)
+            }
+        }
+    }
 }
 
 /// Server -> every admitted client: `victim` (a display name, with its packed
@@ -365,6 +398,14 @@ impl KillLine {
                 let (killer, color) = names(killer)?;
                 KillCause::Trail { killer, color }
             }
+            DeathCause::Shot(killer) => {
+                let (killer, color) = names(killer)?;
+                KillCause::Shot { killer, color }
+            }
+            DeathCause::Splat(killer) => {
+                let (killer, color) = names(killer)?;
+                KillCause::Splat { killer, color }
+            }
         };
         Some(Self {
             victim,
@@ -386,6 +427,55 @@ pub struct SetLook {
 
 /// Ordered-reliable channel for [`ChatSend`], [`ChatLine`] and [`KillLine`].
 pub struct ChatChannel;
+
+/// Client -> server: the link's soldier fires once, along `aim` (its aim when
+/// the player pressed fire). Carries no entity: the server derives the
+/// soldier from the link and decides alone what the shot does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FireShot {
+    pub aim: Aim,
+}
+
+/// What a fired shot met, for drawing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShotHitKind {
+    Nothing,
+    Floor,
+    Wall,
+    Trail,
+    Rider,
+    Soldier,
+}
+
+impl<Id> From<crate::soldier::ShotHit<Id>> for ShotHitKind {
+    fn from(hit: crate::soldier::ShotHit<Id>) -> Self {
+        use crate::soldier::ShotHit;
+        match hit {
+            ShotHit::Nothing => Self::Nothing,
+            ShotHit::Floor => Self::Floor,
+            ShotHit::Wall => Self::Wall,
+            ShotHit::Trail(_) => Self::Trail,
+            ShotHit::Rider(_) => Self::Rider,
+            ShotHit::Soldier(_) => Self::Soldier,
+        }
+    }
+}
+
+/// Server -> every admitted client: a shot was fired from `origin` (the
+/// shooter's eye) to `end` (where it stopped), in space (Z up), by a player of
+/// `color` (packed RGB). Display only: what it did arrives by replication and
+/// the kill feed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShotFired {
+    pub origin: glam::Vec3,
+    pub end: glam::Vec3,
+    pub color: u32,
+    pub hit: ShotHitKind,
+}
+
+/// Ordered-reliable channel for [`FireShot`] and [`ShotFired`]: a press is
+/// never lost, and tracers come in the order they were fired.
+pub struct ShotChannel;
 
 /// Client -> server: start (`on`) or stop receiving [`ServerFigures`] on this
 /// link. Sent on [`SessionChannel`] (ordered), so the newest one wins and a
@@ -714,7 +804,7 @@ pub fn register_protocol(app: &mut App) {
     app.component::<Drive>().replicate().predict();
     // Corners only: the head is `Pose` and the tail is derived, so this
     // changes on turns and prunes, not every tick. Sent as diffs (`TrailDiff`:
-    // a turn is a few bytes, not the whole trail; `simulate_players` records
+    // a turn is a few bytes, not the whole trail; `simulate_riders` records
     // them), with a snapshot on spawn, death and a long gap. Collision
     // pairs it with `Pose` from the confirmed histories; the renderer
     // slides opponents' heads along it from the same histories.
@@ -734,11 +824,17 @@ pub fn register_protocol(app: &mut App) {
     // `IsColliding` and `ShouldHandleDeath` are local: each runner's sim
     // computes them (only the owner's client reads the first).
     app.component::<BotDebug>().replicate();
+    // A player and its rider are two entities: the rider is predicted by its
+    // owner and interpolated by the others, the player only replicated. Both
+    // markers and the link are fixed at spawn. `PawnOf` is mapped to the
+    // receiving world's player; `Pawn`, its other half, is derived there.
+    app.component::<Rider>().replicate_once();
+    app.component::<PawnOf>().replicate_once();
     app.component::<Player>().replicate_once();
     app.component::<PlayerId>().replicate_once();
     // Name, color and shape: the name is final at spawn (the server admits a
-    // player before spawning the rider), color and shape are player-chosen
-    // and change live, so it replicates plainly. Cosmetic: never read by the
+    // player before spawning it), color and shape are player-chosen and
+    // change live, so it replicates plainly. Cosmetic: never read by the
     // sim, no prediction.
     app.component::<Profile>().replicate();
 
@@ -773,14 +869,55 @@ pub fn register_protocol(app: &mut App) {
     app.component::<ZoneMeter>().replicate();
     app.component::<ZoneStyle>().replicate();
 
+    // Appended last. Soldiers (`docs/specs/gameplay/soldier.md`): a player's
+    // second pawn, its own entity, predicted by its owner like a rider. The
+    // marker and the link are fixed at spawn; `SoldierOf` is mapped, `OnFoot`
+    // derived. Where it stands and looks is what its walk changes every tick:
+    // predicted, interpolated for the others. Alive, ammo and reload are the
+    // server's alone (shots and splats are not predicted): plain replication.
+    app.component::<Soldier>().replicate_once();
+    app.component::<SoldierOf>().replicate_once();
+    app.component::<Footing>()
+        .replicate()
+        .predict()
+        .add_interpolation_with(lerp_footing);
+    app.component::<SoldierState>().replicate();
+    app.add_channel::<ShotChannel>(ChannelSettings {
+        mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
+        ..Default::default()
+    })
+    .add_direction(NetworkDirection::Bidirectional);
+    app.register_message::<FireShot>()
+        .add_direction(NetworkDirection::ClientToServer);
+    app.register_message::<ShotFired>()
+        .add_direction(NetworkDirection::ServerToClient);
+
     // ActionState is local per-tick state (written by input systems, read by
-    // simulate_players). Not replicated — the lightyear input system handles
+    // simulate_riders). Not replicated — the lightyear input system handles
     // transmitting the value. Both sides add it manually on their entity.
 }
 
 // Discrete snapshots keep cardinal turns on the tick they happened.
 fn step<T>(start: T, end: T, t: f32) -> T {
     if t >= 1.0 { end } else { start }
+}
+
+/// A walking soldier glides: its position and its yaw (the short way round)
+/// in between; the pitch follows the yaw.
+fn lerp_footing(start: Footing, end: Footing, t: f32) -> Footing {
+    let t64 = f64::from(t.clamp(0.0, 1.0));
+    let yaw_delta = end.aim.yaw.wrapping_sub(start.aim.yaw) as i16;
+    let pitch_delta = i32::from(end.aim.pitch) - i32::from(start.aim.pitch);
+    Footing {
+        position: start.position.lerp(end.position, t64),
+        aim: Aim {
+            yaw: start
+                .aim
+                .yaw
+                .wrapping_add((f64::from(yaw_delta) * t64) as i16 as u16),
+            pitch: (i32::from(start.aim.pitch) + (f64::from(pitch_delta) * t64) as i32) as i16,
+        },
+    }
 }
 
 #[cfg(test)]

@@ -7,12 +7,16 @@ use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use game::{Draw, Draws, RiderIndex};
 use shared::protocol::RespawnOutcome;
-use shared::{ActionState, Drive, Life, PlayerInput, Turn};
+use shared::{ActionState, Drive, Life, PlayerInput, Profile, ShotLog, SoldierOf, Turn};
 
 use crate::input::{
-    BrakeHold, InputLifecycle, PendingInput, RespawnIntent, RespawnUi, TurnPlayed, next_press,
+    BrakeHold, InputLifecycle, PendingInput, RespawnIntent, RespawnUi, SoldierHold, TurnPlayed,
+    next_press,
 };
-use client_core::play::{ChatState, LocalKind, LocalRider, MenuState, RespawnRefused};
+use client_core::play::{
+    ChatState, FirstPerson, LocalKind, LocalRider, LocalSoldier, MenuState, RespawnRefused,
+    ShotSeen,
+};
 use tracing::debug;
 
 /// Pop at most one queued press into this tick's `ActionState` of the local
@@ -48,6 +52,35 @@ pub fn write_turns(
         press.direction.to_turn(press.generation)
     });
     action.0.brake = brake.held();
+}
+
+/// This tick's walk and aim of the local soldier, as online
+/// (`input::soldier::apply`). In `GameSet::Input`.
+pub fn write_soldier(
+    view: Res<FirstPerson>,
+    hold: Res<SoldierHold>,
+    mut soldiers: Query<&mut ActionState<PlayerInput>, With<LocalSoldier>>,
+) {
+    for mut action in &mut soldiers {
+        crate::input::soldier::apply(&mut action, &view, &hold);
+    }
+}
+
+/// The game's shots of this tick, for their tracers: in the shooter's color,
+/// as the server tells its clients. In `GameSet::Observe`, before the log is
+/// drained.
+pub fn shot_tracers(
+    shots: Option<Res<ShotLog>>,
+    soldiers: Query<&SoldierOf>,
+    profiles: Query<&Profile>,
+    mut seen: MessageWriter<ShotSeen>,
+) {
+    let Some(shots) = shots else {
+        return;
+    };
+    for shot in game::soldier::shots_fired(&shots.0, &soldiers, &profiles) {
+        seen.write(ShotSeen(shot));
+    }
 }
 
 /// Place the local humans, as the server's `handle_respawns` does: one

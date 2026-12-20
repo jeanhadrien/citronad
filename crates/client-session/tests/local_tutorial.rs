@@ -45,8 +45,8 @@ fn client() -> App {
     app.init_resource::<RebindState>();
     tc::add_input_and_prediction(&mut app);
     tc::local::add_local(&mut app);
-    // Every rider of a local game is a human or seated (panics in debug builds).
-    app.add_observer(game::rider::assert_rider_is_classified);
+    // Every player of a local game is a human or seated (panics in debug builds).
+    app.add_observer(game::player::assert_player_is_classified);
     app.init_resource::<Ticks>();
     app.add_systems(FixedLast, count_tick);
     // One update is exactly one fixed tick.
@@ -236,6 +236,7 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     app.update();
     assert_eq!(mode(&app), PlayMode::Idle);
     assert_eq!(entities_with::<Player>(&mut app), 0);
+    assert_eq!(entities_with::<shared::Rider>(&mut app), 0);
     assert_eq!(entities_with::<Arena>(&mut app), 0);
     assert_eq!(entities_with::<LocalGame>(&mut app), 0);
     assert_eq!(entities_with::<shared::MatchStatus>(&mut app), 0);
@@ -341,7 +342,7 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
         if now.phase == shared::MatchPhase::Playing {
             let mut heads: Vec<Vec2> = app
                 .world_mut()
-                .query_filtered::<(&shared::Pose, &Life), With<game::bot::BotBrain>>()
+                .query_filtered::<(&shared::Pose, &Life), (With<shared::Rider>, Without<LocalRider>)>()
                 .iter(app.world())
                 .filter(|(_, life)| life.alive)
                 .map(|(pos, _)| pos.pos_f32())
@@ -373,6 +374,7 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
     app.update();
     assert_eq!(mode(&app), PlayMode::Idle);
     assert_eq!(entities_with::<Player>(&mut app), 0);
+    assert_eq!(entities_with::<shared::Rider>(&mut app), 0);
     assert_eq!(entities_with::<Arena>(&mut app), 0);
     assert_eq!(entities_with::<LocalGame>(&mut app), 0);
     assert_eq!(entities_with::<shared::MatchStatus>(&mut app), 0);

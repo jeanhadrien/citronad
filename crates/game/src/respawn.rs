@@ -1,6 +1,7 @@
 //! Placing a human: the rules half of a respawn. The runner resolves who asks
-//! (the server maps a link to its rider, checks the link is connected, logs and
-//! replies); this module decides whether the rider may live again and where.
+//! (the server maps a link to its player, checks the link is connected, logs
+//! and replies); this module decides whether the player's rider may live again
+//! and where.
 //!
 //! A runner's loop, in `GameSet::Spawn` before the bots: [`allowed`] once,
 //! [`place_waiting`] for the humans never placed, then [`request`] for each
@@ -13,16 +14,24 @@ use shared::spawn::SpawnField;
 use shared::{Life, LifeGeneration, Player};
 
 use crate::draws::{Draw, Draws, JoinOrder, RiderIndex};
-use crate::rider::{Human, InitialSpawn, Riders};
+use crate::player::{Human, InitialSpawn, Players};
+use crate::rider::rider_of;
 
-/// Humans waiting for their first placement, with their current life, in no
-/// particular order ([`place_waiting`] sorts them and places them).
+/// Human players waiting for their first placement, with their rider's
+/// current life, in no particular order ([`place_waiting`] sorts them and
+/// places them).
 pub fn waiting_for_first_spawn(world: &mut World) -> Vec<(Entity, u128)> {
-    world
-        .query_filtered::<(Entity, &Life), (With<Human>, With<InitialSpawn>)>()
+    let waiting: Vec<Entity> = world
+        .query_filtered::<Entity, (With<Human>, With<InitialSpawn>)>()
         .iter(world)
+        .collect();
+    waiting
+        .into_iter()
         // A human always has a generation; one without cannot be asked for.
-        .filter_map(|(entity, life)| Some((entity, life.generation?.0)))
+        .filter_map(|player| {
+            let life = world.get::<Life>(rider_of(world, player)?)?;
+            Some((player, life.generation?.0))
+        })
         .collect()
 }
 
@@ -30,13 +39,13 @@ pub fn waiting_for_first_spawn(world: &mut World) -> Vec<(Entity, u128)> {
 /// over the world's riders). The runner computes it once per tick, before
 /// placing anyone, and passes it to [`place_waiting`] and [`request`].
 pub fn allowed(world: &mut World) -> bool {
-    let riders = Riders::of(world);
-    crate::round::may_spawn(world, true, &riders)
+    let players = Players::of(world);
+    crate::round::may_spawn(world, true, &players)
 }
 
 /// Place every human still waiting for its first spawn, when `allowed`
 /// (nothing changes otherwise), in join order ([`JoinOrder`]). `place` is the runner's
-/// attempt for one human (its entity and current life): `None` when the
+/// attempt for one human (its player and current life): `None` when the
 /// runner cannot resolve it yet (the human keeps `InitialSpawn` and waits),
 /// `Some(outcome)` once attempted, whatever the outcome: `InitialSpawn` goes
 /// and a refused human asks by itself later. Returns the attempts for the
@@ -63,7 +72,7 @@ pub fn place_waiting(
     attempts
 }
 
-/// A respawn the runner resolved to the human `entity`: [`place_human`] when
+/// A respawn the runner resolved to the human player `entity`: [`place_human`] when
 /// `allowed`, else `WaitForNextRound` with nothing changed.
 pub fn request(
     world: &mut World,
@@ -79,13 +88,13 @@ pub fn request(
     }
 }
 
-/// Place the dead human `entity` again, if `generation` is its current life:
-/// the same entity in its next life on a safe spot (the search every rider
+/// Place the dead rider of the human player `entity` again, if `generation`
+/// is its current life: the same rider in its next life on a safe spot (the search every rider
 /// uses, seeing the riders placed a moment ago). Exclusive access makes
 /// simultaneous placements see each other.
 ///
 /// The spot comes from the seeded draw (`Draw::HumanSpot`, the rider's
-/// [`JoinOrder`]) when the game's [`Draws`] is seeded and the rider has a
+/// [`JoinOrder`]) when the game's [`Draws`] is seeded and the player has a
 /// join order, else from `fallback_base` plus the life counter (the runner's
 /// own stable value, e.g. the owner link's bits).
 pub fn place_human(
@@ -94,15 +103,23 @@ pub fn place_human(
     generation: u128,
     fallback_base: u64,
 ) -> RespawnOutcome {
-    let Some((alive, current, order)) = world
-        .query_filtered::<(&Life, Option<&JoinOrder>), (With<Human>, With<Player>)>()
+    let Some((rider, order)) = world
+        .query_filtered::<(Option<&JoinOrder>, &shared::Pawn), (With<Human>, With<Player>)>()
         .get(world, entity)
         .ok()
-        .and_then(|(life, order)| Some((life.alive, life.generation?.0, order.copied())))
+        .map(|(order, pawn)| (pawn.get(), order.copied()))
     else {
         return RespawnOutcome::NotEligible;
     };
-    if alive || current != generation {
+    let Some((alive, current)) = world
+        .get::<Life>(rider)
+        .and_then(|life| Some((life.alive, life.generation?.0)))
+    else {
+        return RespawnOutcome::NotEligible;
+    };
+    // On foot, the player is alive (SOL-11): its rider waits for the soldier
+    // to fall or reach a wall.
+    if alive || current != generation || crate::soldier::on_foot(world, entity) {
         return RespawnOutcome::NotEligible;
     }
     let Some(next_life) = LifeGeneration(generation).next() else {
@@ -131,7 +148,7 @@ pub fn place_human(
         return RespawnOutcome::NoSafeSpace;
     };
     world
-        .entity_mut(entity)
+        .entity_mut(rider)
         .insert(field.placed(&spawn, Some(next_life)));
     RespawnOutcome::Accepted
 }
@@ -139,7 +156,7 @@ pub fn place_human(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rider::Respawns;
+    use crate::player::Respawns;
     use crate::round::MatchState;
     use shared::{EndRules, MatchRules, Respawn};
 
@@ -176,30 +193,30 @@ mod tests {
         ));
         let humans = (0..n)
             .map(|_| {
-                world
-                    .spawn((
-                        Player,
-                        Human,
-                        InitialSpawn,
-                        Life::unplaced(Some(LifeGeneration(7))),
-                    ))
-                    .id()
+                let (player, _) = crate::rider::spawn_player(
+                    &mut world,
+                    (Player, Human, InitialSpawn),
+                    Some(LifeGeneration(7)),
+                );
+                player
             })
             .collect();
         (world, humans)
     }
 
-    fn life(world: &World, entity: Entity) -> u128 {
-        world.get::<Life>(entity).unwrap().generation.unwrap().0
+    fn life(world: &World, player: Entity) -> u128 {
+        let rider = rider_of(world, player).unwrap();
+        world.get::<Life>(rider).unwrap().generation.unwrap().0
     }
 
-    fn alive(world: &World, entity: Entity) -> bool {
-        world.get::<Life>(entity).unwrap().alive
+    fn alive(world: &World, player: Entity) -> bool {
+        let rider = rider_of(world, player).unwrap();
+        world.get::<Life>(rider).unwrap().alive
     }
 
-    fn pose(world: &World, entity: Entity) -> Option<glam::Vec2> {
+    fn pose(world: &World, player: Entity) -> Option<glam::Vec2> {
         world
-            .get::<shared::Pose>(entity)
+            .get::<shared::Pose>(rider_of(world, player)?)
             .map(|position| position.pos_f32())
     }
 

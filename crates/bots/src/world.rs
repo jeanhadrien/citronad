@@ -12,17 +12,17 @@ use bevy_ecs::system::SystemParam;
 use glam::{DVec2, Vec2};
 use shared::physics::Segment;
 use shared::{
-    Arena, ArenaSize, Drive, Life, Player, Pose, SimParams, SpeedMult, Standing, TICK_SECS, TeamId,
-    TickParams, Trail, TurnInterval, WallSegments, Zone, ZoneBehavior,
+    Arena, ArenaSize, Drive, Life, PawnOf, Pose, Rider, SimParams, SpeedMult, Standing, TICK_SECS,
+    TeamId, TickParams, Trail, TurnInterval, WallSegments, Zone, ZoneBehavior,
 };
 
 use crate::zones::{ZoneBrief, ZoneRole};
 
 #[derive(Clone, Debug)]
 pub struct RiderSnapshot {
-    /// Entity bits.
+    /// Entity bits (of the rider).
     pub id: u64,
-    /// Its team (`Standing::team`); `None` in a room without teams.
+    /// Its player's team (`Standing::team`); `None` in a room without teams.
     pub team: Option<TeamId>,
     /// Exact, as the sim has it: rollouts start from it. Planning math on
     /// the grid takes [Self::spot].
@@ -174,10 +174,12 @@ pub struct WorldSnapshotBuilder<'w, 's> {
             &'static Life,
             &'static Drive,
             &'static SpeedMult,
-            Option<&'static Standing>,
+            Option<&'static PawnOf>,
         ),
-        With<Player>,
+        With<Rider>,
     >,
+    /// The players' standings: a rider's team.
+    standings: Query<'w, 's, &'static Standing>,
     zones: Query<'w, 's, (&'static Zone, &'static ZoneBehavior, &'static ZoneRole)>,
 }
 
@@ -215,7 +217,8 @@ impl WorldSnapshotBuilder<'_, '_> {
         let riders = self
             .riders
             .iter()
-            .map(|(entity, pose, trail, life, drive, speed, standing)| {
+            .map(|(entity, pose, trail, life, drive, speed, player)| {
+                let standing = player.and_then(|player| self.standings.get(player.0).ok());
                 let known = self.own_drive.as_ref().is_none_or(|own| own.0 == entity);
                 // Unknown `Drive`: cruise at the speed it shows, with full
                 // rubber and a turn ready.

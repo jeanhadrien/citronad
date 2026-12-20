@@ -53,6 +53,7 @@ pub enum ZoneOwner {
     #[default]
     Neutral,
     Team(TeamId),
+    /// A rider on its own, named by its player entity (it outlives each pawn).
     Rider(Entity),
 }
 
@@ -172,6 +173,7 @@ impl ZoneMemory {
 /// A rider as a zone sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct ZoneRider {
+    /// Its player: what owns, scores and is reported.
     pub entity: Entity,
     pub team: Option<TeamId>,
     pub position: DVec2,

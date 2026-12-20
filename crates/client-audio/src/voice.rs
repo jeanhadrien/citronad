@@ -13,7 +13,7 @@ use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 use bevy_seedling::prelude::*;
 use shared::{
-    Arena, Contact, Drive, Grinding, IsColliding, Life, Player, Pose, Profile, SimParams, SpeedMult,
+    Arena, Contact, Drive, Grinding, IsColliding, Life, Pose, Profile, SimParams, SpeedMult,
 };
 
 use super::bank::{Bank, Sounds, Spatial};
@@ -22,8 +22,8 @@ use super::play::spatial_node;
 use super::{AudioSet, EnginePool, OPEN_HZ, OTHER_VOICES, set_volume};
 use client_core::platform::IS_WEB;
 use client_core::play::{
-    CameraAngle, CameraFocus, FogVisibility, GameView, LocalRider, Rendered, SpectatorView,
-    room_physics,
+    CameraAngle, CameraFocus, FogVisibility, GameView, LocalRider, Rendered, RiderPlayers,
+    SpectatorView, room_physics,
 };
 
 /// The workbench's own-rider voice from sliders, for tuning the hum with no
@@ -90,7 +90,7 @@ fn spawn_listener(mut commands: Commands) {
 fn follow_listener(
     spectator: Res<SpectatorView>,
     angle: Res<CameraAngle>,
-    riders: Query<(&Rendered, Has<LocalRider>), With<Player>>,
+    riders: Query<(&Rendered, Has<LocalRider>), With<shared::Rider>>,
     camera: Res<CameraFocus>,
     mut listener: Single<&mut Transform, With<SpatialListener2D>>,
 ) {
@@ -315,7 +315,7 @@ fn pick_voices(
     fog: Option<Res<FogVisibility>>,
     preview: Res<VoicePreview>,
     listener: Single<&Transform, (With<SpatialListener2D>, Without<Voice>)>,
-    riders: Query<(Entity, &Rendered, &Life, &Grinding, Has<LocalRider>), With<Player>>,
+    riders: Query<(Entity, &Rendered, &Life, &Grinding, Has<LocalRider>), With<shared::Rider>>,
     mut voices: Query<(Entity, &mut Voice, &SamplePlayer)>,
     mut next: Local<f64>,
     mut commands: Commands,
@@ -444,8 +444,9 @@ fn spawn_voice(
     }
 }
 
+/// What a voice hears of its rider.
 #[derive(QueryData)]
-struct Rider {
+struct Heard {
     entity: Entity,
     rendered: &'static Rendered,
     pose: &'static Pose,
@@ -455,7 +456,6 @@ struct Rider {
     colliding: &'static IsColliding,
     /// Only the own rider's is real; a remote rider's is the default.
     drive: &'static Drive,
-    profile: &'static Profile,
     own: Has<LocalRider>,
 }
 
@@ -480,7 +480,8 @@ fn drive_voices(
     spectator: Res<SpectatorView>,
     fog: Option<Res<FogVisibility>>,
     arena: Query<&SimParams, With<Arena>>,
-    riders: Query<Rider, With<Player>>,
+    riders: Query<Heard, With<shared::Rider>>,
+    players: RiderPlayers,
     listener: Single<&Transform, (With<SpatialListener2D>, Without<Voice>)>,
     mut voices: Query<(
         Entity,
@@ -517,7 +518,7 @@ fn drive_voices(
         drain.rate += (raw - drain.rate) * follow(dt, bank.squeal.smooth_ms);
     }
 
-    let velocity = |r: &RiderItem| {
+    let velocity = |r: &HeardItem| {
         if r.life.alive {
             r.rendered.heading(r.pose.heading) * r.speed.0 * room.base_speed
         } else {
@@ -564,7 +565,9 @@ fn drive_voices(
                     threat: !r.own && own.is_some_and(|own| grinding.touches(Contact::Trail(own))),
                     drain: drain.rate,
                     own: r.own,
-                    color: r.profile.color.0,
+                    color: players
+                        .profile(r.entity)
+                        .map_or_else(|| Profile::default().color.0, |p| p.color.0),
                 }
             },
         );
@@ -681,7 +684,7 @@ mod tests {
         world.insert_resource(CameraAngle(std::f32::consts::FRAC_PI_2));
         let head = Vec2::new(100.0, -50.0);
         world.spawn((
-            Player,
+            shared::Rider,
             LocalRider,
             Rendered {
                 head,
@@ -873,7 +876,7 @@ mod tests {
             trail: vec![head - Vec2::Y * 100.0, head],
         };
         let rider = (
-            Player,
+            shared::Rider,
             rendered,
             Life {
                 alive,

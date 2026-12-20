@@ -6,7 +6,7 @@
 use bevy_ecs::prelude::Entity;
 use serde::Serialize;
 
-use crate::{DeathCause, DeathRecord};
+use crate::DeathRecord;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -36,23 +36,22 @@ pub fn resolve_eliminations<Id: Clone>(
     alive: &[Id],
 ) -> Vec<Elimination<Id>> {
     let killed_by = |victim: Entity| {
-        records.iter().find_map(|r| match r.cause {
-            DeathCause::Trail(killer) if r.victim == victim => Some(killer),
-            _ => None,
-        })
+        records
+            .iter()
+            .find_map(|r| r.cause.killer().filter(|_| r.victim == victim))
     };
     let mut out = Vec::new();
     for record in records {
         let Some(victim) = rated_id(record.victim) else {
             continue;
         };
-        match record.cause {
-            DeathCause::Wall | DeathCause::OwnTrail => out.push(Elimination::Suicide {
+        match record.cause.killer() {
+            None => out.push(Elimination::Suicide {
                 tick: record.tick,
                 victim,
                 alive: alive.to_vec(),
             }),
-            DeathCause::Trail(killer) => {
+            Some(killer) => {
                 let Some(killer_id) = rated_id(killer) else {
                     continue;
                 };
@@ -81,6 +80,7 @@ pub fn resolve_eliminations<Id: Clone>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DeathCause;
 
     fn record(victim: Entity, cause: DeathCause) -> DeathRecord {
         DeathRecord {

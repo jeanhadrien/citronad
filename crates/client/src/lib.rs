@@ -27,6 +27,7 @@ pub use client_workbench as workbench;
 #[cfg(not(target_family = "wasm"))]
 pub mod bench;
 pub mod config;
+pub mod cursor;
 // Scheduling priority: desktop only (a browser tab has none to set).
 #[cfg(not(target_family = "wasm"))]
 pub mod priority;
@@ -44,6 +45,8 @@ pub fn add_client_workbench(app: &mut App) {
     Workbench::expose::<ui::hud::HudParams>(app);
     Workbench::expose::<play::PlayThresholds>(app);
     Workbench::expose::<render::camera::CameraParams>(app);
+    Workbench::expose::<render::soldier::SoldierLookParams>(app);
+    Workbench::expose::<input::AimParams>(app);
     Workbench::expose::<render::arena::ArenaLookParams>(app);
     Workbench::expose::<render::player::RiderLookParams>(app);
     Workbench::expose::<render::trail::TrailParams>(app);

@@ -187,6 +187,7 @@ fn main() {
     ui::add_round(&mut app);
     ui::add_scoreboard(&mut app);
     ui::add_death(&mut app);
+    ui::add_sight(&mut app);
     ui::add_name_tags(&mut app);
     chat::add_chat(&mut app);
     menu::add_menu(&mut app);
@@ -218,7 +219,11 @@ fn main() {
     render::player::add_rider_look(&mut app);
     render::debug::add_debug_draw(&mut app);
     render::add_smoothing(&mut app);
+    render::add_soldiers(&mut app);
     render::add_fx(&mut app);
+    // The mouse is the soldier's while it is engaged: in `Update`, after the
+    // `PreUpdate` input that decides it, before the window applies the cursor.
+    app.add_systems(Update, citronad_client::cursor::capture_cursor);
     render::add_fog(&mut app);
     render::trail::add_trail(&mut app);
     render::light::add_light(&mut app);

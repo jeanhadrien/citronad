@@ -471,7 +471,7 @@ pub fn install(app: &mut App, source: TuningSource) {
     app.add_systems(
         FixedUpdate,
         // Reads the source, then the break applies it (`Break` is after
-        // `advance_match` of `Direct`, which is after `simulate_players`).
+        // `advance_match` of `Direct`, which is after `simulate_riders`).
         (poll_tuning, apply_pending)
             .chain()
             .in_set(game::GameSet::Break),
@@ -549,7 +549,7 @@ mod tests {
         assert!(again.is_empty());
     }
 
-    use game::rider::{Human, Respawns};
+    use game::player::{Human, Respawns};
     use game::round::advance_match;
     use shared::{Life, LifeGeneration, Player, Profile, Standing};
 
@@ -605,6 +605,7 @@ mod tests {
 
     struct Room {
         world: World,
+        /// The players, the human first.
         riders: Vec<Entity>,
         cell: TuningCell,
     }
@@ -624,12 +625,13 @@ mod tests {
         world.init_resource::<Pending>();
         let riders = (0..3)
             .map(|i| {
-                let mut rider =
-                    world.spawn((Player, Standing::default(), Profile::named(format!("r{i}"))));
+                let player = (Player, Standing::default(), Profile::named(format!("r{i}")));
+                let generation = (i == 0).then_some(LifeGeneration(1));
+                let (player, _) = game::rider::spawn_player(&mut world, player, generation);
                 if i == 0 {
-                    rider.insert((Human, Life::unplaced(Some(LifeGeneration(1)))));
+                    world.entity_mut(player).insert(Human);
                 }
-                rider.id()
+                player
             })
             .collect();
         Room {
@@ -658,9 +660,15 @@ mod tests {
             self.world.resource::<MatchState>().phase()
         }
 
+        /// The rider of `player`.
+        fn rider(&self, player: Entity) -> Entity {
+            game::rider::rider_of(&self.world, player).unwrap()
+        }
+
         /// Everybody but the human dies: the round is over this tick.
         fn end_round(&mut self) {
-            for &rider in &self.riders[1..] {
+            for &player in &self.riders[1..] {
+                let rider = self.rider(player);
                 self.world.get_mut::<Life>(rider).unwrap().alive = false;
             }
             self.tick(1);
@@ -717,8 +725,12 @@ mod tests {
         // The round that follows is placed inside the new arena.
         room.tick(BREAK + 1);
         assert_eq!(room.phase(), MatchPhase::Playing);
-        for &rider in &room.riders {
-            let head = room.world.get::<shared::Pose>(rider).unwrap().position;
+        for &player in &room.riders {
+            let head = room
+                .world
+                .get::<shared::Pose>(room.rider(player))
+                .unwrap()
+                .position;
             assert!(head.x.abs() < 600.0 && head.y.abs() < 400.0, "{head}");
         }
     }
@@ -860,16 +872,20 @@ mod tests {
         let mut room = room(rules);
         let text = bots::roster::BUILTIN_TEXT;
         lock(&room.cell).roster = text.to_owned();
-        // Plain riders: a bare world has no Lightyear to despawn a replicated one.
+        // Plain players: a bare world has no Lightyear to despawn a replicated one.
         for (slot, build) in bots::roster::builtin().unwrap().into_iter().enumerate() {
-            room.world.spawn((
-                Player,
-                Standing::default(),
-                Profile::named(build.name.clone()),
-                BotBrain {
-                    brain: bots::Brain::new(build, slot as u64 + 1, slot, shared::TICK_HZ),
-                },
-            ));
+            game::rider::spawn_player(
+                &mut room.world,
+                (
+                    Player,
+                    Standing::default(),
+                    Profile::named(build.name.clone()),
+                    BotBrain {
+                        brain: bots::Brain::new(build, slot as u64 + 1, slot, shared::TICK_HZ),
+                    },
+                ),
+                None,
+            );
         }
         room.start();
         room.end_bot_round();
@@ -885,7 +901,8 @@ mod tests {
                 .iter(&self.world)
                 .collect();
             for bot in bots {
-                self.world.get_mut::<Life>(bot).unwrap().alive = false;
+                let rider = self.rider(bot);
+                self.world.get_mut::<Life>(rider).unwrap().alive = false;
             }
             self.end_round();
             assert_eq!(self.phase(), MatchPhase::WindDown);

@@ -50,7 +50,9 @@ use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::prelude::*;
-use client_core::play::{ChatState, LocalRider, MenuState, PlayMode, RespawnRefused, TurnPlayed};
+use client_core::play::{
+    ChatState, FirstPerson, LocalRider, MenuState, PlayMode, RespawnRefused, TurnPlayed,
+};
 use client_core::settings::{KeyAction, RebindState, TurnBindings};
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{
@@ -274,8 +276,7 @@ pub fn buffer_keyboard_input(
     mut bindings: ResMut<TurnBindings>,
     mut rebind: ResMut<RebindState>,
     mut spectate: ResMut<SpectateSteps>,
-    menu: Res<MenuState>,
-    chat: Res<ChatState>,
+    (menu, chat, first_person): (Res<MenuState>, Res<ChatState>, Option<Res<FirstPerson>>),
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     timeline: TimelineState,
     players: RiderQuery,
@@ -284,6 +285,7 @@ pub fn buffer_keyboard_input(
     mut brake: ResMut<BrakeHold>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
 ) {
+    let first_person = first_person.as_deref().copied().unwrap_or_default();
     let local = mode.is_some_and(|mode| *mode.get() == PlayMode::Local);
     let synced = timeline.local_sync.is_some_and(|sync| sync.is_synced());
     let client = synced.then(|| clients.iter().next()).flatten();
@@ -341,7 +343,9 @@ pub fn buffer_keyboard_input(
         focus_lost.clear();
         return;
     }
-    if menu.captures_input() || chat.captures_input() {
+    // On foot, the keys walk the soldier (`input::soldier`): the dead rider
+    // neither turns, spectates nor asks to ride again.
+    if menu.captures_input() || chat.captures_input() || first_person.active() {
         pending.0.clear();
         brake.clear();
         key_events.clear();

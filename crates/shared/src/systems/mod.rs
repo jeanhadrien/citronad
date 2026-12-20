@@ -1,2 +1,3 @@
 pub mod arena;
-pub mod player;
+pub mod rider;
+pub mod soldier;

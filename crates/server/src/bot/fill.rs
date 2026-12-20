@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 use bots::config::BotBuild;
 use game::bot::{BotRoster, swap_roster};
-use game::rider::Human;
+use game::player::Human;
 use game::round::MatchState;
 use shared::MatchPhase;
 

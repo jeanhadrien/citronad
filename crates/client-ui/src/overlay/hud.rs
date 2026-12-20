@@ -10,7 +10,7 @@
 
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
-use shared::{Arena, Drive, Life, Player, SimParams, SpeedMult};
+use shared::{Arena, Drive, Life, Rider, SimParams, SpeedMult};
 
 use crate::shell::{OverlayLayer, ink};
 use crate::widgets::set_visible;
@@ -200,7 +200,7 @@ fn draw_hud(
     params: Res<HudParams>,
     thresholds: Res<PlayThresholds>,
     arena: Query<&SimParams, With<Arena>>,
-    players: Query<(&Drive, &SpeedMult, &Life), (With<Player>, With<LocalRider>)>,
+    players: Query<(&Drive, &SpeedMult, &Life), (With<Rider>, With<LocalRider>)>,
     time: Res<Time<Real>>,
     mut root: Query<&mut Visibility, (With<HudRoot>, Without<Part>)>,
     mut parts: Query<(

@@ -38,7 +38,7 @@ pub fn install(app: &mut App, seed: Option<u64>) {
 mod replay {
     use bevy::ecs::system::RunSystemOnce;
     use shared::{
-        ActionState, Arena, ArenaSize, DeathLog, Life, LifeGeneration, MatchPhase, NetParams,
+        ActionState, Arena, ArenaSize, DeathLog, Life, LifeGeneration, MatchPhase, NetParams, Pawn,
         Player, PlayerInput, Profile, SimParams, SimulationRole, Standing, WallSegments,
         arena_walls,
     };
@@ -46,7 +46,7 @@ mod replay {
     use super::*;
     use game::bot::{BotBrain, BotDebugConfig, BotMemory, BotRoster, BotValve, DriveTick};
     use game::draws::JoinOrder;
-    use game::rider::{Human, Respawns};
+    use game::player::{Human, Respawns};
     use game::round::MatchState;
 
     /// A bot's tick: seat, alive, pose, input.
@@ -56,15 +56,18 @@ mod replay {
     const MAX_TICKS: u32 = 12_000;
 
     fn stub_human(world: &mut World) {
-        world.spawn((
-            Player,
-            Human,
-            JoinOrder(0),
+        game::rider::spawn_player(
+            world,
+            (
+                Player,
+                Human,
+                JoinOrder(0),
+                Standing::default(),
+                Profile::named("stub"),
+            ),
             // Random on purpose: the wire's life id decides nothing.
-            Life::unplaced(Some(LifeGeneration::for_session(rand::random()))),
-            Standing::default(),
-            Profile::named("stub"),
-        ));
+            Some(LifeGeneration::for_session(rand::random())),
+        );
     }
 
     /// Play the official config until its first round is over; `shuffle`
@@ -117,7 +120,7 @@ mod replay {
                 game::bot::respawn_bots,
                 // Held during a countdown, as the app's sets hold them.
                 game::bot::bot_brain_input.run_if(game::round::sim_running),
-                shared::simulate_players.run_if(game::round::sim_running),
+                shared::simulate_riders.run_if(game::round::sim_running),
                 game::round::count_scores,
                 crate::elimination::resolve_deaths,
                 game::round::advance_match,
@@ -136,17 +139,20 @@ mod replay {
                 return trace;
             }
             played |= playing;
-            let mut tick: Vec<Seen> = world
-                .query::<(
-                    &BotBrain,
-                    &Life,
-                    Option<&shared::Pose>,
-                    Option<&ActionState<PlayerInput>>,
-                )>()
+            let bots: Vec<(usize, Entity)> = world
+                .query::<(&BotBrain, &Pawn)>()
                 .iter(&world)
-                .map(|(bot, life, pose, input)| {
+                .map(|(bot, pawn)| (bot.brain.slot(), pawn.get()))
+                .collect();
+            let mut tick: Vec<Seen> = bots
+                .into_iter()
+                .map(|(slot, rider)| {
+                    let rider = world.entity(rider);
+                    let life = rider.get::<Life>().unwrap();
+                    let pose = rider.get::<shared::Pose>();
+                    let input = rider.get::<ActionState<PlayerInput>>();
                     (
-                        bot.brain.slot(),
+                        slot,
                         life.alive,
                         pose.map_or(Vec2::NAN, |p| p.pos_f32()),
                         pose.map_or(Vec2::ZERO, |p| p.heading),

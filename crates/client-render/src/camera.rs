@@ -1,14 +1,17 @@
 //! Follow camera: setup + per-frame tracking, with an optional rotation that
-//! puts the followed rider's heading at the top of the screen.
+//! puts the followed rider's heading at the top of the screen. While the local
+//! player is an alive soldier the view is first-person instead (soldier.md
+//! SOL-2): from its eye along the aim, eased in and out of the follow view.
 
 use std::f32::consts::{PI, TAU};
 
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use shared::{Arena, Life, Player, Pose, SimParams, SpeedMult};
+use shared::{Arena, Life, Pose, Rider, SimParams, SpeedMult};
 
 use super::smooth::{OwnRider, Rendered};
 use super::spectate::Spectator;
+use client_core::play::{FirstPerson, LocalSoldier, RenderedSoldier};
 use client_core::ui::UiCamera;
 
 /// World units visible vertically at the focus point at low speed (`SPEED_MIN`).
@@ -57,6 +60,8 @@ const ROTATE_HEADING_MIX: f32 = 1.0;
 /// How long a rider must stay dead before the camera moves on to a living one
 /// (a predicted death can still be revoked, and the crash is worth a look).
 const SPECTATE_DELAY_SECS: f32 = 2.0;
+/// How long the view takes to move into a soldier's eyes and back out.
+const FPS_EASE_SECS: f32 = 0.3;
 
 /// The camera's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
@@ -95,6 +100,8 @@ pub struct CameraParams {
     pub follow_max_offset: f32,
     #[reflect(@0.0..=3.0)]
     pub spectate_delay_secs: f32,
+    #[reflect(@0.0..=2.0)]
+    pub fps_ease_secs: f32,
 }
 
 impl Default for CameraParams {
@@ -117,6 +124,7 @@ impl Default for CameraParams {
             follow_lead: FOLLOW_LEAD,
             follow_max_offset: FOLLOW_MAX_OFFSET,
             spectate_delay_secs: SPECTATE_DELAY_SECS,
+            fps_ease_secs: FPS_EASE_SECS,
         }
     }
 }
@@ -182,6 +190,7 @@ pub use client_core::play::{CameraAngle, CameraFocus};
 /// Register [`CameraParams`], the camera spawn and the projection update.
 pub fn add_camera(app: &mut App) {
     app.init_resource::<CameraParams>();
+    app.init_resource::<FirstPerson>();
     app.init_resource::<LiveViewHeight>();
     app.init_resource::<CameraSettings>();
     app.init_resource::<CameraFocus>();
@@ -408,16 +417,25 @@ type Followable = (
 /// rider. A respawn teleport and a change of followed rider glide, first sight
 /// snaps, and with nobody to follow the camera is back on the origin. With
 /// rotation on, the view turns to that rider's heading while it lives.
+///
+/// While the local soldier lives the camera is in its eyes instead (SOL-2),
+/// looking where the mouse aims ([`FirstPerson`], at frame rate), and the
+/// view centre is the soldier; the follow view keeps running underneath, so
+/// the way back eases into where it is now.
+#[allow(clippy::too_many_arguments)]
 pub fn follow_player(
     time: Res<Time>,
     params: Res<CameraParams>,
+    view: Res<FirstPerson>,
+    soldiers: Query<&RenderedSoldier, With<LocalSoldier>>,
+    mut blend: Local<FirstPersonBlend>,
     settings: Res<CameraSettings>,
     spectator: Res<Spectator>,
     mut angle: ResMut<CameraAngle>,
     mut focus: ResMut<CameraFocus>,
     mut live_view_height: ResMut<LiveViewHeight>,
     arena: Query<&SimParams, With<Arena>>,
-    riders: Query<Followable, With<Player>>,
+    riders: Query<Followable, With<Rider>>,
     mut camera: Query<&mut Transform, (With<Camera3d>, Without<UiCamera>)>,
     mut follow: Local<Follow>,
 ) {
@@ -494,15 +512,83 @@ pub fn follow_player(
             angle.0 = rolled;
         }
     }
+    let soldier = view
+        .soldier
+        .and_then(|soldier| soldiers.get(soldier).ok())
+        .map(|drawn| drawn.position)
+        .filter(|position| position.is_finite());
+    let at = soldier.unwrap_or(at);
     if focus.0 != at {
         focus.0 = at;
     }
     if live_view_height.0 != view_height {
         live_view_height.0 = view_height;
     }
-    let placed = params.place_view(at, angle.0, view_height, pitch_deg);
+    let followed = params.place_view(at, angle.0, view_height, pitch_deg);
+    // The room's eye height, where the sim fires from: the crosshair at the
+    // view's centre is where a shot goes.
+    let eye_height = arena
+        .single()
+        .map_or(SimParams::DEFAULT.eye_height, |sim| sim.eye_height);
+    let eye = soldier.map(|position| eye_view(position.extend(eye_height), view.forward()));
+    let placed = blend.step(followed, eye, dt, params.fps_ease_secs);
     for mut transform in &mut camera {
         *transform = placed;
+    }
+}
+
+/// The first-person view from `eye` along `forward` (unit, Z up).
+fn eye_view(eye: Vec3, forward: Vec3) -> Transform {
+    Transform::from_translation(eye).looking_to(forward, Vec3::Z)
+}
+
+/// The share of the first-person view in what the camera shows: it moves
+/// toward 1 while a soldier lives, toward 0 otherwise, and keeps the last eye
+/// to ease out of after the soldier is gone.
+#[derive(Default)]
+pub struct FirstPersonBlend {
+    amount: f32,
+    last: Option<Transform>,
+}
+
+impl FirstPersonBlend {
+    /// What the camera shows: `followed` (the follow view) and `eye` (this
+    /// frame's first-person view, if a soldier lives) mixed by the share,
+    /// which moves `dt / ease_secs` toward its goal.
+    fn step(
+        &mut self,
+        followed: Transform,
+        eye: Option<Transform>,
+        dt: f32,
+        ease_secs: f32,
+    ) -> Transform {
+        if eye.is_some() {
+            self.last = eye;
+        }
+        let goal = if eye.is_some() { 1.0 } else { 0.0 };
+        self.amount = if ease_secs > 0.0 {
+            let step = dt / ease_secs;
+            if goal > self.amount {
+                (self.amount + step).min(goal)
+            } else {
+                (self.amount - step).max(goal)
+            }
+        } else {
+            goal
+        };
+        let Some(last) = self.last else {
+            return followed;
+        };
+        if self.amount <= 0.0 {
+            self.last = None;
+            return followed;
+        }
+        let t = smoothstep(self.amount);
+        Transform {
+            translation: followed.translation.lerp(last.translation, t),
+            rotation: followed.rotation.slerp(last.rotation, t),
+            scale: followed.scale,
+        }
     }
 }
 
@@ -513,6 +599,25 @@ fn smoothstep(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_view_eases_into_the_eyes_and_back_out_to_the_follow_view() {
+        let followed = Transform::from_xyz(0.0, 0.0, 100.0);
+        let eye = eye_view(Vec3::new(10.0, 0.0, 7.0), Vec3::X);
+        let mut blend = FirstPersonBlend::default();
+        // Half way in: between the two.
+        let half = blend.step(followed, Some(eye), 0.15, 0.3);
+        assert!(half.translation.z < 100.0 && half.translation.z > 7.0);
+        let inside = blend.step(followed, Some(eye), 1.0, 0.3);
+        assert_eq!(inside.translation, eye.translation);
+        assert!(inside.forward().dot(Vec3::X) > 0.999);
+        // The soldier is gone: out from the last eye, back to the follow view.
+        let leaving = blend.step(followed, None, 0.1, 0.3);
+        assert!(leaving.translation.z > 7.0 && leaving.translation.z < 100.0);
+        assert_eq!(blend.step(followed, None, 1.0, 0.3), followed);
+        // No easing: at once.
+        assert_eq!(blend.step(followed, Some(eye), 0.0, 0.0), eye);
+    }
 
     #[test]
     fn heading_up_is_no_roll_and_heading_right_is_a_quarter_turn() {

@@ -124,3 +124,26 @@ pub const BRAKE_DECEL_PER_SEC: f32 = 3.0;
 pub const BRAKE_DRAIN_PER_SEC: f32 = 0.5;
 /// Share of the brake tank refilled per second while the brake is released.
 pub const BRAKE_REFILL_PER_SEC: f32 = 0.25;
+
+// --- On foot: a dead rider's soldier (docs/specs/gameplay/soldier.md) -----
+
+/// Top speed of a soldier on the arena floor, units per second: a third of the
+/// base speed, so a rider always outruns one and a soldier in the middle of the
+/// default arena is about 10 s from a wall.
+pub const WALK_SPEED: f32 = 50.0;
+/// How long a soldier waits before firing again after hitting a rider.
+pub const RELOAD_DURATION_SECS: f32 = 5.0;
+/// Body of a soldier: it stays this far from walls and trails, a rider's head
+/// this close splats it, a shot this close hits it.
+pub const SOLDIER_RADIUS: f32 = 4.0;
+/// Body of a rider for a shot: a ray this close to its head hits it.
+pub const RIDER_RADIUS: f32 = 6.0;
+/// How high walls and trails stand for a shot: a ray passing over them flies
+/// on.
+pub const TRAIL_HEIGHT: f32 = 10.0;
+/// How high a rider's body stands for a shot (the lightcycle model's height).
+pub const RIDER_HEIGHT: f32 = 10.0;
+/// How high a soldier's body stands for a shot: under a trail's top.
+pub const SOLDIER_HEIGHT: f32 = 8.0;
+/// Height of a soldier's eye, where its view and its shots start.
+pub const EYE_HEIGHT: f32 = 7.0;

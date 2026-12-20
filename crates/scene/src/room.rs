@@ -29,6 +29,18 @@
 //! [physics]                   # optional table, every key optional: the match
 //! base_speed = 360.0          # physics, `shared::SimParams` (its field names;
 //! trail_max_length = 2400.0   # the defaults are the `constants.rs` numbers)
+//! on_foot = true              # dead human riders go on as soldiers (false by
+//!                             # default; docs/specs/gameplay/soldier.md)
+//! raygun = true               # soldiers may fire (true by default)
+//! walk_speed = 50.0           # a soldier's top speed, units per second
+//! reload_duration_secs = 5.0  # a soldier's wait after hitting a rider
+//! soldier_radius = 4.0        # a soldier's body: kept from walls and trails,
+//!                             # splatted by a head, hit by a shot
+//! rider_radius = 6.0          # a rider's body around its head, for a shot
+//! trail_height = 10.0         # walls and trails stop a shot below this
+//! rider_height = 10.0         # a rider's body for a shot, from the floor
+//! soldier_height = 8.0        # a soldier's body for a shot, from the floor
+//! eye_height = 7.0            # a soldier's eye: its view and its shots
 //!
 //! [arena]                     # optional table
 //! width = 2000.0              # optional, `ARENA_WIDTH` by default

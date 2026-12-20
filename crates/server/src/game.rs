@@ -22,6 +22,8 @@ pub fn count_deaths(deaths: Res<DeathLog>) {
             DeathCause::Wall => "wall",
             DeathCause::OwnTrail => "own_trail",
             DeathCause::Trail(_) => "trail",
+            DeathCause::Shot(_) => "shot",
+            DeathCause::Splat(_) => "splat",
         };
         metrics::counter!(metric::DEATHS_TOTAL, label::CAUSE => cause).increment(1);
     }

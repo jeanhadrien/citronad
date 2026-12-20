@@ -98,7 +98,7 @@ pub struct Rollout {
     /// What each stepped rider senses (parallel to `steps`): the statics and
     /// the stable legs of the stepped riders within its box (the first `fixed`
     /// entries, kept), then their other legs within its box, rebuilt every
-    /// tick so the start-of-tick snapshot matches `simulate_players`.
+    /// tick so the start-of-tick snapshot matches `simulate_riders`.
     sensed: Vec<Vec<Segment>>,
     fixed: Vec<usize>,
     /// The neighbours that are not stepped.
@@ -429,14 +429,14 @@ mod tests {
     use bevy_ecs::prelude::*;
     use glam::{DVec2, Vec2};
     use shared::{
-        ARENA_HEIGHT, ARENA_WIDTH, ActionState, Arena, Drive, Life, Player, Pose, SimParams,
-        SimulationRole, SpeedMult, Trail, WallSegments, arena_walls, simulate_players,
+        ARENA_HEIGHT, ARENA_WIDTH, ActionState, Arena, Drive, Life, Pose, Rider, SimParams,
+        SimulationRole, SpeedMult, Trail, WallSegments, arena_walls, simulate_riders,
     };
 
     fn cycle(world: &mut World, position: Vec2, direction: Vec2) -> Entity {
         world
             .spawn((
-                Player,
+                Rider,
                 Pose::new(position.as_dvec2(), direction),
                 SpeedMult::base(),
                 Life::living(None),
@@ -512,7 +512,7 @@ mod tests {
             Trail(vec![DVec2::new(200.0, 500.0), DVec2::new(300.0, 500.0)]);
 
         let mut schedule = Schedule::default();
-        schedule.add_systems(simulate_players);
+        schedule.add_systems(simulate_riders);
 
         let inputs = [
             Action::Hold,
@@ -584,7 +584,7 @@ mod tests {
             world.get_mut::<Drive>(entity).unwrap().target_speed = speed;
         }
         let mut schedule = Schedule::default();
-        schedule.add_systems(simulate_players);
+        schedule.add_systems(simulate_riders);
 
         let ticks = 25;
         let snapshot = snapshot_in(&world, &[a, b], walls.clone(), params);
@@ -639,7 +639,7 @@ mod tests {
         *world.get_mut::<Trail>(a).unwrap() = Trail(vec![DVec2::new(-50.0, 0.0)]);
         *world.get_mut::<Trail>(b).unwrap() = Trail(vec![DVec2::new(0.0, -50.0)]);
         let mut schedule = Schedule::default();
-        schedule.add_systems(simulate_players);
+        schedule.add_systems(simulate_riders);
 
         let snapshot = rider_snapshot(&world, &[a, b]);
         let mut rollout = Rollout::new(&snapshot, 0, 5000.0, 200, usize::MAX).unwrap();

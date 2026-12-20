@@ -751,7 +751,7 @@ simulated humans (`[humans]`: `count`, `behaviour = "idle"` or
 
 | Target | What runs | Numbers (BMF) |
 |---|---|---|
-| `lab` | `lab match`: the match offline, the humans played by stand-ins of their build, the bots on the server's path, one thread | `bots/tick/*` (the whole `drive_with` of a tick), `sim/tick/*` (`simulate_players`); the decision hash goes to the manifest |
+| `lab` | `lab match`: the match offline, the humans played by stand-ins of their build, the bots on the server's path, one thread | `bots/tick/*` (the whole `drive_with` of a tick), `sim/tick/*` (`simulate_riders`); the decision hash goes to the manifest |
 | `server` | the release server in bench mode (`BENCH_MATCHES`, `BENCH_BMF`, `BOT_VALVE=off`, `BOT_THREADS`) and the `humans` process (`crates/nettest`) | `update/*` (a main-loop iteration that ran a tick: receive, ticks, bots, replication, send), `tick/*`, `bots/tick/*`, `busy` (% of the wall time spent in iterations), `rounds` |
 | `client-net` | the same session's headless humans | `frame/*` (each client's `app.update()`), `rollbacks`, `replayed_ticks` |
 | `client-frame` | the real client as one of the humans, windowed, vsync off, with its sounds | `frame/<view>/*` and `hitches/<view>`: every frame from launch to exit (the whole match, joining included), for `all` and per view (`menu`, `connecting`, `match_over`, `between`, `riding`, `spectating`; a view with no frames is absent). A hitch is a frame over the overlay's threshold (25 ms) |
