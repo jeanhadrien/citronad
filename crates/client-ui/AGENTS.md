@@ -6,11 +6,19 @@ Native `bevy_ui` + `bevy_flair` client UI (desktop + `wasm32`) and egui dev over
 
 - `UiRoot` (`shell.rs`) mounts on the main 3D world camera (`order: 0`, `IsDefaultUiCamera`, `Msaa::Sample4`) with three stacked full-screen layers in paint order:
   1. `OverlayLayer` — in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`).
-  2. `MenuLayer` — Arena Command menu (`menu/`: `mod`, `state`, `actions`, `input`, `play`, `rooms`, `host`, `host_configs`, `board`, `rider`, `settings`).
+  2. `MenuLayer` — Arena Command menu (`menu/`: `mod`, `state`, `actions`, `input`, `fields`, `play`, `rooms`, `host`, `host_configs`, `host_import`, `board`, `rider`, `settings`).
   3. `NoticeLayer` — global blocking `Alert` modals and corner `Toast` stack (`notice.rs`).
-- Shared UI primitives live in `widgets.rs` (`spawn_box`, `spawn_icon`, `spawn_button`, `spawn_icon_button`, `spawn_text_button`, `spawn_card_header`, `spawn_selectable_row`, `spawn_toggle_row`, `spawn_slider_row`, `spawn_stepper_row`, `spawn_edited_text`, `blink_carets`, `set_visible`) alongside `icons.rs`.
+- Shared UI primitives live in `widgets.rs` (`spawn_box`, `spawn_icon`, `spawn_button`, `spawn_icon_button`, `spawn_text_button`, `spawn_card_header`, `spawn_selectable_row`, `spawn_toggle_row`, `spawn_slider_row`, `spawn_stepper_row`, `set_visible`) alongside `icons.rs`.
 - Developer egui overlays live in `dev/` (`perf`, `debug_panel`).
 - Overlay cameras above `order: 0` (`LookPreview` at `order: 2`, egui at `order: 3`) use `Msaa::Off` and `ClearColorConfig::Custom(Color::NONE)` so they render to a clean transparent offscreen target and alpha-blend over the swapchain without resolving MSAA over `bevy_ui`.
+
+## Text fields
+
+- Every menu text field is Bevy's `TextInput` (`EditableText`) spawned by `menu::fields::spawn_text_field` and bound to state by its `TextField` kind. Caret, selection, clipboard, IME and scrolling are Bevy's; never hand-roll key editing.
+- Typed values stay out of `state_hash`: a rebuild would drop focus, caret and scroll. `fields::pull_fields` copies edits into state right after Bevy applies them; `fields::push_fields` shows state changed by code. Anything those values drive is updated in place (`host::update_host_indicators`), not by a rebuild.
+- "Editing" means a `TextField` has `InputFocus` (`fields::FieldFocus`). Q/E tab switching and other menu keys skip while one has it; Escape and Enter (one line) end the edit; menu/screen transitions and alerts blur it. Escape ending an edit never navigates (`fields::on_field_escape` covers either system order).
+- Bevy has no password masking: `RoomPassword` shows `•` and maps edits back (`fields::unmask_edit`).
+- Gameplay cost: the field systems run only while the menu is open; there are no fields while it is closed.
 
 ## Design system & UX rules
 

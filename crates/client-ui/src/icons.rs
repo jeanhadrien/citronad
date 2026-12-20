@@ -44,6 +44,9 @@ pub enum Icon {
     BookOpen,
     Gamepad,
     Square,
+    Eye,
+    EyeOff,
+    FolderOpen,
 }
 
 impl Icon {
@@ -88,6 +91,9 @@ impl Icon {
             Self::BookOpen => "\u{e05f}",
             Self::Gamepad => "\u{e0df}",
             Self::Square => "\u{e167}",
+            Self::Eye => "\u{e0ba}",
+            Self::EyeOff => "\u{e0bb}",
+            Self::FolderOpen => "\u{e247}",
         }
     }
 

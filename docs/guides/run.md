@@ -51,8 +51,11 @@ bash, before `just play`. Restart on save instead: `bacon server` and
 
 ### 1b. Host a server from the client (desktop)
 
-Menu, **Host a server**: the client runs a server with the built-in bots on its
-own thread (local-play rules, `crates/server/config/local.toml`). It listens on
+Menu, **HOST** tab, **SELF-HOST**, **Start server**: the client runs a server
+with the built-in bots on its own thread, with the room config in the tab's
+editor (default: the local-play rules, `crates/server/config/local.toml`; pick
+a preset, **Load** a `.toml` file, or edit and **Save** it to your config
+folder's `rooms/`). It listens on
 all interfaces, on the first free UDP port of 5000-5003, so friends on the LAN
 can join (Windows asks for a firewall permission the first time). **Join my
 server** dials it; **Stop server** or quitting the client stops it. It does not

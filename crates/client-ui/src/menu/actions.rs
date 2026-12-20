@@ -14,14 +14,24 @@ use game::practice::PRESETS as MODES;
 use shared::protocol::sanitize_name;
 use tracing::warn;
 
-use super::state::{Ctx, MenuUiState, SettingsTab, UiAction};
+use super::host_configs::{HostConfigStore, PendingReplace};
+use super::host_import::HostImport;
+use super::state::{Ctx, HostMode, MenuUiState, Scroll, SettingsTab, UiAction, can_host};
+use crate::notice::{Alert, AlertButton, NoticeLevel, Notices};
 use crate::overlay::tutorial::TutorialState;
 
+/// Tag of the alert that asks before unsaved host TOML is replaced.
+pub(super) const DISCARD_ALERT: &str = "host-discard";
+/// `DISCARD_ALERT`'s button that discards the changes.
+pub(super) const DISCARD_CHOICE: usize = 0;
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_action(
     action: UiAction,
     ctx: &mut Ctx,
     menu: &mut MenuState,
     ui: &mut MenuUiState,
+    import: &mut HostImport,
     commands: &mut Commands,
     sounds: &mut MessageWriter<UiSound>,
     auto: Option<&mut AutoConnect>,
@@ -36,17 +46,14 @@ pub(super) fn apply_action(
     if let Some(sound) = action.sound() {
         sounds.write(sound);
     }
-    // Using any other control ends the text edit in progress.
-    if !matches!(
-        action,
-        UiAction::ToggleEditName | UiAction::ToggleEditToml | UiAction::ToggleEditSaveName
-    ) {
-        ui.stop_all_editing(&mut ctx.host_store);
+    // Any control other than the list's own toggle closes the host list.
+    if !matches!(action, UiAction::ToggleHostDropdown) {
+        ui.host_dropdown = false;
     }
 
     let activity = ctx.activity();
     let (idle, local_ok) = (activity.idle(), activity.can_play_local());
-    if ctx.name.is_blank() && !matches!(action, UiAction::ToggleEditName) {
+    if ctx.name.is_blank() {
         *ctx.name = PlayerName::default();
     }
     let join_name = sanitize_name(&ctx.name.0);
@@ -54,7 +61,6 @@ pub(super) fn apply_action(
     match action {
         UiAction::None => {}
         UiAction::SwitchScreen(target) => {
-            ui.stop_all_editing(&mut ctx.host_store);
             menu.screen = target;
             if target == MenuScreen::Rooms {
                 ctx.browser.request_refresh(&ctx.config);
@@ -108,11 +114,6 @@ pub(super) fn apply_action(
             }
         }
         UiAction::SelectPracticeMode(idx) => ui.practice_mode = idx % MODES.len(),
-        UiAction::ToggleEditName => {
-            let next = !ui.editing_name;
-            ui.stop_all_editing(&mut ctx.host_store);
-            ui.editing_name = next;
-        }
         UiAction::RefreshRooms => ctx.browser.request_refresh(&ctx.config),
         UiAction::SelectRoom(idx) => ui.selected_room = idx,
         UiAction::ConnectRoom(endpoint) => {
@@ -138,10 +139,24 @@ pub(super) fn apply_action(
             }
         }
         UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
-        UiAction::SelectHostEntry(sel) => {
-            ui.editing_name = false;
-            ctx.host_store.select(sel);
+        UiAction::SetHostMode(mode) => {
+            if mode == HostMode::Online || can_host() {
+                ui.host_mode = mode;
+            }
         }
+        UiAction::ToggleHostDropdown => {
+            ui.host_dropdown = !ui.host_dropdown;
+            ui.scroll[Scroll::HostList as usize] = 0.0;
+        }
+        UiAction::CloseHostDropdown => {}
+        UiAction::SelectHostEntry(sel) => {
+            request_replace(
+                &mut ctx.host_store,
+                ctx.notices.as_deref_mut(),
+                PendingReplace::Select(sel),
+            );
+        }
+        UiAction::LoadHostFile => import.request(),
         UiAction::HostStart => {
             let hz = ctx.rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
             match ctx.host_store.room_for_start(hz) {
@@ -164,18 +179,7 @@ pub(super) fn apply_action(
                 ctx.session.connect(addr, &join_name, now, commands);
             }
         }
-        UiAction::ToggleEditToml => {
-            let next = !ctx.host_store.editing_toml;
-            ui.stop_all_editing(&mut ctx.host_store);
-            ctx.host_store.editing_toml = next;
-        }
-        UiAction::ToggleEditSaveName => {
-            let next = !ctx.host_store.editing_save_name;
-            ui.stop_all_editing(&mut ctx.host_store);
-            ctx.host_store.editing_save_name = next;
-        }
         UiAction::SaveHostCopy => {
-            ui.stop_all_editing(&mut ctx.host_store);
             if let Err(err) = ctx.host_store.save_copy(ctx.host_dir.0.as_ref()) {
                 ctx.host_store.feedback = Some(err);
             }
@@ -184,6 +188,8 @@ pub(super) fn apply_action(
             // The outcome, failure included, is in `host_store.feedback`.
             let _ = ctx.host_store.delete_saved(&slug, ctx.host_dir.0.as_ref());
         }
+        UiAction::ToggleOnlinePrivate => ui.online.private = !ui.online.private,
+        UiAction::ToggleShowPassword => ui.online.show_password = !ui.online.show_password,
         UiAction::SetLookColor(color) => {
             ctx.look.set_if_neq(Look { color, ..*ctx.look });
             ui.hsv = None;
@@ -256,6 +262,32 @@ pub(super) fn apply_action(
         },
     }
     ui.dirty = true;
+}
+
+/// Replace the host editor's buffer, or ask first when that would discard
+/// unsaved changes (the answer comes back as an `AlertResolved`).
+pub(super) fn request_replace(
+    store: &mut HostConfigStore,
+    notices: Option<&mut Notices>,
+    replace: PendingReplace,
+) {
+    if store.request(replace) {
+        return;
+    }
+    let Some(notices) = notices else {
+        // Nobody to ask: keep the edits.
+        store.resolve_pending(false);
+        return;
+    };
+    let mut buttons = vec![AlertButton::secondary("Cancel")];
+    buttons.insert(DISCARD_CHOICE, AlertButton::danger("Discard"));
+    notices.push_alert(Alert::choice(
+        DISCARD_ALERT,
+        NoticeLevel::Warning,
+        "Discard unsaved changes?",
+        "The room config has unsaved changes. They will be lost.",
+        buttons,
+    ));
 }
 
 fn step_option<T: Copy + PartialEq>(current: &mut T, all: &[T], delta: i32, fallback: usize) {

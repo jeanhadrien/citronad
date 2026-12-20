@@ -21,7 +21,9 @@ use client_lobby::telemetry::{TelemetryChoice, TelemetryExport};
 use client_session::connection::{ConnectionPhase, Endpoint, Session};
 use shared::RiderShape;
 
+use super::fields::TextField;
 use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection};
+use crate::notice::Notices;
 use crate::overlay::tutorial::TutorialState;
 
 /// What the player is busy with, in the words of `docs/specs/menu.md`.
@@ -103,17 +105,46 @@ pub(super) struct MenuSlider(pub SliderTarget);
 pub(super) struct LookPreviewSlot;
 
 /// A scrollable menu area: the mouse wheel scrolls the innermost one under the
-/// cursor, and its offset survives the menu's rebuilds.
+/// cursor, and its offset survives the menu's rebuilds. (Text fields scroll
+/// themselves.)
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Scroll {
     /// The whole stage under the top bar.
     Stage,
-    /// The host tab's TOML editor.
-    Toml,
+    /// The HOST tab's open preset / saved config list.
+    HostList,
 }
 
 impl Scroll {
     pub const COUNT: usize = 2;
+}
+
+/// How the HOST tab hosts a room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum HostMode {
+    /// A server inside this app (desktop only).
+    SelfHost,
+    /// A room on the lobby's servers (not available yet).
+    Online,
+}
+
+impl Default for HostMode {
+    fn default() -> Self {
+        if can_host() {
+            Self::SelfHost
+        } else {
+            Self::Online
+        }
+    }
+}
+
+/// The ONLINE HOST form, kept while the app runs (nothing is sent yet).
+#[derive(Clone, Debug, Default)]
+pub(super) struct OnlineDraft {
+    pub room_name: String,
+    pub private: bool,
+    pub password: String,
+    pub show_password: bool,
 }
 
 /// UI-local menu state (not persisted).
@@ -122,7 +153,13 @@ pub struct MenuUiState {
     pub(super) settings_tab: SettingsTab,
     pub(super) practice_mode: usize,
     pub(super) selected_room: usize,
-    pub(super) editing_name: bool,
+    pub(super) host_mode: HostMode,
+    /// The HOST tab's preset / saved config list is open.
+    pub(super) host_dropdown: bool,
+    pub(super) online: OnlineDraft,
+    /// The text field that had the keyboard when the tree was last rebuilt:
+    /// its replacement takes it back.
+    pub(super) restore_focus: Option<TextField>,
     pub(super) hsv: Option<Hsva>,
     pub(super) active_slider: Option<SliderTarget>,
     pub(super) last_hash: Option<u64>,
@@ -132,18 +169,6 @@ pub struct MenuUiState {
     /// What the editing flags were last reset for: menu open, screen, game on
     /// screen.
     pub(super) seen: Option<(bool, MenuScreen, bool)>,
-}
-
-impl MenuUiState {
-    pub(super) fn any_text_editing(&self, host: &HostConfigStore) -> bool {
-        self.editing_name || host.editing_toml || host.editing_save_name
-    }
-
-    pub(super) fn stop_all_editing(&mut self, host: &mut HostConfigStore) {
-        self.editing_name = false;
-        host.editing_toml = false;
-        host.editing_save_name = false;
-    }
 }
 
 /// Action bound to a clickable `bevy_ui` control in the menu.
@@ -180,21 +205,24 @@ pub(super) enum UiAction {
     Tutorial,
     Practice,
     SelectPracticeMode(usize),
-    ToggleEditName,
     RefreshRooms,
     SelectRoom(usize),
     ConnectRoom(Endpoint),
     ConnectRanked(Endpoint, String),
     RefreshBoard,
     // Host tab
+    SetHostMode(HostMode),
+    ToggleHostDropdown,
+    CloseHostDropdown,
     SelectHostEntry(HostSelection),
+    LoadHostFile,
     HostStart,
     HostStop,
     JoinMine(u16),
-    ToggleEditToml,
-    ToggleEditSaveName,
     SaveHostCopy,
     DeleteHostSaved(String),
+    ToggleOnlinePrivate,
+    ToggleShowPassword,
     // Look tab
     SetLookColor(u32),
     SetLookShape(RiderShape),
@@ -221,6 +249,9 @@ impl UiAction {
             | Self::SwitchSettingsTab(_)
             | Self::SelectPracticeMode(_)
             | Self::SelectRoom(_)
+            | Self::SetHostMode(_)
+            | Self::ToggleHostDropdown
+            | Self::CloseHostDropdown
             | Self::SelectHostEntry(_) => Some(UiSound::Move),
             Self::SetTheme(_)
             | Self::SetEffects(_)
@@ -230,6 +261,8 @@ impl UiAction {
             | Self::SetLookColor(_)
             | Self::SetLookShape(_)
             | Self::SetMute(_)
+            | Self::ToggleOnlinePrivate
+            | Self::ToggleShowPassword
             | Self::SetTelemetry(_) => Some(UiSound::Toggle),
             Self::LeaveQueue | Self::LeaveLocal | Self::CancelConnect | Self::Disconnect => {
                 Some(UiSound::Back)
@@ -269,6 +302,7 @@ pub(super) struct Ctx<'w> {
     pub local: Option<Res<'w, LocalKind>>,
     pub rate: Option<Res<'w, shared::TickRate>>,
     pub tutorial: Res<'w, TutorialState>,
+    pub notices: Option<ResMut<'w, Notices>>,
 }
 
 impl Ctx<'_> {
@@ -293,27 +327,23 @@ pub(super) const fn can_quit() -> bool {
     cfg!(not(target_family = "wasm"))
 }
 
-pub(super) fn top_tabs() -> &'static [MenuScreen] {
-    #[cfg(not(target_family = "wasm"))]
-    const TABS: &[MenuScreen] = &[
-        MenuScreen::Main,
-        MenuScreen::Rooms,
-        MenuScreen::Host,
-        MenuScreen::Leaderboard,
-        MenuScreen::Look,
-    ];
-    #[cfg(target_family = "wasm")]
-    const TABS: &[MenuScreen] = &[
-        MenuScreen::Main,
-        MenuScreen::Rooms,
-        MenuScreen::Leaderboard,
-        MenuScreen::Look,
-    ];
-    TABS
-}
+/// The top bar's tabs, in `Q` / `E` order.
+pub(super) const TOP_TABS: [MenuScreen; 5] = [
+    MenuScreen::Main,
+    MenuScreen::Rooms,
+    MenuScreen::Host,
+    MenuScreen::Leaderboard,
+    MenuScreen::Look,
+];
 
 /// Compute a fast, allocation-free hash of all state shown in the menu so the
 /// `bevy_ui` tree rebuilds only when something visible actually changes.
+///
+/// What the player types into a text field is left out (the field shows it
+/// already, and a rebuild would drop the caret): the player name, the host
+/// file name and TOML, the online room name and password. What those values
+/// drive (the dirty mark, Save, the TOML banner) is updated in place by
+/// `host::update_host_indicators`.
 pub(super) fn state_hash(
     menu: &MenuState,
     ui: &MenuUiState,
@@ -326,7 +356,10 @@ pub(super) fn state_hash(
     ui.settings_tab.hash(&mut h);
     ui.practice_mode.hash(&mut h);
     ui.selected_room.hash(&mut h);
-    ui.editing_name.hash(&mut h);
+    ui.host_mode.hash(&mut h);
+    ui.host_dropdown.hash(&mut h);
+    ui.online.private.hash(&mut h);
+    ui.online.show_password.hash(&mut h);
     ui.active_slider
         .map(|t| match t {
             SliderTarget::Hsv(c) => (0u8, c),
@@ -345,7 +378,6 @@ pub(super) fn state_hash(
     (act.phase as u8).hash(&mut h);
     act.local.map(|l| l as u8).hash(&mut h);
     act.queued.hash(&mut h);
-    ctx.name.0.hash(&mut h);
     ctx.session.status.hash(&mut h);
     ctx.look.color.hash(&mut h);
     (ctx.look.shape as u8).hash(&mut h);
@@ -386,12 +418,6 @@ pub(super) fn state_hash(
         saved.slug.hash(&mut h);
     }
     ctx.host_store.selected.hash(&mut h);
-    ctx.host_store.editor_text.hash(&mut h);
-    ctx.host_store.editing_toml.hash(&mut h);
-    ctx.host_store.save_name.hash(&mut h);
-    ctx.host_store.editing_save_name.hash(&mut h);
-    ctx.host_store.validation_error.hash(&mut h);
-    ctx.host_store.feedback.hash(&mut h);
     (ctx.browser.status as u8).hash(&mut h);
     rooms.len().hash(&mut h);
     for r in rooms {
@@ -432,6 +458,17 @@ mod tests {
         // OPEN-9: closes over a live game.
         menu.back(true);
         assert!(!menu.open);
+    }
+
+    #[test]
+    fn host_tab_opens_on_self_host_only_where_the_app_can_host() {
+        let ui = MenuUiState::default();
+        let expected = if cfg!(target_family = "wasm") {
+            HostMode::Online
+        } else {
+            HostMode::SelfHost
+        };
+        assert_eq!(ui.host_mode, expected);
     }
 
     #[test]

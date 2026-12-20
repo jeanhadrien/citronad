@@ -42,6 +42,9 @@ pub struct OverlayLayer;
 #[derive(Component)]
 pub struct MenuLayer;
 
+/// Paint order of [`NoticeLayer`]: above every `GlobalZIndex` the menu uses.
+pub(crate) const NOTICE_Z: i32 = 100;
+
 /// Container inside [`UiRoot`] for global alert modals and corner toasts
 /// (renders above both overlays and the menu).
 #[derive(Component)]
@@ -97,6 +100,9 @@ fn setup_ui_shell(mut commands: Commands, assets: Res<AssetServer>, theme: Res<T
                 Node::default(),
                 ClassList::new("layer-full"),
                 Pickable::IGNORE,
+                // Above anything the menu lifts out of its layer (the HOST
+                // tab's open list).
+                GlobalZIndex(NOTICE_Z),
             ));
         });
 }

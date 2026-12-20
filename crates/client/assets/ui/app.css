@@ -442,46 +442,275 @@
   color: var(--ink-muted);
 }
 
+/* Text fields are Bevy `TextInput` nodes: the node is the box (padding,
+ * border) and draws its own text, caret and selection. `:focus` while edited. */
 .text-input {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
   min-height: 36px;
-  padding: 6px 10px;
+  padding: 8px 10px;
   background-color: var(--surface-input);
   border: 1px solid var(--border-subtle);
   color: var(--ink-primary);
+  font-family: "JetBrains Mono";
+  font-size: 14px;
+
+  &:hover {
+    border-color: var(--border-strong);
+  }
+
+  &:focus {
+    border-color: var(--accent);
+  }
 }
 
-.text-input.editing {
-  border-color: var(--accent);
-}
-
-.text-input.disabled {
+.text-input.read-only,
+.toml-editor.read-only {
   color: var(--ink-muted);
+  border-color: var(--border-subtle);
 }
 
-/* Scrolls with the mouse wheel when the room text is longer than the box. */
-.toml-editor {
+.grow {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+}
+
+.field-label {
+  font-size: 12px;
+  color: var(--ink-muted);
+  letter-spacing: 1px;
+  margin-bottom: -6px;
+}
+
+.field-row {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.hint {
+  font-size: 12px;
+}
+
+/* The HOST tab's room TOML: fills the editor card, scrolls itself (wheel,
+ * caret, drag). */
+.toml-editor {
   width: 100%;
-  min-height: 220px;
-  max-height: 320px;
+  flex-grow: 1;
+  min-height: 360px;
   padding: 10px 12px;
   background-color: var(--surface-input);
   border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+  font-family: "JetBrains Mono";
   font-size: 12px;
-  overflow-x: clip;
-  overflow-y: scroll;
+
+  &:hover {
+    border-color: var(--border-strong);
+  }
+
+  &:focus {
+    border-color: var(--accent);
+  }
 }
 
-.toml-editor.editing {
+/* ── HOST Tab ───────────────────────────────────────────────────────────── */
+
+.col-host-mode {
+  flex-grow: 4;
+  flex-basis: 0;
+}
+
+.col-host-editor {
+  flex-grow: 6;
+  flex-basis: 0;
+  min-width: 340px;
+}
+
+.host-editor {
+  flex-grow: 1;
+}
+
+.host-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.segmented {
+  display: flex;
+  flex-direction: row;
+  padding: 3px;
+  gap: 3px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.segment {
+  flex-grow: 1;
+  flex-basis: 0px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  font-family: "JetBrains Mono Bold";
+  font-size: 13px;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+
+  &:hover {
+    color: var(--ink-primary);
+    background-color: var(--surface-elevated);
+    border-color: var(--border-subtle);
+  }
+}
+
+.segment.active {
+  color: var(--accent-ink);
+  background-color: var(--accent);
   border-color: var(--accent);
 }
 
-.toml-editor.disabled {
+.segment.disabled {
   color: var(--ink-muted);
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.badge-soon {
+  padding: 2px 8px;
+  border: 1px solid var(--intent-warn);
+  color: var(--intent-warn);
+  font-family: "JetBrains Mono Bold";
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+/* [ name * .toml ▾ ] [ LOAD ] [ SAVE ] */
+.config-toolbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.combo {
+  position: relative;
+  flex-grow: 1;
+  flex-basis: 220px;
+  min-width: 0px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-strong);
+}
+
+.combo-input {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+  min-height: 38px;
+  padding: 9px 10px;
+  color: var(--ink-primary);
+  font-family: "JetBrains Mono";
+  font-size: 14px;
+  border: 1px solid transparent;
+
+  &:focus {
+    border-color: var(--accent);
+  }
+}
+
+.dirty-mark {
+  font-family: "JetBrains Mono Bold";
+  color: var(--accent);
+}
+
+.combo-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  color: var(--ink-primary);
+  transition: background-color 0.12s, border-color 0.12s;
+
+  &:hover {
+    border-color: var(--accent);
+    background-color: var(--surface-elevated);
+  }
+}
+
+.combo-btn.active {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Covers the whole menu under the open list: a click outside closes it. */
+.dropdown-backdrop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background-color: transparent;
+}
+
+.dropdown {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: 100%;
+  margin-top: 4px;
+  max-height: 280px;
+  overflow-x: clip;
+  overflow-y: scroll;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--accent);
+}
+
+.dropdown-head {
+  padding: 6px 4px 2px 4px;
+  font-family: "JetBrains Mono Bold";
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--ink-muted);
+}
+
+.dropdown-row {
+  min-height: 32px;
+  padding: 0 4px 0 0;
+}
+
+.dropdown-pick {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 10px;
+}
+
+.dropdown-note {
+  padding: 2px 4px;
+  font-size: 12px;
 }
 
 .preview-slot {

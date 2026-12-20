@@ -1,11 +1,12 @@
-//! Menu input and pointer systems: Escape handling, keyboard/text editing,
-//! button clicks, slider drags, mouse-wheel scrolling, and 3D preview viewport
-//! syncing.
+//! Menu input and pointer systems: Escape handling, keyboard shortcuts, key
+//! rebind capture, button clicks, slider drags, mouse-wheel scrolling, and 3D
+//! preview viewport syncing. Text fields edit themselves (`fields`).
 
 use bevy::ecs::message::MessageReader;
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
+use bevy::text::{EditableText, TextEdit};
 use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
@@ -14,23 +15,24 @@ use client_core::play::{ChatState, GameView, LookPreviewViewport, MenuState, UiS
 use client_core::settings::{AudioSettings, RebindState};
 use client_session::connection::AutoConnect;
 use client_session::input::PendingInput;
-use shared::protocol::MAX_NAME_CHARS;
 
 use super::actions::apply_action;
-use super::host_configs::HostConfigStore;
+use super::fields::{FieldFocus, TextField};
+use super::host_import::HostImport;
 use super::rider::{pack_hsv, sync_hsv};
 use super::state::{
     Ctx, LookPreviewSlot, MenuButtonAction, MenuSlider, MenuUiState, Scroll, SliderTarget,
-    UiAction, top_tabs,
+    TOP_TABS, UiAction,
 };
 use crate::notice::Notices;
 
 /// Pixels scrolled per mouse-wheel line.
 const SCROLL_LINE_PX: f32 = 40.0;
-/// Maximum character length of a saved host config name.
-const MAX_SAVE_NAME_CHARS: usize = 32;
 
-/// Escape handling in `PreUpdate` (runs before rider input).
+/// Escape handling in `PreUpdate` (runs before rider input). Escape first
+/// ends a key capture or a text edit (INPUT-11, INPUT-6), and only then goes
+/// back a screen or closes the menu.
+#[allow(clippy::too_many_arguments)]
 pub fn menu_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut menu: ResMut<MenuState>,
@@ -39,7 +41,7 @@ pub fn menu_controls(
     mut pending: ResMut<PendingInput>,
     chat: Res<ChatState>,
     mut ui_state: ResMut<MenuUiState>,
-    mut host_store: ResMut<HostConfigStore>,
+    mut fields: FieldFocus,
     mut sounds: MessageWriter<UiSound>,
 ) {
     if !menu.block_this_frame && keys.just_pressed(KeyCode::Escape) && !chat.typing {
@@ -47,8 +49,10 @@ pub fn menu_controls(
             rebind.capturing = None;
             rebind.error = None;
             ui_state.dirty = true;
-        } else if ui_state.any_text_editing(&host_store) {
-            ui_state.stop_all_editing(&mut host_store);
+        } else if fields.focused().is_some() {
+            fields.blur();
+        } else if ui_state.host_dropdown {
+            ui_state.host_dropdown = false;
             ui_state.dirty = true;
         } else {
             let screen = menu.screen;
@@ -71,7 +75,7 @@ pub(super) fn reset_editing_on_transitions(
     menu: Res<MenuState>,
     view: GameView,
     mut ui: ResMut<MenuUiState>,
-    mut host: ResMut<HostConfigStore>,
+    mut fields: FieldFocus,
     mut rebind: ResMut<RebindState>,
 ) {
     let now = (menu.open, menu.screen, view.live());
@@ -79,7 +83,8 @@ pub(super) fn reset_editing_on_transitions(
         return;
     }
     if ui.seen.is_some() {
-        ui.stop_all_editing(&mut host);
+        fields.blur();
+        ui.host_dropdown = false;
         ui.active_slider = None;
         if rebind.capturing.is_some() {
             rebind.capturing = None;
@@ -116,18 +121,27 @@ pub(super) fn on_menu_button_press(
     }
 }
 
-/// Handle keyboard shortcuts, text/TOML editing, key-rebind capture, and
-/// button clicks queued by [`on_menu_button_press`].
+/// A blocking alert takes the keyboard from the text field being edited.
+pub(super) fn blur_fields_under_alert(notices: Option<Res<Notices>>, mut fields: FieldFocus) {
+    if notices.is_some_and(|n| n.has_alert()) {
+        fields.blur();
+    }
+}
+
+/// Handle keyboard shortcuts, key-rebind capture, and button clicks queued by
+/// [`on_menu_button_press`].
+#[allow(clippy::too_many_arguments)]
 pub(super) fn menu_keyboard_and_clicks(
     mut commands: Commands,
     mut menu: ResMut<MenuState>,
     mut ui: ResMut<MenuUiState>,
     mut ctx: Ctx,
+    mut import: ResMut<HostImport>,
+    mut fields: FieldFocus,
     mut key_events: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<KeyCode>>,
     mut pending_clicks: ResMut<PendingMenuClicks>,
     egui: Option<Res<EguiWantsInput>>,
-    notices: Option<Res<Notices>>,
     mut auto: Option<ResMut<AutoConnect>>,
     mut sounds: MessageWriter<UiSound>,
     time: Res<Time>,
@@ -135,7 +149,7 @@ pub(super) fn menu_keyboard_and_clicks(
     // Taken every frame, so a press ignored below (closed menu, alert, rebind
     // capture, egui) never fires on a later frame.
     let click = pending_clicks.0.drain(..).next();
-    if !menu.open || notices.as_deref().is_some_and(Notices::has_alert) {
+    if !menu.open || ctx.notices.as_deref().is_some_and(Notices::has_alert) {
         key_events.clear();
         return;
     }
@@ -169,34 +183,16 @@ pub(super) fn menu_keyboard_and_clicks(
         return;
     }
 
-    // 2. Active text input (Player Name, Host Save Name, or Multiline TOML).
-    if ui.any_text_editing(&ctx.host_store) {
-        if !egui_keys {
-            for ev in key_events.read() {
-                if !ev.state.is_pressed() {
-                    continue;
-                }
-                if ui.editing_name {
-                    edit_single_line(&mut ctx.name.0, &mut ui.editing_name, ev, MAX_NAME_CHARS);
-                } else if ctx.host_store.editing_save_name {
-                    let host = &mut *ctx.host_store;
-                    edit_single_line(
-                        &mut host.save_name,
-                        &mut host.editing_save_name,
-                        ev,
-                        MAX_SAVE_NAME_CHARS,
-                    );
-                } else if ctx.host_store.editing_toml {
-                    edit_multiline(&mut ctx.host_store.editor_text, ev);
-                    ctx.host_store.revalidate();
-                }
-                ui.dirty = true;
-            }
+    key_events.clear();
+    // 2. A text field has the keys (INPUT-3, INPUT-4); Enter ends a one-line
+    // edit (INPUT-6).
+    if let Some(field) = fields.focused() {
+        if !field.multiline() && keys.just_pressed(KeyCode::Enter) {
+            fields.blur();
         }
     } else if !egui_keys {
         // 3. Global tab navigation (`Q` / `E`) when not editing text.
-        key_events.clear();
-        let tabs = top_tabs();
+        let tabs = TOP_TABS;
         if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
             let dir = if keys.just_pressed(KeyCode::KeyE) {
                 1isize
@@ -210,6 +206,7 @@ pub(super) fn menu_keyboard_and_clicks(
                 &mut ctx,
                 &mut menu,
                 &mut ui,
+                &mut import,
                 &mut commands,
                 &mut sounds,
                 auto.as_deref_mut(),
@@ -225,44 +222,12 @@ pub(super) fn menu_keyboard_and_clicks(
             &mut ctx,
             &mut menu,
             &mut ui,
+            &mut import,
             &mut commands,
             &mut sounds,
             auto.as_deref_mut(),
             now,
         );
-    }
-}
-
-fn edit_single_line(buf: &mut String, editing: &mut bool, ev: &KeyboardInput, max_chars: usize) {
-    match &ev.logical_key {
-        Key::Enter => *editing = false,
-        Key::Backspace => {
-            buf.pop();
-        }
-        _ => {
-            for ch in ev.text.as_deref().unwrap_or_default().chars() {
-                if !ch.is_control() && buf.chars().count() < max_chars {
-                    buf.push(ch);
-                }
-            }
-        }
-    }
-}
-
-fn edit_multiline(buf: &mut String, ev: &KeyboardInput) {
-    match &ev.logical_key {
-        Key::Enter => buf.push('\n'),
-        Key::Backspace => {
-            buf.pop();
-        }
-        Key::Tab => buf.push_str("  "),
-        _ => {
-            for ch in ev.text.as_deref().unwrap_or_default().chars() {
-                if !ch.is_control() {
-                    buf.push(ch);
-                }
-            }
-        }
     }
 }
 
@@ -343,8 +308,9 @@ pub(super) fn drag_sliders(
     }
 }
 
-/// Mouse wheel: scroll the innermost [`Scroll`] area under the cursor, within
-/// its content.
+/// Mouse wheel: scroll the multi-line text field under the cursor, else the
+/// innermost [`Scroll`] area under it, within its content.
+#[allow(clippy::type_complexity)]
 pub(super) fn scroll_menu(
     menu: Res<MenuState>,
     mut wheel: MessageReader<MouseWheel>,
@@ -356,6 +322,12 @@ pub(super) fn scroll_menu(
         &ComputedNode,
         &UiGlobalTransform,
         &mut ScrollPosition,
+    )>,
+    mut text_areas: Query<(
+        &TextField,
+        &mut EditableText,
+        &ComputedNode,
+        &UiGlobalTransform,
     )>,
 ) {
     let lines: f32 = wheel
@@ -383,6 +355,19 @@ pub(super) fn scroll_menu(
             let area = |n: &ComputedNode| n.size().x * n.size().y;
             area(a.1).total_cmp(&area(b.1))
         });
+    // An open list floats above the fields under it.
+    if !hit
+        .as_ref()
+        .is_some_and(|(area, ..)| **area == Scroll::HostList)
+        && let Some((_, mut text, node, _)) = text_areas
+            .iter_mut()
+            .find(|(field, _, node, at)| field.multiline() && node.contains_point(**at, cursor))
+    {
+        // The field scrolls in physical pixels.
+        let dy = -lines / node.inverse_scale_factor();
+        text.queue_edit(TextEdit::ScrollBy(Vec2::new(0.0, dy)));
+        return;
+    }
     let Some((area, node, _, mut position)) = hit else {
         return;
     };
@@ -426,5 +411,89 @@ pub(super) fn sync_look_preview_viewport(
     let next = (w > 0 && h > 0).then_some((UVec2::new(min_x, min_y), UVec2::new(w, h)));
     if viewport.0 != next {
         viewport.0 = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::input::ButtonState;
+    use bevy::input::InputPlugin;
+    use bevy::input::keyboard::Key;
+    use bevy::input_focus::{
+        FocusedInput, InputDispatchPlugin, InputFocus, InputFocusPlugin, InputFocusSystems,
+    };
+    use bevy::window::PrimaryWindow;
+    use client_core::play::{MenuScreen, SessionSnapshot};
+
+    use super::super::fields::on_field_escape;
+    use super::*;
+
+    /// What Bevy's `TextInput` does with Escape: blur, and let it bubble.
+    fn text_input_escape(
+        ev: On<FocusedInput<KeyboardInput>>,
+        inputs: Query<(), With<TextField>>,
+        mut focus: ResMut<InputFocus>,
+    ) {
+        if inputs.contains(ev.event_target())
+            && ev.input.logical_key == Key::Escape
+            && ev.input.state.is_pressed()
+        {
+            focus.clear();
+        }
+    }
+
+    /// Escape while the player name is edited, with `menu_controls` before or
+    /// after Bevy hands the key to the field.
+    fn escape_on_a_field(menu_first: bool) -> (MenuState, Option<Entity>) {
+        let mut app = App::new();
+        app.add_plugins((InputPlugin, InputFocusPlugin, InputDispatchPlugin))
+            .add_message::<UiSound>()
+            .init_resource::<SessionSnapshot>()
+            .init_resource::<RebindState>()
+            .init_resource::<PendingInput>()
+            .init_resource::<ChatState>()
+            .init_resource::<MenuUiState>()
+            .insert_resource(MenuState {
+                screen: MenuScreen::Host,
+                ..Default::default()
+            })
+            .add_observer(on_field_escape)
+            .add_observer(text_input_escape);
+        let controls = menu_controls.after(bevy::input::InputSystems);
+        if menu_first {
+            app.add_systems(PreUpdate, controls.before(InputFocusSystems::Dispatch));
+        } else {
+            app.add_systems(PreUpdate, controls.after(InputFocusSystems::Dispatch));
+        }
+        app.world_mut().register_component::<ChildOf>();
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let field = app.world_mut().spawn(TextField::PlayerName).id();
+        app.insert_resource(InputFocus::from_entity(field));
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        let focus = app.world().resource::<InputFocus>().get();
+        let menu = app.world_mut().remove_resource::<MenuState>().unwrap();
+        (menu, focus)
+    }
+
+    #[test]
+    fn escape_ends_a_text_edit_without_leaving_the_screen() {
+        for menu_first in [true, false] {
+            let (menu, focus) = escape_on_a_field(menu_first);
+            assert_eq!(focus, None, "the edit ends (menu first: {menu_first})");
+            // INPUT-12 / INPUT-13: same screen, still open.
+            assert_eq!(menu.screen, MenuScreen::Host, "menu first: {menu_first}");
+            assert!(menu.open);
+        }
     }
 }

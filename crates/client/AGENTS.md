@@ -61,7 +61,8 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
   now is dimmed (`Activity` says which).
 - **Menu rebuild:** the menu tree is rebuilt only when `menu::state_hash`
   changes or an action marks it dirty: anything a screen shows goes into the
-  hash. In-game overlays that change every frame (HUD, name tags) are spawned
+  hash, except what the player types into a text field (it edits in place,
+  `crates/client-ui/AGENTS.md` § Text fields). In-game overlays that change every frame (HUD, name tags) are spawned
   once and mutated in place.
 - **Menu input:** the key that ends a rebind capture belongs to the capture. A
   text edit or capture ends when the menu closes, changes screen or a game

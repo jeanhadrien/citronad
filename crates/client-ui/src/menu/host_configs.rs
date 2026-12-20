@@ -1,5 +1,7 @@
 //! Built-in host presets and locally saved user room TOML configs
-//! (`<config_dir>/citronad/rooms/*.toml` on desktop; empty on wasm32).
+//! (`<config_dir>/citronad/rooms/*.toml` on desktop; empty on wasm32), plus
+//! the HOST tab's editor buffer: what it was loaded from (its baseline), so it
+//! knows when it holds unsaved changes.
 
 use std::path::PathBuf;
 
@@ -18,7 +20,7 @@ pub struct SavedRoomConfig {
     pub toml: String,
 }
 
-/// Which entry is selected in the HOST tab's left-hand list.
+/// Where the HOST tab's editor buffer came from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub enum HostSelection {
     /// Local-play default rules (`None` sent to `HostCommand::Start`).
@@ -28,46 +30,62 @@ pub enum HostSelection {
     Preset(usize),
     /// User-saved local TOML config by slug.
     Saved(String),
+    /// Text that is in no saved file: an imported file, or a saved file that
+    /// was deleted while selected.
+    Unsaved,
+}
+
+/// A replacement of the editor buffer, held while the player confirms that
+/// unsaved changes may be discarded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingReplace {
+    Select(HostSelection),
+    Import { name: String, text: String },
 }
 
 /// State of the HOST tab: available presets, locally saved configs, and the
-/// inline multiline TOML editor + Save Copy buffer.
+/// TOML editor buffer with its file name.
 #[derive(Resource, Clone, Debug)]
 pub struct HostConfigStore {
     pub saved: Vec<SavedRoomConfig>,
     pub selected: HostSelection,
     pub editor_text: String,
-    pub editing_toml: bool,
+    /// The text of the selection as loaded or last saved.
+    pub baseline: String,
+    /// File name (without `.toml`) the buffer is saved under.
     pub save_name: String,
-    pub editing_save_name: bool,
     pub validation_error: Option<String>,
     pub feedback: Option<String>,
+    /// Waits for the player's answer to the discard confirmation.
+    pub pending: Option<PendingReplace>,
 }
 
 impl Default for HostConfigStore {
     fn default() -> Self {
-        Self {
+        let mut store = Self {
             saved: Vec::new(),
             selected: HostSelection::Default,
-            editor_text: default_template().to_owned(),
-            editing_toml: false,
-            save_name: DEFAULT_SAVE_NAME.to_owned(),
-            editing_save_name: false,
+            editor_text: String::new(),
+            baseline: String::new(),
+            save_name: String::new(),
             validation_error: None,
             feedback: None,
-        }
+            pending: None,
+        };
+        store.select(HostSelection::Default);
+        store
     }
 }
 
-/// Save name offered for a copy of the default rules.
-const DEFAULT_SAVE_NAME: &str = "custom-default";
+/// File name shown for the default rules.
+const DEFAULT_NAME: &str = "default";
 
 /// Starter TOML shown when `Default` is selected: the game tables of the
 /// local-play config (`crates/server/config/local.toml`), so the player can
 /// tweak values and save a local copy. Keep the two in step.
 pub fn default_template() -> &'static str {
     "# Hosted room: the game tables of a room file, here the local-play rules.\n\
-     # Edit the values, then Save Local Copy.\n\
+     # Edit the values, then Save.\n\
      \n\
      [match]\n\
      rounds = 5\n\
@@ -115,31 +133,105 @@ impl HostConfigStore {
         let _ = dir;
     }
 
-    /// Select a preset or saved config and populate the TOML editor with its text.
+    /// File name of a built-in selection: the name it shows while unmodified.
+    fn builtin_name(&self) -> Option<&'static str> {
+        match self.selected {
+            HostSelection::Default => Some(DEFAULT_NAME),
+            HostSelection::Preset(idx) => PRESETS.get(idx).map(|p| p.id),
+            _ => None,
+        }
+    }
+
+    /// Whether the buffer holds text that no saved file or preset has as is.
+    pub fn is_dirty(&self) -> bool {
+        self.selected == HostSelection::Unsaved || self.editor_text != self.baseline
+    }
+
+    /// Whether `Save` would write something: desktop only, valid TOML, a file
+    /// name, and either unsaved text or a saved file renamed to a new copy.
+    pub fn can_save(&self) -> bool {
+        if cfg!(target_family = "wasm") || self.validation_error.is_some() {
+            return false;
+        }
+        let slug = sanitize_slug(&self.save_name);
+        !slug.is_empty()
+            && (self.is_dirty() || matches!(&self.selected, HostSelection::Saved(s) if *s != slug))
+    }
+
+    /// Replace the buffer with `replace` now, or hold it in `pending` (and
+    /// return `false`) when that would discard unsaved changes.
+    pub fn request(&mut self, replace: PendingReplace) -> bool {
+        if self.is_dirty() {
+            self.pending = Some(replace);
+            return false;
+        }
+        self.apply(replace);
+        true
+    }
+
+    /// The player answered the discard confirmation.
+    pub fn resolve_pending(&mut self, discard: bool) {
+        if let Some(replace) = self.pending.take()
+            && discard
+        {
+            self.apply(replace);
+        }
+    }
+
+    fn apply(&mut self, replace: PendingReplace) {
+        match replace {
+            PendingReplace::Select(sel) => self.select(sel),
+            PendingReplace::Import { name, text } => self.import(&name, text),
+        }
+    }
+
+    /// Select a preset or saved config and load its text into the editor.
     pub fn select(&mut self, next: HostSelection) {
-        self.selected = next.clone();
-        self.editing_toml = false;
-        self.editing_save_name = false;
+        let (text, name) = match &next {
+            HostSelection::Default => (default_template().to_owned(), DEFAULT_NAME.to_owned()),
+            HostSelection::Preset(idx) => match PRESETS.get(*idx) {
+                Some(p) => (p.text.to_owned(), p.id.to_owned()),
+                None => return,
+            },
+            HostSelection::Saved(slug) => match self.saved.iter().find(|s| s.slug == *slug) {
+                Some(cfg) => (cfg.toml.clone(), cfg.slug.clone()),
+                None => return,
+            },
+            HostSelection::Unsaved => return,
+        };
+        self.selected = next;
         self.feedback = None;
-        match next {
-            HostSelection::Default => {
-                self.editor_text = default_template().to_owned();
-                self.save_name = DEFAULT_SAVE_NAME.to_owned();
-            }
-            HostSelection::Preset(idx) => {
-                if let Some(p) = PRESETS.get(idx) {
-                    self.editor_text = p.text.to_owned();
-                    self.save_name = format!("{}-custom", p.id);
-                }
-            }
-            HostSelection::Saved(slug) => {
-                if let Some(cfg) = self.saved.iter().find(|s| s.slug == slug) {
-                    self.editor_text = cfg.toml.clone();
-                    self.save_name = cfg.slug.clone();
-                }
+        self.baseline.clone_from(&text);
+        self.editor_text = text;
+        self.save_name = name;
+        self.revalidate();
+    }
+
+    /// Load an imported file's text as an unsaved buffer named after `file_name`.
+    pub fn import(&mut self, file_name: &str, text: String) {
+        let stem = file_name.strip_suffix(".toml").unwrap_or(file_name);
+        self.selected = HostSelection::Unsaved;
+        self.baseline.clone_from(&text);
+        self.editor_text = text;
+        self.save_name = sanitize_slug(stem);
+        self.revalidate();
+        self.feedback = Some(format!("Loaded {file_name} (not saved yet)."));
+    }
+
+    /// The player edited the TOML: keep the text, revalidate it, and name an
+    /// edited built-in `<id>-custom` (back to `<id>` once it matches again).
+    pub fn set_editor_text(&mut self, text: String) {
+        self.editor_text = text;
+        self.feedback = None;
+        self.revalidate();
+        if let Some(base) = self.builtin_name() {
+            let custom = format!("{base}-custom");
+            if self.is_dirty() && self.save_name == base {
+                self.save_name = custom;
+            } else if !self.is_dirty() && self.save_name == custom {
+                self.save_name = base.to_owned();
             }
         }
-        self.revalidate();
     }
 
     /// Validate `editor_text` as a hosted room at the default tick rate.
@@ -187,11 +279,13 @@ impl HostConfigStore {
                 .iter()
                 .find(|s| s.slug == *slug)
                 .map_or_else(|| slug.clone(), |s| s.name.clone()),
+            HostSelection::Unsaved => "Unsaved".into(),
         }
     }
 
-    /// Save `editor_text` as `<dir>/<slug>.toml` on desktop. Another saved
-    /// config is never overwritten: only the selected one is updated in place.
+    /// Save `editor_text` as `<dir>/<slug>.toml` on desktop. The selected
+    /// saved file is updated in place; any other existing file is never
+    /// overwritten.
     pub fn save_copy(&mut self, dir: Option<&PathBuf>) -> Result<String, String> {
         if !self.revalidate() {
             return Err(self
@@ -219,6 +313,7 @@ impl HostConfigStore {
             std::fs::write(&path, &self.editor_text).map_err(|e| format!("write: {e}"))?;
             self.load_from_dir(Some(dir));
             self.selected = HostSelection::Saved(slug.clone());
+            self.baseline.clone_from(&self.editor_text);
             self.save_name = slug.clone();
             self.feedback = Some(if updating {
                 format!("Updated {slug}.toml")
@@ -235,7 +330,8 @@ impl HostConfigStore {
     }
 
     /// Delete a saved local config by slug on desktop. The list is reloaded
-    /// either way; `feedback` says whether the file went.
+    /// either way; `feedback` says whether the file went. Deleting the
+    /// selected file keeps its text in the editor, unsaved.
     pub fn delete_saved(&mut self, slug: &str, dir: Option<&PathBuf>) -> Result<(), String> {
         #[cfg(not(target_family = "wasm"))]
         {
@@ -247,7 +343,7 @@ impl HostConfigStore {
                 std::fs::remove_file(path).map_err(|e| format!("delete {slug}.toml: {e}"));
             self.load_from_dir(Some(dir));
             if removed.is_ok() && self.selected == HostSelection::Saved(slug.to_owned()) {
-                self.select(HostSelection::Default);
+                self.selected = HostSelection::Unsaved;
             }
             self.feedback = Some(match &removed {
                 Ok(()) => format!("Deleted {slug}.toml"),
@@ -305,23 +401,113 @@ mod tests {
     }
 
     #[test]
-    fn save_load_and_delete_local_toml_roundtrip() {
+    fn editing_a_builtin_marks_it_dirty_and_suggests_a_custom_name() {
+        let mut store = HostConfigStore::default();
+        store.select(HostSelection::Preset(1));
+        let id = PRESETS[1].id;
+        assert!(!store.is_dirty());
+        assert!(
+            !store.can_save(),
+            "an unmodified preset has nothing to save"
+        );
+        assert_eq!(store.save_name, id);
+
+        let original = store.editor_text.clone();
+        store.set_editor_text(format!("{original}\n# tweak\n"));
+        assert!(store.is_dirty());
+        assert_eq!(store.save_name, format!("{id}-custom"));
+        assert_eq!(store.can_save(), cfg!(not(target_family = "wasm")));
+
+        // Typed back to the preset's text: clean again, and named after it.
+        store.set_editor_text(original);
+        assert!(!store.is_dirty());
+        assert_eq!(store.save_name, id);
+    }
+
+    #[test]
+    fn invalid_toml_cannot_be_saved() {
+        let mut store = HostConfigStore::default();
+        store.set_editor_text("[match\nrounds = ".into());
+        assert!(store.is_dirty());
+        assert!(store.validation_error.is_some());
+        assert!(!store.can_save());
+    }
+
+    #[test]
+    fn switching_away_from_unsaved_changes_waits_for_a_discard() {
+        let mut store = HostConfigStore::default();
+        // Clean: a switch applies at once.
+        assert!(store.request(PendingReplace::Select(HostSelection::Preset(1))));
+        assert_eq!(store.selected, HostSelection::Preset(1));
+
+        let edited = format!("{}\n# mine\n", store.editor_text);
+        store.set_editor_text(edited.clone());
+        assert!(!store.request(PendingReplace::Select(HostSelection::Preset(2))));
+        assert_eq!(store.selected, HostSelection::Preset(1));
+        assert_eq!(store.editor_text, edited);
+
+        // Cancel keeps the edits; discard applies the switch.
+        store.resolve_pending(false);
+        assert!(store.pending.is_none());
+        assert_eq!(store.editor_text, edited);
+        assert!(!store.request(PendingReplace::Select(HostSelection::Preset(2))));
+        store.resolve_pending(true);
+        assert_eq!(store.selected, HostSelection::Preset(2));
+        assert!(!store.is_dirty());
+    }
+
+    #[test]
+    fn an_import_is_an_unsaved_buffer_named_after_its_file() {
+        let mut store = HostConfigStore::default();
+        let text = PRESETS[2].text.to_owned();
+        assert!(store.request(PendingReplace::Import {
+            name: "My Arena.toml".into(),
+            text: text.clone(),
+        }));
+        assert_eq!(store.selected, HostSelection::Unsaved);
+        assert_eq!(store.editor_text, text);
+        assert_eq!(store.save_name, "my-arena");
+        assert!(store.is_dirty());
+        // A second import over it asks first.
+        assert!(!store.request(PendingReplace::Import {
+            name: "other.toml".into(),
+            text: String::new(),
+        }));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn save_load_rename_and_delete_local_toml_roundtrip() {
         let dir =
             std::env::temp_dir().join(format!("citronad-host-configs-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut store = HostConfigStore::default();
         store.select(HostSelection::Preset(1));
+        store.set_editor_text(format!("{}\n# mine\n", store.editor_text));
         store.save_name = "My Custom Arena".into();
         let slug = store.save_copy(Some(&dir)).expect("save copy");
         assert_eq!(slug, "my-custom-arena");
         assert!(store.saved.iter().any(|s| s.slug == "my-custom-arena"));
-        // The selected file is updated in place; another one is never overwritten.
+        assert!(!store.is_dirty(), "saved text is the new baseline");
+        assert!(!store.can_save());
+
+        // The selected file is updated in place.
+        store.set_editor_text(format!("{}# more\n", store.editor_text));
         assert!(store.save_copy(Some(&dir)).is_ok());
         assert_eq!(
             store.feedback.as_deref(),
             Some("Updated my-custom-arena.toml")
         );
+
+        // Renaming an unmodified saved file saves a new copy.
+        store.save_name = "second".into();
+        assert!(store.can_save());
+        assert_eq!(store.save_copy(Some(&dir)).as_deref(), Ok("second"));
+        assert_eq!(store.saved.len(), 2);
+
+        // Another existing file is never overwritten.
         store.select(HostSelection::Preset(2));
+        store.set_editor_text(format!("{}\n# other\n", store.editor_text));
         store.save_name = "my custom arena".into();
         assert!(
             store
@@ -332,17 +518,16 @@ mod tests {
 
         let mut reloaded = HostConfigStore::default();
         reloaded.load_from_dir(Some(&dir));
-        assert_eq!(reloaded.saved.len(), 1);
-        assert_eq!(reloaded.saved[0].slug, "my-custom-arena");
+        assert_eq!(reloaded.saved.len(), 2);
+        reloaded.select(HostSelection::Saved("second".into()));
 
-        assert!(reloaded.delete_saved("my-custom-arena", Some(&dir)).is_ok());
-        assert!(reloaded.saved.is_empty());
+        // Deleting the selected file keeps its text, unsaved.
+        assert!(reloaded.delete_saved("second", Some(&dir)).is_ok());
+        assert_eq!(reloaded.saved.len(), 1);
+        assert_eq!(reloaded.selected, HostSelection::Unsaved);
+        assert!(reloaded.is_dirty());
         // A file that is not there is not reported deleted.
-        assert!(
-            reloaded
-                .delete_saved("my-custom-arena", Some(&dir))
-                .is_err()
-        );
+        assert!(reloaded.delete_saved("second", Some(&dir)).is_err());
         assert!(!reloaded.feedback.unwrap().starts_with("Deleted"));
         let _ = std::fs::remove_dir_all(&dir);
     }

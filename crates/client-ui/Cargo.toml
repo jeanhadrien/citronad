@@ -20,8 +20,14 @@ bevy = { workspace = true, features = [
     "bevy_state",
     "bevy_text",
     "bevy_ui",
+    # `TextInput` / `EditableText` for the menu's text fields, focus and
+    # click-to-focus (`bevy_input_focus`), OS + browser clipboard.
+    "bevy_ui_widgets",
+    "system_clipboard",
     "bevy_window",
 ] }
+# Native / browser file picker for the HOST tab's "Load" (async: never blocks a frame).
+rfd = "0.18"
 bevy_egui = { workspace = true }
 bevy_flair = { workspace = true }
 # Opens PRIVACY.md from Settings ("What is sent").

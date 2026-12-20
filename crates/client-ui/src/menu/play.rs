@@ -8,12 +8,11 @@ use client_session::connection::IDLE_STATUS;
 use game::practice::PRESETS as MODES;
 
 use super::action_btn;
+use super::fields::{TextField, spawn_text_field};
 use super::state::{Activity, Ctx, LookPreviewSlot, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{
-    UiButton, spawn_box, spawn_card_header, spawn_edited_text, spawn_selectable_row,
-};
+use crate::widgets::{spawn_box, spawn_card_header, spawn_selectable_row};
 
 pub(super) fn spawn_live_pause_dock(
     parent: &mut ChildSpawnerCommands,
@@ -164,20 +163,19 @@ pub(super) fn spawn_play_tab(
                 ));
 
                 card.spawn((Text::new("PLAYER NAME"), ClassList::new("muted")));
-                let name_cls = match (ui.editing_name, idle) {
-                    (true, _) => "text-input editing",
-                    (false, true) => "text-input",
-                    (false, false) => "text-input disabled",
-                };
-                card.spawn((
-                    UiButton,
-                    Node::default(),
-                    ClassList::new(name_cls),
-                    MenuButtonAction::new(UiAction::ToggleEditName, idle),
-                ))
-                .with_children(|inp| {
-                    spawn_edited_text(inp, ctx.name.0.clone(), ui.editing_name);
-                });
+                // MAIN-19: read-only (dimmed) while busy.
+                spawn_text_field(
+                    card,
+                    TextField::PlayerName,
+                    if idle {
+                        "text-input"
+                    } else {
+                        "text-input read-only"
+                    },
+                    !idle,
+                    (&ctx.name, &ctx.host_store, ui),
+                    &ctx.theme,
+                );
 
                 action_btn(
                     card,

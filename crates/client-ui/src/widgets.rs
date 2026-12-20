@@ -8,26 +8,15 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use bevy_flair::prelude::ClassList;
-use client_core::theme::{Rgb, Theme};
 
 use crate::icons::Icon;
-use crate::shell::{UiFonts, ink};
-
-/// Caret blink period, in seconds (on for the first half, off for the second).
-const CARET_BLINK_SECS: f64 = 1.0;
+use crate::shell::UiFonts;
 
 /// Clickable / hoverable UI button marker. Requires [`Hovered`] so
 /// `bevy_flair` drives CSS `:hover`, plus [`Node`] and [`FocusPolicy::Block`].
 #[derive(Component, Default)]
 #[require(Node, Hovered, FocusPolicy::Block)]
 pub struct UiButton;
-
-/// Blinking caret marker attached to the trailing span of an active text input
-/// (`docs/specs/menu.md` INPUT-5).
-#[derive(Component, Default)]
-pub struct Caret {
-    on: bool,
-}
 
 /// Toggle a node's visibility in place without triggering unnecessary change
 /// detection.
@@ -259,36 +248,4 @@ pub fn spawn_stepper_row<A: Component>(
                 spawn_icon_button(ctl, Icon::ChevronRight, "icon-sm", "icon-btn", inc, fonts);
             });
         });
-}
-
-/// Spawn the text of a text entry; while `editing` is true, appends a blinking
-/// [`Caret`] span after the last character (INPUT-5).
-pub fn spawn_edited_text(parent: &mut ChildSpawnerCommands, text: String, editing: bool) {
-    let mut line = parent.spawn(Text::new(text));
-    if editing {
-        line.with_children(|t| {
-            t.spawn((
-                TextSpan::new("\u{258c}"),
-                ink(Rgb(0, 0, 0), 0.0),
-                Caret::default(),
-            ));
-        });
-    }
-}
-
-/// Update all blinking [`Caret`] spans in place via inline style (`shell::ink`).
-pub fn blink_carets(
-    mut commands: Commands,
-    time: Res<Time<Real>>,
-    theme: Res<Theme>,
-    mut carets: Query<(Entity, &mut Caret)>,
-) {
-    let on = (time.elapsed_secs_f64() / CARET_BLINK_SECS).fract() < 0.5;
-    for (entity, mut caret) in &mut carets {
-        if caret.on != on {
-            caret.on = on;
-            let alpha = if on { 1.0 } else { 0.0 };
-            commands.entity(entity).insert(ink(theme.accent, alpha));
-        }
-    }
 }
