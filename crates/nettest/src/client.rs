@@ -402,6 +402,18 @@ impl TestClient {
             .map(|(rider, _)| rider)
     }
 
+    /// How many ticks the newest confirmed pose of the opponent `player_id` is
+    /// ahead of the interpolation timeline. Positive: there is a snapshot to
+    /// slide towards; otherwise the drawn rider holds still.
+    pub fn snapshot_lead(&mut self, player_id: &str) -> Option<f32> {
+        let rider = self.rider_entity(player_id)?;
+        let world = self.app.world();
+        let history = world.get::<ConfirmedHistory<Pose>>(rider)?;
+        let newest = history.get_nth_tick(history.len().checked_sub(1)?)?;
+        let timeline = world.resource::<InterpolationTimeline>();
+        Some((newest - timeline.tick()) as f32 - timeline.overstep().to_f32())
+    }
+
     /// What the rider `player_id` grinds as this client sees it: predicted
     /// for its own rider, replicated for the others.
     pub fn grinding_of(&mut self, player_id: &str) -> Option<shared::Grinding> {

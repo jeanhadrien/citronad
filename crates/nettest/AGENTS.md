@@ -19,7 +19,7 @@ end-to-end test of the netcode. Also the simulated humans of the benchmarks.
 
 - `src/server.rs`, `src/client.rs` — app harnesses, scripted key presses. `src/analysis.rs` — trace helpers.
 - `src/humans.rs`, `src/bin/humans.rs` — simulated humans for `crates/perf` (idle or bot-driven headless clients). Benchmark tool only; the tests never use it.
-- `tests/` — behaviour per topic (turns, session, chat, look, ownership, web, rounds, room modes, tuned rooms, overlay, hosted server, soldiers). `tests/measure.rs` — measurements (`--ignored --nocapture`).
+- `tests/` — behaviour per topic (turns, session, chat, look, ownership, web, rounds, room modes, tuned rooms, overlay, hosted server, soldiers, interpolation). `tests/measure.rs` — measurements (`--ignored --nocapture`).
 
 ## Rules
 

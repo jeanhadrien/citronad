@@ -50,6 +50,10 @@ const AUTOCONNECT_RETRY_SECS: f64 = 1.5;
 const SYNC_JITTER_MULTIPLE: u16 = 3;
 /// Fixed extra margin (in ticks) added to Lightyear's timeline sync margin.
 const SYNC_JITTER_MARGIN: f32 = 0.5;
+/// Extra delay (in ticks) of the interpolation timeline, on top of the sync
+/// margin and the snapshots' travel time. A snapshot is up to a tick old when
+/// the next one lands, so this and `SYNC_JITTER_MARGIN` add up to one tick.
+const INTERPOLATION_MARGIN: f32 = 0.5;
 /// Deepest rollback the client runs (~833 ms at 120 Hz; Lightyear's own
 /// default of 20 aborts the corrections of late turns on a high-RTT link).
 const MAX_ROLLBACK_TICKS: u16 = 100;
@@ -68,6 +72,8 @@ pub struct SessionParams {
     pub sync_jitter_multiple: u16,
     #[reflect(@0.0..=5.0)]
     pub sync_jitter_margin: f32,
+    #[reflect(@0.0..=5.0)]
+    pub interpolation_margin: f32,
 }
 
 impl Default for SessionParams {
@@ -78,6 +84,7 @@ impl Default for SessionParams {
             autoconnect_retry_secs: AUTOCONNECT_RETRY_SECS,
             sync_jitter_multiple: SYNC_JITTER_MULTIPLE,
             sync_jitter_margin: SYNC_JITTER_MARGIN,
+            interpolation_margin: INTERPOLATION_MARGIN,
         }
     }
 }
@@ -923,7 +930,15 @@ pub fn add_lifecycle_systems(app: &mut App) {
             .after(ReplicationSystems::Receive)
             .before(crate::input::buffer_keyboard_input),
     );
-    app.add_systems(Update, (apply_sync_params, send_leave, finish_disconnect));
+    app.add_systems(
+        Update,
+        (
+            apply_sync_params,
+            follow_interpolation_delay,
+            send_leave,
+            finish_disconnect,
+        ),
+    );
     // Mirror late-frame mutations (menu disconnect, window close, host stop)
     // before `Last` (telemetry) runs.
     app.add_systems(
@@ -956,6 +971,25 @@ fn apply_sync_params(
     }
     if let Some(mut interp) = interp {
         interp.sync = sync;
+    }
+}
+
+/// Draw interpolated entities late enough that the next snapshot has arrived.
+/// Lightyear counts the delay from its estimate of the server's present, but
+/// the newest snapshot is already half a round trip old when it lands.
+fn follow_interpolation_delay(
+    params: Res<SessionParams>,
+    rate: Option<Res<shared::TickRate>>,
+    links: Query<&lightyear::prelude::Link, With<Client>>,
+    config: Option<ResMut<InterpolationConfig>>,
+) {
+    let (Some(rate), Ok(link), Some(mut config)) = (rate, links.single(), config) else {
+        return;
+    };
+    let margin = f64::from(params.interpolation_margin.max(0.0)) / rate.hz();
+    let delay = link.stats.rtt / 2 + Duration::from_secs_f64(margin);
+    if config.min_delay != delay {
+        config.min_delay = delay;
     }
 }
 
