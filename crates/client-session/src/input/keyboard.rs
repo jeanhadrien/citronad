@@ -14,7 +14,9 @@
 //! Arena). Four
 //! presses in 20 ms become four turns one interval apart, each stamped with
 //! the tick it runs on, so the server (which rejects closer stamps as
-//! `TooSoon`) agrees with the prediction.
+//! `TooSoon`) agrees with the prediction. With input delay a stamped turn has
+//! not run yet, so the stamps themselves are kept an interval apart too
+//! (`TurnOutbox::spaced`).
 //!
 //! ONE-SHOT TURN CONTRACT: the native `ActionState` path above drives
 //! prediction (and rollback replay). The turn itself reaches the server as a
@@ -68,7 +70,7 @@ use shared::{PlayerInput, Turn};
 use tracing::debug;
 
 use super::outbox::TurnOutbox;
-use shared::{Drive, Life, NetParams};
+use shared::{Arena, Drive, Life, NetParams, TurnInterval};
 
 /// One queued physical press, tagged with the life it was pressed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -497,8 +499,8 @@ fn apply_turn_ack(acks: &mut TurnAckState, ack: TurnAck) {
 /// the one decision both consumers (`read_keyboard` online, `local::write_turns`
 /// locally) share. Observes the rider's life (a new rider or life drops the
 /// queue), empties the queue while the menu or the chat has the keys, keeps a
-/// press waiting while the rider's turn cooldown runs (the sim would not
-/// execute a turn inside the minimum interval), and never lets a press tagged
+/// press waiting until `may_turn` (the sim would not execute a turn inside the
+/// minimum interval), and never lets a press tagged
 /// for a prior life out. A locally dead rider still pops: the death may be a
 /// misprediction (see the module docs).
 pub fn next_press(
@@ -508,15 +510,14 @@ pub fn next_press(
     chat: &ChatState,
     entity: Entity,
     life: &Life,
-    drive: &Drive,
+    may_turn: bool,
 ) -> Option<PendingPress> {
     let generation = life.generation.map(|g| g.0);
     lifecycle.observe(Some((entity, generation)), pending);
     if menu.captures_input() || chat.captures_input() {
         pending.0.clear();
     }
-    // The cooldown read here is the one this tick's simulation starts from.
-    if drive.cooldown > 0 {
+    if !may_turn {
         return None;
     }
     pending
@@ -547,6 +548,7 @@ pub fn read_keyboard(
     chat: Res<ChatState>,
     brake: Res<BrakeHold>,
     status: Query<&shared::MatchStatus>,
+    arena: Query<&TurnInterval, With<Arena>>,
     mut players: Query<
         (Entity, &mut ActionState<PlayerInput>, &Life, &Drive),
         (
@@ -569,6 +571,14 @@ pub fn read_keyboard(
     };
     // Held, so written on every tick; Lightyear repeats it to the server.
     action.0.brake = brake.held();
+    // Same tick (and delay) Lightyear's input buffering stamps this action with.
+    let delay = local_sync.input_delay();
+    let tick = timeline.map(|t| (t.tick() + i32::from(delay)).0);
+    let interval = arena.single().copied().unwrap_or_default().0;
+    // The cooldown read here is the one this tick's simulation starts from;
+    // the press executes `delay` ticks later.
+    let may_turn = drive.cooldown <= delay && tick.is_none_or(|tick| outbox.spaced(tick, interval));
+    let tick = tick.unwrap_or(0);
     // Always set the value for this tick so lightyear can buffer it and
     // apply_turn reads the correct input. None means "no turn this tick",
     // matching lightyear's continuous-input contract.
@@ -579,15 +589,11 @@ pub fn read_keyboard(
         &chat,
         entity,
         life,
-        drive,
+        may_turn,
     ) else {
         action.0.turn = Turn::None;
         return;
     };
-    // Same tick (and delay) Lightyear's input buffering stamps this action with.
-    let tick = timeline
-        .map(|t| (t.tick() + local_sync.input_delay() as i32).0)
-        .unwrap_or(0);
     // A press for a tick of the countdown turns nothing: the server runs no
     // sim there and would refuse it as late.
     if status.iter().any(|status| crate::frozen(status, tick)) {

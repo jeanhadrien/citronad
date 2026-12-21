@@ -159,10 +159,11 @@ pub fn overlay_lines(
                 net.rollbacks_per_sec, net.resyncs, net.rollbacks
             ));
             lines.push(format!(
-                "turns late {}/{}  rejected {}",
+                "turns late {}/{}  rejected {}  input delay {}",
                 net.turns.late(),
                 net.turns.total(),
-                net.turns.rejected_late + net.turns.rejected_other
+                net.turns.rejected_late + net.turns.rejected_other,
+                net.input_delay
             ));
             lines.push(format!("session {session}"));
             lines
@@ -330,6 +331,7 @@ pub fn diagnostic_bundle(
         "rollbacks": net.rollbacks,
         "rollbacks_per_sec": round1(net.rollbacks_per_sec),
         "rollback_depth": net.rollback_depth.map(round1),
+        "input_delay_ticks": net.input_delay,
         "resyncs": net.resyncs,
         "resyncs_per_sec": round1(net.resyncs_per_sec),
         "last_resync_delta": net.last_resync_delta,
@@ -590,7 +592,7 @@ mod tests {
                 "frame 7.0 ms  p99 12.3 ms  hitches 2",
                 "ping 21 ms  jitter 3 ms  up loss 1.5%",
                 "rollbacks 1.5/s  depth 4.0  resyncs 0  total 40",
-                "turns late 1/10  rejected 0",
+                "turns late 1/10  rejected 0  input delay 0",
                 "session 1a2b3c4d",
             ]
         );

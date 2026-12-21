@@ -54,6 +54,13 @@ const SYNC_JITTER_MARGIN: f32 = 0.5;
 /// margin and the snapshots' travel time. A snapshot is up to a tick old when
 /// the next one lands, so this and `SYNC_JITTER_MARGIN` add up to one tick.
 const INTERPOLATION_MARGIN: f32 = 0.5;
+/// Input delay (in ticks) applied whatever the ping.
+const MINIMUM_INPUT_DELAY_TICKS: u16 = 0;
+/// Ping (in ticks) covered by input delay before any is covered by prediction.
+const MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION: u16 = 0;
+/// Ping (in ticks) covered by prediction after that; the rest becomes more
+/// input delay. 0 is lockstep: no prediction, all of the ping is input delay.
+const MAXIMUM_PREDICTED_TICKS: u16 = 100;
 /// Deepest rollback the client runs (~833 ms at 120 Hz; Lightyear's own
 /// default of 20 aborts the corrections of late turns on a high-RTT link).
 const MAX_ROLLBACK_TICKS: u16 = 100;
@@ -74,6 +81,12 @@ pub struct SessionParams {
     pub sync_jitter_margin: f32,
     #[reflect(@0.0..=5.0)]
     pub interpolation_margin: f32,
+    #[reflect(@0.0..=20.0)]
+    pub minimum_input_delay_ticks: u16,
+    #[reflect(@0.0..=20.0)]
+    pub maximum_input_delay_before_prediction: u16,
+    #[reflect(@0.0..=100.0)]
+    pub maximum_predicted_ticks: u16,
 }
 
 impl Default for SessionParams {
@@ -85,7 +98,34 @@ impl Default for SessionParams {
             sync_jitter_multiple: SYNC_JITTER_MULTIPLE,
             sync_jitter_margin: SYNC_JITTER_MARGIN,
             interpolation_margin: INTERPOLATION_MARGIN,
+            minimum_input_delay_ticks: MINIMUM_INPUT_DELAY_TICKS,
+            maximum_input_delay_before_prediction: MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION,
+            maximum_predicted_ticks: MAXIMUM_PREDICTED_TICKS,
         }
+    }
+}
+
+impl SessionParams {
+    fn sync(&self) -> SyncConfig {
+        sync_config(self.sync_jitter_multiple, self.sync_jitter_margin)
+    }
+
+    /// The local clock's config. The workbench does not check typed values:
+    /// Lightyear panics on a minimum above the maximum and adds the two
+    /// others as `u16`, so both are bounded here.
+    fn input_timeline(&self) -> InputTimelineConfig {
+        let bounded = |ticks: u16| ticks.min(MAX_ROLLBACK_TICKS);
+        let minimum = bounded(self.minimum_input_delay_ticks);
+        InputTimelineConfig::default()
+            .with_input_delay(InputDelayConfig {
+                minimum_input_delay_ticks: minimum,
+                maximum_input_delay_before_prediction: bounded(
+                    self.maximum_input_delay_before_prediction,
+                )
+                .max(minimum),
+                maximum_predicted_ticks: bounded(self.maximum_predicted_ticks),
+            })
+            .with_sync_config(self.sync())
     }
 }
 
@@ -496,7 +536,8 @@ impl Session {
         if !self.can_start() {
             return;
         }
-        let sync = sync_config(SYNC_JITTER_MULTIPLE, SYNC_JITTER_MARGIN);
+        // The live values follow in `apply_sync_params`.
+        let params = SessionParams::default();
         commands.insert_resource(PredictionManager {
             rollback_policy: lightyear::prediction::manager::RollbackPolicy {
                 max_rollback_ticks: MAX_ROLLBACK_TICKS,
@@ -504,13 +545,9 @@ impl Session {
             },
             ..PredictionManager::default()
         });
-        commands.insert_resource(
-            InputTimelineConfig::default()
-                .with_input_delay(InputDelayConfig::no_input_delay())
-                .with_sync_config(sync),
-        );
+        commands.insert_resource(params.input_timeline());
         commands.insert_resource(InterpolationConfig {
-            sync,
+            sync: params.sync(),
             ..InterpolationConfig::default()
         });
         let client = commands.spawn((RawClient, ReplicationReceiver, io)).id();
@@ -951,26 +988,27 @@ pub fn add_lifecycle_systems(app: &mut App) {
     app.add_systems(PreUpdate, unlink_session.after(LinkSystems::Send));
 }
 
-/// Keep live timeline sync margins in step with [`SessionParams`] so edits
-/// in the workbench apply to the active connection as well as new ones.
+/// Keep the live timeline sync margins and input delay in step with
+/// [`SessionParams`] so edits in the workbench apply to the active connection
+/// as well as new ones.
 fn apply_sync_params(
     params: Res<SessionParams>,
     clients: Query<Ref<Client>, With<Client>>,
-    input: Option<ResMut<InputTimelineConfig>>,
+    input: Option<Res<InputTimelineConfig>>,
     interp: Option<ResMut<InterpolationConfig>>,
+    mut commands: Commands,
 ) {
     let should_apply = params.is_changed() || clients.iter().any(|client| client.is_added());
     if !should_apply {
         return;
     }
-    let sync = sync_config(params.sync_jitter_multiple, params.sync_jitter_margin);
-    if let Some(mut input) = input {
-        *input = InputTimelineConfig::default()
-            .with_input_delay(InputDelayConfig::no_input_delay())
-            .with_sync_config(sync);
+    if input.is_some() {
+        // Inserted, not written in place: Lightyear recomputes the input
+        // delay when the resource is inserted.
+        commands.insert_resource(params.input_timeline());
     }
     if let Some(mut interp) = interp {
-        interp.sync = sync;
+        interp.sync = params.sync();
     }
 }
 

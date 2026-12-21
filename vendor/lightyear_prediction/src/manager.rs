@@ -57,18 +57,12 @@ impl Default for RollbackPolicy {
 }
 
 impl RollbackPolicy {
-    /// Maximum rollback depth after applying the input timing configuration's prediction limit.
-    ///
-    /// A non-zero `maximum_predicted_ticks` bounds how far ahead the local simulation can be, so
-    /// rollback state older than that cannot be needed. Zero denotes lockstep and does not cap
-    /// explicit or forced state rollbacks.
-    pub fn effective_max_rollback_ticks(&self, input_config: &InputTimelineConfig) -> u16 {
-        let maximum_predicted_ticks = input_config.maximum_predicted_ticks();
-        if maximum_predicted_ticks == 0 {
-            self.max_rollback_ticks
-        } else {
-            self.max_rollback_ticks.min(maximum_predicted_ticks)
-        }
+    /// Maximum rollback depth.
+    // CITRONAD PATCH: upstream also caps it at `maximum_predicted_ticks`. That
+    // setting counts RTT and jitter only, while the local clock leads the newest
+    // snapshot by a few more ticks, so state rollbacks were ignored for good.
+    pub fn effective_max_rollback_ticks(&self, _input_config: &InputTimelineConfig) -> u16 {
+        self.max_rollback_ticks
     }
 
     /// Returns true if we don't need to store a prediction history.
@@ -287,13 +281,13 @@ mod tests {
     use lightyear_sync::timeline::input::InputDelayConfig;
 
     #[test]
-    fn effective_max_rollback_ticks_respects_prediction_limit() {
+    fn effective_max_rollback_ticks_ignores_prediction_limit() {
         let mut policy = RollbackPolicy::default();
         assert_eq!(policy.max_rollback_ticks, 20);
 
         let balanced =
             InputTimelineConfig::default().with_input_delay(InputDelayConfig::balanced());
-        assert_eq!(policy.effective_max_rollback_ticks(&balanced), 7);
+        assert_eq!(policy.effective_max_rollback_ticks(&balanced), 20);
 
         policy.max_rollback_ticks = 5;
         assert_eq!(policy.effective_max_rollback_ticks(&balanced), 5);

@@ -1020,7 +1020,7 @@ above. Unit tests and nettest cover the logic, not the windowed UI.
 (one number) and `net` (fps; frame time, its p99 over the last 300 frames and
 hitches over 25 ms since launch; ping, jitter and packet loss; rollbacks per
 second, mean depth in ticks over 5 s and total; late turns out of all turn
-verdicts seen on this connection) and `full` (everything `net` shows, a graph
+verdicts seen on this connection; the input delay in ticks) and `full` (everything `net` shows, a graph
 of the last 240 frame times and pings, and the server's figures: tick p50/p99
 and overruns, riders and bots, this link's loss as the server sees it, and the
 link's bytes/s in and out as the server counts them; "no data" while offline or

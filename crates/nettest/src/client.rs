@@ -144,7 +144,12 @@ impl TestClient {
         app.init_resource::<ArenaSeen>();
         app.init_resource::<ShotsSeen>();
         app.add_systems(Update, record_shots);
-        app.add_systems(FixedLast, record_client_tick);
+        // After the sim, before Lightyear puts the newest delayed input back.
+        app.add_systems(
+            FixedPostUpdate,
+            record_client_tick
+                .before(lightyear::prelude::client::input::InputSystems::RestoreInputs),
+        );
         // First in the tick, where the sim reads them.
         app.add_systems(FixedFirst, record_arena_values);
         app.add_observer(follow_timeline_resync);

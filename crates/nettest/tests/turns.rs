@@ -11,9 +11,12 @@
 
 use std::time::Duration;
 
+use citronad_client_session::connection::SessionParams;
 use citronad_nettest::analysis::{Delivery, Fate, deliveries, server_turns};
 use citronad_nettest::client::turns_of;
-use citronad_nettest::{Impairment, LEFT, Net, RIGHT, TestClient, serial, staircase};
+use citronad_nettest::{Impairment, LEFT, Net, RIGHT, TestClient, lane_start, serial, staircase};
+use glam::Vec2;
+use lightyear::prelude::LocalTimelineSync;
 use shared::protocol::{TURN_LATE_WINDOW_TICKS, TurnRejectReason};
 use shared::{PlayerInput, Turn};
 
@@ -729,4 +732,56 @@ fn resent_copies_of_one_command_are_free_but_a_message_flood_is_not() {
         net.server.link_count() == 0
     });
     assert!(closed, "a duplicate flood closes the link");
+}
+
+/// `(minimum, maximum before prediction, maximum predicted)` input delay
+/// config, applied to a live 60 ms link: every turn of a burst runs on its
+/// stamped tick, and the prediction agrees with the server.
+fn turns_are_on_time_with_input_delay(config: (u16, u16, u16)) {
+    let mut net = Net::new(Impairment::new(60, 0, 0.0));
+    net.add_client();
+    let id = net.join_and_settle().remove(0);
+    let world = net.clients[0].app.world_mut();
+    let mut params = world.resource_mut::<SessionParams>();
+    params.minimum_input_delay_ticks = config.0;
+    params.maximum_input_delay_before_prediction = config.1;
+    params.maximum_predicted_ticks = config.2;
+    // The clock slews to its new lead.
+    net.run_server_ticks(360);
+    let delay = net.clients[0]
+        .app
+        .world()
+        .resource::<LocalTimelineSync>()
+        .input_delay();
+    assert!(delay > 0, "{config:?} delays inputs on this link");
+    // A correction from the server must still reach the prediction.
+    net.server.place_rider(&id, lane_start(0), Vec2::X);
+    net.run_server_ticks(60);
+
+    let from_tick = net.clients[0].tick();
+    let rollbacks = net.clients[0].rollbacks();
+    let start = from_tick + 30;
+    for key in [LEFT, RIGHT, LEFT, RIGHT] {
+        net.clients[0].schedule(start, key);
+    }
+    staircase(&mut net.clients[0], start + 40, 8, SPACING);
+    finish_script(&mut net, 0);
+
+    let run = Run::collect(&mut net, 0);
+    assert_eq!(run.log.len(), 12);
+    check_delivery_invariants(&mut net, 0, &run);
+    for delivery in &run.log {
+        assert_eq!(delivery.lateness(), Some(0), "{config:?}: {delivery:?}");
+    }
+    assert_eq!(net.clients[0].rollbacks(), rollbacks, "{config:?}");
+    assert_same_timeline(&mut net, 0, &run, from_tick);
+}
+
+#[test]
+fn a_burst_of_turns_is_on_time_with_input_delay() {
+    let _guard = serial();
+    // Fixed, a small prediction budget, lockstep.
+    for config in [(5, 5, 100), (0, 0, 4), (0, 0, 0)] {
+        turns_are_on_time_with_input_delay(config);
+    }
 }

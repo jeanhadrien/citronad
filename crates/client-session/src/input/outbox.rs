@@ -40,6 +40,8 @@ use super::keyboard::TurnAckState;
 pub struct TurnOutbox {
     unacked: VecDeque<TurnCommand>,
     last_sent_tick: Option<u32>,
+    /// Stamp of the newest command, decided or not.
+    last_stamp: Option<u32>,
     net: NetParams,
 }
 
@@ -79,9 +81,18 @@ impl TurnOutbox {
             .map(|command| (command.seq, command.tick))
     }
 
+    /// Whether a turn stamped `tick` keeps `interval` ticks from the newest
+    /// one. With input delay that turn may still wait to be simulated, so the
+    /// rider's cooldown does not show it yet.
+    pub fn spaced(&self, tick: u32, interval: u16) -> bool {
+        self.last_stamp
+            .is_none_or(|last| Tick(tick) - Tick(last) >= i32::from(interval))
+    }
+
     /// Add a freshly pressed command. A full outbox (the server has been silent
     /// for a whole batch worth of presses) gives up on its oldest command.
     pub fn push(&mut self, command: TurnCommand) {
+        self.last_stamp = Some(command.tick);
         let cap = self.net.batch_max as usize;
         if cap == 0 {
             return;
@@ -111,6 +122,7 @@ impl TurnOutbox {
         for command in &mut self.unacked {
             command.tick = shift(command.tick);
         }
+        self.last_stamp = self.last_stamp.map(shift);
         // A batch already went out under the old labeling; the new tick that
         // happens to equal the old one is a different tick.
         self.last_sent_tick = None;

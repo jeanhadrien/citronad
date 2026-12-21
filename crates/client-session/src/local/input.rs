@@ -43,7 +43,8 @@ pub fn write_turns(
         &chat,
         entity,
         life,
-        drive,
+        // The cooldown this tick's simulation starts from.
+        drive.cooldown == 0,
     );
     if press.is_some() {
         played.write(TurnPlayed);

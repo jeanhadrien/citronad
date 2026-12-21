@@ -102,6 +102,9 @@ pub struct NetStats {
     /// Mean ticks re-simulated per rollback over [`ROLLBACK_WINDOW_SECS`];
     /// `None` without a rollback in the window.
     pub rollback_depth: Option<f32>,
+    /// Input delay in force (ticks): Lightyear's pick from the ping and
+    /// `SessionParams`.
+    pub input_delay: u16,
     /// Timeline resyncs on this connection.
     pub resyncs: u32,
     /// Timeline resyncs per second over [`ROLLBACK_WINDOW_SECS`].
@@ -589,6 +592,7 @@ fn update_net_stats(
     prediction: Option<Res<PredictionMetrics>>,
     acks: Res<TurnAckState>,
     params: Res<StatsParams>,
+    local_sync: Option<Res<LocalTimelineSync>>,
     mut resyncs: Option<ResMut<ResyncState>>,
     mut stats: ResMut<NetStats>,
     mut window: Local<RollbackWindow>,
@@ -602,6 +606,7 @@ fn update_net_stats(
     stats.loss = link
         .and_then(|(_, _, transport)| transport)
         .map_or(0.0, Transport::packet_loss);
+    stats.input_delay = local_sync.map_or(0, |sync| sync.input_delay());
     let (rollbacks, ticks) = prediction.map_or((0, 0), |m| (m.rollbacks, m.rollback_ticks));
     stats.rollbacks = rollbacks;
     (stats.rollbacks_per_sec, stats.rollback_depth) =
