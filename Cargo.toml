@@ -29,6 +29,8 @@ lightyear = "0.31"
 bevy_replicon = "0.45"
 # Only for `TransportSystems`, which the lightyear facade does not re-export.
 lightyear_transport = "0.31"
+# Only for `SyncTargetTimeline` (the server clock estimate), which the lightyear facade does not re-export.
+lightyear_sync = "0.31"
 bevy_egui = { version = "0.43", default-features = false }
 bevy_flair = "0.9"
 glam = "0.33"

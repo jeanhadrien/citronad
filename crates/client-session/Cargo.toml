@@ -16,6 +16,8 @@ bevy = { workspace = true, features = [
 lightyear = { workspace = true, features = ["raw_connection", "input_native"] }
 # Only for `TransportSystems` (ordering the simulated uplink delay); same version as lightyear.
 lightyear_transport.workspace = true
+# Only for `SyncTargetTimeline`; same version as lightyear.
+lightyear_sync.workspace = true
 # Only for `ClientState`: a new link waits until replicon has reset the last one.
 bevy_replicon.workspace = true
 rand.workspace = true

@@ -19,8 +19,10 @@ use client_core::replays::ReplayStore;
 use lightyear::prelude::client::{Client, RemoteTimeline};
 use lightyear::prelude::input::client::InputSystems;
 use lightyear::prelude::*;
+use lightyear_sync::timeline::sync::SyncTargetTimeline;
+use shared::polyline::interpolate_trail;
 use shared::protocol::{PROTOCOL_ID, REPLAY_PIECE_BYTES, ReplayAck, ReplayChannel, ReplayPiece};
-use shared::{ActionState, Drive, Life, MatchStatus, PlayerInput, Pose, ReplayMatch};
+use shared::{ActionState, Drive, Life, MatchStatus, PlayerInput, Pose, ReplayMatch, Trail};
 use tracing::warn;
 
 use crate::connection::{ConnectionPhase, Session};
@@ -152,6 +154,14 @@ fn record_tick(world: &mut World) {
         let recorder = &mut *recorder;
         if rolling {
             if recorder.recording.is_some() {
+                // Several rollbacks can run between two recorded ticks: a
+                // tick that does not follow the last one starts another.
+                if let Some((from, to)) = recorder.rollback
+                    && tick != to.wrapping_add(1)
+                {
+                    recorder.net.push(NetEntry::Rollback { from, to });
+                    recorder.rollback = None;
+                }
                 let from = recorder.rollback.map_or(tick, |(from, _)| from);
                 recorder.rollback = Some((from, tick));
                 recorder.net.extend(replayed(world, tick));
@@ -219,6 +229,7 @@ fn record_tick(world: &mut World) {
         }
         let mut frame = recording.capture.frame(world, knowledge);
         recorder.net.extend(clock(world));
+        recorder.net.extend(link_quality(world));
         draw_others(world, &recording.capture, &mut frame);
         let at = recording.started.elapsed().as_micros() as u64;
         recording.writer.push(
@@ -234,12 +245,23 @@ fn record_tick(world: &mut World) {
 /// Both clocks as this client estimates them now.
 fn clock(world: &mut World) -> Option<NetEntry> {
     let mut remote = world.query_filtered::<&RemoteTimeline, With<Client>>();
-    let server_tick = remote.iter(world).next()?.tick().0;
+    // Not `tick()`: the estimate is `now` plus an offset.
+    let server_tick = remote.iter(world).next()?.current_estimate().tick().0;
     let drawn = world.get_resource::<InterpolationTimeline>()?;
     Some(NetEntry::Clock {
         server_tick,
         interpolation_tick: drawn.tick().0,
         overstep: drawn.overstep().to_f32(),
+    })
+}
+
+fn link_quality(world: &mut World) -> Option<NetEntry> {
+    let mut links = world.query_filtered::<&Link, With<Client>>();
+    let stats = &links.iter(world).next()?.stats;
+    let millis = |d: std::time::Duration| d.as_millis().min(u128::from(u16::MAX)) as u16;
+    Some(NetEntry::Link {
+        rtt_ms: millis(stats.rtt),
+        jitter_ms: millis(stats.jitter),
     })
 }
 
@@ -250,9 +272,12 @@ fn draw_others(world: &mut World, capture: &Capture, frame: &mut citronad_replay
         return;
     };
     let (now, overstep) = (timeline.tick(), timeline.overstep().to_f32());
-    let mut others =
-        world.query_filtered::<(Entity, &ConfirmedHistory<Pose>), Without<LocalRider>>();
-    for (entity, heads) in others.iter(world) {
+    let mut others = world.query_filtered::<(
+        Entity,
+        &ConfirmedHistory<Pose>,
+        &ConfirmedHistory<Trail>,
+    ), Without<LocalRider>>();
+    for (entity, heads, trails) in others.iter(world) {
         let Some(rider) = capture
             .key_of(entity)
             .and_then(|key| frame.players.get_mut(&key))
@@ -269,15 +294,21 @@ fn draw_others(world: &mut World, capture: &Capture, frame: &mut citronad_replay
         let Some((from_tick, from)) = heads.get_nth_present(before) else {
             continue;
         };
-        let mut at = from.position;
+        let mut at = from.position.as_vec2();
         if let Some((to_tick, to)) = heads.get_nth_present(before + 1)
             && to_tick - from_tick > 0
         {
-            let t = f64::from((now - from_tick) as f32 + overstep)
-                / f64::from((to_tick - from_tick) as f32);
-            at = from.position.lerp(to.position, t.clamp(0.0, 1.0));
+            let t = ((now - from_tick) as f32 + overstep) / (to_tick - from_tick) as f32;
+            let points = |tick, head| Some(trails.get_present(tick)?.points_f32(head, f32::MAX));
+            // Around the corners, as `client-render`'s `smooth` draws it.
+            let path = points(from_tick, from.position)
+                .zip(points(to_tick, to.position))
+                .map(|(start, end)| interpolate_trail(&start, &end, t.clamp(0.0, 1.0)));
+            if let Some(&head) = path.as_ref().and_then(|path| path.last()) {
+                at = head;
+            }
         }
-        (rider.x, rider.y) = (at.x, at.y);
+        (rider.x, rider.y) = (f64::from(at.x), f64::from(at.y));
     }
 }
 

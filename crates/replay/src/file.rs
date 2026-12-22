@@ -19,7 +19,9 @@ use crate::frame::{Event, NetEntry};
 
 pub(crate) const MAGIC: [u8; 4] = *b"CTRP";
 /// Bumped when a type of the file changes.
-pub const FORMAT_VERSION: u16 = 1;
+pub const FORMAT_VERSION: u16 = 2;
+/// Format 1 is format 2 without the entries added at the end of `NetEntry`.
+const OLDEST_VERSION: u16 = 1;
 /// Seconds of records per chunk: the cost of a seek.
 pub(crate) const KEYFRAME_SECS: f64 = 1.0;
 /// Stored size past which a recording drops its oldest chunks: what bounds the
@@ -131,7 +133,7 @@ pub fn read_summary(mut from: impl Read) -> Result<Summary, Error> {
     let mut version = [0; 2];
     from.read_exact(&mut version).map_err(io)?;
     let version = u16::from_le_bytes(version);
-    if version != FORMAT_VERSION {
+    if !(OLDEST_VERSION..=FORMAT_VERSION).contains(&version) {
         return Err(Error::Version(version));
     }
     let mut len = [0; 4];

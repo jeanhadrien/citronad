@@ -387,4 +387,19 @@ pub enum NetEntry {
         seq: u64,
         verdict: Verdict,
     },
+    // Appended in format 2 (postcard numbers variants: only ever add at the end).
+    /// The link's quality at this record: what the server tick estimate of
+    /// [`Self::Clock`] is worth.
+    Link {
+        rtt_ms: u16,
+        jitter_ms: u16,
+    },
+    /// Truth file only: the server decided `player`'s turn `seq`, on the tick
+    /// of the record that holds the entry. A client hears only the newest
+    /// verdict, so this is the complete list.
+    ServerTurn {
+        player: PlayerKey,
+        seq: u64,
+        verdict: Verdict,
+    },
 }

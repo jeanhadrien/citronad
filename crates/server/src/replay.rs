@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use citronad_replay::{MatchStamp, TruthRecorder};
 use game::GameSet;
 use lightyear::prelude::*;
+use shared::Rider;
 use shared::protocol::{
     REPLAY_PIECE_BYTES, REPLAY_WINDOW_BYTES, ReplayAck, ReplayChannel, ReplayPiece,
 };
@@ -16,6 +17,7 @@ use shared::protocol::{
 use crate::admission::AwaitingHello;
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
+use crate::turns::TurnQueue;
 
 /// How fast a file leaves for one client.
 #[derive(Resource, Clone, Copy, Debug)]
@@ -108,7 +110,27 @@ fn observe(world: &mut World) {
 
 fn record(world: &mut World) {
     let tick = world.resource::<LocalTimeline>().tick().0;
+    note_turns(world);
     world.resource_scope(|world, mut recorder: Mut<TruthRecorder>| recorder.record(world, tick));
+}
+
+/// Hand the recorder every turn verdict since the last tick.
+fn note_turns(world: &mut World) {
+    let mut riders = world.query_filtered::<(Entity, &ControlledBy), With<Rider>>();
+    let riders: Vec<(Entity, Entity)> = riders
+        .iter(world)
+        .map(|(rider, controlled)| (rider, controlled.owner))
+        .collect();
+    for (rider, link) in riders {
+        let Some(mut queue) = world.get_mut::<TurnQueue>(link) else {
+            continue;
+        };
+        let decided = queue.take_decided();
+        let mut recorder = world.resource_mut::<TruthRecorder>();
+        for turn in decided {
+            recorder.note_turn(rider, turn.seq, turn.outcome);
+        }
+    }
 }
 
 fn queue_finished(

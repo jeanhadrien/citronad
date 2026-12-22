@@ -56,8 +56,8 @@ use std::collections::VecDeque;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use shared::protocol::{
-    TurnAck, TurnAckChannel, TurnBatch, TurnCommand, TurnDirection, TurnOutcome, TurnRejectReason,
-    TurnVerdict,
+    TURN_QUEUE_CAP, TurnAck, TurnAckChannel, TurnBatch, TurnCommand, TurnDirection, TurnOutcome,
+    TurnRejectReason, TurnVerdict,
 };
 use shared::{ActionState, Arena, Drive, Life, NetParams, PlayerInput, Rider, Turn, TurnInterval};
 
@@ -112,6 +112,8 @@ pub struct TurnQueue {
     ack_due: bool,
     /// Newest verdict not yet reported to the client.
     verdict: Option<TurnVerdict>,
+    /// Every verdict since the replay recorder last looked, newest kept.
+    decided: Vec<TurnVerdict>,
 }
 
 /// Signed tick distance `a - b`; wrap-safe for any two ticks less than 2^31 apart.
@@ -270,8 +272,19 @@ impl TurnQueue {
     /// Remember the newest outcome for the next ack (older ones are
     /// superseded: acks are diagnostics, not a delivery channel).
     pub fn note_verdict(&mut self, seq: u64, outcome: TurnOutcome) {
-        self.verdict = Some(TurnVerdict { seq, outcome });
+        let verdict = TurnVerdict { seq, outcome };
+        self.verdict = Some(verdict);
         self.ack_due = true;
+        // Bounded: nobody drains it when replays are off.
+        if self.decided.len() >= 2 * TURN_QUEUE_CAP {
+            self.decided.remove(0);
+        }
+        self.decided.push(verdict);
+    }
+
+    /// The verdicts since the last call, oldest first.
+    pub fn take_decided(&mut self) -> Vec<TurnVerdict> {
+        std::mem::take(&mut self.decided)
     }
 
     /// The ack to send now, if any; clears the pending state.

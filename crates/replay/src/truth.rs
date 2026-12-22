@@ -9,7 +9,7 @@ use crate::bounds::{MatchBounds, MatchSignal};
 use crate::capture::{Capture, Knowledge};
 use crate::convert;
 use crate::file::{Kind, Summary};
-use crate::frame::Event;
+use crate::frame::{Event, NetEntry, Verdict};
 use crate::writer::Writer;
 
 /// What the runner brings at the start of a match.
@@ -41,6 +41,8 @@ pub struct TruthRecorder {
     bounds: MatchBounds,
     recording: Option<Recording>,
     events: Vec<Event>,
+    /// Turn verdicts waiting for the next recorded tick, by rider.
+    turns: Vec<(Entity, u64, Verdict)>,
     finished: Vec<Vec<u8>>,
 }
 
@@ -55,6 +57,7 @@ impl TruthRecorder {
             bounds: MatchBounds::default(),
             recording: None,
             events: Vec::new(),
+            turns: Vec::new(),
             finished: Vec::new(),
         }
     }
@@ -105,6 +108,13 @@ impl TruthRecorder {
         }
     }
 
+    /// A server decided a turn of `rider`; it joins the next recorded tick.
+    pub fn note_turn(&mut self, rider: Entity, seq: u64, verdict: shared::protocol::TurnOutcome) {
+        if self.recording.is_some() {
+            self.turns.push((rider, seq, convert::verdict(verdict)));
+        }
+    }
+
     /// Record the tick `tick`, starting and ending matches as the status says.
     pub fn record(&mut self, world: &mut World, tick: u32) {
         let mut statuses = world.query::<(Entity, &MatchStatus)>();
@@ -144,14 +154,21 @@ impl TruthRecorder {
             recording.winner = winner;
         }
         let frame = recording.capture.frame(world, |_, _| Knowledge::Full);
+        let turns = self
+            .turns
+            .drain(..)
+            .filter_map(|(rider, seq, verdict)| {
+                Some(NetEntry::ServerTurn {
+                    player: recording.capture.key_of(rider)?,
+                    seq,
+                    verdict,
+                })
+            })
+            .collect();
         let at = (f64::from(recording.writer.len()) * 1e6 / self.hz) as u64;
-        recording.writer.push(
-            tick,
-            at,
-            frame,
-            std::mem::take(&mut self.events),
-            Vec::new(),
-        );
+        recording
+            .writer
+            .push(tick, at, frame, std::mem::take(&mut self.events), turns);
     }
 
     /// End the open match now (the runner stops).

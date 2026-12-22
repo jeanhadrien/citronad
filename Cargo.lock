@@ -3110,6 +3110,7 @@ dependencies = [
  "citronad-replay",
  "citronad-shared",
  "lightyear",
+ "lightyear_sync",
  "lightyear_transport",
  "rand 0.10.2",
  "tracing",
