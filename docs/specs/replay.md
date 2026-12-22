@@ -155,6 +155,9 @@ and browser hosting ([web.md](../to_handle/web.md)).
   viewer from the menu, the app MUST close the replay and return to the menu
   ([menu.md](menu.md)).
 
+- **VIEW-6** While a game is on screen, a connection is in progress or the app
+  is in the ranked queue, the app MUST NOT open a replay.
+
 ### Playback and time control
 
 - **PLAY-1** When a replay opens, the app MUST position the playhead at the
@@ -356,10 +359,9 @@ and browser hosting ([web.md](../to_handle/web.md)).
 - **In-engine video export:** Should offline video rendering (`SHARE-7`) be
   built into the desktop client, or left out in favour of clean-feed playback
   captured with external recorders? Touches `SHARE-7`.
-- **Menu and ranked queue integration:** Adding the replay library and replay
-  viewer requires updating [menu.md](menu.md) (`OPEN-1`, `MAIN-*`, `SET-*`),
-  including deciding whether a viewer can watch a replay while in the ranked
-  queue. Touches `VIEW-1`, `VIEW-4`, and `VIEW-5`.
+- **Replay settings in the menu:** Which replay settings (automatic recording,
+  replay audio) does [menu.md](menu.md) offer (`SET-*`)? Touches `REC-1` and
+  `PLAY-12`.
 - **Camera bookmark persistence:** Should camera bookmarks (`CAM-9`, `CAM-10`)
   persist with the replay across sessions like timeline bookmarks (`TL-14`), or
   remain session-only? Touches `CAM-9` and `CAM-10`.

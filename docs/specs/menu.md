@@ -26,8 +26,9 @@ server browser and leaderboard screens.
   [mechanics.md](gameplay/mechanics.md)).
 - **Online match:** a match on a server, with other players or bots.
 - **Local game:** a tutorial or a practice match, played by the app alone.
-- **Game on screen:** an online match the app has joined and shows, or a local
-  game that runs.
+- **Game on screen:** an online match the app has joined and shows, a local
+  game that runs, or a replay open in the replay viewer
+  ([replay.md](replay.md)).
 - **Queue:** the app waits for the lobby to place the player in a ranked
   match. It ends when the connection to the chosen room starts, or fails.
 - **Connection in progress:** the app is joining an online match, and the
@@ -205,8 +206,25 @@ server browser and leaderboard screens.
   app is not in the queue, the leave entry MUST be unavailable.
 - **MAIN-22** While no hosted server runs, the entry that joins the hosted
   server MUST be unavailable.
+- **MAIN-24** Where the app keeps replays, the main screen MUST offer an entry
+  to open the replay screen.
+- **MAIN-25** While a game is on screen, a connection is in progress or the app
+  is in the queue, the entry that opens the replay screen MUST be unavailable.
 - **MAIN-23** When the queue ends with a connection while a local game runs,
   the local game MUST end.
+
+### Replay screen
+
+- **REPL-1** The replay screen MUST list the saved replays, newest first.
+- **REPL-2** Each replay MUST show its date, duration, riders and result.
+- **REPL-3** A replay that only holds what this app saw (REC-15 of
+  [replay.md](replay.md)) MUST be marked as partial.
+- **REPL-4** When the player presses Enter on a replay, or clicks it, the app
+  MUST open it in the replay viewer.
+- **REPL-5** The player MUST be able to delete a replay, after a confirmation.
+- **REPL-6** While there is no saved replay, the screen MUST say so.
+- **REPL-7** An unreadable replay MUST stay listed, say that it is unreadable,
+  and not open.
 
 ### Settings
 
