@@ -20,6 +20,14 @@ matches are networked ([netcode.md](netcode.md)), fog rules themselves
 ([menu.md](menu.md)), audio mixing details ([audio.md](../to_handle/audio.md)),
 and browser hosting ([web.md](../to_handle/web.md)).
 
+> Not normative: not built yet are pin and rename (`REC-5` to `REC-7`), marker
+> filters, round jumps and the markers beyond rounds and deaths (`TL-3` to
+> `TL-5`, `TL-9`), bookmarks (`TL-10` to `TL-14`), every camera mode but rider
+> follow and picking a rider by list or click (`CAM`), clean feed, overlay
+> toggles, fog views and spatial guides (`OVL`; the rider card stands in for
+> `OVL-7` and `OVL-8`, without cruise speed and grind), takeover (`TAKE`) and
+> sharing (`SHARE`).
+
 ## Terms
 
 - **Viewer:** the person watching or managing a replay.
@@ -356,8 +364,9 @@ states as they arrived) and **server** (the truth track). A **ghost** is a
 rider as a client timeline had it, drawn in the world.
 
 - **DBG-1** While the replay viewer is open, the viewer MUST be able to open and
-  close the drawer with one key, above the timeline. Where the replay has no
-  client track, the drawer MUST say so.
+  close the drawer with one key, at the top of the screen, clear of the
+  followed rider and the timeline. Where the replay has no client track, the
+  drawer MUST say so.
 - **DBG-2** While the drawer is open, it MUST show one lane per timeline with
   the timeline's tick and its offset from the server's.
 - **DBG-3** The viewer MUST be able to switch between **same moment** (what each
@@ -369,9 +378,11 @@ rider as a client timeline had it, drawn in the world.
   fog.
 - **DBG-5** In same tick, a line MUST join each ghost to the server's rider,
   labelled with their distance. A ghost taken from another tick MUST say so.
-- **DBG-6** Where a rollback replaced a prediction, the app MUST show what the
-  client believed before and after it.
-- **DBG-7** The lanes MUST mark rollbacks (range and depth), late and rejected
+- **DBG-6** Where the server corrected the client's own rider, whether or not
+  ticks were simulated again, the app MUST show what the client believed before
+  and after it. A renumbering of the client's ticks is not a correction.
+- **DBG-7** The lanes MUST mark rollbacks (every correction, with its range and
+  depth, which may be zero), late and rejected
   turns and timeline resyncs. The viewer MUST be able to move the playhead to
   the next and previous of them, and the app MUST then state what happened in
   numbers.

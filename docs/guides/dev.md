@@ -428,12 +428,15 @@ the next and previous problem, the usual keys play, step and seek.
 Reading it:
 
 - Ghosts: green diamond = predicted, yellow circle = drawn, magenta square =
-  received, red and white crosses = before and after a rollback.
+  received, red and white crosses = before and after a correction. A ghost's
+  trail lies on top of the walls.
+- On a slow link most corrections simulate no tick again (the client is behind
+  the server); they are listed like the others.
 - "Same moment" offsets are ticks against the server now. Predicted can be
   negative: input delay then covers the whole round trip.
 - "Same tick" offsets are how long after the server each side had that tick.
-- The server time of "same moment" is the client's estimate (± half the round
-  trip at worst).
+- The server time of "same moment" is the client's estimate: usually within a
+  few ticks, ± half the round trip at worst.
 
 `CITRONAD_OPEN_REPLAY=<truth file>` opens a replay at start.
 
