@@ -1,0 +1,24 @@
+[package]
+name = "citronad-replay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Replay files: format, writer, reader, truth recorder and playback into a Bevy world."
+
+[dependencies]
+shared = { path = "../shared", package = "citronad-shared" }
+bevy_ecs.workspace = true
+glam.workspace = true
+serde.workspace = true
+postcard = { workspace = true, features = ["use-std"] }
+lz4_flex = "0.14"
+tracing.workspace = true
+
+[dev-dependencies]
+# A real match to record.
+game = { path = "../game", package = "citronad-game" }
+bots = { path = "../bots", package = "citronad-bots" }
+bevy_app.workspace = true
+
+[lints]
+workspace = true

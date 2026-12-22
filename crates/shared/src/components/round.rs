@@ -52,6 +52,11 @@ pub struct MatchStatus {
     pub respawn_now: bool,
 }
 
+/// The match being played, on the match status entity: it pairs the replay
+/// files the server and the clients write of it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+pub struct ReplayMatch(pub u64);
+
 /// The latest message of the room, on the match status entity.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct Announcement {
