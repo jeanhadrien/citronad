@@ -8,6 +8,20 @@
 /// (shared between LAN discovery in `client-lobby` and embedded hosting in `client-host`).
 pub const LOCAL_PORTS: std::ops::RangeInclusive<u16> = 5000..=5003;
 
+/// Seconds since the Unix epoch; 0 in the browser, which saves no replays.
+pub fn unix_secs() -> u64 {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        0
+    }
+}
+
 /// A runtime setting: the process environment natively, the page's URL query
 /// parameter of the same name in the browser (`?CITRONAD_AUTOCONNECT=host:port`).
 ///

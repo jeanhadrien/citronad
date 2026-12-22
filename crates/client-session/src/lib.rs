@@ -11,6 +11,7 @@ pub mod connection;
 pub mod input;
 pub mod local;
 pub mod look;
+mod replay;
 pub mod sim;
 pub mod stats;
 
@@ -158,6 +159,7 @@ pub fn add_input_and_prediction(app: &mut App) {
     // Runs in FixedUpdate, which is strictly after FixedPreUpdate (where
     // lightyear's WriteClientInputs → BufferClientInputs chains), so ActionState
     // is already populated for this tick.
+    replay::add_replay(app);
     app.insert_resource(shared::SimulationRole::Client);
     // In `GameSet::Simulate`, outside `GameRules`: it predicts online and
     // steps every rider in a local game (`local::start_*` sets the role).

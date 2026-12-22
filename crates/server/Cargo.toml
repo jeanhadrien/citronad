@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
+citronad-replay = { path = "../replay" }
 bots = { path = "../bots", package = "citronad-bots" }
 scene = { path = "../scene", package = "citronad-scene" }
 game = { path = "../game", package = "citronad-game" }

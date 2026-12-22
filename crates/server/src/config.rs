@@ -44,6 +44,11 @@
 //! seed = 42                   # optional: bot brains and spawn spots come
 //!                             # from this seed (`crate::seed`), so a match
 //!                             # replays; absent: random, as in production.
+//!
+//! [replay]                    # optional table, every key optional
+//! enabled = true              # record matches and send each file to the
+//!                             # clients after it
+//! send_kb_per_sec = 256       # how fast it leaves for one client
 //! ```
 //!
 //! Every key is required unless marked optional. An invalid file stops the
@@ -74,6 +79,8 @@ pub struct ServerConfig {
     pub net: NetOverrides,
     /// Values of the session as a whole.
     pub session: Session,
+    /// Match replays.
+    pub replay: Replay,
     /// The game's tables (`scene::room::TABLES`).
     pub game: GameConfig,
 }
@@ -88,6 +95,8 @@ struct ServerTables {
     net: NetOverrides,
     #[serde(default)]
     session: Session,
+    #[serde(default)]
+    replay: Replay,
 }
 
 /// The room as listed in the lobby.
@@ -111,6 +120,27 @@ pub struct Session {
     /// Seeds every draw the server makes alone (`crate::seed`); absent:
     /// random draws.
     pub seed: Option<u64>,
+}
+
+/// `[replay]`: whether matches are recorded and sent to the clients.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Replay {
+    pub enabled: bool,
+    /// How fast a finished file leaves for one client.
+    pub send_kb_per_sec: u32,
+}
+
+/// Default of `replay.send_kb_per_sec`.
+pub const REPLAY_SEND_KB_PER_SEC: u32 = 256;
+
+impl Default for Replay {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            send_kb_per_sec: REPLAY_SEND_KB_PER_SEC,
+        }
+    }
 }
 
 /// `[net]` as written: every key optional, so the defaults can follow the
@@ -216,6 +246,7 @@ impl ServerConfig {
             fog: own.fog,
             net: own.net,
             session: own.session,
+            replay: own.replay,
             game,
         })
     }

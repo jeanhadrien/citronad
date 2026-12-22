@@ -256,7 +256,7 @@ pub(crate) fn net_out(net: &Net) -> shared::NetParams {
     }
 }
 
-pub(crate) fn phase(phase: shared::MatchPhase) -> Phase {
+pub fn phase(phase: shared::MatchPhase) -> Phase {
     match phase {
         shared::MatchPhase::Free => Phase::Free,
         shared::MatchPhase::Break => Phase::Break,
@@ -566,5 +566,36 @@ pub fn verdict(outcome: wire::TurnOutcome) -> Verdict {
             Reason::NotEligible => TurnRefusal::NotEligible,
             Reason::TooSoon => TurnRefusal::TooSoon,
         }),
+    }
+}
+
+/// The entry of a re-simulated tick of the own rider.
+pub fn replayed_entry(
+    tick: u32,
+    pose: &shared::Pose,
+    life: &shared::Life,
+    own: Option<&shared::Drive>,
+    held: &shared::PlayerInput,
+) -> NetEntry {
+    NetEntry::Replayed {
+        tick,
+        x: pose.position.x,
+        y: pose.position.y,
+        heading: heading(pose.heading),
+        alive: life.alive,
+        drive: own.map(drive),
+        input: input(held),
+    }
+}
+
+/// The entry of a rider's state as the server sent it.
+pub fn received_entry(tick: u32, player: PlayerKey, pose: &shared::Pose, alive: bool) -> NetEntry {
+    NetEntry::Received {
+        tick,
+        player,
+        x: pose.position.x,
+        y: pose.position.y,
+        heading: heading(pose.heading),
+        alive,
     }
 }

@@ -13,6 +13,7 @@
 
 mod feed;
 mod input;
+mod replay;
 
 use input::{shot_tracers, spawn_humans, write_soldier, write_turns};
 
@@ -80,6 +81,20 @@ pub fn add_local(app: &mut App) {
             feed::kill_feed.in_set(GameSet::Observe).run_if(practice),
             shot_tracers.in_set(GameSet::Observe),
         ),
+    );
+    app.add_systems(
+        FixedUpdate,
+        (
+            // Before the tick.s death and shot logs are drained.
+            replay::observe.in_set(GameSet::Observe),
+            // The whole tick is what gets recorded.
+            replay::record.after(GameSet::Publish),
+        )
+            .run_if(resource_exists::<citronad_replay::TruthRecorder>),
+    );
+    app.add_systems(
+        Update,
+        replay::save.run_if(resource_exists::<citronad_replay::TruthRecorder>),
     );
     app.add_observer(tag_local_game);
     app.add_observer(tag_local_soldier);
@@ -228,6 +243,7 @@ pub fn start_practice_with(world: &mut World, room: &str, hz: f64) -> Result<(),
         return Err(error);
     }
     spawn_human(world);
+    replay::begin(world, hz);
     if let Some(mut next) = world.get_resource_mut::<NextState<PlayMode>>() {
         next.set(PlayMode::Local);
     }
@@ -289,6 +305,8 @@ fn spawn_human(world: &mut World) {
 /// queue). A new resource a start adds must be removed here (or in an
 /// `end_*`) or that test fails.
 pub fn stop(world: &mut World) {
+    // Before its world goes: the recorder has what it needs already.
+    replay::end(world);
     let entities: Vec<Entity> = world
         .query_filtered::<Entity, With<LocalGame>>()
         .iter(world)

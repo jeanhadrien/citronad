@@ -47,6 +47,25 @@ pub fn host_rooms_dir() -> Option<PathBuf> {
     }
 }
 
+/// Where replays are saved (`<data_dir>/citronad/replays`); next to the
+/// config file when `CITRONAD_CONFIG` names one. `None` in the browser.
+pub fn replay_dir() -> Option<PathBuf> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if let Ok(path) = std::env::var(CONFIG_FILE_ENV)
+            && !path.is_empty()
+            && let Some(parent) = Path::new(&path).parent()
+        {
+            return Some(parent.join("replays"));
+        }
+        dirs::data_dir().map(|d| d.join(APP_DIR).join("replays"))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        None
+    }
+}
+
 /// On-disk shape. Every field is optional so older or hand-trimmed files
 /// still load; unknown fields are ignored.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]

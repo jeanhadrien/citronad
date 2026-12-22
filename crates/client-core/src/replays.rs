@@ -1,0 +1,287 @@
+//! The replays on disk: one folder, one file per track, the last [`KEEP`]
+//! replays. A replay is every file of one match id (the truth file, the
+//! client's own, or both). Writes run on their own thread; reads are the
+//! caller's (a listing reads only the front of each file). The browser has no
+//! folder: nothing is saved there.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+
+use bevy::prelude::*;
+use citronad_replay::{Error, Kind, MAX_FILE_BYTES, Replay, Summary, read_summary};
+use tracing::{info, warn};
+
+/// Replays kept; saving one more drops the oldest.
+pub const KEEP: usize = 50;
+const EXTENSION: &str = "ctrp";
+
+/// One replay of the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplayEntry {
+    pub match_id: u64,
+    /// The server's file (or the local game's): what playback shows.
+    pub truth: Option<PathBuf>,
+    /// What this client saw: netcode debugging, and playback without a truth
+    /// file.
+    pub client: Option<PathBuf>,
+    /// Of the truth file, else the client's; an error for an unreadable one.
+    pub summary: Result<Summary, Error>,
+}
+
+impl ReplayEntry {
+    /// The file playback shows.
+    pub fn main_file(&self) -> Option<&Path> {
+        self.truth.as_deref().or(self.client.as_deref())
+    }
+}
+
+/// The replay folder. Without this resource nothing is recorded.
+#[derive(Resource, Clone)]
+pub struct ReplayStore {
+    dir: PathBuf,
+    /// One write at a time: saving and pruning never cross.
+    writing: Arc<Mutex<()>>,
+    writers: Arc<Mutex<Vec<JoinHandle<()>>>>,
+}
+
+fn file_name(summary: &Summary) -> String {
+    let kind = match summary.kind {
+        Kind::Truth => "truth",
+        Kind::Client => "client",
+    };
+    format!(
+        "{:012}-{:016x}-{kind}.{EXTENSION}",
+        summary.date, summary.match_id
+    )
+}
+
+/// `(date, match id, kind)` of a file this store wrote.
+fn parse_name(path: &Path) -> Option<(u64, u64, Kind)> {
+    if path.extension()? != EXTENSION {
+        return None;
+    }
+    let mut parts = path.file_stem()?.to_str()?.split('-');
+    let date = parts.next()?.parse().ok()?;
+    let id = u64::from_str_radix(parts.next()?, 16).ok()?;
+    let kind = match parts.next()? {
+        "truth" => Kind::Truth,
+        "client" => Kind::Client,
+        _ => return None,
+    };
+    Some((date, id, kind))
+}
+
+/// The files of one match, newest match first.
+fn groups(dir: &Path) -> Vec<(u64, Option<PathBuf>, Option<PathBuf>)> {
+    let mut found: BTreeMap<u64, (u64, Option<PathBuf>, Option<PathBuf>)> = BTreeMap::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some((date, id, kind)) = parse_name(&path) else {
+            continue;
+        };
+        let group = found.entry(id).or_default();
+        group.0 = group.0.max(date);
+        match kind {
+            Kind::Truth => group.1 = Some(path),
+            Kind::Client => group.2 = Some(path),
+        }
+    }
+    let mut groups: Vec<_> = found.into_iter().collect();
+    groups.sort_by_key(|(id, (date, ..))| (std::cmp::Reverse(*date), *id));
+    groups
+        .into_iter()
+        .map(|(id, (_, truth, client))| (id, truth, client))
+        .collect()
+}
+
+fn write(dir: &Path, bytes: &[u8]) -> Result<(), String> {
+    let summary = read_summary(bytes).map_err(|e| e.to_string())?;
+    let name = file_name(&summary);
+    let part = dir.join(format!("{name}.part"));
+    fs::create_dir_all(dir)
+        .and_then(|()| fs::write(&part, bytes))
+        .and_then(|()| fs::rename(&part, dir.join(&name)))
+        .map_err(|e| e.to_string())?;
+    info!(file = %name, bytes = bytes.len(), "Replay saved");
+    for (_, truth, client) in groups(dir).into_iter().skip(KEEP) {
+        for old in truth.into_iter().chain(client) {
+            if let Err(error) = fs::remove_file(&old) {
+                warn!(%error, file = %old.display(), "Old replay not removed");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn summary_of(path: &Path) -> Result<Summary, Error> {
+    let file = fs::File::open(path).map_err(|e| Error::Io(e.kind()))?;
+    read_summary(std::io::BufReader::new(file))
+}
+
+impl ReplayStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            writing: Arc::default(),
+            writers: Arc::default(),
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Save a file the recorder made, off the calling thread.
+    pub fn save(&self, bytes: Vec<u8>) {
+        self.spawn(move |dir| {
+            if let Err(error) = write(dir, &bytes) {
+                warn!(%error, "Replay not saved");
+            }
+        });
+    }
+
+    /// Check a server's file completely (it is untrusted), then save it as
+    /// the truth of `match_id`.
+    pub fn save_received(&self, bytes: Vec<u8>, match_id: u64) {
+        self.spawn(move |dir| {
+            let checked = Replay::open(bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|replay| {
+                    let summary = replay.summary();
+                    if summary.kind != Kind::Truth || summary.match_id != match_id {
+                        return Err("not the announced match's truth file".to_owned());
+                    }
+                    write(dir, replay.bytes())
+                });
+            if let Err(error) = checked {
+                warn!(%error, "Replay from the server not saved");
+            }
+        });
+    }
+
+    fn spawn(&self, work: impl FnOnce(&Path) + Send + 'static) {
+        if cfg!(target_family = "wasm") {
+            return;
+        }
+        let (dir, writing) = (self.dir.clone(), self.writing.clone());
+        let writer = std::thread::spawn(move || {
+            let _one = writing.lock().unwrap_or_else(PoisonError::into_inner);
+            work(&dir);
+        });
+        let mut writers = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
+        writers.retain(|writer| !writer.is_finished());
+        writers.push(writer);
+    }
+
+    /// Wait for the pending writes (at exit).
+    pub fn flush(&self) {
+        let writers =
+            std::mem::take(&mut *self.writers.lock().unwrap_or_else(PoisonError::into_inner));
+        for writer in writers {
+            if writer.join().is_err() {
+                warn!("Replay writer failed");
+            }
+        }
+    }
+
+    /// The replays, newest first.
+    pub fn list(&self) -> Vec<ReplayEntry> {
+        groups(&self.dir)
+            .into_iter()
+            .map(|(match_id, truth, client)| {
+                // A truth file that cannot be read leaves the client's.
+                let summary = match (&truth, &client) {
+                    (Some(truth), Some(client)) => summary_of(truth).or_else(|_| summary_of(client)),
+                    (Some(path), None) | (None, Some(path)) => summary_of(path),
+                    (None, None) => Err(Error::NotAReplay),
+                };
+                ReplayEntry {
+                    match_id,
+                    truth,
+                    client,
+                    summary,
+                }
+            })
+            .collect()
+    }
+
+    /// Read a whole file of an entry, refusing one too large before reading.
+    pub fn open(path: &Path) -> Result<Replay, Error> {
+        let io = |e: std::io::Error| Error::Io(e.kind());
+        if fs::metadata(path).map_err(io)?.len() > MAX_FILE_BYTES as u64 {
+            return Err(Error::Corrupt("file too large"));
+        }
+        Replay::open(fs::read(path).map_err(io)?)
+    }
+
+    /// What playback shows of an entry: its truth file, else the client's.
+    pub fn load(&self, entry: &ReplayEntry) -> Result<Replay, Error> {
+        match (&entry.truth, &entry.client) {
+            (Some(truth), Some(client)) => Self::open(truth).or_else(|_| Self::open(client)),
+            (Some(path), None) | (None, Some(path)) => Self::open(path),
+            (None, None) => Err(Error::NotAReplay),
+        }
+    }
+
+    /// Remove a replay: both its files.
+    pub fn delete(&self, entry: &ReplayEntry) {
+        let _one = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        for path in entry.truth.iter().chain(&entry.client) {
+            if let Err(error) = fs::remove_file(path) {
+                warn!(%error, file = %path.display(), "Replay not removed");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use citronad_replay::{Frame, Writer};
+
+    fn file(match_id: u64, date: u64, kind: Kind) -> Vec<u8> {
+        let mut writer = Writer::new(60.0);
+        writer.push(0, 0, Frame::default(), Vec::new(), Vec::new());
+        writer.finish(Summary {
+            match_id,
+            date,
+            kind,
+            tick_hz: 60.0,
+            ..Summary::default()
+        })
+    }
+
+    #[test]
+    fn a_replay_is_its_two_files_and_only_the_newest_are_kept() {
+        let dir = std::env::temp_dir().join(format!("citronad-replays-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = ReplayStore::new(dir.clone());
+        for i in 0..KEEP as u64 + 1 {
+            store.save(file(i, 1_000 + i, Kind::Client));
+            store.save_received(file(i, 900 + i, Kind::Truth), i);
+        }
+        // Not the announced match: refused.
+        store.save_received(file(999, 5_000, Kind::Truth), 998);
+        store.flush();
+
+        let list = store.list();
+        assert_eq!(list.len(), KEEP);
+        assert_eq!(list[0].match_id, KEEP as u64);
+        assert!(list.iter().all(|e| e.match_id != 0), "the oldest is gone");
+        assert!(list[0].truth.is_some() && list[0].client.is_some());
+        assert_eq!(store.load(&list[0]).unwrap().summary().kind, Kind::Truth);
+
+        // A damaged truth file: the client's plays. Both damaged: unreadable.
+        fs::write(list[0].truth.as_ref().unwrap(), b"junk").unwrap();
+        assert_eq!(store.load(&list[0]).unwrap().summary().kind, Kind::Client);
+        fs::write(list[0].client.as_ref().unwrap(), b"junk").unwrap();
+        assert!(store.list()[0].summary.is_err());
+
+        store.delete(&store.list()[0]);
+        assert_eq!(store.list().len(), KEEP - 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

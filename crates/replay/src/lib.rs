@@ -22,7 +22,9 @@ mod writer;
 
 pub use bounds::{END_TAIL_SECS, MatchBounds, MatchSignal};
 pub use capture::{Capture, Knowledge};
-pub use convert::{kill_event, kill_line, shot_event, shot_fired, verdict};
+pub use convert::{
+    kill_event, kill_line, phase, received_entry, replayed_entry, shot_event, shot_fired, verdict,
+};
 pub use file::{
     Error, FORMAT_VERSION, Kind, MAX_FILE_BYTES, MAX_REPLAY_BYTES, RiderSummary, Summary,
     read_summary,

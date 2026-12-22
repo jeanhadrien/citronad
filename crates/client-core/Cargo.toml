@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
+citronad-replay = { path = "../replay" }
 bevy = { workspace = true, features = [
     "std",
     "serialize",      # KeyCode in saved key bindings

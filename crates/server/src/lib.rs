@@ -19,6 +19,7 @@ pub mod game;
 mod look;
 pub mod probe;
 pub mod ranked;
+pub mod replay;
 pub mod replicate;
 pub mod roster;
 pub mod seed;
@@ -159,6 +160,16 @@ pub fn add_game(
     let cell = source.state();
     tuning::install(app, source);
     add_core(app, bind, Director::Match(rules));
+    if config.replay.enabled {
+        replay::enable(
+            app,
+            &config.server.name,
+            hz,
+            replay::ReplayParams {
+                bytes_per_sec: f64::from(config.replay.send_kb_per_sec) * 1024.0,
+            },
+        );
+    }
     // The room's mode (teams, zones, walls, rules) lasts as long as the server.
     if let Some(mut state) = app.world_mut().remove_resource::<MatchState>() {
         state.fog = fog;
@@ -355,6 +366,7 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     stats::add(app);
     // Those figures, once per period, to the links that subscribed.
     figures::add(app);
+    replay::add(app);
 
     app.add_systems(
         Startup,

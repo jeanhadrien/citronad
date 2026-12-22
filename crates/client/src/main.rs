@@ -207,6 +207,9 @@ fn main() {
     }
 
     // Input: buffer key presses every frame, consume per fixed tick.
+    if let Some(dir) = config::replay_dir() {
+        app.insert_resource(client_core::replays::ReplayStore::new(dir));
+    }
     add_input_and_prediction(&mut app);
     // A local game (tutorial, practice): `game` in this world, off until started.
     citronad_client::local::add_local(&mut app);

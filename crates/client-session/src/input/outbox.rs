@@ -67,6 +67,14 @@ impl TurnOutbox {
         self.unacked.is_empty()
     }
 
+    /// The unacknowledged commands from `seq` on, oldest first.
+    pub fn since(&self, seq: u64) -> impl Iterator<Item = TurnCommand> + '_ {
+        self.unacked
+            .iter()
+            .copied()
+            .filter(move |command| command.seq >= seq)
+    }
+
     /// Intended ticks of the unacknowledged commands, oldest first.
     pub fn stamps(&self) -> impl Iterator<Item = u32> + '_ {
         self.unacked.iter().map(|command| command.tick)

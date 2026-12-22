@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
+citronad-replay = { path = "../replay" }
 # The game as ECS systems: a local game (tutorial, practice) runs in the client's own world.
 game = { path = "../game", package = "citronad-game" }
 client-core = { path = "../client-core", package = "citronad-client-core" }

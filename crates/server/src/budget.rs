@@ -38,10 +38,13 @@ pub enum Meter {
     /// refuses all but one per tick and any while empty or reloading; this
     /// only bounds a flood.
     FireShots,
+    /// `ReplayAck` messages: at most one per client frame while a replay file
+    /// arrives.
+    ReplayAcks,
 }
 
 impl Meter {
-    const COUNT: usize = 9;
+    const COUNT: usize = 10;
 
     /// The `kind` label of a refusal (`metric::BUDGET_DENIED_TOTAL`).
     fn label(self) -> &'static str {
@@ -55,6 +58,7 @@ impl Meter {
             Self::LookChanges => "look_changes",
             Self::FigureSubscriptions => "figure_subscriptions",
             Self::FireShots => "fire_shots",
+            Self::ReplayAcks => "replay_acks",
         }
     }
 
@@ -67,6 +71,7 @@ impl Meter {
             | Self::Handshake
             | Self::FigureSubscriptions => 10,
             Self::ChatMessages | Self::LookChanges | Self::FireShots => 20,
+            Self::ReplayAcks => 1000,
         }
     }
 }

@@ -7,6 +7,7 @@ description = "Headless server + client(s) over real UDP loopback with a link co
 
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
+citronad-replay = { path = "../replay" }
 # Bot brains at the keys of the simulated humans (`humans`, benchmarks only).
 bots = { path = "../bots", package = "citronad-bots" }
 # `Human`, the marker the test server's riders carry.

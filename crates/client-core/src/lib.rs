@@ -4,6 +4,7 @@
 pub mod look;
 pub mod platform;
 pub mod play;
+pub mod replays;
 pub mod settings;
 pub mod team;
 pub mod theme;
