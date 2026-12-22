@@ -404,6 +404,39 @@ process, so `.config/nextest.toml` serializes the package with a test group
 and retries a failure once (a pass on retry is reported as `FLAKY`). The contract it checks is
 `docs/specs/netcode.md`; measurements are in `NETWORK.md`.
 
+## Debugging netcode with a replay
+
+Every online match leaves a client track, and a server with replays on (the
+default; off in `official.toml`) sends its truth track at the end of the match.
+Spec: `docs/specs/replay.md` (DBG rules).
+
+1. Start a server: `just server`.
+2. Start a client over a bad link (PowerShell):
+
+   ```powershell
+   $env:CITRONAD_SIM_LATENCY_MS = "120"; $env:CITRONAD_SIM_JITTER_MS = "25"
+   $env:CITRONAD_SIM_LOSS_PCT = "3"; $env:CITRONAD_AUTOCONNECT = "127.0.0.1:5000"
+   just client
+   ```
+
+3. Play a whole match (leaving early keeps the client track only).
+4. Menu, REPLAYS, open it, then `F4`.
+
+In the drawer: `V` switches "same moment" / "same tick", `N` and `B` jump to
+the next and previous problem, the usual keys play, step and seek.
+
+Reading it:
+
+- Ghosts: green diamond = predicted, yellow circle = drawn, magenta square =
+  received, red and white crosses = before and after a rollback.
+- "Same moment" offsets are ticks against the server now. Predicted can be
+  negative: input delay then covers the whole round trip.
+- "Same tick" offsets are how long after the server each side had that tick.
+- The server time of "same moment" is the client's estimate (± half the round
+  trip at worst).
+
+`CITRONAD_OPEN_REPLAY=<truth file>` opens a replay at start.
+
 ## Lab (headless scenarios)
 
 `lab --help` and `lab <tournament|tune|ladder> --help` list every flag.

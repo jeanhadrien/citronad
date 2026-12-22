@@ -84,7 +84,9 @@ measurements with
   replicon fixes (`vendor/README.md`). Left: `Pose` (17 B per rider per
   tick) and `Drive`/`SpeedMult` (change nearly every tick) dominate;
   no nettest yet of trail convergence under turn spam and loss.
-- [ ] Diagnostics: structured tracing correlating session, command, intended
+- [ ] Diagnostics (a single client's ticks, turn fates and rollback ranges
+  against the server are covered by the replay viewer's netcode drawer, spec
+  `replay.md` DBG; left: structured tracing and metrics): structured tracing correlating session, command, intended
   tick, applied/rejected and rollback range (the server `TurnLog` and harness
   traces exist; client side and rollback ranges do not); RTT/jitter/loss,
   correction and bandwidth metrics. The client computes RTT, jitter, uplink

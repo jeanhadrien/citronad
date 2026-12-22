@@ -343,6 +343,40 @@ and browser hosting ([web.md](../to_handle/web.md)).
   MAY render an active clip to a video file at a chosen resolution and frame
   rate.
 
+### Netcode debugging
+
+The **drawer** shows the replay's two tracks together (`REC-14`). Its
+**timelines** are: **predicted** (the own rider as the client simulated it),
+**drawn** (the other riders where the client showed them), **received** (their
+states as they arrived) and **server** (the truth track). A **ghost** is a
+rider as a client timeline had it, drawn in the world.
+
+- **DBG-1** While the replay viewer is open, the viewer MUST be able to open and
+  close the drawer with one key, above the timeline. Where the replay has no
+  client track, the drawer MUST say so.
+- **DBG-2** While the drawer is open, it MUST show one lane per timeline with
+  the timeline's tick and its offset from the server's.
+- **DBG-3** The viewer MUST be able to switch between **same moment** (what each
+  side showed or knew at one real instant) and **same tick** (every timeline's
+  version of one tick).
+- **DBG-4** While the drawer is open, the app MUST draw the ghosts of the shown
+  playhead with their trails, told apart from the server's riders and from each
+  other by timeline. A ghost MUST NOT count for the camera, the HUD, audio or
+  fog.
+- **DBG-5** In same tick, a line MUST join each ghost to the server's rider,
+  labelled with their distance. A ghost taken from another tick MUST say so.
+- **DBG-6** Where a rollback replaced a prediction, the app MUST show what the
+  client believed before and after it.
+- **DBG-7** The lanes MUST mark rollbacks (range and depth), late and rejected
+  turns and timeline resyncs. The viewer MUST be able to move the playhead to
+  the next and previous of them, and the app MUST then state what happened in
+  numbers.
+- **DBG-8** The drawer MUST follow playback: play, pause, step, seek and speed.
+- **DBG-9** In same moment, the server's time is the client's own estimate: the
+  app MUST show its uncertainty.
+- **DBG-10** Where the replay has no truth track, the server's riders MUST read
+  as unknown.
+
 ## Open questions
 
 - **Takeover opponent behaviour:** During a takeover (`TAKE-3`), should other
