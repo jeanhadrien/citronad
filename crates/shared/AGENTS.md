@@ -28,7 +28,7 @@ it, and what goes on the wire.
 - `mode.rs` — mode rules: triggers and actions, evaluated before the flow advances.
 - `visibility.rs` — fog of war query (render-only, not in `PROTOCOL_ID`). Spec: `docs/to_handle/fog.md`.
 - `elimination.rs` — rated elimination events from the death log.
-- `protocol.rs` — components, messages, channels, `PROTOCOL_ID`. `probe.rs` — UDP discovery. `polyline.rs` — render helpers.
+- `protocol.rs` — components, messages, channels, `PROTOCOL_ID`. `probe.rs` — UDP discovery. `polyline.rs` — render helpers. `drawn.rs` — where an opponent is drawn, shared by the renderer and the replay recorder.
 
 ## Rules
 

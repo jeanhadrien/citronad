@@ -24,9 +24,10 @@ pub use client_core::play::Rendered;
 use client_core::play::{LocalRider, PlayMode};
 use lightyear::prelude::{
     ConfirmedHistory, InterpolationSystems, InterpolationTimeline, LocalTimelineShift,
-    NetworkTimeline, RollbackSystems, Tick, interpolation_fraction,
+    NetworkTimeline, RollbackSystems,
 };
-use shared::polyline::{arc_to_end, interpolate_trail, truncate_back};
+use shared::interpolated_points;
+use shared::polyline::{arc_to_end, truncate_back};
 use shared::{Arena, Life, LifeGeneration, Pose, Rider, SimParams, Trail};
 
 /// Time constant of the rollback-correction catch-up (4x it is about 100 ms).
@@ -435,41 +436,10 @@ fn update_other_riders(
     }
 }
 
-/// An opponent's trail at the interpolation time `tick + overstep`: rebuilt
-/// from the confirmed snapshots just before and after it (corners and head of
-/// the same tick), the head sliding along the newer one. Mirrors Lightyear's
-/// `InterpolationRegistry::sample` (crate-private): the same bracketing, no
-/// extrapolation past the newest snapshot. `None` before the first snapshot.
-fn interpolated_points(
-    heads: &ConfirmedHistory<Pose>,
-    trails: &ConfirmedHistory<Trail>,
-    tick: Tick,
-    overstep: f32,
-    cap: f32,
-) -> Option<Vec<Vec2>> {
-    let points = |trail: &Trail, head: DVec2| trail.points_f32(head, cap);
-    let before = (0..heads.len())
-        .take_while(|&i| heads.get_nth_tick(i).is_some_and(|t| t <= tick))
-        .last()?;
-    let (start_tick, start_head) = heads.get_nth_present(before)?;
-    let start = points(trails.get_present(start_tick)?, start_head.position);
-    let end = heads
-        .get_nth_present(before + 1)
-        .and_then(|(end_tick, end_head)| {
-            let end = points(trails.get_present(end_tick)?, end_head.position);
-            Some((end_tick, end))
-        });
-    let Some((end_tick, end)) = end else {
-        return Some(start);
-    };
-    let t = interpolation_fraction(start_tick, end_tick, tick, overstep).clamp(0.0, 1.0);
-    Some(interpolate_trail(&start, &end, t))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lightyear::prelude::HistoryState;
+    use lightyear::prelude::{HistoryState, Tick};
     const CAP: f32 = SimParams::DEFAULT.trail_max_length;
 
     fn trail() -> Vec<Vec2> {

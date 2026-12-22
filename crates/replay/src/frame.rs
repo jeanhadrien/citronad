@@ -337,6 +337,22 @@ pub enum Verdict {
     Rejected(TurnRefusal),
 }
 
+/// The own rider at one tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    pub x: f64,
+    pub y: f64,
+    pub alive: bool,
+}
+
+/// The own rider at the tick a rollback reached, as predicted before it and
+/// as it left it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Correction {
+    pub before: Spot,
+    pub after: Spot,
+}
+
 /// What only an online client's file holds: how its picture and the server's
 /// came apart. Ticks are the client's numbering unless said otherwise; the
 /// moment is the one of the record that holds the entry.
@@ -369,9 +385,13 @@ pub enum NetEntry {
         heading: u8,
         alive: bool,
     },
+    /// A correction from the server: ticks `from..=to` were simulated again,
+    /// none when `from` is past `to` (the state of `to` was only replaced).
     Rollback {
         from: u32,
         to: u32,
+        /// `None`: the client had no rider of its own.
+        own: Option<Correction>,
     },
     /// The client renumbered its ticks by `delta`; older entries keep theirs.
     Resync {
@@ -387,7 +407,7 @@ pub enum NetEntry {
         seq: u64,
         verdict: Verdict,
     },
-    // Appended in format 2 (postcard numbers variants: only ever add at the end).
+    // Postcard numbers variants: add at the end only.
     /// The link's quality at this record: what the server tick estimate of
     /// [`Self::Clock`] is worth.
     Link {
@@ -400,6 +420,8 @@ pub enum NetEntry {
     ServerTurn {
         player: PlayerKey,
         seq: u64,
+        /// The tick the server received the turn for.
+        stamped: u32,
         verdict: Verdict,
     },
 }

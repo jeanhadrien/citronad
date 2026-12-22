@@ -7,6 +7,7 @@ use crate::change::apply;
 use crate::file::*;
 use crate::frame::*;
 
+#[derive(Clone)]
 struct Chunk {
     first: u32,
     records: u32,
@@ -16,6 +17,7 @@ struct Chunk {
 
 /// A replay in memory: the file's bytes and where its chunks are. Ticks are
 /// named by their index, `0..len()`.
+#[derive(Clone)]
 pub struct Replay {
     bytes: Vec<u8>,
     chunks: Vec<Chunk>,

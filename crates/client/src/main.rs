@@ -335,7 +335,7 @@ fn open_replay_from_env(mut commands: Commands) {
     };
     commands.queue(move |world: &mut World| {
         use client_core::replays::{ReplayStore, client_track_of};
-        let client = client_track_of(path.as_ref()).and_then(|p| ReplayStore::open(&p).ok());
+        let client = client_track_of(path.as_ref());
         let opened = ReplayStore::open(path.as_ref())
             .map_err(|e| e.to_string())
             .and_then(|replay| citronad_client::viewer::open(world, replay, client));

@@ -4,13 +4,15 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
-use citronad_replay::{Compare, GhostKind, LaneKind, Problem, ProblemKind, TurnRefusal, View};
+use citronad_replay::{
+    Compare, Correction, GhostKind, LaneKind, Problem, ProblemKind, TurnRefusal, View,
+};
 use client_core::play::{GhostParams, MenuState, ReplayGhosts};
 use client_core::ui::UiCamera;
 use client_session::viewer::{NetDebug, Viewer};
 
-/// Height of the viewer's own controls, which the drawer sits above, in points.
-const ABOVE_TIMELINE: f32 = 150.0;
+/// The drawer hangs from the top: the followed rider sits in the lower half.
+const TOP_MARGIN: f32 = 8.0;
 const WIDTH: f32 = 660.0;
 const LANE_HEIGHT: f32 = 16.0;
 /// Width of a lane's name and of its figures, in points.
@@ -61,20 +63,32 @@ fn refusal(reason: TurnRefusal) -> &'static str {
 fn describe(problem: Problem, tick_ms: f64) -> String {
     let ms = |ticks: u32| f64::from(ticks) * tick_ms;
     match problem.kind {
-        ProblemKind::Rollback {
-            from,
-            to,
-            correction,
-        } => {
-            let depth = to.wrapping_sub(from).wrapping_add(1);
-            let moved = if correction < SAME_PLACE {
-                "Own rider did not move (something else differed).".to_owned()
+        ProblemKind::Rollback { from, to, own } => {
+            let depth = to.wrapping_add(1).wrapping_sub(from);
+            let ran = if depth == 0 {
+                format!("Correction at tick {to}, no tick simulated again.")
             } else {
-                format!("Own rider moved {correction:.2} units.")
+                format!(
+                    "Rollback of {depth} tick(s), {from}..{to} ({:.0} ms).",
+                    ms(depth)
+                )
             };
+            let Some(Correction { before, after }) = own else {
+                return format!("{ran} No own rider.");
+            };
+            let moved = (after.x - before.x).hypot(after.y - before.y);
+            let life = match (before.alive, after.alive) {
+                (true, false) => " The server says dead.",
+                (false, true) => " The server says alive.",
+                _ => "",
+            };
+            if moved < f64::from(SAME_PLACE) && life.is_empty() {
+                return format!("{ran} Own rider did not move (something else differed).");
+            }
             format!(
-                "Rollback of {depth} tick(s), {from}..{to} ({:.0} ms). {moved}",
-                ms(depth)
+                "{ran} Own rider moved {moved:.2} units, \
+                 ({:.1}, {:.1}) -> ({:.1}, {:.1}).{life}",
+                before.x, before.y, after.x, after.y
             )
         }
         ProblemKind::LateTurn {
@@ -112,10 +126,6 @@ fn overview(ui: &mut egui::Ui, viewer: &Viewer, compare: &Compare, view: View) {
     let len = viewer.len().saturating_sub(1).max(1) as f32;
     let x = |index: u32| rect.left() + index as f32 / len * rect.width();
     for problem in compare.problems() {
-        let tick = match view {
-            View::Moment => problem.moment,
-            View::Tick => problem.tick,
-        };
         let color = match problem.kind {
             ProblemKind::Rollback { .. } => egui::Color32::from_rgb(255, 80, 60),
             ProblemKind::LateTurn { .. } | ProblemKind::RejectedTurn { .. } => {
@@ -123,7 +133,7 @@ fn overview(ui: &mut egui::Ui, viewer: &Viewer, compare: &Compare, view: View) {
             }
             ProblemKind::Resync { .. } => egui::Color32::from_rgb(90, 160, 255),
         };
-        if let Some(index) = compare.index_of(tick, view) {
+        if let Some(index) = compare.position_of(problem, view) {
             painter.vline(x(index), rect.y_range(), egui::Stroke::new(1.5, color));
         }
     }
@@ -216,7 +226,8 @@ fn lanes(ui: &mut egui::Ui, viewer: &Viewer, debug: &NetDebug, params: &GhostPar
         }
         match problem.kind {
             ProblemKind::Rollback { from, to, .. } => {
-                let (a, b) = (x(from_playhead(from)), x(from_playhead(to)));
+                // A correction of no tick still gets a mark.
+                let (a, b) = (x(from_playhead(from.min(to))), x(from_playhead(to)));
                 let top = y - 6.0;
                 painter.line_segment(
                     [egui::pos2(a, top), egui::pos2(b, top)],
@@ -276,7 +287,7 @@ fn labels(
     ));
     for shown in &ghosts.0 {
         let ghost = &shown.ghost;
-        let head = ghost.head.extend(params.lift(ghost.kind));
+        let head = ghost.head.extend(params.head_height);
         let Ok(screen) = camera.world_to_viewport(&global, head) else {
             continue;
         };
@@ -341,11 +352,11 @@ pub fn netdebug_ui(
     }
     let tick_ms = 1000.0 / viewer.tick_hz();
     egui::Area::new("netdebug_drawer".into())
-        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -ABOVE_TIMELINE])
+        .anchor(egui::Align2::CENTER_TOP, [0.0, TOP_MARGIN])
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::new()
-                .fill(egui::Color32::from_black_alpha(200))
+                .fill(egui::Color32::from_black_alpha(235))
                 .inner_margin(8.0)
                 .show(ui, |ui| {
                     ui.set_width(WIDTH);
@@ -372,9 +383,9 @@ pub fn netdebug_ui(
                         _ if !compare.has_truth() => {
                             "No server track: the server's riders are unknown.".to_owned()
                         }
-                        (View::Moment, Some((rtt, jitter))) => format!(
-                            "Server time is the client's estimate: about ±{jitter} ms, at worst \
-                             ±{} ms (round trip {rtt} ms).",
+                        (View::Moment, Some((rtt, _))) => format!(
+                            "Server time is the client's estimate: usually within a few ticks, \
+                             at worst ±{} ms (round trip {rtt} ms).",
                             rtt / 2
                         ),
                         (View::Moment, None) => {

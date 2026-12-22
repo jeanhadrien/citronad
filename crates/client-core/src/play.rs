@@ -363,11 +363,13 @@ pub struct GhostParams {
     /// Radius of a ghost's head marker, in world units.
     #[reflect(@0.5..=20.0)]
     pub head_radius: f32,
+    /// Height of a ghost's trail: on the top edge of the wall it matches.
     #[reflect(@0.0..=60.0)]
-    pub height: f32,
-    /// Height between two kinds.
-    #[reflect(@0.0..=10.0)]
-    pub height_step: f32,
+    pub trail_height: f32,
+    /// Height of its head marker: on the body of the rider it matches, so that
+    /// a ghost at distance 0 does not float off it in perspective.
+    #[reflect(@0.0..=60.0)]
+    pub head_height: f32,
     /// How much of a ghost's trail is drawn behind its head, in world units.
     #[reflect(@10.0..=2000.0)]
     pub trail_length: f32,
@@ -383,8 +385,8 @@ impl Default for GhostParams {
             corrected: CORRECTED_RGB,
             line_width: GHOST_LINE_WIDTH,
             head_radius: GHOST_HEAD_RADIUS,
-            height: GHOST_HEIGHT,
-            height_step: GHOST_HEIGHT_STEP,
+            trail_height: GHOST_TRAIL_HEIGHT,
+            head_height: GHOST_HEAD_HEIGHT,
             trail_length: GHOST_TRAIL_LENGTH,
         }
     }
@@ -397,8 +399,8 @@ const RECEIVED_RGB: Vec3 = Vec3::new(1.0, 0.3, 0.95);
 const CORRECTED_RGB: Vec3 = Vec3::new(0.85, 1.0, 0.9);
 const GHOST_LINE_WIDTH: f32 = 3.0;
 const GHOST_HEAD_RADIUS: f32 = 5.0;
-const GHOST_HEIGHT: f32 = 11.0;
-const GHOST_HEIGHT_STEP: f32 = 1.5;
+const GHOST_TRAIL_HEIGHT: f32 = shared::TRAIL_HEIGHT;
+const GHOST_HEAD_HEIGHT: f32 = 3.0;
 const GHOST_TRAIL_LENGTH: f32 = 250.0;
 
 impl GhostParams {
@@ -410,11 +412,6 @@ impl GhostParams {
             GhostKind::Received => self.received,
             GhostKind::Corrected => self.corrected,
         }
-    }
-
-    /// How high a ghost of `kind` is drawn.
-    pub fn lift(&self, kind: GhostKind) -> f32 {
-        self.height + self.height_step * f32::from(kind as u8)
     }
 }
 

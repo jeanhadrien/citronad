@@ -72,6 +72,8 @@ pub struct ScheduledTurn {
     pub generation: u128,
     /// Execution tick: the intended tick, pushed past the previous turn's.
     pub due: u32,
+    /// The tick the client stamped.
+    pub stamped: u32,
 }
 
 /// What `TurnQueue` needs to know about the rider that owns a link.
@@ -113,7 +115,7 @@ pub struct TurnQueue {
     /// Newest verdict not yet reported to the client.
     verdict: Option<TurnVerdict>,
     /// Every verdict since the replay recorder last looked, newest kept.
-    decided: Vec<TurnVerdict>,
+    decided: Vec<(TurnVerdict, u32)>,
 }
 
 /// Signed tick distance `a - b`; wrap-safe for any two ticks less than 2^31 apart.
@@ -156,7 +158,7 @@ impl TurnQueue {
                 intended: cmd.tick,
             },
             Err(reason) => {
-                self.note_verdict(cmd.seq, TurnOutcome::Rejected { reason });
+                self.note_verdict(cmd.seq, cmd.tick, TurnOutcome::Rejected { reason });
                 Decision::Rejected {
                     seq: cmd.seq,
                     reason,
@@ -203,6 +205,7 @@ impl TurnQueue {
             direction: cmd.direction,
             generation: cmd.generation,
             due,
+            stamped: cmd.tick,
         };
         self.pending.push_back(turn);
         self.floor = Some((cmd.generation, due));
@@ -271,7 +274,7 @@ impl TurnQueue {
 
     /// Remember the newest outcome for the next ack (older ones are
     /// superseded: acks are diagnostics, not a delivery channel).
-    pub fn note_verdict(&mut self, seq: u64, outcome: TurnOutcome) {
+    pub fn note_verdict(&mut self, seq: u64, stamped: u32, outcome: TurnOutcome) {
         let verdict = TurnVerdict { seq, outcome };
         self.verdict = Some(verdict);
         self.ack_due = true;
@@ -279,11 +282,12 @@ impl TurnQueue {
         if self.decided.len() >= 2 * TURN_QUEUE_CAP {
             self.decided.remove(0);
         }
-        self.decided.push(verdict);
+        self.decided.push((verdict, stamped));
     }
 
-    /// The verdicts since the last call, oldest first.
-    pub fn take_decided(&mut self) -> Vec<TurnVerdict> {
+    /// The verdicts since the last call, each with its command's stamp,
+    /// oldest first.
+    pub fn take_decided(&mut self) -> Vec<(TurnVerdict, u32)> {
         std::mem::take(&mut self.decided)
     }
 
@@ -369,14 +373,15 @@ fn reject_queued(
     log: &mut Option<ResMut<TurnLog>>,
     queue: &mut TurnQueue,
     link: Entity,
-    seq: u64,
+    turn: ScheduledTurn,
     server_tick: u32,
     reason: TurnRejectReason,
 ) {
+    let seq = turn.seq;
     debug!(?link, seq, server_tick, ?reason, "Turn rejected");
     note(log, link, seq, server_tick, TurnEventKind::Rejected(reason));
     queue.forget();
-    queue.note_verdict(seq, TurnOutcome::Rejected { reason });
+    queue.note_verdict(seq, turn.stamped, TurnOutcome::Rejected { reason });
 }
 
 /// The room's turn timing: the Arena's [`NetParams`], the compiled defaults
@@ -507,12 +512,12 @@ pub fn apply_turn_commands(
             continue;
         };
         for (turn, reason) in queue.remove_invalid(view) {
-            reject_queued(&mut log, &mut queue, link, turn.seq, now, reason);
+            reject_queued(&mut log, &mut queue, link, turn, now, reason);
         }
         let (expired, due) = queue.poll(now, &net);
         for turn in expired {
             let reason = TurnRejectReason::TooLate;
-            reject_queued(&mut log, &mut queue, link, turn.seq, now, reason);
+            reject_queued(&mut log, &mut queue, link, turn, now, reason);
         }
         if let Some(turn) = due {
             if drive.cooldown > 0 {
@@ -529,7 +534,8 @@ pub fn apply_turn_commands(
                 now,
                 TurnEventKind::Applied { due: turn.due },
             );
-            queue.note_verdict(turn.seq, TurnOutcome::Applied { server_tick: now });
+            let outcome = TurnOutcome::Applied { server_tick: now };
+            queue.note_verdict(turn.seq, turn.stamped, outcome);
         }
     }
 }
@@ -677,7 +683,7 @@ mod tests {
             &mut None,
             &mut queue,
             link,
-            0,
+            expired[0],
             123,
             TurnRejectReason::TooLate,
         );
@@ -760,9 +766,10 @@ mod tests {
         );
         assert!(queue.take_ack().is_none(), "one ack per arrival");
         assert_eq!(admit(&mut queue, 0, 110, 100), Ok(110));
-        queue.note_verdict(0, TurnOutcome::Applied { server_tick: 110 });
+        queue.note_verdict(0, 110, TurnOutcome::Applied { server_tick: 110 });
         queue.note_verdict(
             1,
+            110,
             TurnOutcome::Rejected {
                 reason: TurnRejectReason::TooLate,
             },

@@ -1,6 +1,6 @@
 //! The netcode debugger's ghosts (`ReplayGhosts`): a client's version of the
-//! riders, as lines over the replayed world. Each kind has its color, head
-//! shape and height; in a "same tick" sample a white line joins a ghost to the
+//! riders, as lines over the replayed world. Each kind has its color and head
+//! shape; in a "same tick" sample a white line joins a ghost to the
 //! server's rider.
 
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
@@ -26,13 +26,16 @@ fn draw(ghosts: Res<ReplayGhosts>, params: Res<GhostParams>, mut gizmos: Gizmos<
         let ghost = &shown.ghost;
         let rgb = params.rgb(ghost.kind);
         let color = Color::srgb(rgb.x, rgb.y, rgb.z);
-        let lift = params.lift(ghost.kind);
+        let lift = params.head_height;
         // The last stretch behind the head.
         let mut behind = ghost.trail.clone();
         behind.reverse();
         let length: f32 = behind.windows(2).map(|p| p[0].distance(p[1])).sum();
         truncate_back(&mut behind, length - params.trail_length);
-        gizmos.linestrip(behind.iter().map(|p| p.extend(lift)), color);
+        // Along the wall's top, then down to the head.
+        behind.reverse();
+        let top = behind.iter().map(|p| p.extend(params.trail_height));
+        gizmos.linestrip(top.chain([ghost.head.extend(lift)]), color);
         // Diamond predicted, circle drawn, square received, a cross for a
         // rollback's before and after.
         let at = Isometry3d::from_translation(ghost.head.extend(lift));
@@ -62,11 +65,7 @@ fn draw(ghosts: Res<ReplayGhosts>, params: Res<GhostParams>, mut gizmos: Gizmos<
             }
         }
         if let Some(server) = shown.server {
-            gizmos.line(
-                ghost.head.extend(lift),
-                server.extend(params.height),
-                Color::WHITE,
-            );
+            gizmos.line(ghost.head.extend(lift), server.extend(lift), Color::WHITE);
         }
     }
 }

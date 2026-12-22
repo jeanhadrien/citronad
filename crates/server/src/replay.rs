@@ -132,8 +132,8 @@ fn note_turns(world: &mut World) {
         };
         let decided = queue.take_decided();
         let mut recorder = world.resource_mut::<TruthRecorder>();
-        for turn in decided {
-            recorder.note_turn(rider, turn.seq, turn.outcome);
+        for (turn, stamped) in decided {
+            recorder.note_turn(rider, turn.seq, stamped, turn.outcome);
         }
     }
 }

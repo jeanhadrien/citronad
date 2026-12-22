@@ -97,9 +97,14 @@ impl Sample {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ProblemKind {
-    /// Ticks `from..=to` were simulated again; `correction` is how far the own
-    /// rider's position at `to` moved.
-    Rollback { from: u32, to: u32, correction: f32 },
+    /// The server corrected the client: ticks `from..=to` were simulated
+    /// again (none when `from` is past `to`), and `own` is the own rider at
+    /// `to` before and after.
+    Rollback {
+        from: u32,
+        to: u32,
+        own: Option<Correction>,
+    },
     /// A turn stamped for one tick that the server ran on a later one.
     LateTurn {
         seq: u64,
@@ -146,6 +151,8 @@ struct Belief {
     record: u32,
     head: Vec2,
     alive: bool,
+    /// Resyncs before it: two sim steps of one tick number differ in this.
+    epoch: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -154,6 +161,27 @@ struct Arrival {
     tick: u32,
     head: Vec2,
     alive: bool,
+}
+
+/// The client track's players and turns, gathered on its one pass.
+#[derive(Default)]
+struct ClientTurns {
+    ids: HashMap<String, PlayerKey>,
+    /// Seq to the tick it was stamped for, as the outbox holds it now.
+    sent: BTreeMap<u64, u32>,
+    /// `(record, seq, verdict)`.
+    heard: Vec<(u32, u64, Verdict)>,
+}
+
+impl ClientTurns {
+    /// The outbox renumbers the commands not yet decided with the timeline.
+    fn resync(&mut self, delta: i32) {
+        for (seq, tick) in &mut self.sent {
+            if !self.heard.iter().any(|&(_, heard, _)| heard >= *seq) {
+                *tick = tick.wrapping_add_signed(delta);
+            }
+        }
+    }
 }
 
 pub struct Compare {
@@ -186,6 +214,10 @@ fn trail_to(corners: &[[f64; 2]], head: Vec2) -> Vec<Vec2> {
     trail
 }
 
+fn spot(at: Spot) -> Vec2 {
+    Vec2::new(at.x as f32, at.y as f32)
+}
+
 fn head_of(rider: &RiderState) -> Vec2 {
     Vec2::new(rider.x as f32, rider.y as f32)
 }
@@ -193,21 +225,6 @@ fn head_of(rider: &RiderState) -> Vec2 {
 /// Signed ticks `a - b` of two near ticks.
 fn ticks(a: u32, b: u32) -> f32 {
     a.wrapping_sub(b) as i32 as f32
-}
-
-/// The players of `replay` by their `PlayerId` label.
-fn players_of(replay: &Replay) -> HashMap<String, PlayerKey> {
-    let mut found = HashMap::new();
-    let mut cursor = replay.cursor();
-    for index in 0..replay.len() {
-        cursor.seek(replay, index);
-        for (&key, player) in &cursor.frame().players {
-            if !found.contains_key(&player.info.id) {
-                found.insert(player.info.id.clone(), key);
-            }
-        }
-    }
-    found
 }
 
 impl Compare {
@@ -232,36 +249,29 @@ impl Compare {
             source: client.cursor(),
             client,
         };
-        let client_players = players_of(&compare.client);
-        match truth {
-            Some(truth) => {
-                let server = players_of(truth);
-                compare.keys = client_players
-                    .iter()
-                    .filter_map(|(id, &key)| Some((key, *server.get(id)?)))
-                    .collect();
-            }
-            None => compare.keys = client_players.values().map(|&k| (k, k)).collect(),
-        }
-        compare.read_client();
-        compare.read_truth(truth);
+        let turns = compare.read_client();
+        compare.read_truth(truth, turns);
         compare.problems.sort_by_key(|p| (p.record, p.tick));
         Ok(compare)
     }
 
-    fn read_client(&mut self) {
+    /// One pass over the client track: its clocks, what it believed and
+    /// received, its corrections and its turns.
+    fn read_client(&mut self) -> ClientTurns {
         let mut cursor = self.client.cursor();
         let mut last = Record::default();
+        let mut turns = ClientTurns::default();
+        let mut epoch = 0;
         for index in 0..self.client.len() {
             cursor.seek(&self.client, index);
-            if self.own.is_none() {
+            for (&key, player) in &cursor.frame().players {
+                if !turns.ids.contains_key(&player.info.id) {
+                    turns.ids.insert(player.info.id.clone(), key);
+                }
                 // The only rider whose drive a client knows is its own.
-                self.own = cursor
-                    .frame()
-                    .players
-                    .iter()
-                    .find(|(_, p)| p.rider.as_ref().is_some_and(|r| r.drive.is_some()))
-                    .map(|(&key, _)| key);
+                if self.own.is_none() && player.rider.as_ref().is_some_and(|r| r.drive.is_some()) {
+                    self.own = Some(key);
+                }
             }
             let mut record = Record {
                 tick: cursor.tick(),
@@ -270,6 +280,7 @@ impl Compare {
                 link: last.link,
                 ..last
             };
+            // The clocks first: the problems of this record are dated by them.
             for entry in cursor.net() {
                 match *entry {
                     NetEntry::Clock {
@@ -289,14 +300,18 @@ impl Compare {
                     _ => {}
                 }
             }
-            // Replayed and received entries came between the last record and
-            // this one: they go first.
-            let mut rollbacks = Vec::new();
+            // In the order it happened: since the last record, before this one.
             for entry in cursor.net() {
+                let problem = |tick, kind| Problem {
+                    record: index,
+                    moment: record.order,
+                    tick,
+                    kind,
+                };
                 match *entry {
                     NetEntry::Replayed {
                         tick, x, y, alive, ..
-                    } => self.believe(tick, index, Vec2::new(x as f32, y as f32), alive),
+                    } => self.believe(tick, index, Vec2::new(x as f32, y as f32), alive, epoch),
                     NetEntry::Received {
                         tick,
                         player,
@@ -304,66 +319,53 @@ impl Compare {
                         y,
                         alive,
                         ..
-                    } => {
-                        let Some(&key) = self.keys.get(&player) else {
-                            continue;
-                        };
-                        self.received.entry(key).or_default().push(Arrival {
-                            record: index,
-                            tick,
-                            head: Vec2::new(x as f32, y as f32),
-                            alive,
-                        });
-                    }
-                    NetEntry::Rollback { from, to } => rollbacks.push((from, to)),
-                    NetEntry::Resync { delta } => self.problems.push(Problem {
+                    } => self.received.entry(player).or_default().push(Arrival {
                         record: index,
-                        moment: record.server.unwrap_or(record.order),
-                        tick: record.tick,
-                        kind: ProblemKind::Resync { delta },
+                        tick,
+                        head: Vec2::new(x as f32, y as f32),
+                        alive,
                     }),
+                    NetEntry::Rollback { from, to, own } => {
+                        if let Some(own) = own {
+                            self.believe(to, index, spot(own.after), own.after.alive, epoch);
+                        }
+                        let kind = ProblemKind::Rollback { from, to, own };
+                        self.problems.push(problem(to, kind));
+                    }
+                    NetEntry::Resync { delta } => {
+                        epoch += 1;
+                        turns.resync(delta);
+                        let kind = ProblemKind::Resync { delta };
+                        self.problems.push(problem(record.tick, kind));
+                    }
+                    NetEntry::TurnSent { seq, tick, .. } => {
+                        turns.sent.insert(seq, tick);
+                    }
+                    NetEntry::TurnVerdict { seq, verdict } => {
+                        turns.heard.push((index, seq, verdict));
+                    }
                     _ => {}
                 }
-            }
-            for (from, to) in rollbacks {
-                self.problems.push(Problem {
-                    record: index,
-                    moment: record.server.unwrap_or(record.order),
-                    tick: from,
-                    kind: ProblemKind::Rollback {
-                        from,
-                        to,
-                        correction: self.correction(to, index),
-                    },
-                });
             }
             let own = self
                 .own
                 .and_then(|key| cursor.frame().players.get(&key)?.rider.as_ref());
             if let Some(rider) = own {
-                self.believe(record.tick, index, head_of(rider), rider.alive);
+                self.believe(record.tick, index, head_of(rider), rider.alive, epoch);
             }
             self.records.push(record);
             last = record;
         }
+        turns
     }
 
-    fn believe(&mut self, tick: u32, record: u32, head: Vec2, alive: bool) {
+    fn believe(&mut self, tick: u32, record: u32, head: Vec2, alive: bool, epoch: u32) {
         self.predicted.entry(tick).or_default().push(Belief {
             record,
             head,
             alive,
+            epoch,
         });
-    }
-
-    /// How far record `record` moved what was believed of `tick` before it.
-    fn correction(&self, tick: u32, record: u32) -> f32 {
-        let beliefs = self.predicted.get(&tick).map_or(&[][..], |b| b);
-        let before = beliefs.iter().rfind(|b| b.record < record);
-        let after = beliefs.iter().rfind(|b| b.record == record);
-        before
-            .zip(after)
-            .map_or(0.0, |(a, b)| a.head.distance(b.head))
     }
 
     /// The first client record at or after server tick `server`.
@@ -372,52 +374,63 @@ impl Compare {
         at.min(self.records.len().saturating_sub(1)) as u32
     }
 
-    /// The turn problems: from the server's complete list when the truth file
-    /// has one, else from the verdicts the client heard.
-    fn read_truth(&mut self, truth: Option<&Replay>) {
-        // Own turns: seq to the tick they were stamped for.
-        let mut sent = BTreeMap::new();
-        let mut heard = Vec::new();
-        let mut cursor = self.client.cursor();
-        for index in 0..self.client.len() {
-            cursor.seek(&self.client, index);
-            for entry in cursor.net() {
-                match *entry {
-                    NetEntry::TurnSent { seq, tick, .. } => {
-                        sent.insert(seq, tick);
-                    }
-                    NetEntry::TurnVerdict { seq, verdict } => heard.push((index, seq, verdict)),
-                    _ => {}
-                }
-            }
-        }
-        let own = self.own.and_then(|own| self.keys.get(&own).copied());
+    /// The truth track's ticks and players, and the turn problems: from the
+    /// server's complete list when it has one, else from the verdicts the
+    /// client heard.
+    fn read_truth(&mut self, truth: Option<&Replay>, turns: ClientTurns) {
+        let mut server: HashMap<String, PlayerKey> = HashMap::new();
         let mut decided = Vec::new();
         if let Some(truth) = truth {
             let mut cursor = truth.cursor();
             for index in 0..truth.len() {
                 cursor.seek(truth, index);
                 self.truth.insert(cursor.tick(), index);
+                for (&key, player) in &cursor.frame().players {
+                    if !server.contains_key(&player.info.id) {
+                        server.insert(player.info.id.clone(), key);
+                    }
+                }
                 for entry in cursor.net() {
                     if let NetEntry::ServerTurn {
                         player,
                         seq,
+                        stamped,
                         verdict,
                     } = *entry
-                        && Some(player) == own
                     {
-                        decided.push((self.record_of(cursor.tick()), seq, verdict));
+                        decided.push((player, cursor.tick(), seq, stamped, verdict));
                     }
                 }
             }
+            self.keys = turns
+                .ids
+                .iter()
+                .filter_map(|(id, &key)| Some((key, *server.get(id)?)))
+                .collect();
+        } else {
+            self.keys = turns.ids.values().map(|&k| (k, k)).collect();
         }
-        if decided.is_empty() {
-            decided = heard;
+        self.received = std::mem::take(&mut self.received)
+            .into_iter()
+            .filter_map(|(key, arrivals)| Some((*self.keys.get(&key)?, arrivals)))
+            .collect();
+        let own = self.own();
+        // `(client record, seq, stamp, verdict)` of the own turns.
+        let mut own_turns: Vec<_> = decided
+            .into_iter()
+            .filter(|&(player, ..)| Some(player) == own)
+            .map(|(_, tick, seq, stamped, verdict)| (self.record_of(tick), seq, stamped, verdict))
+            .collect();
+        if own_turns.is_empty() {
+            own_turns = turns
+                .heard
+                .iter()
+                .filter_map(|&(record, seq, verdict)| {
+                    Some((record, seq, *turns.sent.get(&seq)?, verdict))
+                })
+                .collect();
         }
-        for (record, seq, verdict) in decided {
-            let Some(&stamped) = sent.get(&seq) else {
-                continue;
-            };
+        for (record, seq, stamped, verdict) in own_turns {
             let kind = match verdict {
                 Verdict::Applied { server_tick } if ticks(server_tick, stamped) > 0.0 => {
                     ProblemKind::LateTurn {
@@ -433,10 +446,13 @@ impl Compare {
                     reason,
                 },
             };
-            let at = self.records.get(record as usize);
+            let moment = self
+                .records
+                .get(record as usize)
+                .map_or(stamped, |r| r.order);
             self.problems.push(Problem {
                 record,
-                moment: at.map_or(stamped, |r| r.server.unwrap_or(r.order)),
+                moment,
                 tick: stamped,
                 kind,
             });
@@ -457,19 +473,28 @@ impl Compare {
         !self.truth.is_empty()
     }
 
-    /// The index to put the playhead on to see server tick `tick`: on the
-    /// truth track, or on the client's when that is the file shown.
-    pub fn index_of(&self, tick: u32, view: View) -> Option<u32> {
+    /// The index to put the playhead on to see `problem`: on the truth
+    /// track, or on the client's when that is the file shown. `None` when the
+    /// truth track has no such tick.
+    pub fn position_of(&self, problem: &Problem, view: View) -> Option<u32> {
         if self.has_truth() {
+            let tick = match view {
+                View::Moment => problem.moment,
+                View::Tick => problem.tick,
+            };
             return self.truth.get(&tick).copied();
         }
         match view {
-            View::Moment => Some(self.record_of(tick)),
-            View::Tick => self
-                .predicted
-                .get(&tick)
-                .and_then(|beliefs| beliefs.first())
-                .map(|belief| belief.record),
+            View::Moment => Some(problem.record),
+            // The last record that was at that tick: a correction is noted on
+            // the record after the tick it corrects.
+            View::Tick => {
+                let upto = self.records.len().min(problem.record as usize + 1);
+                let at = self.records[..upto]
+                    .iter()
+                    .rposition(|r| r.tick == problem.tick);
+                Some(at.map_or(problem.record, |index| index as u32))
+            }
         }
     }
 
@@ -497,12 +522,50 @@ impl Compare {
     }
 
     /// What each timeline held at `at`. `hold` is how many records after a
-    /// rollback [`View::Moment`] still shows what it replaced.
-    pub fn sample(&mut self, at: At, view: View, hold: u32) -> Sample {
+    /// rollback [`View::Moment`] still shows what it replaced. The rollback
+    /// that problem `focus` is shows its before and after whatever the
+    /// playhead's clocks say.
+    pub fn sample(&mut self, at: At, view: View, hold: u32, focus: Option<usize>) -> Sample {
+        let focus = focus
+            .and_then(|index| self.problems.get(index))
+            .copied()
+            .filter(|p| matches!(p.kind, ProblemKind::Rollback { .. }));
         match view {
-            View::Moment => self.same_moment(at, hold),
-            View::Tick => self.same_tick(at),
+            View::Moment => self.same_moment(at, hold, focus),
+            View::Tick => self.same_tick(at, focus),
         }
+    }
+
+    /// The own rider before (and after) the rollback `problem`, if it moved
+    /// it.
+    fn corrected(&mut self, problem: Problem, with_after: bool) -> Vec<Ghost> {
+        let ProblemKind::Rollback {
+            to, own: Some(own), ..
+        } = problem.kind
+        else {
+            return Vec::new();
+        };
+        if own.before == own.after {
+            return Vec::new();
+        }
+        // The trail before comes from the last record that predicted `to`.
+        let before = self
+            .predicted
+            .get(&to)
+            .and_then(|beliefs| beliefs.iter().rfind(|b| b.record < problem.record))
+            .map_or(problem.record.saturating_sub(1), |b| b.record);
+        let mut shown = vec![(GhostKind::Replaced, own.before, before)];
+        if with_after {
+            shown.push((GhostKind::Corrected, own.after, problem.record));
+        }
+        let Some(player) = self.own() else {
+            return Vec::new();
+        };
+        shown
+            .into_iter()
+            .filter(|(_, at, _)| at.alive)
+            .filter_map(|(kind, at, record)| self.ghost(kind, player, spot(at), to, record))
+            .collect()
     }
 
     /// The ghost of client player `player` at `head`, its trail taken from the
@@ -625,7 +688,7 @@ impl Compare {
         self.ghost(kind, own, belief.head, tick, belief.record)
     }
 
-    fn same_moment(&mut self, at: At, hold: u32) -> Sample {
+    fn same_moment(&mut self, at: At, hold: u32, focus: Option<Problem>) -> Sample {
         let mut sample = Sample::default();
         let server = match at {
             At::Server(tick) => Some(tick),
@@ -636,6 +699,9 @@ impl Compare {
             offset: server.map(|_| 0.0),
         };
         let Some(index) = self.moment(at) else {
+            if let Some(focus) = focus {
+                sample.ghosts = self.corrected(focus, true);
+            }
             return sample;
         };
         let record = self.records[index as usize];
@@ -668,28 +734,16 @@ impl Compare {
                 .ghosts
                 .extend(self.belief(GhostKind::Predicted, belief, record.tick));
         }
-        // The newest rollback still held: what it replaced, at its last tick.
-        let held = self.problems.iter().rev().find_map(|p| match p.kind {
-            ProblemKind::Rollback { to, .. } if p.record <= index && index - p.record <= hold => {
-                Some((p.record, to))
-            }
-            _ => None,
+        // The rollback jumped to, else the newest one still held.
+        let held = focus.or_else(|| {
+            self.problems.iter().rev().copied().find(|p| {
+                matches!(p.kind, ProblemKind::Rollback { .. })
+                    && p.record <= index
+                    && index - p.record <= hold
+            })
         });
-        if let Some((landed, to)) = held
-            && let Some(beliefs) = self.predicted.get(&to)
-        {
-            let before = beliefs.iter().rfind(|b| b.record < landed).copied();
-            let after = newest_belief(beliefs, index);
-            if let (Some(before), Some(after)) = (before, after)
-                && before.head != after.head
-            {
-                sample
-                    .ghosts
-                    .extend(self.belief(GhostKind::Replaced, before, to));
-                sample
-                    .ghosts
-                    .extend(self.belief(GhostKind::Corrected, after, to));
-            }
+        if let Some(rollback) = held {
+            sample.ghosts.extend(self.corrected(rollback, true));
         }
         if let Some((tick, _)) = record.drawn {
             sample.ghosts.extend(self.drawn(index, tick));
@@ -709,7 +763,7 @@ impl Compare {
         sample
     }
 
-    fn same_tick(&mut self, at: At) -> Sample {
+    fn same_tick(&mut self, at: At, focus: Option<Problem>) -> Sample {
         let mut sample = Sample::default();
         let tick = match at {
             At::Server(tick) => tick,
@@ -727,7 +781,10 @@ impl Compare {
             let server = records.get(index as usize)?.server?;
             Some(ticks(server, tick))
         };
-        let beliefs = self.predicted.get(&tick).cloned().unwrap_or_default();
+        // Only the last sim step numbered `tick`: a resync reuses numbers.
+        let mut beliefs = self.predicted.get(&tick).cloned().unwrap_or_default();
+        let epoch = beliefs.last().map_or(0, |b| b.epoch);
+        beliefs.retain(|b| b.epoch == epoch);
         if let (Some(&first), Some(&last)) = (beliefs.first(), beliefs.last()) {
             sample.lanes[LaneKind::Predicted as usize] = Lane {
                 tick: Some(tick),
@@ -736,7 +793,19 @@ impl Compare {
             sample
                 .ghosts
                 .extend(self.belief(GhostKind::Predicted, last, tick));
-            if first.head != last.head {
+            // What a rollback replaced: the one jumped to, else the newest
+            // that reached this tick, else the tick's first prediction.
+            let rollback = focus
+                .into_iter()
+                .chain(self.problems.iter().rev().copied())
+                .find(|p| {
+                    p.tick == tick
+                        && matches!(p.kind, ProblemKind::Rollback { own: Some(own), .. }
+                            if own.before != own.after)
+                });
+            if let Some(rollback) = rollback {
+                sample.ghosts.extend(self.corrected(rollback, false));
+            } else if first.head != last.head {
                 sample
                     .ghosts
                     .extend(self.belief(GhostKind::Replaced, first, tick));

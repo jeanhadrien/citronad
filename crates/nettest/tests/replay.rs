@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use citronad_client_core::replays::{ReplayEntry, ReplayStore};
 use citronad_nettest::{Impairment, Net, serial};
-use citronad_replay::{Kind, NetEntry, Replay};
+use citronad_replay::{Compare, Kind, NetEntry, ProblemKind, Replay};
 use glam::Vec2;
 use shared::MatchPhase;
 
@@ -129,8 +129,8 @@ fn a_client_gets_the_servers_replay_and_keeps_its_own_track() {
             match entry {
                 NetEntry::Received { .. } => received += 1,
                 NetEntry::Replayed { .. } => replayed += 1,
-                NetEntry::Rollback { from, to } => {
-                    assert!(to.wrapping_sub(*from) < 1_000);
+                NetEntry::Rollback { from, to, .. } => {
+                    assert!(to.wrapping_add(1).wrapping_sub(*from) < 1_000);
                     rollbacks += 1;
                 }
                 NetEntry::Clock { .. } => clocks += 1,
@@ -173,4 +173,79 @@ fn assert_is_the_servers(truth: &Replay, net: &Net) {
         }
     }
     assert!(compared > 500, "{compared} rider ticks compared");
+}
+
+/// Forced jumps of the own rider in the slow-link test.
+const JUMPS: usize = 8;
+
+/// On a slow link the client simulates behind the server, so most corrections
+/// replace its current tick and simulate nothing again. They count all the
+/// same.
+#[test]
+fn every_correction_of_a_slow_link_is_in_the_replay() {
+    let _serial = serial();
+    let dir = folder("slow");
+    let mut net = Net::in_room_over(ROOM, Impairment::new(200, 0, 0.0));
+    let store = ReplayStore::new(dir.clone());
+    net.add_client_with("Player", |client| {
+        client.app.insert_resource(store);
+    });
+    assert!(net.run_until(WAIT, |net| {
+        net.clients[0].rider_alive()
+            && net.clients[0]
+                .match_status()
+                .is_some_and(|s| s.phase == MatchPhase::Playing)
+    }));
+    net.run_server_ticks(240);
+
+    // The corrections of a window that holds every jump and nothing near its
+    // edges.
+    let id = net.clients[0].player_id().unwrap();
+    let from = (net.clients[0].tick(), net.clients[0].rollbacks());
+    let jumps: Vec<Vec2> = (0..JUMPS)
+        .map(|i| Vec2::new(-500.0, -300.0 + (i % 4) as f32 * 150.0))
+        .collect();
+    for &to in &jumps {
+        net.server.place_rider(&id, to, Vec2::X);
+        net.run_server_ticks(90);
+    }
+    net.run_server_ticks(120);
+    let to = (net.clients[0].tick(), net.clients[0].rollbacks());
+    let counted = (to.1 - from.1) as usize;
+    assert!(counted >= JUMPS, "{counted}");
+
+    assert!(
+        net.run_until(WAIT, |_| saved(&dir)
+            .first()
+            .is_some_and(|e| e.truth.is_some() && e.client.is_some())),
+        "both files: {:?}",
+        saved(&dir)
+    );
+    let entry = saved(&dir).remove(0);
+    let client = ReplayStore::open(entry.client.as_ref().unwrap()).unwrap();
+    let truth = ReplayStore::open(entry.truth.as_ref().unwrap()).unwrap();
+    let compare = Compare::new(client, Some(&truth)).unwrap();
+    let corrections: Vec<_> = compare
+        .problems()
+        .iter()
+        .filter_map(|p| match p.kind {
+            ProblemKind::Rollback { to: tick, own, .. } if tick >= from.0 && tick < to.0 => {
+                Some(own)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(corrections.len(), counted, "{corrections:?}");
+    for jump in jumps {
+        // The rider goes on a little before the client hears of it.
+        assert!(
+            corrections.iter().flatten().any(|own| {
+                let after = Vec2::new(own.after.x as f32, own.after.y as f32);
+                let before = Vec2::new(own.before.x as f32, own.before.y as f32);
+                after.distance(jump) < 150.0 && before.distance(after) > 50.0
+            }),
+            "no problem for the jump to {jump}: {corrections:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

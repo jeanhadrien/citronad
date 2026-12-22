@@ -42,7 +42,7 @@ pub struct TruthRecorder {
     recording: Option<Recording>,
     events: Vec<Event>,
     /// Turn verdicts waiting for the next recorded tick, by rider.
-    turns: Vec<(Entity, u64, Verdict)>,
+    turns: Vec<(Entity, u64, u32, Verdict)>,
     finished: Vec<Vec<u8>>,
 }
 
@@ -109,9 +109,16 @@ impl TruthRecorder {
     }
 
     /// A server decided a turn of `rider`; it joins the next recorded tick.
-    pub fn note_turn(&mut self, rider: Entity, seq: u64, verdict: shared::protocol::TurnOutcome) {
+    pub fn note_turn(
+        &mut self,
+        rider: Entity,
+        seq: u64,
+        stamped: u32,
+        verdict: shared::protocol::TurnOutcome,
+    ) {
         if self.recording.is_some() {
-            self.turns.push((rider, seq, convert::verdict(verdict)));
+            self.turns
+                .push((rider, seq, stamped, convert::verdict(verdict)));
         }
     }
 
@@ -157,10 +164,11 @@ impl TruthRecorder {
         let turns = self
             .turns
             .drain(..)
-            .filter_map(|(rider, seq, verdict)| {
+            .filter_map(|(rider, seq, stamped, verdict)| {
                 Some(NetEntry::ServerTurn {
                     player: recording.capture.key_of(rider)?,
                     seq,
+                    stamped,
                     verdict,
                 })
             })

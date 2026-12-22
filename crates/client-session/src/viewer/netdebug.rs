@@ -2,9 +2,13 @@
 //! what is shown (`citronad_replay::Compare`), the ghosts to draw and the
 //! problem the playhead is on. Nothing here is a game entity.
 
+use std::path::PathBuf;
+
 use bevy::prelude::*;
+use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on, poll_once};
 use citronad_replay::{At, Compare, Kind, Problem, Replay, Sample, View};
 use client_core::play::{ReplayGhost, ReplayGhosts};
+use client_core::replays::ReplayStore;
 use tracing::warn;
 
 use super::{Viewer, ViewerCommand};
@@ -27,10 +31,19 @@ impl Default for DebugParams {
     }
 }
 
+/// Where the client track comes from.
+enum Source {
+    File(PathBuf),
+    /// The shown file, a client one, is its own client track.
+    Shown,
+}
+
 enum Track {
     None,
     /// Read the first time the drawer opens.
-    Unread(Box<Replay>),
+    Unread(Source),
+    /// Off the main thread: a long match takes longer than a frame.
+    Reading(Task<Result<Box<Compare>, &'static str>>),
     Read(Box<Compare>),
     Unreadable(&'static str),
 }
@@ -44,22 +57,19 @@ pub struct NetDebug {
     sample: Sample,
     /// The problem last jumped to.
     selected: Option<usize>,
-    /// The playhead, view and hold `sample` was taken at.
-    sampled: Option<(u32, View, u32)>,
+    /// The playhead, view, hold and selected problem `sample` was taken at.
+    sampled: Option<(u32, View, u32, Option<usize>)>,
 }
 
 impl NetDebug {
-    pub(super) fn new(replay: &Replay, client: Option<Replay>) -> Self {
-        // A client file shown on its own is its own client track.
-        let client = client.or_else(|| {
-            (replay.summary().kind == Kind::Client)
-                .then(|| Replay::open(replay.bytes().to_vec()).ok())
-                .flatten()
-        });
+    pub(super) fn new(replay: &Replay, client: Option<PathBuf>) -> Self {
+        let source = client
+            .map(Source::File)
+            .or_else(|| (replay.summary().kind == Kind::Client).then_some(Source::Shown));
         Self {
             open: false,
             view: View::Moment,
-            track: client.map_or(Track::None, |c| Track::Unread(Box::new(c))),
+            track: source.map_or(Track::None, Track::Unread),
             sample: Sample::default(),
             selected: None,
             sampled: None,
@@ -80,7 +90,7 @@ impl NetDebug {
             Track::Read(compare) => Ok(compare),
             Track::None => Err("This replay has no client track: nothing to compare."),
             Track::Unreadable(why) => Err(why),
-            Track::Unread(_) => Err("The client track is not read yet."),
+            Track::Unread(_) | Track::Reading(_) => Err("Reading the client track..."),
         }
     }
 
@@ -106,28 +116,51 @@ impl NetDebug {
     }
 
     fn playhead_of(&self, compare: &Compare, problem: Problem) -> Option<u32> {
-        let tick = match self.view {
-            View::Moment => problem.moment,
-            View::Tick => problem.tick,
-        };
-        compare.index_of(tick, self.view)
+        compare.position_of(&problem, self.view)
     }
 
-    fn read(&mut self, truth: &Replay) {
+    /// Start reading the client track, once.
+    fn read(&mut self, shown: &Replay) {
         if !matches!(self.track, Track::Unread(_)) {
             return;
         }
-        let Track::Unread(client) = std::mem::replace(&mut self.track, Track::None) else {
+        let Track::Unread(source) = std::mem::replace(&mut self.track, Track::None) else {
             return;
         };
-        let truth = (truth.summary().kind == Kind::Truth).then_some(truth);
-        self.track = match Compare::new(*client, truth) {
-            Ok(compare) => Track::Read(Box::new(compare)),
-            Err(why) => {
-                warn!(why, "Replay: client track not comparable");
-                Track::Unreadable(why)
-            }
+        let shown = shown.clone();
+        let read = async move {
+            let (client, truth) = match source {
+                Source::Shown => (shown, None),
+                Source::File(path) => {
+                    let client = ReplayStore::open(&path).map_err(|error| {
+                        warn!(%error, "Replay: client track not read");
+                        "The client track of this replay cannot be read."
+                    })?;
+                    (
+                        client,
+                        (shown.summary().kind == Kind::Truth).then_some(shown),
+                    )
+                }
+            };
+            Compare::new(client, truth.as_ref())
+                .map(Box::new)
+                .inspect_err(|why| warn!(why, "Replay: client track not comparable"))
         };
+        self.track =
+            Track::Reading(AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(read));
+    }
+
+    /// Take the finished read.
+    fn poll(&mut self) {
+        let Track::Reading(task) = &mut self.track else {
+            return;
+        };
+        if let Some(read) = block_on(poll_once(task)) {
+            self.track = match read {
+                Ok(compare) => Track::Read(compare),
+                Err(why) => Track::Unreadable(why),
+            };
+        }
     }
 
     /// The problem to jump to from the playhead, and its playhead.
@@ -198,16 +231,18 @@ pub(super) fn update(world: &mut World, viewer: &Viewer) {
             world.resource_mut::<ReplayGhosts>().0.clear();
             return;
         }
+        debug.poll();
         let at = debug.at(viewer);
-        let key = (viewer.position(), debug.view, hold);
+        let focus = debug.selected(viewer).map(|(index, _)| index);
+        let key = (viewer.position(), debug.view, hold, focus);
         if debug.sampled == Some(key) {
             return;
         }
-        debug.sampled = Some(key);
         let Track::Read(compare) = &mut debug.track else {
             return;
         };
-        debug.sample = compare.sample(at, debug.view, hold);
+        debug.sampled = Some(key);
+        debug.sample = compare.sample(at, debug.view, hold, focus);
         // Lines to the server's riders only where ghost and rider are of one tick.
         let lines = compare.has_truth() && debug.view == View::Tick;
         let server = |key| {

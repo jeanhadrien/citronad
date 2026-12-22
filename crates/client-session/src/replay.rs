@@ -10,8 +10,8 @@ use std::collections::{HashMap, VecDeque};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use citronad_replay::{
-    Capture, Kind, Knowledge, MAX_FILE_BYTES, MatchBounds, MatchSignal, NetEntry, Phase, PlayerKey,
-    Summary, Writer,
+    Capture, Correction, Kind, Knowledge, MAX_FILE_BYTES, MatchBounds, MatchSignal, NetEntry,
+    Phase, PlayerKey, Spot, Summary, Writer,
 };
 use client_core::platform::unix_secs;
 use client_core::play::{KillNotice, LocalRider, LocalSoldier, PlayMode, ShotSeen};
@@ -20,13 +20,22 @@ use lightyear::prelude::client::{Client, RemoteTimeline};
 use lightyear::prelude::input::client::InputSystems;
 use lightyear::prelude::*;
 use lightyear_sync::timeline::sync::SyncTargetTimeline;
-use shared::polyline::interpolate_trail;
 use shared::protocol::{PROTOCOL_ID, REPLAY_PIECE_BYTES, ReplayAck, ReplayChannel, ReplayPiece};
-use shared::{ActionState, Drive, Life, MatchStatus, PlayerInput, Pose, ReplayMatch, Trail};
+use shared::{
+    ActionState, Drive, Life, MatchStatus, PlayerInput, Pose, ReplayMatch, Trail,
+    interpolated_points,
+};
 use tracing::warn;
 
 use crate::connection::{ConnectionPhase, Session};
 use crate::input::{TurnAckState, TurnOutbox};
+
+/// A rollback under way: the first tick it simulates again, and the own rider
+/// before it.
+struct Rolling {
+    from: u32,
+    own: Option<Spot>,
+}
 
 struct Recording {
     writer: Writer,
@@ -46,8 +55,8 @@ struct ClientRecorder {
     /// Waiting for the next recorded tick.
     events: Vec<citronad_replay::Event>,
     net: Vec<NetEntry>,
-    /// First and last tick of the rollback being run.
-    rollback: Option<(u32, u32)>,
+    /// The own rider as predicted, while a rollback runs.
+    before: Option<Rolling>,
     /// Newest server tick noted per player.
     received: HashMap<PlayerKey, Tick>,
     /// Turn commands below this seq are noted.
@@ -128,6 +137,16 @@ pub(crate) fn add_replay(app: &mut App) {
     app.init_resource::<ReplayDownload>();
     let store = resource_exists::<ReplayStore>;
     app.add_observer(note_resync);
+    // Around the rollback itself: one that simulates no tick again (the
+    // server corrects the client's current tick) still counts.
+    app.add_systems(
+        PreUpdate,
+        (
+            before_rollback.in_set(RollbackSystems::RemoveDisable),
+            after_rollback.in_set(RollbackSystems::EndRollback),
+        )
+            .run_if(store),
+    );
     app.add_systems(
         PreUpdate,
         (receive_pieces, note_received)
@@ -159,7 +178,7 @@ impl ClientRecorder {
         self.bounds.close();
         self.events.clear();
         self.net.clear();
-        self.rollback = None;
+        self.before = None;
         self.received.clear();
         let Some(recording) = self.recording.take() else {
             return;
@@ -195,6 +214,57 @@ fn knowledge(world: &World, pawn: Entity) -> Knowledge {
     }
 }
 
+/// The own rider where it stands now.
+fn own_spot(world: &mut World) -> Option<Spot> {
+    let mut mine = world.query_filtered::<(&Pose, &Life), With<LocalRider>>();
+    let (pose, life) = mine.iter(world).next()?;
+    Some(Spot {
+        x: pose.position.x,
+        y: pose.position.y,
+        alive: life.alive,
+    })
+}
+
+/// Before the state is reset to the server's.
+fn before_rollback(world: &mut World) {
+    if !world.contains_resource::<Rollback>()
+        || world.resource::<ClientRecorder>().recording.is_none()
+    {
+        return;
+    }
+    let Some(start) = world
+        .get_resource::<PredictionManager>()
+        .and_then(PredictionManager::get_rollback_start_tick)
+    else {
+        return;
+    };
+    let own = own_spot(world);
+    world.resource_mut::<ClientRecorder>().before = Some(Rolling {
+        from: start.0.wrapping_add(1),
+        own,
+    });
+}
+
+/// The ticks are simulated again: note the correction.
+fn after_rollback(world: &mut World) {
+    let Some(before) = world.resource_mut::<ClientRecorder>().before.take() else {
+        return;
+    };
+    let to = world.resource::<LocalTimeline>().tick().0;
+    let own = before
+        .own
+        .zip(own_spot(world))
+        .map(|(before, after)| Correction { before, after });
+    world
+        .resource_mut::<ClientRecorder>()
+        .net
+        .push(NetEntry::Rollback {
+            from: before.from,
+            to,
+            own,
+        });
+}
+
 /// The own rider as the running tick left it.
 fn replayed(world: &mut World, tick: u32) -> Option<NetEntry> {
     let mut mine = world.query_filtered::<(
@@ -217,16 +287,6 @@ fn record_tick(world: &mut World) {
         let recorder = &mut *recorder;
         if rolling {
             if recorder.recording.is_some() {
-                // Several rollbacks can run between two recorded ticks: a
-                // tick that does not follow the last one starts another.
-                if let Some((from, to)) = recorder.rollback
-                    && tick != to.wrapping_add(1)
-                {
-                    recorder.net.push(NetEntry::Rollback { from, to });
-                    recorder.rollback = None;
-                }
-                let from = recorder.rollback.map_or(tick, |(from, _)| from);
-                recorder.rollback = Some((from, tick));
                 recorder.net.extend(replayed(world, tick));
             }
             return;
@@ -279,9 +339,6 @@ fn record_tick(world: &mut World) {
                 });
             }
             MatchSignal::Record { new: false } => {}
-        }
-        if let Some((from, to)) = recorder.rollback.take() {
-            recorder.net.push(NetEntry::Rollback { from, to });
         }
         let Some(recording) = &mut recorder.recording else {
             return;
@@ -353,30 +410,12 @@ fn draw_others(world: &mut World, capture: &Capture, frame: &mut citronad_replay
         else {
             continue;
         };
-        let Some(before) = (0..heads.len())
-            .take_while(|&i| heads.get_nth_tick(i).is_some_and(|t| t <= now))
-            .last()
-        else {
-            continue;
-        };
-        let Some((from_tick, from)) = heads.get_nth_present(before) else {
-            continue;
-        };
-        let mut at = from.position.as_vec2();
-        if let Some((to_tick, to)) = heads.get_nth_present(before + 1)
-            && to_tick - from_tick > 0
+        // The renderer's own rule; the trail stays as confirmed.
+        if let Some(head) = interpolated_points(heads, trails, now, overstep, f32::MAX)
+            .and_then(|points| points.last().copied())
         {
-            let t = ((now - from_tick) as f32 + overstep) / (to_tick - from_tick) as f32;
-            let points = |tick, head| Some(trails.get_present(tick)?.points_f32(head, f32::MAX));
-            // Around the corners, as `client-render`'s `smooth` draws it.
-            let path = points(from_tick, from.position)
-                .zip(points(to_tick, to.position))
-                .map(|(start, end)| interpolate_trail(&start, &end, t.clamp(0.0, 1.0)));
-            if let Some(&head) = path.as_ref().and_then(|path| path.last()) {
-                at = head;
-            }
+            (rider.x, rider.y) = (f64::from(head.x), f64::from(head.y));
         }
-        (rider.x, rider.y) = (f64::from(at.x), f64::from(at.y));
     }
 }
 

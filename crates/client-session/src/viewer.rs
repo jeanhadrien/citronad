@@ -7,6 +7,8 @@
 //! Input is [`ViewerCommand`]; the UI reads [`Viewer`], everything else
 //! `client_core::play::ReplayView`.
 
+use std::path::PathBuf;
+
 use bevy::math::DVec2;
 use bevy::prelude::*;
 use citronad_replay::{
@@ -107,6 +109,8 @@ pub struct Viewer {
     /// The followed rider's last left and right turn.
     turns: [Option<u32>; 2],
     jumped: bool,
+    /// The playhead the drawn poses were built for.
+    shown: Option<(u32, f64)>,
     /// Each death's color, by marker index.
     deaths: Vec<(u32, u32)>,
 }
@@ -144,6 +148,7 @@ impl Viewer {
             fired: 0,
             turns: [None; 2],
             jumped: true,
+            shown: None,
             deaths,
         }
     }
@@ -345,10 +350,10 @@ fn first_followed(frame: &Frame, name: &str) -> Option<PlayerKey> {
 }
 
 /// Show `replay` in this world, playing from its first tick. `client` is the
-/// match's client track when `replay` is its truth track: netcode debugging
-/// reads it. Refused during a game or a connection, and while another replay
+/// match's client track file when `replay` is its truth track: netcode
+/// debugging reads it when first asked for. Refused during a game or a connection, and while another replay
 /// is open.
-pub fn open(world: &mut World, replay: Replay, client: Option<Replay>) -> Result<(), String> {
+pub fn open(world: &mut World, replay: Replay, client: Option<PathBuf>) -> Result<(), String> {
     let connected = world
         .get_resource::<Session>()
         .is_some_and(|session| session.phase() != ConnectionPhase::Offline);
@@ -421,7 +426,12 @@ fn drive(world: &mut World) {
             viewer.advance(seconds.min(params.max_frame_secs));
         }
         let events = viewer.cross(&params);
-        show(world, &mut viewer);
+        // A still playhead has nothing to rebuild.
+        let at = (viewer.position, viewer.fraction);
+        if viewer.jumped || viewer.shown != Some(at) {
+            show(world, &mut viewer);
+            viewer.shown = Some(at);
+        }
         netdebug::update(world, &viewer);
         play(world, &events, viewer.jumped);
         let view = ReplayView {

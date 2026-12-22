@@ -7,9 +7,9 @@
 #![allow(clippy::unwrap_used)]
 
 use citronad_replay::{
-    At, Compare, Drive, Frame, Ghost, GhostKind, Input, Kind, LaneKind, NetEntry, PlayerInfo,
-    PlayerKey, PlayerState, ProblemKind, Replay, RiderState, Summary, TurnRefusal, Verdict, View,
-    Writer,
+    At, Compare, Correction, Drive, Frame, Ghost, GhostKind, Input, Kind, LaneKind, NetEntry,
+    PlayerInfo, PlayerKey, PlayerState, ProblemKind, Replay, RiderState, Spot, Summary,
+    TurnRefusal, Verdict, View, Writer,
 };
 
 const ME: PlayerKey = PlayerKey(0);
@@ -73,6 +73,7 @@ fn truth() -> Replay {
             vec![NetEntry::ServerTurn {
                 player: ME,
                 seq: 0,
+                stamped: 116,
                 verdict: Verdict::Applied { server_tick: 117 },
             }]
         } else {
@@ -101,7 +102,19 @@ fn client() -> Replay {
                     input: Input::default(),
                 });
             }
-            net.push(NetEntry::Rollback { from: 107, to: 109 });
+            let spot = |y| Spot {
+                x: 109.0,
+                y,
+                alive: true,
+            };
+            net.push(NetEntry::Rollback {
+                from: 107,
+                to: 109,
+                own: Some(Correction {
+                    before: spot(0.0),
+                    after: spot(1.0),
+                }),
+            });
         }
         if i == RESYNC_AT {
             net.push(NetEntry::Resync { delta: -2 });
@@ -158,7 +171,7 @@ fn ghost(ghosts: &[Ghost], kind: GhostKind) -> Option<(u32, f32, f32)> {
 
 #[test]
 fn a_moment_shows_what_each_side_had_then() {
-    let sample = both().sample(At::Server(108), View::Moment, HOLD);
+    let sample = both().sample(At::Server(108), View::Moment, HOLD, None);
     // Record 4: the server is at 108.
     let lane = |kind| {
         let lane = sample.lane(kind);
@@ -183,16 +196,16 @@ fn a_moment_shows_what_each_side_had_then() {
 fn a_rollback_shows_before_and_after_for_a_while() {
     let mut compare = both();
     let at = |i| At::Server(server(i));
-    let before = compare.sample(at(ROLLBACK_AT - 1), View::Moment, HOLD);
+    let before = compare.sample(at(ROLLBACK_AT - 1), View::Moment, HOLD, None);
     assert_eq!(ghost(&before.ghosts, GhostKind::Replaced), None);
-    let held = compare.sample(at(ROLLBACK_AT + HOLD), View::Moment, HOLD);
+    let held = compare.sample(at(ROLLBACK_AT + HOLD), View::Moment, HOLD, None);
     let replaced = ghost(&held.ghosts, GhostKind::Replaced);
     let corrected = ghost(&held.ghosts, GhostKind::Corrected);
     assert_eq!(replaced, Some((109, 109.0, 0.0)));
     assert_eq!(corrected, Some((109, 109.0, 1.0)));
-    let after = compare.sample(at(ROLLBACK_AT + HOLD + 1), View::Moment, HOLD);
+    let after = compare.sample(at(ROLLBACK_AT + HOLD + 1), View::Moment, HOLD, None);
     assert_eq!(ghost(&after.ghosts, GhostKind::Replaced), None);
-    let tick_view = compare.sample(At::Server(108), View::Tick, HOLD);
+    let tick_view = compare.sample(At::Server(108), View::Tick, HOLD, None);
     assert_eq!(
         ghost(&tick_view.ghosts, GhostKind::Predicted),
         Some((108, 108.0, 1.0))
@@ -205,7 +218,7 @@ fn a_rollback_shows_before_and_after_for_a_while() {
 
 #[test]
 fn a_tick_shows_every_side_at_that_tick() {
-    let sample = both().sample(At::Server(125), View::Tick, HOLD);
+    let sample = both().sample(At::Server(125), View::Tick, HOLD, None);
     for kind in LaneKind::ALL {
         assert_eq!(sample.lane(kind).tick, Some(125), "{kind:?}");
     }
@@ -223,7 +236,7 @@ fn a_tick_shows_every_side_at_that_tick() {
 fn a_resync_leaves_the_later_of_two_ticks_of_one_number() {
     // Ticks 118 and 119 are simulated before and after the renumbering.
     let mut compare = both();
-    let sample = compare.sample(At::Server(server(RESYNC_AT)), View::Moment, HOLD);
+    let sample = compare.sample(At::Server(server(RESYNC_AT)), View::Moment, HOLD, None);
     assert_eq!(sample.lane(LaneKind::Predicted).tick, Some(118));
     assert_eq!(sample.lane(LaneKind::Predicted).offset, Some(-6.0));
 }
@@ -232,7 +245,7 @@ fn a_resync_leaves_the_later_of_two_ticks_of_one_number() {
 fn nothing_is_shown_outside_the_client_track() {
     let mut compare = both();
     for tick in [101, 150] {
-        let sample = compare.sample(At::Server(tick), View::Moment, HOLD);
+        let sample = compare.sample(At::Server(tick), View::Moment, HOLD, None);
         assert_eq!(sample.lane(LaneKind::Server).tick, Some(tick));
         assert_eq!(sample.lane(LaneKind::Predicted).tick, None);
         assert_eq!(sample.lane(LaneKind::Received).tick, None);
@@ -270,7 +283,7 @@ fn problems_are_listed_in_the_order_they_happened() {
 fn a_client_track_alone_has_no_server_riders() {
     let mut compare = Compare::new(client(), None).unwrap();
     assert!(!compare.has_truth());
-    let sample = compare.sample(At::Record(4), View::Moment, HOLD);
+    let sample = compare.sample(At::Record(4), View::Moment, HOLD, None);
     assert_eq!(sample.lane(LaneKind::Server).tick, Some(108));
     assert_eq!(sample.lane(LaneKind::Predicted).tick, Some(104));
     // Only the verdicts the client heard.
@@ -280,4 +293,128 @@ fn a_client_track_alone_has_no_server_riders() {
             .iter()
             .any(|p| matches!(p.kind, ProblemKind::RejectedTurn { seq: 1, .. }))
     );
+}
+
+/// A client file alone: the rider moves one unit per record, and `net` adds
+/// each record's entries. From record `at` the ticks are numbered `delta` off.
+fn renumbered(at: u32, delta: i32, net: impl Fn(u32) -> Vec<NetEntry>) -> Compare {
+    let mut writer = Writer::new(60.0);
+    for i in 0..RECORDS {
+        let mut entries = net(i);
+        if i == at {
+            entries.push(NetEntry::Resync { delta });
+        }
+        entries.push(NetEntry::Clock {
+            server_tick: server(i),
+            interpolation_tick: server(i) - 6,
+            overstep: 0.0,
+        });
+        let tick = (100 + i).wrapping_add_signed(if i < at { 0 } else { delta });
+        let shown = frame((f64::from(i), 0.0), 0.0);
+        writer.push(tick, u64::from(i), shown, Vec::new(), entries);
+    }
+    Compare::new(finish(writer, Kind::Client), None).unwrap()
+}
+
+#[test]
+fn a_resync_is_not_shown_as_a_rollback() {
+    for delta in [-5, 5] {
+        let mut compare = renumbered(20, delta, |_| Vec::new());
+        for record in 0..RECORDS {
+            let sample = compare.sample(At::Record(record), View::Tick, HOLD, None);
+            assert_eq!(
+                ghost(&sample.ghosts, GhostKind::Replaced),
+                None,
+                "{delta} {record}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_turn_run_on_time_is_not_late_because_of_a_resync() {
+    for delta in [-5, 5] {
+        // Stamped 125 before the renumbering, which moves the stamp too.
+        let applied = 125u32.wrapping_add_signed(delta);
+        let compare = renumbered(20, delta, |i| match i {
+            18 => vec![NetEntry::TurnSent {
+                seq: 0,
+                tick: 125,
+                left: true,
+            }],
+            30 => vec![NetEntry::TurnVerdict {
+                seq: 0,
+                verdict: Verdict::Applied {
+                    server_tick: applied,
+                },
+            }],
+            _ => Vec::new(),
+        });
+        let kinds: Vec<_> = compare.problems().iter().map(|p| p.kind).collect();
+        assert_eq!(kinds, [ProblemKind::Resync { delta }]);
+    }
+}
+
+#[test]
+fn a_correction_of_no_tick_shows_where_jumping_to_it_lands() {
+    // The server estimate steps back on the record of the correction, which
+    // replaces the state of tick 109 and simulates nothing again.
+    let mut writer = Writer::new(60.0);
+    for i in 0..RECORDS {
+        let mut net = Vec::new();
+        if i == 10 {
+            let spot = |y| Spot {
+                x: 109.0,
+                y,
+                alive: true,
+            };
+            net.push(NetEntry::Rollback {
+                from: 110,
+                to: 109,
+                own: Some(Correction {
+                    before: spot(0.0),
+                    after: spot(40.0),
+                }),
+            });
+        }
+        net.push(NetEntry::Clock {
+            server_tick: if i < 10 { server(i) } else { server(i) - 2 },
+            interpolation_tick: server(i) - 6,
+            overstep: 0.0,
+        });
+        let at = f64::from(100 + i);
+        writer.push(100 + i, u64::from(i), frame((at, 0.0), at), Vec::new(), net);
+    }
+    let client = finish(writer, Kind::Client);
+    for (truth, view) in [
+        (Some(truth()), View::Moment),
+        (Some(truth()), View::Tick),
+        (None, View::Moment),
+        (None, View::Tick),
+    ] {
+        let mut compare = Compare::new(client.clone(), truth.as_ref()).unwrap();
+        let problem = compare.problems()[0];
+        let position = compare.position_of(&problem, view).unwrap();
+        // The truth track starts at tick 100.
+        let at = if truth.is_some() {
+            At::Server(100 + position)
+        } else {
+            At::Record(position)
+        };
+        let sample = compare.sample(at, view, HOLD, Some(0));
+        assert_eq!(
+            ghost(&sample.ghosts, GhostKind::Replaced),
+            Some((109, 109.0, 0.0)),
+            "{view:?}"
+        );
+        let after = match view {
+            View::Moment => GhostKind::Corrected,
+            View::Tick => GhostKind::Predicted,
+        };
+        assert_eq!(
+            ghost(&sample.ghosts, after),
+            Some((109, 109.0, 40.0)),
+            "{view:?}"
+        );
+    }
 }

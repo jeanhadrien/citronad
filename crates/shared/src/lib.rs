@@ -6,6 +6,7 @@
 
 pub mod components;
 pub mod constants;
+pub mod drawn;
 pub mod elimination;
 pub mod match_rules;
 pub mod math;
@@ -31,6 +32,7 @@ pub use components::teams::*;
 pub use components::trail::*;
 pub use components::zone::*;
 pub use constants::*;
+pub use drawn::interpolated_points;
 pub use elimination::*;
 pub use lightyear::prelude::input::native::ActionState;
 pub use match_rules::{
