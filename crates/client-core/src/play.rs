@@ -378,30 +378,30 @@ pub struct GhostParams {
 impl Default for GhostParams {
     fn default() -> Self {
         Self {
-            predicted: PREDICTED_RGB,
-            replaced: REPLACED_RGB,
-            drawn: DRAWN_RGB,
-            received: RECEIVED_RGB,
-            corrected: CORRECTED_RGB,
-            line_width: GHOST_LINE_WIDTH,
-            head_radius: GHOST_HEAD_RADIUS,
-            trail_height: GHOST_TRAIL_HEIGHT,
-            head_height: GHOST_HEAD_HEIGHT,
-            trail_length: GHOST_TRAIL_LENGTH,
+            predicted: PREDICTED,
+            replaced: REPLACED,
+            drawn: DRAWN,
+            received: RECEIVED,
+            corrected: CORRECTED,
+            line_width: LINE_WIDTH,
+            head_radius: HEAD_RADIUS,
+            trail_height: TRAIL_HEIGHT,
+            head_height: HEAD_HEIGHT,
+            trail_length: TRAIL_LENGTH,
         }
     }
 }
 
-const PREDICTED_RGB: Vec3 = Vec3::new(0.2, 1.0, 0.4);
-const REPLACED_RGB: Vec3 = Vec3::new(1.0, 0.2, 0.15);
-const DRAWN_RGB: Vec3 = Vec3::new(1.0, 0.85, 0.1);
-const RECEIVED_RGB: Vec3 = Vec3::new(1.0, 0.3, 0.95);
-const CORRECTED_RGB: Vec3 = Vec3::new(0.85, 1.0, 0.9);
-const GHOST_LINE_WIDTH: f32 = 3.0;
-const GHOST_HEAD_RADIUS: f32 = 5.0;
-const GHOST_TRAIL_HEIGHT: f32 = shared::TRAIL_HEIGHT;
-const GHOST_HEAD_HEIGHT: f32 = 3.0;
-const GHOST_TRAIL_LENGTH: f32 = 250.0;
+const PREDICTED: Vec3 = Vec3::new(0.2, 1.0, 0.4);
+const REPLACED: Vec3 = Vec3::new(1.0, 0.2, 0.15);
+const DRAWN: Vec3 = Vec3::new(1.0, 0.85, 0.1);
+const RECEIVED: Vec3 = Vec3::new(1.0, 0.3, 0.95);
+const CORRECTED: Vec3 = Vec3::new(0.85, 1.0, 0.9);
+const LINE_WIDTH: f32 = 3.0;
+const HEAD_RADIUS: f32 = 5.0;
+const TRAIL_HEIGHT: f32 = shared::TRAIL_HEIGHT;
+const HEAD_HEIGHT: f32 = 3.0;
+const TRAIL_LENGTH: f32 = 250.0;
 
 impl GhostParams {
     pub fn rgb(&self, kind: GhostKind) -> Vec3 {

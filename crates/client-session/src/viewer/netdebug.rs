@@ -19,7 +19,7 @@ const REPLACED_HOLD_TICKS: u32 = 60;
 /// Netcode debugging's numbers, as a resource so the workbench can edit them.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 pub struct DebugParams {
-    #[reflect(@0..=240)]
+    #[reflect(@0.0..=240.0)]
     pub replaced_hold_ticks: u32,
 }
 
