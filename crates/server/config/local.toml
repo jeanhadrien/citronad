@@ -22,3 +22,6 @@ roster = "builtin"
 
 [fog]
 enabled = false
+
+[session]
+tick_hz = 60.0

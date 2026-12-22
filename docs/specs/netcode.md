@@ -159,8 +159,6 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
   server before its intended tick.
 - **TIME-4** The client's lead MUST follow the round-trip time and the jitter
   it measures.
-- **TIME-5** The client MUST apply a press in its prediction on the first tick
-  it processes after the press, with no added input delay.
 - **TIME-6** A correction of the client's tick numbering MUST NOT, by the
   correction alone, make the client simulate any tick twice or skip any tick.
 - **TIME-7** When the client corrects its tick numbering while turn commands
@@ -525,7 +523,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
   amount. Touches REP and TRL.
 - Should the client add a small input delay, or repair its own history from
   the turn report of a late turn, so that a late turn shows no correction?
-  Touches TIME-5 and TURN-34.
+  Touches TURN-34.
 - A network outage longer than the repeat time loses turns (rejected, or never
   seen). Is that accepted, or must the client keep presses longer? Touches
   TURN-10 and TURN-22.
