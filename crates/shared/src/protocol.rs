@@ -727,7 +727,8 @@ pub const REPLAY_PIECE_BYTES: usize = 800;
 /// Most bytes of a file in flight to one client.
 pub const REPLAY_WINDOW_BYTES: usize = 64 * 1024;
 
-/// Ordered-reliable, low-priority channel for [`ReplayPiece`] and [`ReplayAck`].
+/// Ordered-reliable channel for [`ReplayPiece`] and [`ReplayAck`]. The sender
+/// limits the rate itself.
 pub struct ReplayChannel;
 
 pub fn register_protocol(app: &mut App) {
@@ -923,8 +924,6 @@ pub fn register_protocol(app: &mut App) {
     app.component::<ReplayMatch>().replicate();
     app.add_channel::<ReplayChannel>(ChannelSettings {
         mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
-        // Behind everything a game needs.
-        priority: 0.1,
         ..Default::default()
     })
     .add_direction(NetworkDirection::Bidirectional);

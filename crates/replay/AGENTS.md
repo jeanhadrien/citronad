@@ -17,8 +17,10 @@ playback into a world, and netcode debugging's reading of a match's two tracks.
   protocol change keeps old replays readable. Changing a file type bumps
   `FORMAT_VERSION` (new `NetEntry` variants go last, so older files stay
   readable). `convert.rs` takes game structs apart field by field.
-- A file is untrusted input: every length is bounded before allocating, and
-  `Replay::open` validates everything, so errors come from it alone.
+- A file is untrusted input: every length, the total unpacked size and the
+  work of applying it are bounded (`file.rs`), and
+  `Replay::open` validates everything, so errors come from it alone. The
+  writer must stay within the same limits.
 - Playback never simulates. Unknown values read as unknown (`Option`,
   `DriveUnknown`), never as defaults.
 - No chat and no network address in a file.

@@ -84,6 +84,11 @@ impl Replay {
         take(&bytes, &mut at, header)?;
         let mut chunks = Vec::new();
         let mut first = 0u32;
+        let mut raw = 0usize;
+        let max_raw = bytes
+            .len()
+            .saturating_mul(MAX_RATIO)
+            .clamp(RAW_FLOOR_BYTES, MAX_RAW_BYTES);
         while at < bytes.len() {
             let records = take_u32(&bytes, &mut at)?;
             let raw_len = take_u32(&bytes, &mut at)?;
@@ -93,6 +98,11 @@ impl Replay {
             }
             if raw_len as usize > MAX_CHUNK_RAW_BYTES {
                 return Err(Error::Corrupt("chunk too large"));
+            }
+            // Known from the headers: refused before anything is unpacked.
+            raw += raw_len as usize;
+            if raw > max_raw {
+                return Err(Error::Corrupt("unpacks to too much"));
             }
             let start = at;
             take(&bytes, &mut at, len)?;
@@ -110,13 +120,17 @@ impl Replay {
             return Err(Error::Corrupt("tick count"));
         }
         let mut markers = Vec::new();
+        let mut work = 0usize;
         let mut before: Option<(u32, Phase)> = None;
         for chunk in &chunks {
             let mut frame = Frame::default();
             for (offset, record) in decode(&bytes, chunk)?.iter().enumerate() {
                 let index = chunk.first + offset as u32;
                 for change in &record.changes {
-                    apply(&mut frame, change).map_err(Error::Corrupt)?;
+                    work += apply(&mut frame, change).map_err(Error::Corrupt)?;
+                    if work > MAX_APPLY_WORK {
+                        return Err(Error::Corrupt("too much to replay"));
+                    }
                 }
                 let now = frame.status.as_ref().map(|s| (s.round, s.phase));
                 if let Some((round, phase)) = now
@@ -259,5 +273,114 @@ impl Cursor {
     /// The netcode entries of this record (client files).
     pub fn net(&self) -> &[NetEntry] {
         self.record().map_or(&[], |r| &r.net)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::print_stdout)]
+mod tests {
+    use super::*;
+    use crate::change::Change;
+    use crate::writer::Writer;
+
+    /// A file of `chunks` equal one-record chunks, as a hostile writer makes
+    /// it: each change two bytes on disk before compression, 48 in memory.
+    fn crafted(chunks: u32, changes: Vec<Change>) -> Vec<u8> {
+        let record = StoredRecord {
+            changes,
+            ..StoredRecord::default()
+        };
+        let raw = postcard::to_allocvec(&record).unwrap();
+        let stored = lz4_flex::block::compress(&raw);
+        let summary = Summary {
+            ticks: chunks,
+            ..Summary::default()
+        };
+        let summary = postcard::to_allocvec(&summary).unwrap();
+        let mut out = MAGIC.to_vec();
+        out.extend(FORMAT_VERSION.to_le_bytes());
+        out.extend((summary.len() as u32).to_le_bytes());
+        out.extend(summary);
+        for _ in 0..chunks {
+            for length in [1, raw.len(), stored.len()] {
+                out.extend((length as u32).to_le_bytes());
+            }
+            out.extend(&stored);
+        }
+        out
+    }
+
+    fn refused(file: Vec<u8>) -> &'static str {
+        let start = std::time::Instant::now();
+        let size = file.len();
+        let Err(Error::Corrupt(why)) = Replay::open(file) else {
+            panic!("accepted");
+        };
+        println!("{size} bytes refused in {:?}: {why}", start.elapsed());
+        why
+    }
+
+    #[test]
+    fn a_small_file_that_unpacks_to_too_much_is_refused_from_its_headers() {
+        let gone = |count| vec![Change::PlayerGone(PlayerKey(0)); count];
+        // A chunk over the limit, and many chunks within it.
+        assert_eq!(refused(crafted(1, gone(1_900_000))), "chunk too large");
+        assert_eq!(refused(crafted(100, gone(900_000))), "unpacks to too much");
+    }
+
+    #[test]
+    fn a_long_trail_shortened_over_and_over_is_refused() {
+        let key = PlayerKey(0);
+        let mut changes = vec![
+            Change::Player(key, Box::default()),
+            Change::Rider(key, true),
+            Change::Trail(key, vec![[0.0, 0.0]; MAX_TRAIL_POINTS]),
+        ];
+        // Each shifts the whole trail.
+        changes.extend(vec![Change::TrailDiff(key, 1, Some([0.0, 0.0])); 40_000]);
+        assert_eq!(refused(crafted(1, changes)), "too much to replay");
+    }
+
+    /// The largest file a recorder writes still opens. Prints its cost:
+    /// `cargo test -p citronad-replay --release -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn a_full_size_recording_opens() {
+        let mut writer = Writer::new(60.0);
+        let mut frame = Frame::default();
+        for key in 0..10 {
+            let player = frame.players.entry(PlayerKey(key)).or_default();
+            player.rider = Some(RiderState {
+                drive: Some(Drive::default()),
+                trail: vec![[0.0, 0.0]; 40],
+                ..RiderState::default()
+            });
+        }
+        let mut tick = 0u32;
+        // Past the size limit, so the writer trims.
+        while tick < 400_000 {
+            for (key, player) in &mut frame.players {
+                let rider = player.rider.as_mut().unwrap();
+                rider.x = (f64::from(tick) * 1.37 + f64::from(key.0)).sin() * 500.0;
+                rider.y = (f64::from(tick) * 0.91 + f64::from(key.0)).cos() * 500.0;
+                rider.speed = rider.x as f32;
+                rider.drive.as_mut().unwrap().rubber = rider.y as f32;
+                rider.trail.remove(0);
+                rider.trail.push([rider.x, rider.y]);
+            }
+            writer.push(tick, u64::from(tick), frame.clone(), vec![], vec![]);
+            tick += 1;
+        }
+        let file = writer.finish(Summary::default());
+        let size = file.len();
+        let start = std::time::Instant::now();
+        let replay = Replay::open(file).expect("a real file opens");
+        println!(
+            "{} MB, {} ticks, trimmed {}, opened in {:?}",
+            size / 1_000_000,
+            replay.len(),
+            replay.summary().trimmed,
+            start.elapsed()
+        );
     }
 }

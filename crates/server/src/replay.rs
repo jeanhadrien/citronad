@@ -1,6 +1,6 @@
 //! Replays of this server's matches: the truth recorder around each tick, and
-//! the finished file sent to every admitted client, in small pieces on a
-//! low-priority channel so turns and state updates are never held up.
+//! the finished file sent to every admitted client, in small pieces at a rate
+//! all links share, so turns and state updates keep their place.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -19,11 +19,15 @@ use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
 use crate::turns::TurnQueue;
 
-/// How fast a file leaves for one client.
+/// How fast files leave, for all clients together.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct ReplayParams {
     pub bytes_per_sec: f64,
 }
+
+/// A link that acknowledges nothing for this long loses its file: a client
+/// that records nothing must not keep it in memory.
+const ACK_TIMEOUT_SECS: f64 = 30.0;
 
 /// One file on its way to one link.
 struct Outgoing {
@@ -31,6 +35,8 @@ struct Outgoing {
     file: Arc<[u8]>,
     sent: usize,
     acked: usize,
+    /// Seconds spent with bytes in flight and no new ack.
+    silent_secs: f64,
 }
 
 impl Outgoing {
@@ -40,6 +46,7 @@ impl Outgoing {
             file,
             sent: 0,
             acked: 0,
+            silent_secs: 0.0,
         }
     }
 
@@ -54,8 +61,6 @@ impl Outgoing {
 pub struct ReplaySend {
     current: Option<Outgoing>,
     next: Option<Outgoing>,
-    /// Bytes the rate still allows.
-    allowance: f64,
 }
 
 /// The transfer and the recording systems; they idle until [`enable`].
@@ -192,8 +197,12 @@ fn collect_acks(
                 continue;
             };
             if current.match_id == ack.match_id {
+                let acked = current.acked;
                 // Never past what was sent.
                 current.acked = current.acked.max((ack.received as usize).min(current.sent));
+                if current.acked > acked {
+                    current.silent_secs = 0.0;
+                }
             }
         }
     }
@@ -211,33 +220,59 @@ fn send_pieces(
         ),
         With<Connected>,
     >,
+    // Bytes the rate still allows, and whose turn it is.
+    mut allowance: Local<f64>,
+    mut turn: Local<usize>,
     mut commands: Commands,
 ) {
-    for (link, mut send, mut sender, lease) in &mut links {
+    let delta = time.delta_secs_f64();
+    let mut sending = Vec::new();
+    for (link, mut send, _, lease) in &mut links {
         if lease.is_closing() {
             continue;
+        }
+        if let Some(current) = &mut send.current
+            && current.sent > current.acked
+        {
+            current.silent_secs += delta;
+            if current.silent_secs > ACK_TIMEOUT_SECS {
+                warn!(?link, "Replay: file not acknowledged; dropped");
+                send.current = None;
+            }
         }
         if send.current.as_ref().is_none_or(Outgoing::done) {
             send.current = send.next.take();
         }
-        let ReplaySend {
-            current, allowance, ..
-        } = &mut *send;
-        let Some(current) = current else {
+        if send.current.is_some() {
+            sending.push(link);
+        } else {
             commands.entity(link).remove::<ReplaySend>();
-            continue;
+        }
+    }
+    if sending.is_empty() {
+        *allowance = 0.0;
+        return;
+    }
+    // A stalled frame does not turn into a burst.
+    *allowance = (*allowance + params.bytes_per_sec * delta).min(REPLAY_WINDOW_BYTES as f64);
+    // One piece per link in turn, until the rate or every window is used up.
+    let mut idle = 0;
+    while idle < sending.len() {
+        let link = sending[*turn % sending.len()];
+        let Ok((_, mut send, mut sender, _)) = links.get_mut(link) else {
+            break;
         };
-        // A stalled frame does not turn into a burst.
-        *allowance = (*allowance + params.bytes_per_sec * time.delta_secs_f64())
-            .min(REPLAY_WINDOW_BYTES as f64);
-        while current.sent < current.file.len()
-            && current.sent - current.acked < REPLAY_WINDOW_BYTES
-        {
-            let end = (current.sent + REPLAY_PIECE_BYTES).min(current.file.len());
-            let length = end - current.sent;
-            if *allowance < length as f64 {
-                break;
-            }
+        let Some(current) = &mut send.current else {
+            break;
+        };
+        let end = (current.sent + REPLAY_PIECE_BYTES).min(current.file.len());
+        let length = end - current.sent;
+        if length == 0 || current.sent - current.acked >= REPLAY_WINDOW_BYTES {
+            idle += 1;
+        } else if *allowance < length as f64 {
+            // This link goes first when the rate allows again.
+            break;
+        } else {
             sender.send::<ReplayChannel>(ReplayPiece {
                 match_id: current.match_id,
                 total: current.file.len() as u32,
@@ -246,6 +281,8 @@ fn send_pieces(
             });
             *allowance -= length as f64;
             current.sent = end;
+            idle = 0;
         }
+        *turn = turn.wrapping_add(1);
     }
 }

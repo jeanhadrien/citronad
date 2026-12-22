@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::file::{MAX_PRESENT, MAX_TRAIL_POINTS};
 use crate::frame::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -222,7 +223,7 @@ fn diff_soldier(
 }
 
 /// Apply one change. `Err` names what a corrupt file asked for.
-pub(crate) fn apply(frame: &mut Frame, change: &Change) -> Result<(), &'static str> {
+pub(crate) fn apply(frame: &mut Frame, change: &Change) -> Result<usize, &'static str> {
     fn player(frame: &mut Frame, key: PlayerKey) -> Result<&mut PlayerState, &'static str> {
         frame.players.get_mut(&key).ok_or("unknown player")
     }
@@ -238,6 +239,7 @@ pub(crate) fn apply(frame: &mut Frame, change: &Change) -> Result<(), &'static s
     fn drive(frame: &mut Frame, key: PlayerKey) -> Result<&mut Drive, &'static str> {
         rider(frame, key)?.drive.as_mut().ok_or("unknown drive")
     }
+    let mut work = 1;
     match change {
         Change::Arena(v) => frame.arena = v.as_deref().cloned(),
         Change::Status(v) => frame.status = v.as_deref().cloned(),
@@ -245,6 +247,9 @@ pub(crate) fn apply(frame: &mut Frame, change: &Change) -> Result<(), &'static s
         Change::Teams(v) => frame.teams = v.clone(),
         Change::Fog(v) => frame.fog = *v,
         Change::Player(key, info) => {
+            if frame.players.len() >= MAX_PRESENT && !frame.players.contains_key(key) {
+                return Err("too many players");
+            }
             frame.players.entry(*key).or_default().info = (**info).clone();
         }
         Change::PlayerGone(key) => {
@@ -280,10 +285,20 @@ pub(crate) fn apply(frame: &mut Frame, change: &Change) -> Result<(), &'static s
             if pruned > trail.len() {
                 return Err("trail pruned past its end");
             }
+            work += trail.len();
+            if trail.len() - pruned >= MAX_TRAIL_POINTS {
+                return Err("trail too long");
+            }
             trail.drain(..pruned);
             trail.extend(*pushed);
         }
-        Change::Trail(key, v) => rider(frame, *key)?.trail = v.clone(),
+        Change::Trail(key, v) => {
+            if v.len() > MAX_TRAIL_POINTS {
+                return Err("trail too long");
+            }
+            work += v.len();
+            rider(frame, *key)?.trail = v.clone();
+        }
         Change::Input(key, v) => rider(frame, *key)?.input = *v,
         Change::Soldier(key, there) => {
             player(frame, *key)?.soldier = there.then(SoldierFrame::default);
@@ -298,11 +313,14 @@ pub(crate) fn apply(frame: &mut Frame, change: &Change) -> Result<(), &'static s
         }
         Change::SoldierInput(key, v) => soldier(frame, *key)?.input = *v,
         Change::Zone(key, Some(zone)) => {
+            if frame.zones.len() >= MAX_PRESENT && !frame.zones.contains_key(key) {
+                return Err("too many zones");
+            }
             frame.zones.insert(*key, **zone);
         }
         Change::Zone(key, None) => {
             frame.zones.remove(key);
         }
     }
-    Ok(())
+    Ok(work)
 }

@@ -5,7 +5,7 @@
 //! file, received and saved. Both only with a [`ReplayStore`]. Recording
 //! reads the world and never writes what the sim or the network read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
@@ -55,12 +55,72 @@ struct ClientRecorder {
     verdict: Option<(u64, shared::protocol::TurnOutcome)>,
 }
 
+/// Online recordings shorter than this are dropped. A server decides when
+/// matches start and end; this stops it filling the replay list in moments.
+const MIN_SAVED_SECS: f32 = 10.0;
+/// Matches recorded here whose server file may still come.
+const EXPECTED_FILES: usize = 4;
+
 /// The server's file as it arrives.
 #[derive(Resource, Default)]
 struct ReplayDownload {
+    /// The matches this client took part in and has no file of yet, oldest
+    /// first: the only ones a file is taken for.
+    expected: VecDeque<u64>,
     match_id: u64,
     total: usize,
     bytes: Vec<u8>,
+}
+
+impl ReplayDownload {
+    /// This client recorded `match_id`.
+    fn expect(&mut self, match_id: u64) {
+        if !self.expected.contains(&match_id) {
+            self.expected.push_back(match_id);
+            if self.expected.len() > EXPECTED_FILES {
+                self.expected.pop_front();
+            }
+        }
+    }
+
+    fn drop_partial(&mut self) {
+        (self.match_id, self.total) = (0, 0);
+        self.bytes = Vec::new();
+    }
+
+    /// Take one piece. It is untrusted: only an expected match, the size
+    /// bounded, the pieces in order. Returns the bytes held, for the ack, and
+    /// the whole file once complete.
+    fn take(&mut self, piece: ReplayPiece) -> Option<(u32, Option<Vec<u8>>)> {
+        let total = piece.total as usize;
+        if !self.expected.contains(&piece.match_id) || total > MAX_FILE_BYTES {
+            return None;
+        }
+        if piece.offset == 0 {
+            self.drop_partial();
+            (self.match_id, self.total) = (piece.match_id, total);
+        }
+        if self.match_id != piece.match_id
+            || self.total != total
+            || piece.offset as usize != self.bytes.len()
+            || piece.bytes.len() > REPLAY_PIECE_BYTES
+            || self.bytes.len() + piece.bytes.len() > total
+        {
+            warn!("Replay piece out of place; the file is dropped");
+            self.drop_partial();
+            return None;
+        }
+        self.bytes.extend_from_slice(&piece.bytes);
+        let received = self.bytes.len() as u32;
+        if self.bytes.len() < total {
+            return Some((received, None));
+        }
+        // Once per match.
+        self.expected.retain(|id| *id != piece.match_id);
+        let file = std::mem::take(&mut self.bytes);
+        self.drop_partial();
+        Some((received, Some(file)))
+    }
 }
 
 pub(crate) fn add_replay(app: &mut App) {
@@ -104,7 +164,10 @@ impl ClientRecorder {
         let Some(recording) = self.recording.take() else {
             return;
         };
-        if !self.bounds.played() || recording.writer.is_empty() {
+        if !self.bounds.played()
+            || recording.writer.is_empty()
+            || recording.started.elapsed().as_secs_f32() < MIN_SAVED_SECS
+        {
             return;
         }
         store.save(recording.writer.finish(Summary {
@@ -224,6 +287,11 @@ fn record_tick(world: &mut World) {
             return;
         };
         recording.match_id = recording.match_id.or(id);
+        if recording.started.elapsed().as_secs_f32() >= MIN_SAVED_SECS
+            && let Some(id) = recording.match_id
+        {
+            world.resource_mut::<ReplayDownload>().expect(id);
+        }
         if phase == Phase::MatchOver {
             recording.winner = winner;
         }
@@ -446,7 +514,9 @@ fn close_when_gone(
     // The next connection counts its turns from zero.
     recorder.turns_noted = 0;
     recorder.verdict = None;
-    *download = ReplayDownload::default();
+    // A file cut off here is gone; one of an earlier match is not taken later.
+    download.drop_partial();
+    download.expected.clear();
 }
 
 fn save_at_exit(
@@ -460,8 +530,8 @@ fn save_at_exit(
     }
 }
 
-/// Assemble the server's file. It is untrusted: the size is bounded, the
-/// pieces must come in order, and the whole file is checked before saving.
+/// Assemble the server's file; [`ReplayStore::save_received`] checks it whole
+/// before saving.
 fn receive_pieces(
     store: Res<ReplayStore>,
     mut download: ResMut<ReplayDownload>,
@@ -476,37 +546,83 @@ fn receive_pieces(
     for (mut receiver, mut sender) in &mut links {
         let mut ack = None;
         for piece in receiver.receive() {
-            let total = piece.total as usize;
-            if piece.offset == 0 {
-                *download = ReplayDownload {
-                    match_id: piece.match_id,
-                    total,
-                    bytes: Vec::new(),
-                };
-            }
-            if download.match_id != piece.match_id
-                || download.total != total
-                || piece.offset as usize != download.bytes.len()
-                || piece.bytes.len() > REPLAY_PIECE_BYTES
-                || download.bytes.len() + piece.bytes.len() > total
-                || total > MAX_FILE_BYTES
-            {
-                warn!("Replay piece out of place; the file is dropped");
-                *download = ReplayDownload::default();
+            let match_id = piece.match_id;
+            let Some((received, file)) = download.take(piece) else {
                 continue;
-            }
-            download.bytes.extend_from_slice(&piece.bytes);
-            ack = Some(ReplayAck {
-                match_id: piece.match_id,
-                received: download.bytes.len() as u32,
-            });
-            if download.bytes.len() == total {
-                let done = std::mem::take(&mut *download);
-                store.save_received(done.bytes, done.match_id);
+            };
+            ack = Some(ReplayAck { match_id, received });
+            if let Some(file) = file {
+                store.save_received(file, match_id);
             }
         }
         if let Some(ack) = ack {
             sender.send::<ReplayChannel>(ack);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use citronad_replay::Frame;
+
+    fn file(match_id: u64, kind: Kind, date: u64) -> Vec<u8> {
+        let mut writer = Writer::new(60.0);
+        writer.push(0, 0, Frame::default(), Vec::new(), Vec::new());
+        writer.finish(Summary {
+            match_id,
+            date,
+            kind,
+            tick_hz: 60.0,
+            ..Summary::default()
+        })
+    }
+
+    fn pieces(match_id: u64, file: &[u8]) -> impl Iterator<Item = ReplayPiece> {
+        file.chunks(REPLAY_PIECE_BYTES)
+            .enumerate()
+            .map(move |(i, bytes)| ReplayPiece {
+                match_id,
+                total: file.len() as u32,
+                offset: (i * REPLAY_PIECE_BYTES) as u32,
+                bytes: bytes.to_vec(),
+            })
+    }
+
+    fn send(download: &mut ReplayDownload, store: &ReplayStore, id: u64, bytes: &[u8]) {
+        for piece in pieces(id, bytes) {
+            if let Some((_, Some(done))) = download.take(piece) {
+                store.save_received(done, id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_cannot_crowd_out_the_players_replays() {
+        let dir = std::env::temp_dir().join(format!("citronad-flood-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = ReplayStore::new(dir.clone());
+        for id in 0..20 {
+            store.save(file(id, Kind::Client, 1_000 + id));
+        }
+        store.flush();
+        let mut download = ReplayDownload::default();
+        download.expect(19);
+
+        // Files of matches never played here, dated far in the future.
+        for id in 1_000..1_050 {
+            send(&mut download, &store, id, &file(id, Kind::Truth, u64::MAX));
+        }
+        // The one expected match: taken once.
+        for date in [5, 6] {
+            send(&mut download, &store, 19, &file(19, Kind::Truth, date));
+        }
+        store.flush();
+
+        let list = store.list();
+        assert_eq!(list.len(), 20);
+        assert!(list.iter().all(|entry| entry.client.is_some()));
+        assert_eq!(list.iter().filter(|e| e.truth.is_some()).count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

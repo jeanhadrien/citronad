@@ -30,7 +30,20 @@ pub const MAX_REPLAY_BYTES: usize = 32 * 1024 * 1024;
 /// Largest file a reader takes.
 pub const MAX_FILE_BYTES: usize = MAX_REPLAY_BYTES + 1024 * 1024;
 pub(crate) const MAX_SUMMARY_BYTES: usize = 64 * 1024;
-pub(crate) const MAX_CHUNK_RAW_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_CHUNK_RAW_BYTES: usize = 2 * 1024 * 1024;
+/// Most records bytes, unpacked, in a whole file: what bounds the work of
+/// opening one. A file may always unpack to [`RAW_FLOOR_BYTES`], and past that
+/// to [`MAX_RATIO`] times its size, so a small file stays cheap.
+pub(crate) const MAX_RAW_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const RAW_FLOOR_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_RATIO: usize = 16;
+/// Most players, and zones, a tick holds at once.
+pub(crate) const MAX_PRESENT: usize = 256;
+/// Most corners of one trail.
+pub(crate) const MAX_TRAIL_POINTS: usize = 16 * 1024;
+/// Most trail corners moved while opening a file: a change costs as much as
+/// the trail it shortens is long.
+pub(crate) const MAX_APPLY_WORK: usize = 500_000_000;
 pub(crate) const MAX_CHUNK_RECORDS: u32 = 4096;
 /// Most riders a summary names.
 pub(crate) const MAX_SUMMARY_RIDERS: usize = 64;

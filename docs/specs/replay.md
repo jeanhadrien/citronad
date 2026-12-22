@@ -100,7 +100,9 @@ and browser hosting ([web.md](../to_handle/web.md)).
 - **REC-4** When saving a new unpinned replay causes the number of unpinned
   replays in the replay library to exceed the unpinned replay limit (50), the app
   MUST delete the least recently saved unpinned replay first until the count
-  is within the limit.
+  is within the limit. When a replay was saved, which also orders the library
+  and dates each entry, is the time of this machine when it first saved it,
+  never a date a file carries.
 - **REC-5** During automatic pruning, the app MUST NOT delete a pinned replay.
 - **REC-6** While viewing the replay library, the viewer MUST be able to pin
   and unpin any stored replay.
@@ -138,6 +140,8 @@ and browser hosting ([web.md](../to_handle/web.md)).
   The official servers run with it off; local and hosted games run with it on.
 - **REC-17** A replay MUST NOT hold chat messages or network addresses.
 - **REC-18** A recording too long to keep whole MUST keep its newest part.
+- **REC-19** An online client MUST NOT save a recording shorter than 10
+  seconds of its own time, so that a server cannot fill the library.
 
 ### Entering and leaving the replay viewer
 

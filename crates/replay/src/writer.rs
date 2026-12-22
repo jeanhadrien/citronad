@@ -20,6 +20,8 @@ pub struct Writer {
     open_records: u32,
     chunks: VecDeque<Chunk>,
     stored: usize,
+    /// Unpacked size of the closed chunks.
+    raw: usize,
     max_bytes: usize,
     per_chunk: u32,
     trimmed: bool,
@@ -39,6 +41,7 @@ impl Writer {
             open_records: 0,
             chunks: VecDeque::new(),
             stored: 0,
+            raw: 0,
             max_bytes,
             per_chunk,
             trimmed: false,
@@ -99,7 +102,7 @@ impl Writer {
                 return;
             }
         }
-        if self.open_records >= self.per_chunk || self.open.len() >= MAX_CHUNK_RAW_BYTES / 2 {
+        if self.open_records >= self.per_chunk || self.open.len() >= MAX_CHUNK_RAW_BYTES / 4 {
             self.close_chunk();
         }
     }
@@ -110,14 +113,16 @@ impl Writer {
         }
         let bytes = lz4_flex::block::compress(&self.open);
         self.stored += bytes.len();
+        self.raw += self.open.len();
         self.chunks.push_back(Chunk {
             records: self.open_records,
             raw_len: self.open.len() as u32,
             bytes,
         });
-        while self.stored > self.max_bytes && self.chunks.len() > 1 {
+        while (self.stored > self.max_bytes || self.raw > MAX_RAW_BYTES) && self.chunks.len() > 1 {
             if let Some(old) = self.chunks.pop_front() {
                 self.stored -= old.bytes.len();
+                self.raw -= old.raw_len as usize;
                 self.trimmed = true;
             }
         }

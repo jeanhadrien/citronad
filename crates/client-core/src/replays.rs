@@ -9,12 +9,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::SystemTime;
 
 use bevy::prelude::*;
 use citronad_replay::{Error, Kind, MAX_FILE_BYTES, Replay, Summary, read_summary};
 use tracing::{info, warn};
 
-/// Replays kept; saving one more drops the oldest.
+/// Replays kept; saving one more drops the least recently saved.
 pub const KEEP: usize = 50;
 const EXTENSION: &str = "ctrp";
 
@@ -27,6 +28,10 @@ pub struct ReplayEntry {
     /// What this client saw: netcode debugging, and playback without a truth
     /// file.
     pub client: Option<PathBuf>,
+    /// When this machine first saved it, seconds since the Unix epoch: the
+    /// list's order, the date shown and what pruning goes by. The date inside
+    /// a file is whatever its writer said.
+    pub saved: u64,
     /// Of the truth file, else the client's; an error for an unreadable one.
     pub summary: Result<Summary, Error>,
 }
@@ -47,84 +52,101 @@ pub struct ReplayStore {
     writers: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
-fn file_name(summary: &Summary) -> String {
+fn file_name(summary: &Summary, saved_us: u128) -> String {
     let kind = match summary.kind {
         Kind::Truth => "truth",
         Kind::Client => "client",
     };
     format!(
-        "{:012}-{:016x}-{kind}.{EXTENSION}",
-        summary.date, summary.match_id
+        "{saved_us:020}-{:016x}-{kind}.{EXTENSION}",
+        summary.match_id
     )
 }
 
-/// `(date, match id, kind)` of a file this store wrote.
+/// `(save time in microseconds, match id, kind)` of a file this store wrote.
 fn parse_name(path: &Path) -> Option<(u64, u64, Kind)> {
     if path.extension()? != EXTENSION {
         return None;
     }
     let mut parts = path.file_stem()?.to_str()?.split('-');
-    let date = parts.next()?.parse().ok()?;
+    let saved = parts.next()?.parse().ok()?;
     let id = u64::from_str_radix(parts.next()?, 16).ok()?;
     let kind = match parts.next()? {
         "truth" => Kind::Truth,
         "client" => Kind::Client,
         _ => return None,
     };
-    Some((date, id, kind))
+    Some((saved, id, kind))
 }
 
-/// The files of one match, newest match first.
-fn groups(dir: &Path) -> Vec<(u64, Option<PathBuf>, Option<PathBuf>)> {
-    let mut found: BTreeMap<u64, (u64, Option<PathBuf>, Option<PathBuf>)> = BTreeMap::new();
+/// The files of one match.
+struct Group {
+    match_id: u64,
+    saved_us: u64,
+    truth: Option<PathBuf>,
+    client: Option<PathBuf>,
+}
+
+/// Newest saved first.
+fn groups(dir: &Path) -> Vec<Group> {
+    let mut found: BTreeMap<u64, Group> = BTreeMap::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
-        let Some((date, id, kind)) = parse_name(&path) else {
+        let Some((saved_us, match_id, kind)) = parse_name(&path) else {
             continue;
         };
-        let group = found.entry(id).or_default();
-        group.0 = group.0.max(date);
+        let group = found.entry(match_id).or_insert(Group {
+            match_id,
+            saved_us,
+            truth: None,
+            client: None,
+        });
+        group.saved_us = group.saved_us.min(saved_us);
         match kind {
-            Kind::Truth => group.1 = Some(path),
-            Kind::Client => group.2 = Some(path),
+            Kind::Truth => group.truth = Some(path),
+            Kind::Client => group.client = Some(path),
         }
     }
-    let mut groups: Vec<_> = found.into_iter().collect();
-    groups.sort_by_key(|(id, (date, ..))| (std::cmp::Reverse(*date), *id));
+    let mut groups: Vec<_> = found.into_values().collect();
+    groups.sort_by_key(|group| (std::cmp::Reverse(group.saved_us), group.match_id));
     groups
-        .into_iter()
-        .map(|(id, (_, truth, client))| (id, truth, client))
-        .collect()
 }
 
-/// The client track saved beside the truth file `truth`, if any.
+/// The client track saved
 pub fn client_track_of(truth: &Path) -> Option<PathBuf> {
     let (_, id, Kind::Truth) = parse_name(truth)? else {
         return None;
     };
     groups(truth.parent()?)
         .into_iter()
-        .find(|(found, ..)| *found == id)?
-        .2
+        .find(|group| group.match_id == id)?
+        .client
 }
 
 fn write(dir: &Path, bytes: &[u8]) -> Result<(), String> {
     let summary = read_summary(bytes).map_err(|e| e.to_string())?;
-    let name = file_name(&summary);
+    let saved_us = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_micros());
+    let name = file_name(&summary, saved_us);
     let part = dir.join(format!("{name}.part"));
     fs::create_dir_all(dir)
         .and_then(|()| fs::write(&part, bytes))
         .and_then(|()| fs::rename(&part, dir.join(&name)))
         .map_err(|e| e.to_string())?;
     info!(file = %name, bytes = bytes.len(), "Replay saved");
-    for (_, truth, client) in groups(dir).into_iter().skip(KEEP) {
-        for old in truth.into_iter().chain(client) {
-            if let Err(error) = fs::remove_file(&old) {
-                warn!(%error, file = %old.display(), "Old replay not removed");
-            }
-        }
+    for old in groups(dir).into_iter().skip(KEEP) {
+        remove(old.truth.iter().chain(&old.client));
     }
     Ok(())
+}
+
+fn remove<'a>(files: impl Iterator<Item = &'a PathBuf>) {
+    for file in files {
+        if let Err(error) = fs::remove_file(file) {
+            warn!(%error, file = %file.display(), "Replay not removed");
+        }
+    }
 }
 
 fn summary_of(path: &Path) -> Result<Summary, Error> {
@@ -147,7 +169,9 @@ impl ReplayStore {
 
     /// Save a file the recorder made, off the calling thread.
     pub fn save(&self, bytes: Vec<u8>) {
+        let writing = self.writing.clone();
         self.spawn(move |dir| {
+            let _one = writing.lock().unwrap_or_else(PoisonError::into_inner);
             if let Err(error) = write(dir, &bytes) {
                 warn!(%error, "Replay not saved");
             }
@@ -155,15 +179,25 @@ impl ReplayStore {
     }
 
     /// Check a server's file completely (it is untrusted), then save it as
-    /// the truth of `match_id`.
+    /// the truth of `match_id`, unless that match has one already. Which
+    /// matches to take a file for is the caller's rule.
     pub fn save_received(&self, bytes: Vec<u8>, match_id: u64) {
+        let writing = self.writing.clone();
         self.spawn(move |dir| {
+            // Checked before the lock: a slow file delays no other write.
             let checked = Replay::open(bytes)
                 .map_err(|e| e.to_string())
                 .and_then(|replay| {
                     let summary = replay.summary();
                     if summary.kind != Kind::Truth || summary.match_id != match_id {
                         return Err("not the announced match's truth file".to_owned());
+                    }
+                    let _one = writing.lock().unwrap_or_else(PoisonError::into_inner);
+                    if groups(dir)
+                        .iter()
+                        .any(|g| g.match_id == match_id && g.truth.is_some())
+                    {
+                        return Err("this match has its file already".to_owned());
                     }
                     write(dir, replay.bytes())
                 });
@@ -177,9 +211,8 @@ impl ReplayStore {
         if cfg!(target_family = "wasm") {
             return;
         }
-        let (dir, writing) = (self.dir.clone(), self.writing.clone());
+        let dir = self.dir.clone();
         let writer = std::thread::spawn(move || {
-            let _one = writing.lock().unwrap_or_else(PoisonError::into_inner);
             work(&dir);
         });
         let mut writers = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
@@ -202,7 +235,13 @@ impl ReplayStore {
     pub fn list(&self) -> Vec<ReplayEntry> {
         groups(&self.dir)
             .into_iter()
-            .map(|(match_id, truth, client)| {
+            .map(|group| {
+                let Group {
+                    match_id,
+                    saved_us,
+                    truth,
+                    client,
+                } = group;
                 // A truth file that cannot be read leaves the client's.
                 let summary = match (&truth, &client) {
                     (Some(truth), Some(client)) => {
@@ -213,6 +252,7 @@ impl ReplayStore {
                 };
                 ReplayEntry {
                     match_id,
+                    saved: saved_us / 1_000_000,
                     truth,
                     client,
                     summary,
@@ -239,14 +279,9 @@ impl ReplayStore {
         }
     }
 
-    /// Remove a replay: both its files.
+    /// Remove a replay: both its files. Never waits for a write.
     pub fn delete(&self, entry: &ReplayEntry) {
-        let _one = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        for path in entry.truth.iter().chain(&entry.client) {
-            if let Err(error) = fs::remove_file(path) {
-                warn!(%error, file = %path.display(), "Replay not removed");
-            }
-        }
+        remove(entry.truth.iter().chain(&entry.client));
     }
 }
 
@@ -274,7 +309,9 @@ mod tests {
         let store = ReplayStore::new(dir.clone());
         for i in 0..KEEP as u64 + 1 {
             store.save(file(i, 1_000 + i, Kind::Client));
+            store.flush();
             store.save_received(file(i, 900 + i, Kind::Truth), i);
+            store.flush();
         }
         // Not the announced match: refused.
         store.save_received(file(999, 5_000, Kind::Truth), 998);

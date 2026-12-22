@@ -74,7 +74,7 @@ pub(super) fn ask_delete(ui: &mut MenuUiState, notices: Option<&mut Notices>, in
     };
     let when = entry.summary.as_ref().map_or_else(
         |_| "this file".to_owned(),
-        |s| format!("the replay of {}", date(s)),
+        |_| format!("the replay of {}", date(entry.saved)),
     );
     let mut buttons = vec![AlertButton::secondary("Cancel")];
     buttons.insert(DELETE_CHOICE, AlertButton::danger("Delete"));
@@ -168,8 +168,8 @@ pub(super) fn reveal_selected(
     ui.replay_reveal = false;
 }
 
-fn date(summary: &Summary) -> String {
-    i64::try_from(summary.date)
+fn date(secs: u64) -> String {
+    i64::try_from(secs)
         .ok()
         .and_then(|secs| DateTime::from_timestamp(secs, 0))
         .map_or_else(
@@ -289,7 +289,7 @@ fn spawn_row(
         pick.with_children(|row| match &entry.summary {
             Ok(summary) => {
                 spawn_box(row, "replay-facts", |facts| {
-                    facts.spawn((Text::new(date(summary)), ClassList::new("bold")));
+                    facts.spawn((Text::new(date(entry.saved)), ClassList::new("bold")));
                     facts.spawn(Text::new(clock(summary.ticks, summary.tick_hz)));
                     facts.spawn((Text::new(result(summary)), ClassList::new("text-accent")));
                     if entry.truth.is_none() {
@@ -343,6 +343,7 @@ mod tests {
 
         let entry = ReplayEntry {
             match_id: 1,
+            saved: 0,
             truth: None,
             client: None,
             summary: Err(Error::NotAReplay),

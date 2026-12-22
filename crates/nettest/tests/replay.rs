@@ -33,7 +33,7 @@ intermission_secs = 1
 end_screen_secs = 6
 
 [round]
-secs = 6
+secs = 14
 respawn = "anytime"
 last_standing = false
 end_without_humans_secs = 2
@@ -81,6 +81,8 @@ fn a_client_gets_the_servers_replay_and_keeps_its_own_track() {
         .place_rider(&id, Vec2::new(-500.0, -300.0), Vec2::X);
     net.run_server_ticks(120);
 
+    // Long enough for a recording to be kept.
+    net.run_server_ticks(1_100);
     net.clients[1].disconnect();
     assert!(
         net.run_until(WAIT, |_| saved(&leaves).len() == 1),

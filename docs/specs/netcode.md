@@ -407,12 +407,17 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
   server MUST send its replay file of that match to every client admitted at
   that moment.
 - **FILE-3** Sending a replay file MUST NOT delay turns, turn answers or state
-  updates, and the next match MUST NOT wait for it.
+  updates, and the next match MUST NOT wait for it. The server MUST limit the
+  rate of all its file transfers together.
 - **FILE-4** The memory a server holds to send replay files to one link MUST be
-  bounded, and a link that closes mid-transfer MUST free it.
+  bounded, and a link that closes mid-transfer, or that acknowledges nothing
+  for 30 seconds, MUST free it.
 - **FILE-5** A client MUST treat a received replay file as untrusted: it MUST
   bound its size and MUST NOT save it unless the whole file reads as that
   match's replay.
+- **FILE-6** A client MUST take a replay file only for a match it has recorded
+  for at least 10 seconds on this connection, and only once per match. Checking
+  it MUST NOT stall a frame.
 
 ### Messages between players
 

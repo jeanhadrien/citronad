@@ -48,7 +48,7 @@
 //! [replay]                    # optional table, every key optional
 //! enabled = true              # record matches and send each file to the
 //!                             # clients after it
-//! send_kb_per_sec = 256       # how fast it leaves for one client
+//! send_kb_per_sec = 256       # how fast files leave, all clients together
 //! ```
 //!
 //! Every key is required unless marked optional. An invalid file stops the
@@ -127,7 +127,7 @@ pub struct Session {
 #[serde(default, deny_unknown_fields)]
 pub struct Replay {
     pub enabled: bool,
-    /// How fast a finished file leaves for one client.
+    /// How fast finished files leave, for all clients together.
     pub send_kb_per_sec: u32,
 }
 

@@ -179,6 +179,8 @@ impl TruthRecorder {
     }
 
     fn close(&mut self) {
+        // A verdict of the last tick belongs to this match or to none.
+        self.turns.clear();
         let Some(recording) = self.recording.take() else {
             return;
         };
