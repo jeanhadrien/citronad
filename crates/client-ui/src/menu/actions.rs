@@ -16,6 +16,7 @@ use tracing::warn;
 
 use super::host_configs::{HostConfigStore, PendingReplace};
 use super::host_import::HostImport;
+use super::replays;
 use super::state::{Ctx, HostMode, MenuUiState, Scroll, SettingsTab, UiAction, can_host};
 use crate::notice::{Alert, AlertButton, NoticeLevel, Notices};
 use crate::overlay::tutorial::TutorialState;
@@ -62,7 +63,9 @@ pub(super) fn apply_action(
         UiAction::None => {}
         UiAction::SwitchScreen(target) => {
             menu.screen = target;
-            if target == MenuScreen::Rooms {
+            if target == MenuScreen::Replays {
+                replays::refresh(ui, ctx.replays.as_deref());
+            } else if target == MenuScreen::Rooms {
                 ctx.browser.request_refresh(&ctx.config);
             } else if target == MenuScreen::Leaderboard {
                 ctx.standing.refresh(&ctx.config, &ctx.accounts);
@@ -139,6 +142,15 @@ pub(super) fn apply_action(
             }
         }
         UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
+        UiAction::PlayReplay(index) => {
+            if idle {
+                menu.block_this_frame = true;
+                replays::play(ui, ctx.replays.as_deref(), index, commands);
+            }
+        }
+        UiAction::AskDeleteReplay(index) => {
+            replays::ask_delete(ui, ctx.notices.as_deref_mut(), index);
+        }
         UiAction::SetHostMode(mode) => {
             if mode == HostMode::Online || can_host() {
                 ui.host_mode = mode;

@@ -166,6 +166,15 @@ impl Sfx {
         }
     }
 
+    /// The menu's own sounds, not the game's.
+    pub fn is_menu(self) -> bool {
+        use Sfx::*;
+        matches!(
+            self,
+            UiMove | UiConfirm | UiBack | UiToggle | UiError | MenuOpen | MenuClose
+        )
+    }
+
     /// Stingers that wait for the next beat of the music. GO and the final
     /// round land on the round start; the riser is timed to end on it.
     pub fn on_beat(self) -> bool {

@@ -10,7 +10,7 @@ use super::rider::{self, BrakeLight, RiderMeshes};
 use super::smooth::Rendered;
 use super::trail::{self, TrailMaterial, TrailParams};
 use super::{trail_head, wall};
-use client_core::play::RiderPlayers;
+use client_core::play::{ReplayView, RiderPlayers};
 use client_core::team::RiderColors;
 use client_core::theme::Theme;
 
@@ -212,7 +212,9 @@ pub fn sync_trails(
         &Mesh3d,
         &MeshMaterial3d<TrailMaterial>,
     )>,
+    replay: Option<Res<ReplayView>>,
 ) {
+    let jumped = replay.is_some_and(|replay| replay.jumped);
     let poises: bevy::platform::collections::HashMap<Entity, Poise> =
         bodies.iter().map(|b| (b.rider, b.poise)).collect();
     let mut by_rider = bevy::platform::collections::HashMap::new();
@@ -229,12 +231,13 @@ pub fn sync_trails(
         let (mesh, material, amount) = match by_rider.remove(&rider) {
             Some((entity, mesh, material)) => {
                 let amount = trails.get_mut(entity).map_or(0.0, |(_, mut trail, ..)| {
-                    trail.amount = settled(
-                        trail.amount,
-                        life.alive,
-                        time.delta_secs(),
-                        look.trail_death_settle_secs,
-                    );
+                    // A jump shows the state: nothing settles into it.
+                    let secs = if jumped {
+                        0.0
+                    } else {
+                        look.trail_death_settle_secs
+                    };
+                    trail.amount = settled(trail.amount, life.alive, time.delta_secs(), secs);
                     trail.amount
                 });
                 (mesh, material, amount)
@@ -317,7 +320,9 @@ pub fn sync_riders(
         &mut Visibility,
     )>,
     mut lamps: Query<(&mut Transform, &mut Visibility), (With<BrakeLamp>, Without<RiderBody>)>,
+    replay: Option<Res<ReplayView>>,
 ) {
+    let jumped = replay.is_some_and(|replay| replay.jumped);
     let mut by_rider = bevy::platform::collections::HashMap::new();
     for (entity, body, ..) in &bodies {
         by_rider.insert(body.rider, entity);
@@ -346,7 +351,7 @@ pub fn sync_riders(
         let pose_of = |poise: &mut Poise| {
             if life.alive {
                 // Placed and not moved yet (a countdown): no turn to sweep or lean into.
-                if rendered.trail.iter().all(|&p| p == rendered.head) {
+                if jumped || rendered.trail.iter().all(|&p| p == rendered.head) {
                     poise.reset();
                 }
                 poise.step(rendered.head, heading, time.delta_secs(), &look);

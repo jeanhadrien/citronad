@@ -116,6 +116,9 @@ fn main() {
     if let Some(auto) = connection::AutoConnect::from_env() {
         app.insert_resource(auto);
     }
+    // Opt-in dev helper: open a replay file at start (`CITRONAD_OPEN_REPLAY`).
+    #[cfg(not(target_family = "wasm"))]
+    app.add_systems(Startup, open_replay_from_env);
     // A quit requested this frame must be seen before auto-connect can start a
     // new session.
     app.add_systems(Update, connection::auto_connect);
@@ -189,6 +192,7 @@ fn main() {
     ui::add_death(&mut app);
     ui::add_sight(&mut app);
     ui::add_name_tags(&mut app);
+    ui::add_replay_hud(&mut app);
     chat::add_chat(&mut app);
     menu::add_menu(&mut app);
     ui::add_notices(&mut app);
@@ -320,6 +324,22 @@ fn use_single_threaded_schedules(app: &mut App) {
             schedule.set_executor(SingleThreadedExecutor::new());
         }
     }
+}
+
+/// `CITRONAD_OPEN_REPLAY=<file>`: show that replay once the app is up.
+#[cfg(not(target_family = "wasm"))]
+fn open_replay_from_env(mut commands: Commands) {
+    let Some(path) = std::env::var_os("CITRONAD_OPEN_REPLAY") else {
+        return;
+    };
+    commands.queue(move |world: &mut World| {
+        let opened = client_core::replays::ReplayStore::open(path.as_ref())
+            .map_err(|e| e.to_string())
+            .and_then(|replay| citronad_client::viewer::open(world, replay));
+        if let Err(error) = opened {
+            warn!(%error, "CITRONAD_OPEN_REPLAY not opened");
+        }
+    });
 }
 
 /// Window close button: leave the server cleanly, then exit.

@@ -23,7 +23,9 @@ use shared::{Arena, Footing, SimParams, Soldier, SoldierState};
 
 use super::fx::{Fx, FxSettings, WorldFxParams};
 use super::smooth::{RenderSet, TickLerp};
-use client_core::play::{FirstPerson, LocalSoldier, RenderedSoldier, RiderPlayers, ShotSeen};
+use client_core::play::{
+    FirstPerson, LocalSoldier, RenderedSoldier, ReplayView, RiderPlayers, ShotSeen,
+};
 use client_core::team::RiderColors;
 use client_core::theme::Theme;
 
@@ -90,7 +92,13 @@ pub fn add_soldiers(app: &mut App) {
     app.add_systems(Startup, build_meshes);
     app.add_systems(FixedPreUpdate, remember_tick_start);
     app.add_systems(FixedPostUpdate, record_tick);
-    app.add_systems(Update, update_soldiers.in_set(RenderSet::State));
+    app.add_systems(
+        Update,
+        // A replay writes `RenderedSoldier` itself.
+        update_soldiers
+            .in_set(RenderSet::State)
+            .run_if(not(resource_exists::<ReplayView>)),
+    );
     app.add_systems(
         Update,
         (
@@ -242,7 +250,9 @@ fn sync_soldiers(
     mut parts: Query<(&Part, &mut Transform), Without<SoldierBody>>,
     (mut fx, fx_settings, fx_params): (ResMut<Fx>, Res<FxSettings>, Res<WorldFxParams>),
     mut seen: Local<HashMap<Entity, bool>>,
+    replay: Option<Res<ReplayView>>,
 ) {
+    let hushed = ReplayView::hushed(replay.as_deref());
     let Some(meshes) = meshes else {
         return;
     };
@@ -254,7 +264,7 @@ fn sync_soldiers(
     for (soldier, rendered, state, mine) in &soldiers {
         let color = Color::srgb_u32(players.soldier_color(&colors, soldier));
         let was_alive = seen.insert(soldier, state.alive);
-        if was_alive == Some(true) && !state.alive && fx_settings.enabled {
+        if was_alive == Some(true) && !state.alive && fx_settings.enabled && !hushed {
             fx.derez(rendered.position, color, theme.fx_scale, &fx_params, radius);
         }
         let shown = state.alive && !(mine && view.active()) && rendered.position.is_finite();
@@ -368,7 +378,11 @@ fn collect_tracers(
     look: Res<SoldierLookParams>,
     mut shots: MessageReader<ShotSeen>,
     mut tracers: ResMut<Tracers>,
+    replay: Option<Res<ReplayView>>,
 ) {
+    if replay.is_some_and(|replay| replay.jumped) {
+        tracers.0.clear();
+    }
     for ShotSeen(shot) in shots.read() {
         tracers.push(
             Tracer {

@@ -172,6 +172,29 @@ pub enum PlayMode {
     Online,
     /// The `game` crate runs in this world (`local`); [`LocalKind`] says which.
     Local,
+    /// A saved replay writes the world (`client_session::viewer`); [`ReplayView`]
+    /// is present.
+    Replay,
+}
+
+/// What the rest of the client reads of the open replay. Present exactly while
+/// one is open (`client_session::viewer` inserts, writes and removes it).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReplayView {
+    /// The rider the camera follows.
+    pub follow: Option<Entity>,
+    /// The playhead moved by a seek or a step this frame: draw the new state
+    /// as it is, with no easing and no one-off effect.
+    pub jumped: bool,
+    /// Paused, or not at normal speed: gameplay sounds stay silent.
+    pub quiet: bool,
+}
+
+impl ReplayView {
+    /// Gameplay one-offs (sounds, bursts) are dropped this frame.
+    pub fn hushed(view: Option<&Self>) -> bool {
+        view.is_some_and(|view| view.jumped || view.quiet)
+    }
 }
 
 /// Which local game runs. Present exactly while one does (`local::start_*`
@@ -182,8 +205,8 @@ pub enum LocalKind {
     Practice,
 }
 
-/// Whether a game is on screen: a local game, or an online session that is
-/// `Playing` ([`GameView::live`]). The menu closes on entering `Game` and opens
+/// Whether a game is on screen: a local game, a replay, or an online session
+/// that is `Playing` ([`GameView::live`]). The menu closes on entering `Game` and opens
 /// on leaving it; other systems may hang their own `OnEnter`/`OnExit` on it.
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum OnScreen {
@@ -197,10 +220,12 @@ pub enum OnScreen {
 pub fn follow_game(
     session: Res<SessionSnapshot>,
     local: Option<Res<LocalKind>>,
+    replay: Option<Res<ReplayView>>,
     shown: Res<State<OnScreen>>,
     mut next: ResMut<NextState<OnScreen>>,
 ) {
-    let wanted = if local.is_some() || session.phase == ConnectionPhase::Playing {
+    let playing = session.phase == ConnectionPhase::Playing;
+    let wanted = if local.is_some() || replay.is_some() || playing {
         OnScreen::Game
     } else {
         OnScreen::Nothing
@@ -211,14 +236,16 @@ pub fn follow_game(
 }
 
 /// Keep [`PlayMode`] at `Online` while a session exists and `Idle` otherwise.
-/// A local game (`LocalKind` present) owns the state: only `local` writes it.
+/// A local game (`LocalKind` present) or a replay (`ReplayView`) owns the
+/// state: only their modules write it.
 pub fn follow_session(
     session: Res<SessionSnapshot>,
     local: Option<Res<LocalKind>>,
+    replay: Option<Res<ReplayView>>,
     mode: Res<State<PlayMode>>,
     mut next: ResMut<NextState<PlayMode>>,
 ) {
-    if local.is_some() {
+    if local.is_some() || replay.is_some() {
         return;
     }
     let wanted = if session.phase == ConnectionPhase::Offline {
@@ -256,13 +283,19 @@ pub struct GameView<'w> {
     session: Res<'w, SessionSnapshot>,
     mode: Option<Res<'w, State<PlayMode>>>,
     time: Option<Res<'w, Time<Virtual>>>,
+    replay: Option<Res<'w, ReplayView>>,
 }
 
 impl GameView<'_> {
-    /// A game is being played and shown: a local game, or an online session
-    /// that is `Playing`.
+    /// A game is shown: a local game, a replay, or an online session that is
+    /// `Playing`.
     pub fn live(&self) -> bool {
-        self.local() || self.session.phase == ConnectionPhase::Playing
+        self.local() || self.replaying() || self.session.phase == ConnectionPhase::Playing
+    }
+
+    /// A replay is on screen: nothing is being played.
+    pub fn replaying(&self) -> bool {
+        self.replay.is_some()
     }
 
     /// The game on screen runs in this client (tutorial, practice).
@@ -272,10 +305,11 @@ impl GameView<'_> {
             .is_some_and(|mode| *mode.get() == PlayMode::Local)
     }
 
-    /// A local game whose clock is stopped (the menu is open). Online play
-    /// never pauses.
+    /// A local game whose clock is stopped (the menu is open), or a replay
+    /// that does not run at normal speed. Online play never pauses.
     pub fn paused(&self) -> bool {
-        self.local() && self.time.as_ref().is_some_and(|time| time.is_paused())
+        self.replay.as_ref().is_some_and(|replay| replay.quiet)
+            || (self.local() && self.time.as_ref().is_some_and(|time| time.is_paused()))
     }
 }
 
@@ -404,6 +438,8 @@ pub enum MenuScreen {
     Host,
     /// Ranked standings.
     Leaderboard,
+    /// The saved replays.
+    Replays,
 }
 
 #[derive(Resource)]
@@ -444,7 +480,8 @@ impl MenuState {
             | MenuScreen::Look
             | MenuScreen::Rooms
             | MenuScreen::Host
-            | MenuScreen::Leaderboard => {
+            | MenuScreen::Leaderboard
+            | MenuScreen::Replays => {
                 self.screen = MenuScreen::Main;
             }
             MenuScreen::Main => self.open = !playing,

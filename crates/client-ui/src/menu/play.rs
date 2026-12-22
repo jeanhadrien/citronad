@@ -20,7 +20,9 @@ pub(super) fn spawn_live_pause_dock(
     ctx: &Ctx,
     fonts: &UiFonts,
 ) {
-    let mode_label = if activity.local.is_some() {
+    let mode_label = if activity.replay {
+        "REPLAY PAUSED  ·  PRESS ESC TO RETURN"
+    } else if activity.local.is_some() {
         "LOCAL MATCH PAUSED  ·  PRESS ESC TO RETURN"
     } else {
         "ONLINE MATCH LIVE  ·  PRESS ESC TO RETURN"
@@ -113,6 +115,21 @@ pub(super) fn spawn_play_tab(
                     fonts,
                 );
             });
+
+            // Shown dimmed while it cannot act (NAV-1).
+            let watch = idle && ctx.replays.is_some();
+            spawn_box(col, "card", |card| {
+                spawn_card_header(card, Icon::Play, "REPLAYS", "SAVED", fonts);
+                action_btn(
+                    card,
+                    Icon::Play,
+                    "WATCH REPLAYS",
+                    if watch { "btn" } else { "btn disabled" },
+                    UiAction::SwitchScreen(MenuScreen::Replays),
+                    watch,
+                    fonts,
+                );
+            });
         });
 
         // Column 2: Solo Practice
@@ -198,6 +215,7 @@ fn spawn_leave_btn(parent: &mut ChildSpawnerCommands, activity: Activity, fonts:
     let label = match action {
         Some(UiAction::LeaveQueue) => "LEAVE QUEUE",
         Some(UiAction::CancelConnect) => "CANCEL CONNECTION",
+        Some(UiAction::LeaveLocal) if activity.replay => "CLOSE REPLAY",
         Some(UiAction::LeaveLocal | UiAction::Disconnect) => "LEAVE MATCH",
         _ => "LEAVE",
     };

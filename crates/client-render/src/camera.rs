@@ -11,7 +11,7 @@ use shared::{Arena, Life, Pose, Rider, SimParams, SpeedMult};
 
 use super::smooth::{OwnRider, Rendered};
 use super::spectate::Spectator;
-use client_core::play::{FirstPerson, LocalSoldier, RenderedSoldier};
+use client_core::play::{FirstPerson, LocalSoldier, RenderedSoldier, ReplayView};
 use client_core::ui::UiCamera;
 
 /// World units visible vertically at the focus point at low speed (`SPEED_MIN`).
@@ -265,6 +265,8 @@ pub struct Follow {
     speed_glide_from: f32,
     /// Share of the glide still to go, from 1 down to 0.
     glide_left: f32,
+    /// The followed rider was dead last frame.
+    was_dead: bool,
 }
 
 impl Follow {
@@ -438,7 +440,12 @@ pub fn follow_player(
     riders: Query<Followable, With<Rider>>,
     mut camera: Query<&mut Transform, (With<Camera3d>, Without<UiCamera>)>,
     mut follow: Local<Follow>,
+    replay: Option<Res<ReplayView>>,
 ) {
+    let jumped = replay.as_ref().is_some_and(|replay| replay.jumped);
+    if jumped {
+        *follow = Follow::default();
+    }
     let shown = focus.0;
     let own = riders.iter().find(|(.., own)| own.is_some());
     let watched = spectator
@@ -446,10 +453,19 @@ pub fn follow_player(
         .and_then(|target| riders.get(target).ok());
     let dt = time.delta_secs();
 
+    // A replay chooses who is followed, alive or dead.
+    let chosen = match replay.as_deref() {
+        Some(replay) => match replay.follow.and_then(|rider| riders.get(rider).ok()) {
+            Some(rider) => Some(rider),
+            // Gone from the match: the view stays where it is.
+            None => return,
+        },
+        None => watched.or(own),
+    };
     // Where to turn the view; `None` holds it as it is.
     let mut forward = None;
     let (at, view_height, pitch_deg) =
-        if let Some((entity, rendered, pose, speed, life, own)) = watched.or(own) {
+        if let Some((entity, rendered, pose, speed, life, own)) = chosen {
             if !rendered.is_finite() {
                 return;
             }
@@ -479,9 +495,13 @@ pub fn follow_player(
                 vel: pose.heading * speed.0 * base_speed,
                 speed: world_speed,
             };
+            // In a replay the followed rider has no `OwnRider`: its respawn is
+            // the one that glides.
+            let placed = replay.is_some() && follow.was_dead && life.alive;
+            follow.was_dead = !life.alive;
             match follow.focus.replace(entity) {
                 None => follow.snap(chase, &params),
-                Some(last) if last != entity || own.is_some_and(OwnRider::teleported) => {
+                Some(last) if last != entity || placed || own.is_some_and(OwnRider::teleported) => {
                     follow.glide(shown, chase, &params);
                 }
                 Some(_) => follow.step(chase, dt, &params),
@@ -501,11 +521,16 @@ pub fn follow_player(
         Some(0.0)
     };
     if let Some(goal) = goal {
+        let smooth = if jumped {
+            0.0
+        } else {
+            params.rotate_smooth_secs
+        };
         let rolled = approach_angle(
             angle.0,
             goal,
             dt,
-            params.rotate_smooth_secs,
+            smooth,
             params.rotate_max_deg_per_sec.to_radians(),
         );
         if rolled != angle.0 {

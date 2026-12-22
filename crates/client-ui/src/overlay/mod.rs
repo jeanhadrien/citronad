@@ -7,6 +7,7 @@ pub mod chat;
 pub mod death;
 pub mod hud;
 pub mod nametags;
+pub mod replay;
 pub mod round;
 pub mod scoreboard;
 pub mod sight;

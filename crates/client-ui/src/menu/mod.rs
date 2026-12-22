@@ -17,6 +17,7 @@ pub mod host_configs;
 mod host_import;
 mod input;
 mod play;
+mod replays;
 mod rider;
 mod rooms;
 mod settings;
@@ -40,6 +41,7 @@ use crate::widgets::{spawn_box, spawn_button, spawn_icon_button};
 pub use fields::FieldFocus;
 use host_configs::{HostConfigStore, HostRoomsDir};
 pub use input::menu_controls;
+pub(crate) use replays::clock;
 pub use state::MenuUiState;
 use state::{Ctx, MenuButtonAction, Scroll, TOP_TABS, UiAction, can_quit, state_hash};
 
@@ -79,10 +81,12 @@ pub fn add_menu(app: &mut App) {
             input::blur_fields_under_alert,
             input::menu_keyboard_and_clicks,
             (host::resolve_host_discard, host_import::poll_import_dialog).run_if(menu_open),
+            replays::resolve_delete.run_if(menu_open),
             input::drag_sliders,
             input::scroll_menu,
             fields::push_fields.run_if(menu_open),
             rebuild_menu_ui,
+            replays::reveal_selected.run_if(menu_open),
         )
             .chain(),
     );
@@ -196,6 +200,9 @@ fn rebuild_menu_ui(
                             MenuScreen::Look => {
                                 rider::spawn_rider_tab(stage, &mut ui, &ctx, &fonts);
                             }
+                            MenuScreen::Replays => {
+                                replays::spawn_replays_screen(stage, activity, &ui, &fonts);
+                            }
                             MenuScreen::Settings | MenuScreen::Audio => {
                                 settings::spawn_settings_tab(stage, &ui, &ctx, &fonts);
                             }
@@ -208,7 +215,9 @@ fn rebuild_menu_ui(
             }
 
             spawn_box(scrim, "footer-hints", |foot| {
-                let hint = if in_game {
+                let hint = if activity.replay {
+                    "[Esc] Return to Replay   [Q/E] Switch Tab"
+                } else if in_game {
                     "[Esc] Return to Game   [Q/E] Switch Tab"
                 } else {
                     "[Q/E] Switch Tab   [Esc] Back"

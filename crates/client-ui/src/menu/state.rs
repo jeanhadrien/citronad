@@ -7,7 +7,10 @@ use bevy::color::Hsva;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use client_core::look::Look;
-use client_core::play::{HostCommand, HostView, LocalKind, MenuScreen, MenuState, UiSound};
+use client_core::play::{
+    HostCommand, HostView, LocalKind, MenuScreen, MenuState, ReplayView, UiSound,
+};
+use client_core::replays::{ReplayEntry, ReplayStore};
 use client_core::settings::{
     AudioSettings, CameraSettings, Fader, FxSettings, KeyAction, OverlayLevel, PlayerName,
     RebindState, TurnBindings, key_label,
@@ -32,23 +35,25 @@ pub(super) struct Activity {
     pub phase: ConnectionPhase,
     pub local: Option<LocalKind>,
     pub queued: bool,
+    /// A replay is open.
+    pub replay: bool,
 }
 
 impl Activity {
     pub fn game(self) -> bool {
-        self.local.is_some() || self.phase == ConnectionPhase::Playing
+        self.local.is_some() || self.replay || self.phase == ConnectionPhase::Playing
     }
 
     pub fn idle(self) -> bool {
-        self.phase == ConnectionPhase::Offline && self.local.is_none() && !self.queued
+        self.can_play_local() && !self.queued
     }
 
     pub fn can_play_local(self) -> bool {
-        self.phase == ConnectionPhase::Offline && self.local.is_none()
+        self.phase == ConnectionPhase::Offline && self.local.is_none() && !self.replay
     }
 
     pub fn leave(self) -> Option<UiAction> {
-        if self.local.is_some() {
+        if self.local.is_some() || self.replay {
             return Some(UiAction::LeaveLocal);
         }
         match self.phase {
@@ -160,6 +165,13 @@ pub struct MenuUiState {
     /// The text field that had the keyboard when the tree was last rebuilt:
     /// its replacement takes it back.
     pub(super) restore_focus: Option<TextField>,
+    /// The REPLAYS screen's list, read when the screen opens.
+    pub(super) replays: Vec<ReplayEntry>,
+    pub(super) replay_selected: usize,
+    /// Why the last replay would not open.
+    pub(super) replay_error: Option<String>,
+    /// The selection moved by key: scroll it into view.
+    pub(super) replay_reveal: bool,
     pub(super) hsv: Option<Hsva>,
     pub(super) active_slider: Option<SliderTarget>,
     pub(super) last_hash: Option<u64>,
@@ -210,6 +222,9 @@ pub(super) enum UiAction {
     ConnectRoom(Endpoint),
     ConnectRanked(Endpoint, String),
     RefreshBoard,
+    // Replays
+    PlayReplay(usize),
+    AskDeleteReplay(usize),
     // Host tab
     SetHostMode(HostMode),
     ToggleHostDropdown,
@@ -246,6 +261,7 @@ impl UiAction {
         match self {
             Self::None => None,
             Self::SwitchScreen(_)
+            | Self::AskDeleteReplay(_)
             | Self::SwitchSettingsTab(_)
             | Self::SelectPracticeMode(_)
             | Self::SelectRoom(_)
@@ -303,6 +319,8 @@ pub(super) struct Ctx<'w> {
     pub rate: Option<Res<'w, shared::TickRate>>,
     pub tutorial: Res<'w, TutorialState>,
     pub notices: Option<ResMut<'w, Notices>>,
+    pub replays: Option<Res<'w, ReplayStore>>,
+    pub replay_view: Option<Res<'w, ReplayView>>,
 }
 
 impl Ctx<'_> {
@@ -311,6 +329,7 @@ impl Ctx<'_> {
             phase: self.session.phase(),
             local: self.local.as_deref().copied(),
             queued: self.ranked.busy(),
+            replay: self.replay_view.is_some(),
         }
     }
 
@@ -378,6 +397,13 @@ pub(super) fn state_hash(
     (act.phase as u8).hash(&mut h);
     act.local.map(|l| l as u8).hash(&mut h);
     act.queued.hash(&mut h);
+    act.replay.hash(&mut h);
+    ctx.replays.is_some().hash(&mut h);
+    ui.replay_selected.hash(&mut h);
+    ui.replay_error.hash(&mut h);
+    for entry in &ui.replays {
+        entry.match_id.hash(&mut h);
+    }
     ctx.session.status.hash(&mut h);
     ctx.look.color.hash(&mut h);
     (ctx.look.shape as u8).hash(&mut h);
@@ -477,9 +503,23 @@ mod tests {
             phase: ConnectionPhase::Offline,
             local: None,
             queued: true,
+            replay: false,
         };
         assert!(!a.idle());
         assert!(a.can_play_local());
         assert!(matches!(a.leave(), Some(UiAction::LeaveQueue)));
+    }
+
+    #[test]
+    fn an_open_replay_is_a_game_that_the_leave_entry_closes() {
+        let a = Activity {
+            phase: ConnectionPhase::Offline,
+            local: None,
+            queued: false,
+            replay: true,
+        };
+        assert!(a.game());
+        assert!(!a.idle() && !a.can_play_local());
+        assert!(matches!(a.leave(), Some(UiAction::LeaveLocal)));
     }
 }

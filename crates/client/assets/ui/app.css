@@ -1064,6 +1064,131 @@
   font-family: "JetBrains Mono Bold";
 }
 
+/* ── Replays: menu list and viewer controls ─────────────────────────────── */
+
+.replay-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.replay-row {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  border-color: var(--border-subtle);
+}
+
+.replay-facts {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 2px;
+}
+
+/* Under the status badge (muted, simulated network). */
+.replay-head {
+  position: absolute;
+  left: 16px;
+  top: 40px;
+}
+
+.replay-title {
+  padding: 4px 10px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+}
+
+.replay-top-right {
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  padding: 4px 10px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.replay-panel {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  background-color: var(--surface-panel);
+  border: 1px solid var(--border-strong);
+}
+
+.replay-card {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 4px;
+}
+
+.replay-key {
+  padding: 1px 8px;
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-muted);
+}
+
+.replay-key.lit {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.replay-track {
+  position: relative;
+  height: 40px;
+  margin: 0 6px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.replay-round {
+  top: 0;
+  height: 100%;
+  padding: 1px 4px;
+  overflow: clip;
+  background-color: var(--surface-elevated);
+  border-left: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border-strong);
+}
+
+.replay-death {
+  bottom: 1px;
+  margin-left: -4px;
+}
+
+.replay-playhead {
+  top: -3px;
+  width: 3px;
+  height: 44px;
+  margin-left: -1px;
+  background-color: var(--accent);
+}
+
+.replay-status {
+  color: var(--ink-primary);
+}
+
+.chat-box.over-replay {
+  bottom: 190px;
+}
+
 /* ── Global Notices: Alert Modal & Toast Stack ────────────────────────────── */
 
 .alert-scrim {

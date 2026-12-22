@@ -174,11 +174,12 @@ pub fn chat_controls(
     mut senders: Query<&mut MessageSender<ChatSend>, (With<Client>, With<Connected>)>,
 ) {
     chat.swallow_this_frame = false;
-    // No chat in a local game: Enter does nothing (nobody to talk to).
-    if !view.live() || view.local() || menu.open {
+    // No chat in a local game or a replay: nobody to talk to.
+    let alone = view.local() || view.replaying();
+    if !view.live() || alone || menu.open {
         chat.close();
-        // (A local game has no session: its kill feed stays.)
-        if !view.local()
+        // (Neither has a session: their kill feed stays.)
+        if !alone
             && matches!(
                 session.phase(),
                 ConnectionPhase::Offline | ConnectionPhase::Connecting

@@ -14,7 +14,7 @@ pub use client_lobby::{account, browser, local_scan, telemetry};
 pub use client_render as render;
 pub use client_session::{
     add_input_and_prediction, add_network, attach_local_input, connection, input, local, look,
-    set_tick_rate, sim, stats,
+    set_tick_rate, sim, stats, viewer,
 };
 pub use client_ui as ui;
 pub use client_ui::{chat, menu, tutorial};
@@ -44,6 +44,7 @@ pub fn add_client_workbench(app: &mut App) {
     Workbench::expose::<chat::ChatParams>(app);
     Workbench::expose::<ui::hud::HudParams>(app);
     Workbench::expose::<play::PlayThresholds>(app);
+    Workbench::expose::<client_session::viewer::ViewerParams>(app);
     Workbench::expose::<render::camera::CameraParams>(app);
     Workbench::expose::<render::soldier::SoldierLookParams>(app);
     Workbench::expose::<input::AimParams>(app);

@@ -123,7 +123,12 @@ fn draw_chat(
         root.spawn((
             ChatRoot,
             Node::default(),
-            ClassList::new("chat-box"),
+            // The viewer's controls sit under the kill feed.
+            ClassList::new(if view.replaying() {
+                "chat-box over-replay"
+            } else {
+                "chat-box"
+            }),
             Pickable::IGNORE,
         ))
         .with_children(|box_node| {

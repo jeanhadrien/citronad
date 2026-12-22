@@ -11,7 +11,7 @@ use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
 use client_core::look::Look;
-use client_core::play::{ChatState, GameView, LookPreviewViewport, MenuState, UiSound};
+use client_core::play::{ChatState, GameView, LookPreviewViewport, MenuScreen, MenuState, UiSound};
 use client_core::settings::{AudioSettings, RebindState};
 use client_session::connection::AutoConnect;
 use client_session::input::PendingInput;
@@ -19,6 +19,7 @@ use client_session::input::PendingInput;
 use super::actions::apply_action;
 use super::fields::{FieldFocus, TextField};
 use super::host_import::HostImport;
+use super::replays;
 use super::rider::{pack_hsv, sync_hsv};
 use super::state::{
     Ctx, LookPreviewSlot, MenuButtonAction, MenuSlider, MenuUiState, Scroll, SliderTarget,
@@ -191,6 +192,22 @@ pub(super) fn menu_keyboard_and_clicks(
             fields.blur();
         }
     } else if !egui_keys {
+        // The replay list's own keys (Up, Down, Enter, Delete).
+        if menu.screen == MenuScreen::Replays
+            && let Some(action) = replays::key_action(&mut ui, &keys)
+        {
+            apply_action(
+                action,
+                &mut ctx,
+                &mut menu,
+                &mut ui,
+                &mut import,
+                &mut commands,
+                &mut sounds,
+                auto.as_deref_mut(),
+                now,
+            );
+        }
         // 3. Global tab navigation (`Q` / `E`) when not editing text.
         let tabs = TOP_TABS;
         if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
@@ -423,7 +440,7 @@ mod tests {
         FocusedInput, InputDispatchPlugin, InputFocus, InputFocusPlugin, InputFocusSystems,
     };
     use bevy::window::PrimaryWindow;
-    use client_core::play::{MenuScreen, SessionSnapshot};
+    use client_core::play::SessionSnapshot;
 
     use super::super::fields::on_field_escape;
     use super::*;

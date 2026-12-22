@@ -11,6 +11,7 @@ use bevy_seedling::firewheel::dsp::distance_attenuation::{
 };
 use bevy_seedling::prelude::*;
 use bevy_seedling::sample::SampleQueueLifetime;
+use client_core::play::ReplayView;
 
 use super::bank::{Bank, Change, Sounds, Spatial};
 use super::cue::{Cue, Sfx};
@@ -36,7 +37,10 @@ pub(super) fn play_cues(
     playing: Query<(Entity, &Playing)>,
     mut turns: Local<HashMap<Sfx, (f64, usize)>>,
     mut commands: Commands,
+    replay: Option<Res<ReplayView>>,
 ) {
+    // A scrubbed or paused replay keeps the menu's own sounds only.
+    let hushed = ReplayView::hushed(replay.as_deref());
     let now = time.elapsed_secs_f64();
     for cue in cues.read() {
         let (sfx, at, pitch) = match *cue {
@@ -51,6 +55,9 @@ pub(super) fn play_cues(
                 continue;
             }
         };
+        if hushed && !sfx.is_menu() {
+            continue;
+        }
         let event = bank.event.get(sfx);
         if event.files.is_empty() {
             continue;

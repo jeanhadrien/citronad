@@ -223,13 +223,15 @@ pub fn add_smoothing(app: &mut App) {
     // Others: interpolated from the replicated history online, stepped
     // between ticks in a local game.
     let local = in_state(PlayMode::Local);
+    // A replay writes `Rendered` itself (`client_session::viewer`).
+    let replay = in_state(PlayMode::Replay);
     app.add_systems(
         Update,
         (
             update_own_riders,
             update_other_riders
                 .after(InterpolationSystems::Interpolate)
-                .run_if(not(local.clone())),
+                .run_if(not(local.clone().or_else(replay))),
             update_stepped_riders.run_if(local),
         )
             .in_set(RenderSet::State),

@@ -35,6 +35,9 @@ webbrowser = "1"
 serde.workspace = true
 serde_json = "1"
 tracing.workspace = true
+# Local date of a saved replay.
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
+citronad-replay = { path = "../replay" }
 
 [dev-dependencies]
 lightyear = { workspace = true }

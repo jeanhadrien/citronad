@@ -18,7 +18,7 @@ use shared::{Grinding, Life, Pose, Rider, SpeedMult};
 
 use super::player::RiderLookParams;
 use super::smooth::{RenderSet, Rendered};
-use client_core::play::{PlayThresholds, RiderPlayers};
+use client_core::play::{PlayThresholds, ReplayView, RiderPlayers};
 use client_core::team::RiderColors;
 use client_core::theme::Theme;
 
@@ -227,7 +227,13 @@ fn emit_fx(
     (colors, players): (RiderColors, RiderPlayers),
     riders: Query<(Entity, &Rendered, &Pose, &Life, &Grinding, &SpeedMult), With<Rider>>,
     mut fx: ResMut<Fx>,
+    replay: Option<Res<ReplayView>>,
 ) {
+    let jumped = replay.is_some_and(|replay| replay.jumped);
+    if jumped {
+        fx.particles.clear();
+        fx.seen.clear();
+    }
     if fx.max_particles != params.max_particles {
         fx.max_particles = params.max_particles;
         fx.particles.truncate(params.max_particles);
@@ -236,7 +242,8 @@ fn emit_fx(
     let dt = time.delta_secs().min(params.max_step_secs);
     for (entity, rendered, pose, life, grinding, speed) in &riders {
         let was_alive = fx.seen.insert(entity, life.alive);
-        if !settings.enabled {
+        // After a jump the lives are only noted: nothing happened here.
+        if !settings.enabled || jumped {
             continue;
         }
         if !rendered.is_finite() {

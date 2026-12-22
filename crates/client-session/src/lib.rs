@@ -14,6 +14,7 @@ pub mod look;
 mod replay;
 pub mod sim;
 pub mod stats;
+pub mod viewer;
 
 use bevy::prelude::*;
 use client_core::play;
@@ -160,6 +161,7 @@ pub fn add_input_and_prediction(app: &mut App) {
     // lightyear's WriteClientInputs → BufferClientInputs chains), so ActionState
     // is already populated for this tick.
     replay::add_replay(app);
+    viewer::add_viewer(app);
     app.insert_resource(shared::SimulationRole::Client);
     // In `GameSet::Simulate`, outside `GameRules`: it predicts online and
     // steps every rider in a local game (`local::start_*` sets the role).
@@ -173,7 +175,9 @@ pub fn add_input_and_prediction(app: &mut App) {
             shared::simulate_soldiers.after(shared::simulate_riders),
         )
             .in_set(game::GameSet::Simulate)
-            .run_if(prediction_running),
+            .run_if(prediction_running)
+            // A replay writes the world: nothing is simulated over it.
+            .run_if(not(resource_exists::<play::ReplayView>)),
     );
 }
 
