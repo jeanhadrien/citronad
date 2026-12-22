@@ -98,7 +98,7 @@ and browser hosting ([web.md](../to_handle/web.md)).
 - **REC-3** Recording a match MUST NOT change any simulation state or outcome
   of the match.
 - **REC-4** When saving a new unpinned replay causes the number of unpinned
-  replays in the replay library to exceed the unpinned replay limit, the app
+  replays in the replay library to exceed the unpinned replay limit (50), the app
   MUST delete the least recently saved unpinned replay first until the count
   is within the limit.
 - **REC-5** During automatic pruning, the app MUST NOT delete a pinned replay.
@@ -109,14 +109,35 @@ and browser hosting ([web.md](../to_handle/web.md)).
 - **REC-8** While viewing the replay library, the viewer MUST be able to delete
   any stored replay.
 - **REC-9** While viewing the replay library, the app MUST display each
-  replay's title, date, duration, rider list, and build compatibility status.
+  replay's title, date, duration, rider list, and format compatibility status.
 - **REC-10** While the replay library is empty, the app MUST display an empty
   state indicating that no replays are stored.
 - **REC-11** If a stored replay is corrupted or unreadable, then the app MUST
   mark it as unreadable in the replay library and prevent opening it.
-- **REC-12** If a stored replay has a build identity incompatible with the app,
-  then the app MUST mark it as incompatible in the replay library and prevent
-  opening it.
+- **REC-12** If a stored replay is in a file format the app cannot read, then
+  the app MUST mark it as incompatible in the replay library and prevent
+  opening it. A replay recorded by another build in a readable format MUST stay
+  watchable.
+- **REC-13** A recorded match MUST start when the match leaves its waiting
+  phase and MUST end two seconds into the match-over phase (or when that phase
+  ends, if sooner), or when the match falls back to waiting. Free riding while
+  the room waits is not recorded. A recording with no round played MUST NOT be
+  saved.
+- **REC-14** The replay of a match MUST hold two independent tracks, each
+  written by one side from what it saw alone: the **truth track**, written by
+  whoever runs the simulation (the server online, the app for a local
+  practice), and, for an online match, the **client track**, what that client
+  predicted, received and showed, for netcode debugging. Each is its own file;
+  both carry the match id, and the library MUST list them as one replay.
+- **REC-15** The app MUST play back the truth track. Without it (the player
+  left early, or the server records no replays), the app MUST play back the
+  client track, and the values it never received (another rider's rubber,
+  brake tank, turn cooldown and inputs) MUST read as unknown, never as a
+  default value. A player who leaves early does not receive the truth track.
+- **REC-16** A server setting MUST turn match recording and file sending off.
+  The official servers run with it off; local and hosted games run with it on.
+- **REC-17** A replay MUST NOT hold chat messages or network addresses.
+- **REC-18** A recording too long to keep whole MUST keep its newest part.
 
 ### Entering and leaving the replay viewer
 
@@ -285,7 +306,8 @@ and browser hosting ([web.md](../to_handle/web.md)).
 
 - **TAKE-1** While the replay viewer is open and a living target rider is
   selected, the viewer MUST be able to start a takeover at the current playhead
-  tick.
+  tick. A takeover MUST be available only for a replay recorded by the same
+  build identity as the app.
 - **TAKE-2** While no living target rider is selected, the takeover action MUST
   be unavailable.
 - **TAKE-3** When a takeover starts, the app MUST launch a playable local
@@ -307,9 +329,9 @@ and browser hosting ([web.md](../to_handle/web.md)).
   import a replay package into the replay library.
 - **SHARE-3** When exporting a replay package, the viewer MUST be able to
   choose whether to include viewer-created bookmarks and camera paths.
-- **SHARE-4** If an imported replay package is malformed or has an incompatible
-  build identity, then the app MUST reject the import and display the reason
-  (malformed package or incompatible build identity).
+- **SHARE-4** If an imported replay package is malformed or in a file format the
+  app cannot read, then the app MUST reject the import and display the reason
+  (malformed package or unreadable format).
 - **SHARE-5** While the replay viewer is open, the viewer MUST be able to set
   an in-point tick and a later out-point tick to define a clip.
 - **SHARE-6** While a clip is active and playback is running, when the playhead
@@ -320,11 +342,6 @@ and browser hosting ([web.md](../to_handle/web.md)).
 
 ## Open questions
 
-- **Recording source and fog anti-cheat:** In online matches with fog enabled,
-  should the server deliver full-arena replay data only after the match ends
-  (preventing live fog leaks, consistent with [netcode.md](netcode.md) `REP-2`),
-  or should clients only record what they observed? Touches `REC-1`, `REC-2`,
-  `VIEW-3`, and `OVL-5`.
 - **Takeover opponent behaviour:** During a takeover (`TAKE-3`), should other
   riders switch to bots immediately, replay their recorded inputs until they
   diverge, or let the viewer choose? Touches `TAKE-3`.
@@ -339,9 +356,6 @@ and browser hosting ([web.md](../to_handle/web.md)).
 - **In-engine video export:** Should offline video rendering (`SHARE-7`) be
   built into the desktop client, or left out in favour of clean-feed playback
   captured with external recorders? Touches `SHARE-7`.
-- **Cross-version replay compatibility:** Should incompatible older replays
-  remain unplayable (`REC-12`), or should the app retain historical simulation
-  compatibility? Touches `REC-12`.
 - **Menu and ranked queue integration:** Adding the replay library and replay
   viewer requires updating [menu.md](menu.md) (`OPEN-1`, `MAIN-*`, `SET-*`),
   including deciding whether a viewer can watch a replay while in the ranked

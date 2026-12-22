@@ -399,6 +399,21 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
   arena, the room settings and the match's status.
 - **JOIN-29** A late joiner MUST NOT need any change sent before it joined.
 
+### Replay files
+
+- **FILE-1** The server MUST give each recorded match ([replay.md](replay.md))
+  a match id and MUST send it to every admitted client with the match status.
+- **FILE-2** When a server records replays and a recorded match ends, the
+  server MUST send its replay file of that match to every client admitted at
+  that moment.
+- **FILE-3** Sending a replay file MUST NOT delay turns, turn answers or state
+  updates, and the next match MUST NOT wait for it.
+- **FILE-4** The memory a server holds to send replay files to one link MUST be
+  bounded, and a link that closes mid-transfer MUST free it.
+- **FILE-5** A client MUST treat a received replay file as untrusted: it MUST
+  bound its size and MUST NOT save it unless the whole file reads as that
+  match's replay.
+
 ### Messages between players
 
 - **MSG-1** The server MUST receive a client's chat lines in the order the

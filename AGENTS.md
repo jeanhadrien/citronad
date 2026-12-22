@@ -29,14 +29,15 @@ Each area has its own `AGENTS.md` (purpose, boundaries, map, tests). Read the
 one for the area you work in.
 
 - `crates/shared/` — rules of the game: the sim (120 Hz), spawn, match flow, wire protocol.
+- `crates/replay/` — replay files: format, writer, reader, truth recorder and playback into a world.
 - `crates/bots/` — the bot brain: one goal steers one planner; difficulty = budget, personality = weights; team rooms are coached.
 - `crates/scene/` — scenes, tutorial steps and a room's game tables, read from TOML.
 - `crates/game/` — the game as ECS systems for any runner (wasm-safe, no transport).
 - `crates/server/` — headless authoritative server: admission, turns, match, bots, lobby announce.
-- `crates/client-core/` — shared client foundation: `platform`, `theme`, `settings`, `play`, `look`, `ui` (minimal Bevy, desktop + wasm32).
+- `crates/client-core/` — shared client foundation: `platform`, `theme`, `settings`, `play`, `look`, `replays` (the replay folder), `ui` (minimal Bevy, desktop + wasm32).
 - `crates/client-audio/` — client audio (`bevy_seedling`, sound bank, cues, voices, music director, streamed bed).
 - `crates/client-render/` — pure 3D world rendering, smoothing, camera (follow and first-person), soldiers and their tracers, fog, look preview and bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
-- `crates/client-session/` — headless client runtime (connection, network, input/outbox, sim, look sync, local game, headless chat, stats; desktop + wasm32, no GPU/audio/UI). Used by `client` and `nettest`.
+- `crates/client-session/` — headless client runtime (connection, network, input/outbox, sim, look sync, local game, headless chat, replay recording and receipt, stats; desktop + wasm32, no GPU/audio/UI). Used by `client` and `nettest`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
 - `crates/client-lobby/` — LAN server scan (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
 - `crates/client-ui/` — `bevy_ui` + `bevy_flair` foundation (`shell`, `icons`, `widgets`, `notice`), Arena Command menus (`menu/`), in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`), and egui dev overlays (`dev/`: `perf`, `debug_panel`); desktop + wasm32 (no 3D rendering, no audio, no server).
@@ -53,6 +54,7 @@ one for the area you work in.
 - **Dependency direction:** `shared` <- `bots` <- `scene` <- `game` <-
   (`server`, `client`, `lab`). `server` and `lab` never know each other.
   `client` uses `server::embedded` on desktop only (the hosted server).
+  `replay` depends on `shared` only; `server` and the client crates use it.
   `telemetry` knows no game crate and only binaries install it. `perf` links
   no game crate.
 - **Where logic lives:** a rule of the game that holds whoever runs it lives
