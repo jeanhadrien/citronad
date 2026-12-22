@@ -419,3 +419,35 @@ fn practice_tick_cost_with_the_full_roster() {
     );
     local::stop(app.world_mut());
 }
+
+#[test]
+fn a_practice_match_is_recorded_and_saved_when_it_stops() {
+    use client_core::replays::ReplayStore;
+    let dir = std::env::temp_dir().join(format!("citronad-practice-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = client();
+    let store = ReplayStore::new(dir.clone());
+    app.insert_resource(store.clone());
+    local::start_practice(app.world_mut(), shared::TICK_HZ).unwrap();
+    // Past the countdown, into the round.
+    for _ in 0..600 {
+        tick(&mut app);
+    }
+    local::stop(app.world_mut());
+    store.flush();
+
+    let list = store.list();
+    assert_eq!(list.len(), 1, "{list:?}");
+    let replay = store.load(&list[0]).unwrap();
+    assert!(list[0].client.is_none() && !replay.summary().complete);
+    let mut cursor = replay.cursor();
+    cursor.seek(&replay, replay.len() - 1);
+    let mine = cursor
+        .frame()
+        .players
+        .values()
+        .find(|p| p.info.id == "local")
+        .expect("the local player");
+    assert!(mine.rider.as_ref().is_some_and(|r| r.drive.is_some()));
+    let _ = std::fs::remove_dir_all(&dir);
+}

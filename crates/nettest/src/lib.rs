@@ -190,13 +190,18 @@ impl Net {
 
     /// Like [`Net::new`], with the server playing the room in `config`.
     pub fn in_room(config: &str) -> Self {
+        Self::in_room_over(config, Impairment::NONE)
+    }
+
+    /// [`Net::in_room`] over an impaired network.
+    pub fn in_room_over(config: &str, impairment: Impairment) -> Self {
         let port = free_port();
         Self {
-            server: TestServer::in_room(port, config, Impairment::NONE),
+            server: TestServer::in_room(port, config, impairment),
             clients: Vec::new(),
             port,
             web: None,
-            impairment: Impairment::NONE,
+            impairment,
             last_step: Instant::now(),
             server_wait: server_wait_from_env(shared::TICK_HZ),
             last_server_update: Instant::now(),
