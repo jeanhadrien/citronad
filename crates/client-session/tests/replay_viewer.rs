@@ -183,7 +183,7 @@ fn client() -> App {
 /// A replay opened and past its opening frame.
 fn opened() -> App {
     let mut app = client();
-    viewer::open(app.world_mut(), replay()).expect("an idle client opens");
+    viewer::open(app.world_mut(), replay(), None).expect("an idle client opens");
     app.update();
     // Entering the screen closes the menu only where the menu follows it.
     app.world_mut().resource_mut::<MenuState>().open = false;
@@ -232,9 +232,9 @@ fn snapshot(app: &mut App) -> (BTreeSet<String>, usize) {
 fn opening_plays_from_the_start_and_closing_leaves_the_world_clean() {
     let mut app = client();
     let before = snapshot(&mut app);
-    viewer::open(app.world_mut(), replay()).unwrap();
+    viewer::open(app.world_mut(), replay(), None).unwrap();
     assert!(
-        viewer::open(app.world_mut(), replay()).is_err(),
+        viewer::open(app.world_mut(), replay(), None).is_err(),
         "one at a time"
     );
     app.update();
@@ -259,7 +259,7 @@ fn opening_plays_from_the_start_and_closing_leaves_the_world_clean() {
 fn a_game_in_progress_refuses_a_replay() {
     let mut app = client();
     tc::local::start_practice(app.world_mut(), HZ).unwrap();
-    assert!(viewer::open(app.world_mut(), replay()).is_err());
+    assert!(viewer::open(app.world_mut(), replay(), None).is_err());
 }
 
 #[test]

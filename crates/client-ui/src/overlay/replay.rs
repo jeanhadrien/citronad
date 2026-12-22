@@ -43,6 +43,10 @@ fn command_for(code: KeyCode, key: &Key, repeat: bool) -> Option<ViewerCommand> 
         KeyCode::ArrowDown => Some(ViewerCommand::Speed(-1)),
         KeyCode::KeyQ => Some(ViewerCommand::Follow(-1)),
         KeyCode::KeyE => Some(ViewerCommand::Follow(1)),
+        KeyCode::F4 => Some(ViewerCommand::Debug),
+        KeyCode::KeyV => Some(ViewerCommand::DebugView),
+        KeyCode::KeyB => Some(ViewerCommand::Problem(-1)),
+        KeyCode::KeyN => Some(ViewerCommand::Problem(1)),
         _ => None,
     }
 }
@@ -311,7 +315,8 @@ fn spawn_controls(
                         panel.spawn((
                             Text::new(
                                 "[Space] Play/Pause   [Left/Right] Step   [Up/Down] Speed   \
-                                 [ [ ] ] Event   [Q/E] Rider   [Esc] Menu",
+                                 Prev/Next event: [ and ]   [Q/E] Rider   [F4] Netcode   \
+                                 [Esc] Menu",
                             ),
                             ClassList::new("muted hint"),
                         ));

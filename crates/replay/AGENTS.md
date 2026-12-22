@@ -6,8 +6,8 @@ Root rules: `../../AGENTS.md`. Spec: `docs/specs/replay.md`; the file transfer:
 ## Purpose
 
 What a match looked like, tick by tick, and how to show it again: the file
-format, its writer and reader, the truth recorder (server and local practice)
-and playback into a world.
+format, its writer and reader, the truth recorder (server and local practice),
+playback into a world, and netcode debugging's reading of a match's two tracks.
 
 ## Boundaries
 
@@ -15,7 +15,8 @@ and playback into a world.
   wall clock, no `rand`: the runner brings bytes, match id and date. Wasm-safe.
 - A file holds its own types (`frame.rs`), never a game component, so a
   protocol change keeps old replays readable. Changing a file type bumps
-  `FORMAT_VERSION`. `convert.rs` takes game structs apart field by field.
+  `FORMAT_VERSION` (new `NetEntry` variants go last, so older files stay
+  readable). `convert.rs` takes game structs apart field by field.
 - A file is untrusted input: every length is bounded before allocating, and
   `Replay::open` validates everything, so errors come from it alone.
 - Playback never simulates. Unknown values read as unknown (`Option`,
@@ -29,6 +30,9 @@ and playback into a world.
   `reader.rs` (`Replay`, `Cursor`, markers).
 - `bounds.rs` — where a match's recording starts and ends, for both recorders.
 - `capture.rs` (world to frame), `truth.rs`, `playback.rs`.
+- `compare.rs` (spec DBG rules): which entry each timeline shows, ghosts and
+  problems. Its UI: `client-session/src/viewer/netdebug.rs`,
+  `client-ui/src/dev/netdebug.rs`, `client-render/src/ghosts.rs`.
 - Who calls it: `server/src/replay.rs` (record, send),
   `client-session/src/replay.rs` (client track, receive) and `local/replay.rs`
   (practice), `client-core/src/replays.rs` (disk).

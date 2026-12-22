@@ -199,7 +199,7 @@ fn main() {
     render::add_look_preview(&mut app);
     app.add_systems(
         EguiPrimaryContextPass,
-        (ui::debug_panel_ui, ui::perf_overlay_ui).chain(),
+        (ui::netdebug_ui, ui::debug_panel_ui, ui::perf_overlay_ui).chain(),
     );
     #[cfg(feature = "workbench")]
     {
@@ -227,6 +227,7 @@ fn main() {
     render::debug::add_debug_draw(&mut app);
     render::add_smoothing(&mut app);
     render::add_soldiers(&mut app);
+    render::add_ghosts(&mut app);
     render::add_fx(&mut app);
     // The mouse is the soldier's while it is engaged: in `Update`, after the
     // `PreUpdate` input that decides it, before the window applies the cursor.
@@ -333,9 +334,11 @@ fn open_replay_from_env(mut commands: Commands) {
         return;
     };
     commands.queue(move |world: &mut World| {
-        let opened = client_core::replays::ReplayStore::open(path.as_ref())
+        use client_core::replays::{ReplayStore, client_track_of};
+        let client = client_track_of(path.as_ref()).and_then(|p| ReplayStore::open(&p).ok());
+        let opened = ReplayStore::open(path.as_ref())
             .map_err(|e| e.to_string())
-            .and_then(|replay| citronad_client::viewer::open(world, replay));
+            .and_then(|replay| citronad_client::viewer::open(world, replay, client));
         if let Err(error) = opened {
             warn!(%error, "CITRONAD_OPEN_REPLAY not opened");
         }

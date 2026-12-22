@@ -45,6 +45,8 @@ pub fn add_client_workbench(app: &mut App) {
     Workbench::expose::<ui::hud::HudParams>(app);
     Workbench::expose::<play::PlayThresholds>(app);
     Workbench::expose::<client_session::viewer::ViewerParams>(app);
+    Workbench::expose::<client_session::viewer::DebugParams>(app);
+    Workbench::expose::<client_core::play::GhostParams>(app);
     Workbench::expose::<render::camera::CameraParams>(app);
     Workbench::expose::<render::soldier::SoldierLookParams>(app);
     Workbench::expose::<input::AimParams>(app);

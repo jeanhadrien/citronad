@@ -10,18 +10,24 @@
 use bevy::math::DVec2;
 use bevy::prelude::*;
 use citronad_replay::{
-    Cursor, Event, Frame, Playback, PlayerKey, PlayerState, Replay, Steer, kill_line, shot_fired,
+    Cursor, Event, Frame, Playback, PlayerKey, PlayerState, Replay, RiderState, Steer, kill_line,
+    shot_fired,
 };
 use client_core::play::{
-    KillNotice, LocalKind, MenuState, PlayMode, Rendered, RenderedSoldier, ReplayView, ShotSeen,
-    StopLocalGame,
+    KillNotice, LocalKind, MenuState, PlayMode, Rendered, RenderedSoldier, ReplayGhosts,
+    ReplayView, ShotSeen, StopLocalGame,
 };
 use client_core::settings::PlayerName;
+use shared::polyline::interpolate_trail;
 use shared::{Aim, SimParams, Trail};
 use tracing::info;
 
 use crate::chat::{ChatLog, ChatParams, push_kill};
 use crate::connection::{ConnectionPhase, Session};
+
+mod netdebug;
+
+pub use netdebug::{DebugParams, NetDebug};
 
 /// The playback speeds, slowest first.
 pub const SPEEDS: [f64; 7] = [0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
@@ -74,6 +80,12 @@ pub enum ViewerCommand {
     Event(i32),
     /// The next or previous rider to follow.
     Follow(i32),
+    /// Show or hide netcode debugging.
+    Debug,
+    /// Switch netcode debugging between "same moment" and "same tick".
+    DebugView,
+    /// The next (positive) or previous netcode problem.
+    Problem(i32),
 }
 
 /// The open replay. Present exactly while one is.
@@ -270,6 +282,8 @@ impl Viewer {
             }
             ViewerCommand::Event(direction) => self.event(direction, params),
             ViewerCommand::Follow(direction) => self.step_follow(direction),
+            // Netcode debugging's (`netdebug`).
+            ViewerCommand::Debug | ViewerCommand::DebugView | ViewerCommand::Problem(_) => {}
         }
     }
 
@@ -330,9 +344,11 @@ fn first_followed(frame: &Frame, name: &str) -> Option<PlayerKey> {
         .map(|(&key, _)| key)
 }
 
-/// Show `replay` in this world, playing from its first tick. Refused during a
-/// game or a connection, and while another replay is open.
-pub fn open(world: &mut World, replay: Replay) -> Result<(), String> {
+/// Show `replay` in this world, playing from its first tick. `client` is the
+/// match's client track when `replay` is its truth track: netcode debugging
+/// reads it. Refused during a game or a connection, and while another replay
+/// is open.
+pub fn open(world: &mut World, replay: Replay, client: Option<Replay>) -> Result<(), String> {
     let connected = world
         .get_resource::<Session>()
         .is_some_and(|session| session.phase() != ConnectionPhase::Offline);
@@ -343,6 +359,7 @@ pub fn open(world: &mut World, replay: Replay) -> Result<(), String> {
         .get_resource::<PlayerName>()
         .map_or_else(String::new, |name| name.0.clone());
     info!(ticks = replay.len(), "Replay opened");
+    world.insert_resource(NetDebug::new(&replay, client));
     world.insert_resource(Viewer::new(replay, &name));
     world.insert_resource(ReplayView::default());
     clear_feed(world);
@@ -358,6 +375,8 @@ pub fn close(world: &mut World) {
         return;
     };
     viewer.playback.clear(world);
+    world.remove_resource::<NetDebug>();
+    world.resource_mut::<ReplayGhosts>().0.clear();
     world.remove_resource::<ReplayView>();
     clear_feed(world);
     if let Some(mut next) = world.get_resource_mut::<NextState<PlayMode>>() {
@@ -392,6 +411,7 @@ fn drive(world: &mut World) {
     world.resource_scope(|world, mut viewer: Mut<Viewer>| {
         for command in commands {
             viewer.apply(command, &params);
+            netdebug::apply(world, &mut viewer, command);
         }
         // The menu over a replay pauses it.
         if menu_open {
@@ -402,6 +422,7 @@ fn drive(world: &mut World) {
         }
         let events = viewer.cross(&params);
         show(world, &mut viewer);
+        netdebug::update(world, &viewer);
         play(world, &events, viewer.jumped);
         let view = ReplayView {
             follow: viewer.follow.and_then(|key| viewer.playback.rider(key)),
@@ -435,22 +456,21 @@ fn show(world: &mut World, viewer: &mut Viewer) {
             let next = next
                 .and_then(|p| p.rider.as_ref())
                 .filter(|n| rider.alive && n.alive && n.generation == rider.generation);
-            let shown = next.unwrap_or(rider);
-            let from = DVec2::new(rider.x, rider.y);
-            let head = from.lerp(DVec2::new(shown.x, shown.y), fraction);
-            let corners = if fraction > 0.0 { shown } else { rider };
-            let trail = Trail(
-                corners
-                    .trail
-                    .iter()
-                    .map(|&[x, y]| DVec2::new(x, y))
-                    .collect(),
-            );
-            let mut drawn = Rendered {
-                head: head.as_vec2(),
-                trail: Vec::new(),
+            let points = |rider: &RiderState| {
+                let corners = rider.trail.iter().map(|&[x, y]| DVec2::new(x, y));
+                Trail(corners.collect()).points_f32(DVec2::new(rider.x, rider.y), cap)
             };
-            trail.points_f32_into(head, cap, &mut drawn.trail);
+            let trail = match next.filter(|_| fraction > 0.0) {
+                Some(next) => interpolate_trail(&points(rider), &points(next), fraction as f32),
+                None => points(rider),
+            };
+            let drawn = Rendered {
+                head: trail
+                    .last()
+                    .copied()
+                    .unwrap_or_else(|| DVec2::new(rider.x, rider.y).as_vec2()),
+                trail,
+            };
             world.entity_mut(entity).insert(drawn);
         }
         if let (Some(soldier), Some(entity)) = (&player.soldier, viewer.playback.soldier(key)) {
@@ -497,6 +517,8 @@ fn play(world: &mut World, events: &[Event], jumped: bool) {
 
 pub(crate) fn add_viewer(app: &mut App) {
     app.init_resource::<ViewerParams>();
+    app.init_resource::<DebugParams>();
+    app.init_resource::<ReplayGhosts>();
     app.add_message::<ViewerCommand>();
     app.add_message::<KillNotice>();
     app.add_message::<ShotSeen>();

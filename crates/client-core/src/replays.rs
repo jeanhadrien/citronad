@@ -97,6 +97,17 @@ fn groups(dir: &Path) -> Vec<(u64, Option<PathBuf>, Option<PathBuf>)> {
         .collect()
 }
 
+/// The client track saved beside the truth file `truth`, if any.
+pub fn client_track_of(truth: &Path) -> Option<PathBuf> {
+    let (_, id, Kind::Truth) = parse_name(truth)? else {
+        return None;
+    };
+    groups(truth.parent()?)
+        .into_iter()
+        .find(|(found, ..)| *found == id)?
+        .2
+}
+
 fn write(dir: &Path, bytes: &[u8]) -> Result<(), String> {
     let summary = read_summary(bytes).map_err(|e| e.to_string())?;
     let name = file_name(&summary);

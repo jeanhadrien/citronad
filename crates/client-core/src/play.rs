@@ -337,6 +337,91 @@ pub fn rubber_fraction(rubber: f32, base_rubber: f32) -> f32 {
     (rubber / base_rubber).clamp(0.0, 1.0)
 }
 
+/// A rider as one client timeline had it, drawn over the replay (netcode
+/// debugging). Never a game entity: camera, HUD, audio and fog ignore it.
+#[derive(Clone, Debug)]
+pub struct ReplayGhost {
+    pub ghost: citronad_replay::Ghost,
+    /// Where the server had this rider, to join the two.
+    pub server: Option<Vec2>,
+}
+
+pub use citronad_replay::GhostKind;
+
+/// How ghosts look, as a resource so the workbench can edit it. Colors are
+/// sRGB; a height is how far above the plane a kind is drawn, so that ghosts
+/// on one line stay apart.
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
+pub struct GhostParams {
+    pub predicted: Vec3,
+    pub replaced: Vec3,
+    pub drawn: Vec3,
+    pub received: Vec3,
+    pub corrected: Vec3,
+    #[reflect(@0.5..=12.0)]
+    pub line_width: f32,
+    /// Radius of a ghost's head marker, in world units.
+    #[reflect(@0.5..=20.0)]
+    pub head_radius: f32,
+    #[reflect(@0.0..=60.0)]
+    pub height: f32,
+    /// Height between two kinds.
+    #[reflect(@0.0..=10.0)]
+    pub height_step: f32,
+    /// How much of a ghost's trail is drawn behind its head, in world units.
+    #[reflect(@10.0..=2000.0)]
+    pub trail_length: f32,
+}
+
+impl Default for GhostParams {
+    fn default() -> Self {
+        Self {
+            predicted: PREDICTED_RGB,
+            replaced: REPLACED_RGB,
+            drawn: DRAWN_RGB,
+            received: RECEIVED_RGB,
+            corrected: CORRECTED_RGB,
+            line_width: GHOST_LINE_WIDTH,
+            head_radius: GHOST_HEAD_RADIUS,
+            height: GHOST_HEIGHT,
+            height_step: GHOST_HEIGHT_STEP,
+            trail_length: GHOST_TRAIL_LENGTH,
+        }
+    }
+}
+
+const PREDICTED_RGB: Vec3 = Vec3::new(0.2, 1.0, 0.4);
+const REPLACED_RGB: Vec3 = Vec3::new(1.0, 0.2, 0.15);
+const DRAWN_RGB: Vec3 = Vec3::new(1.0, 0.85, 0.1);
+const RECEIVED_RGB: Vec3 = Vec3::new(1.0, 0.3, 0.95);
+const CORRECTED_RGB: Vec3 = Vec3::new(0.85, 1.0, 0.9);
+const GHOST_LINE_WIDTH: f32 = 3.0;
+const GHOST_HEAD_RADIUS: f32 = 5.0;
+const GHOST_HEIGHT: f32 = 11.0;
+const GHOST_HEIGHT_STEP: f32 = 1.5;
+const GHOST_TRAIL_LENGTH: f32 = 250.0;
+
+impl GhostParams {
+    pub fn rgb(&self, kind: GhostKind) -> Vec3 {
+        match kind {
+            GhostKind::Predicted => self.predicted,
+            GhostKind::Replaced => self.replaced,
+            GhostKind::Drawn => self.drawn,
+            GhostKind::Received => self.received,
+            GhostKind::Corrected => self.corrected,
+        }
+    }
+
+    /// How high a ghost of `kind` is drawn.
+    pub fn lift(&self, kind: GhostKind) -> f32 {
+        self.height + self.height_step * f32::from(kind as u8)
+    }
+}
+
+/// The ghosts to draw, empty while netcode debugging is off.
+#[derive(Resource, Default, Debug)]
+pub struct ReplayGhosts(pub Vec<ReplayGhost>);
+
 /// Riders the fog mask shows this frame (present while fog is on). Split out
 /// of `FogScene` so `audio` reads it without depending on `render`.
 #[derive(Resource, Default, Debug)]

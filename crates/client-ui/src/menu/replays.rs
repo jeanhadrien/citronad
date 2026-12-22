@@ -48,8 +48,14 @@ pub(super) fn play(
     match store.load(entry) {
         Ok(replay) => {
             ui.replay_error = None;
+            // The client track of a truth file, for netcode debugging.
+            let client = entry
+                .truth
+                .as_ref()
+                .and(entry.client.as_deref())
+                .and_then(|path| ReplayStore::open(path).ok());
             commands.queue(|world: &mut World| {
-                if let Err(error) = viewer::open(world, replay) {
+                if let Err(error) = viewer::open(world, replay, client) {
                     warn!(%error, "Replay not opened");
                 }
             });

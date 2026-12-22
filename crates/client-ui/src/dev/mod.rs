@@ -2,4 +2,5 @@
 //! F3 performance overlay and bot debug panel.
 
 pub mod debug_panel;
+pub mod netdebug;
 pub mod perf;

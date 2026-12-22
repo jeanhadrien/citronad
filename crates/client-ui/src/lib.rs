@@ -13,11 +13,12 @@ pub mod shell;
 pub mod widgets;
 
 // Module aliases preserving flat paths used by `client`.
-pub use dev::{debug_panel, perf};
+pub use dev::{debug_panel, netdebug, perf};
 pub use menu::host_configs;
 pub use overlay::{chat, death, hud, nametags, replay, round, scoreboard, sight, tutorial};
 
 pub use dev::debug_panel::debug_panel_ui;
+pub use dev::netdebug::netdebug_ui;
 pub use dev::perf::{OverlayLevel, add_perf, cycle_overlay, perf_overlay_ui};
 pub use menu::host_configs::{HostConfigStore, HostRoomsDir};
 pub use menu::{add_menu, add_menu_follow};
