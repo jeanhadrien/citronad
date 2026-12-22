@@ -550,12 +550,14 @@ pub fn read_keyboard(
     status: Query<&shared::MatchStatus>,
     arena: Query<&TurnInterval, With<Arena>>,
     mut players: Query<
-        (Entity, &mut ActionState<PlayerInput>, &Life, &Drive),
         (
-            With<LocalRider>,
-            With<InputMarker<PlayerInput>>,
-            With<NativeBuffer<PlayerInput>>,
+            Entity,
+            &mut ActionState<PlayerInput>,
+            &NativeBuffer<PlayerInput>,
+            &Life,
+            &Drive,
         ),
+        (With<LocalRider>, With<InputMarker<PlayerInput>>),
     >,
 ) {
     // Match Lightyear's buffering prerequisites: otherwise a press can be
@@ -566,7 +568,7 @@ pub fn read_keyboard(
     let Some(local_sync) = local_sync.filter(|sync| sync.is_synced()) else {
         return;
     };
-    let Some((entity, mut action, life, drive)) = players.iter_mut().next() else {
+    let Some((entity, mut action, buffer, life, drive)) = players.iter_mut().next() else {
         return;
     };
     // Held, so written on every tick; Lightyear repeats it to the server.
@@ -579,6 +581,11 @@ pub fn read_keyboard(
     // the press executes `delay` ticks later.
     let may_turn = drive.cooldown <= delay && tick.is_none_or(|tick| outbox.spaced(tick, interval));
     let tick = tick.unwrap_or(0);
+    // A resync can shrink the input delay: `tick` was then buffered already,
+    // and a turn stamped with it must stay in the prediction.
+    let buffered = buffer
+        .get(Tick(tick))
+        .map_or(Turn::None, |input| input.0.turn);
     // Always set the value for this tick so lightyear can buffer it and
     // apply_turn reads the correct input. None means "no turn this tick",
     // matching lightyear's continuous-input contract.
@@ -591,7 +598,7 @@ pub fn read_keyboard(
         life,
         may_turn,
     ) else {
-        action.0.turn = Turn::None;
+        action.0.turn = buffered;
         return;
     };
     // A press for a tick of the countdown turns nothing: the server runs no
