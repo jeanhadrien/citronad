@@ -10,7 +10,7 @@
     clippy::print_stderr
 )]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use citronad_client_core::replays::{ReplayEntry, ReplayStore};
@@ -51,8 +51,8 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-fn saved(dir: &PathBuf) -> Vec<ReplayEntry> {
-    ReplayStore::new(dir.clone()).list()
+fn saved(dir: &Path) -> Vec<ReplayEntry> {
+    ReplayStore::new(dir.to_path_buf()).list()
 }
 
 #[test]

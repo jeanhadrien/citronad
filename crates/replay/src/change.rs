@@ -60,9 +60,7 @@ pub(crate) fn diff(old: &Frame, new: &Frame, out: &mut Vec<Change>) {
         out.push(Change::Status(new.status.clone().map(Box::new)));
     }
     if old.announcement != new.announcement {
-        out.push(Change::Announcement(
-            new.announcement.clone().map(Box::new),
-        ));
+        out.push(Change::Announcement(new.announcement.clone().map(Box::new)));
     }
     if old.teams != new.teams {
         out.push(Change::Teams(new.teams.clone()));
@@ -232,7 +230,10 @@ pub(crate) fn apply(frame: &mut Frame, change: &Change) -> Result<(), &'static s
         player(frame, key)?.rider.as_mut().ok_or("unknown rider")
     }
     fn soldier(frame: &mut Frame, key: PlayerKey) -> Result<&mut SoldierFrame, &'static str> {
-        player(frame, key)?.soldier.as_mut().ok_or("unknown soldier")
+        player(frame, key)?
+            .soldier
+            .as_mut()
+            .ok_or("unknown soldier")
     }
     fn drive(frame: &mut Frame, key: PlayerKey) -> Result<&mut Drive, &'static str> {
         rider(frame, key)?.drive.as_mut().ok_or("unknown drive")

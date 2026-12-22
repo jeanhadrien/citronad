@@ -50,10 +50,8 @@ impl Capture {
     /// event needs them.
     pub fn index(&mut self, world: &mut World) {
         self.by_entity.clear();
-        let mut query = world.query_filtered::<
-            (Entity, &PlayerId, Option<&Pawn>, Option<&OnFoot>),
-            With<Player>,
-        >();
+        let mut query = world
+            .query_filtered::<(Entity, &PlayerId, Option<&Pawn>, Option<&OnFoot>), With<Player>>();
         for (entity, id, pawn, on_foot) in query.iter(world) {
             let key = match self.by_id.get(&id.0) {
                 Some(&key) => key,

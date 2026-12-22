@@ -48,7 +48,11 @@ fn spawn(world: &mut World, bundle: impl Bundle) -> Entity {
 }
 
 /// Write `value`, flagging a change only when it differs.
-fn set<C: Component<Mutability = Mutable> + PartialEq>(world: &mut World, entity: Entity, value: C) {
+fn set<C: Component<Mutability = Mutable> + PartialEq>(
+    world: &mut World,
+    entity: Entity,
+    value: C,
+) {
     let mut entity = world.entity_mut(entity);
     match entity.get_mut::<C>() {
         Some(mut current) => {
@@ -247,10 +251,7 @@ impl Playback {
                 shape: convert::zone_shape(zone.region),
                 owner,
             };
-            let entity = *self
-                .zones
-                .entry(key)
-                .or_insert_with(|| spawn(world, shown));
+            let entity = *self.zones.entry(key).or_insert_with(|| spawn(world, shown));
             set(world, entity, shown);
             set(
                 world,

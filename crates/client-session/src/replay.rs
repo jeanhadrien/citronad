@@ -19,9 +19,7 @@ use client_core::replays::ReplayStore;
 use lightyear::prelude::client::{Client, RemoteTimeline};
 use lightyear::prelude::input::client::InputSystems;
 use lightyear::prelude::*;
-use shared::protocol::{
-    PROTOCOL_ID, REPLAY_PIECE_BYTES, ReplayAck, ReplayChannel, ReplayPiece,
-};
+use shared::protocol::{PROTOCOL_ID, REPLAY_PIECE_BYTES, ReplayAck, ReplayChannel, ReplayPiece};
 use shared::{ActionState, Drive, Life, MatchStatus, PlayerInput, Pose, ReplayMatch};
 use tracing::warn;
 
@@ -162,9 +160,7 @@ fn record_tick(world: &mut World) {
         }
         // A session that lost its rider for a moment keeps recording.
         let open = recorder.recording.is_some();
-        if !(phase == ConnectionPhase::Playing
-            || open && phase == ConnectionPhase::Synchronizing)
-        {
+        if !(phase == ConnectionPhase::Playing || open && phase == ConnectionPhase::Synchronizing) {
             return;
         }
         let mut statuses = world.query::<(&MatchStatus, Option<&ReplayMatch>)>();
@@ -288,7 +284,11 @@ fn draw_others(world: &mut World, capture: &Capture, frame: &mut citronad_replay
 /// The server states that arrived since the last frame.
 fn note_received(
     recorder: ResMut<ClientRecorder>,
-    riders: Query<(Entity, &ConfirmedHistory<Pose>, Option<&ConfirmedHistory<Life>>)>,
+    riders: Query<(
+        Entity,
+        &ConfirmedHistory<Pose>,
+        Option<&ConfirmedHistory<Life>>,
+    )>,
 ) {
     let recorder = recorder.into_inner();
     let Some(recording) = &recorder.recording else {
@@ -311,7 +311,11 @@ fn note_received(
             continue;
         };
         // The first look at a rider takes its newest state only.
-        let from = if seen.is_none() { poses.len() - 1 } else { from };
+        let from = if seen.is_none() {
+            poses.len() - 1
+        } else {
+            from
+        };
         for i in from..poses.len() {
             let Some((tick, pose)) = poses.get_nth_present(i) else {
                 continue;
@@ -319,9 +323,9 @@ fn note_received(
             let alive = lives
                 .and_then(|lives| lives.get_present(tick))
                 .is_none_or(|life| life.alive);
-            recorder.net.push(citronad_replay::received_entry(
-                tick.0, player, pose, alive,
-            ));
+            recorder
+                .net
+                .push(citronad_replay::received_entry(tick.0, player, pose, alive));
             recorder.received.insert(player, tick);
         }
     }
@@ -329,9 +333,7 @@ fn note_received(
 
 fn note_resync(event: On<LocalTimelineShift>, mut recorder: ResMut<ClientRecorder>) {
     if recorder.recording.is_some() {
-        recorder
-            .net
-            .push(NetEntry::Resync { delta: event.delta });
+        recorder.net.push(NetEntry::Resync { delta: event.delta });
     }
 }
 

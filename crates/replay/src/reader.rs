@@ -261,4 +261,3 @@ impl Cursor {
         self.record().map_or(&[], |r| &r.net)
     }
 }
-

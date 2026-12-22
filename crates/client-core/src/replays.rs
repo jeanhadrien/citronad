@@ -194,7 +194,9 @@ impl ReplayStore {
             .map(|(match_id, truth, client)| {
                 // A truth file that cannot be read leaves the client's.
                 let summary = match (&truth, &client) {
-                    (Some(truth), Some(client)) => summary_of(truth).or_else(|_| summary_of(client)),
+                    (Some(truth), Some(client)) => {
+                        summary_of(truth).or_else(|_| summary_of(client))
+                    }
                     (Some(path), None) | (None, Some(path)) => summary_of(path),
                     (None, None) => Err(Error::NotAReplay),
                 };

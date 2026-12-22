@@ -179,7 +179,11 @@ fn a_recorded_match_plays_back_as_it_ran_and_seeking_equals_playing() {
     assert_eq!(replay.len() as usize, seen.len());
     let markers = replay.markers();
     assert!(markers.iter().any(|m| m.kind == MarkerKind::RoundStart(2)));
-    assert!(markers.iter().any(|m| matches!(m.kind, MarkerKind::Death(_))));
+    assert!(
+        markers
+            .iter()
+            .any(|m| matches!(m.kind, MarkerKind::Death(_)))
+    );
 
     // Played forward into a world, every tick.
     let mut playback = Playback::new(replay);
@@ -205,7 +209,6 @@ fn a_recorded_match_plays_back_as_it_ran_and_seeking_equals_playing() {
     playback.clear(&mut shown);
     assert_eq!(shown.query::<&ReplayEntity>().iter(&shown).count(), 0);
 }
-
 
 #[test]
 fn a_damaged_file_is_an_error_never_a_panic() {
@@ -257,7 +260,11 @@ fn an_endless_recording_drops_its_oldest_ticks() {
     let first = cursor.tick();
     assert_eq!(first + replay.len(), 6_000, "the newest ticks stay");
     cursor.seek(&replay, replay.len() - 1);
-    let x = cursor.frame().players[&PlayerKey(0)].rider.as_ref().unwrap().x;
+    let x = cursor.frame().players[&PlayerKey(0)]
+        .rider
+        .as_ref()
+        .unwrap()
+        .x;
     assert_eq!(x, 5_999f64.sqrt());
 }
 
