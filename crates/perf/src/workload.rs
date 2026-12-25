@@ -33,6 +33,9 @@ pub struct Inputs {
     /// Round length and count after overrides, for the server's timeout.
     pub rounds: u64,
     pub round_secs: u64,
+    /// The config's `[session] tick_hz`, which the humans must play at; `None`:
+    /// the programs' default.
+    pub tick_hz: Option<f64>,
 }
 
 /// Write the inputs of `bench` into `dir`; relative paths of the bench file
@@ -111,6 +114,8 @@ pub fn write(bench: &Bench, root: &Path, dir: &Path) -> Result<Inputs, String> {
             .unwrap_or(0)
     };
     let (rounds, round_secs) = (count("match.rounds"), count("round.secs"));
+    let tick_hz = crate::bench::get_path(&config, "session.tick_hz")
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|hz| hz as f64)));
     let config_out = dir.join("config.toml");
     write_table(&config_out, &config)?;
     Ok(Inputs {
@@ -122,6 +127,7 @@ pub fn write(bench: &Bench, root: &Path, dir: &Path) -> Result<Inputs, String> {
         human_build,
         rounds,
         round_secs,
+        tick_hz,
     })
 }
 
