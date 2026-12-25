@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.6.0](https://github.com/jeanhadrien/citronad/compare/client-v1.5.0...client-v1.6.0) (2026-12-25)
+
+
+### Features
+
+* add on-foot soldier mechanic and Player/Rider pawn split ([790b2bd](https://github.com/jeanhadrien/citronad/commit/790b2bd5fc9391f53388840f22ce959d394b1a2d))
+* **netcode:** tune input delay live from the workbench ([3eedcc7](https://github.com/jeanhadrien/citronad/commit/3eedcc70f5d1a119e36bb720ff3208a7fe0c1a46))
+* **netcode:** turn on input delay by default and drop TIME-5 ([42a63eb](https://github.com/jeanhadrien/citronad/commit/42a63eba7b45d4b358fc61389b8880e444a25ded))
+* **replay:** add the replay file format, truth recorder and playback core ([9bee869](https://github.com/jeanhadrien/citronad/commit/9bee869aa6f1fad91908febe4aab0448cb998a84))
+* **replay:** move truth replay transfer from game link to server-manager ([f806321](https://github.com/jeanhadrien/citronad/commit/f80632189e52a6292b47acd823f034ac43c22518))
+* **replay:** netcode debug drawer showing the client's and server's timelines ([99c8a11](https://github.com/jeanhadrien/citronad/commit/99c8a114545a5830d03effba43dacb6490e3b209))
+* **replay:** record matches on server and client, send the server's file, keep them on disk ([a6c3740](https://github.com/jeanhadrien/citronad/commit/a6c37403d1c209886ccbd574919caf1a1292f2c5))
+* **replay:** watch saved replays: session, replays menu and viewer controls ([3a9fd46](https://github.com/jeanhadrien/citronad/commit/3a9fd46e102289b5619f535ff81451e16f5a9817))
+* **ui:** redesign host tab with native text inputs, file picker, and online mode placeholder ([a41b5ad](https://github.com/jeanhadrien/citronad/commit/a41b5ad2b920771fb48a33b9ca5a1486eb718277))
+
+
+### Bug Fixes
+
+* **netcode:** draw opponents late enough to interpolate them ([ed735e9](https://github.com/jeanhadrien/citronad/commit/ed735e9c5f79e37cd877d7a85ea3382dad7d2f44))
+* **netcode:** keep a delayed turn when a resync shrinks the input delay ([4bd461e](https://github.com/jeanhadrien/citronad/commit/4bd461e0d4f787034bbc3853a133a72874a935f9))
+* **replay:** add match_id secret commitment, harden GCS signing, enable official recording, raise quota, and polish UI ([87a32ca](https://github.com/jeanhadrien/citronad/commit/87a32cab715fc666b8546af06db99a21883fd16e))
+* **replay:** harden the manager replay transfer after review ([0f42295](https://github.com/jeanhadrien/citronad/commit/0f42295bdaa6a9b6802f6e7ce9cb042aba3d616c))
+* **replay:** make the netcode drawer show every correction where it happens ([a6d9833](https://github.com/jeanhadrien/citronad/commit/a6d9833f42de275c7f6d9f83ff855238c2138c0a))
+* **replay:** record the server clock, every rollback and turn verdict, and the link ([4bc92bc](https://github.com/jeanhadrien/citronad/commit/4bc92bc34f0726d35f561cec4b1eaa47d3ff6769))
+* **replay:** refuse unwanted and oversized files, prune by local save time, share the send rate ([ced52c8](https://github.com/jeanhadrien/citronad/commit/ced52c842c4d8fa04fed47fc8b35f72cc5cdef04))
+* **workbench:** stop the startup panic and make the ghost params savable ([868cfbb](https://github.com/jeanhadrien/citronad/commit/868cfbb88d3dadbdf273b3f2ebc92faf2eba0285))
+
 ## [1.5.0](https://github.com/jeanhadrien/citronad/compare/client-v1.4.2...client-v1.5.0) (2026-12-17)
 
 
