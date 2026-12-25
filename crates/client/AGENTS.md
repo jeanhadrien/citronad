@@ -29,7 +29,7 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
 
 - `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `FirstPerson`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team`, `ui` (`UiCamera`, `LOOK_LAYER`, `InterfaceScale`, `PreviewParams`).
 - `crates/client-audio/` — `bevy_seedling` graph, sound bank (`crates/client/assets/audio/sounds.toml`), cues, one-shot player, listener/rider voices, music director/ducks, streamed bed. Feature `diagnostics` forwards `bevy_seedling/diagnostics` and `CueLog`. Spec: `docs/to_handle/audio.md`.
-- `crates/client-render/` — pure 3D world rendering, smoothing, camera (follow and first-person), spectate, fog (`fog.wesl`), trail (`trail.wesl` + `wall`), rider meshes, `soldier` (soldier bodies and raygun tracers), `zone` (zones and the tutorial goal), look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
+- `crates/client-render/` — pure 3D world rendering, smoothing, camera (follow and first-person), spectate, fog (`fog.wesl`), trail (`trail.wesl` + `wall`), rider meshes, `soldier` (soldier bodies and raygun tracers), `zone` (zones and the tutorial goal), player-page look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
 - `crates/client-session/` — headless client runtime (network, `connection`, `sim`, `input/`, `look`, `local/`, `viewer` (replay playback, `PlayMode::Replay`: sim and rules off, the file writes the world), `stats`, headless `chat`; desktop + wasm32, zero GPU/audio/UI). Also drives `nettest` and `tests/local_tutorial.rs`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
 - `crates/client-lobby/` — LAN discovery (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
@@ -100,15 +100,14 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
   lean) and `render/trail_head.rs` (the head bending into the body) never
   feed back into the sim, hits, smoothing or the camera. The trail head reads
   the body's poise of the same frame (`sync_trails` after `sync_riders`); the
-  look preview uses the same two modules.
+  look preview, a still pose, uses the same two modules.
 - **Rider model:** `assets/models/lightcycle.glb` is baked by
   `just export-model` (`scripts/export_model.js`, Baku) from
   `assets/lightcycle_volume.blend` at the repo root; never edit the .glb by
   hand. Its frame is a contract with `render/rider.rs` (a test checks it):
   unit length, nose tip on x = 0, body along -X, tyres on z = 0, Z up, no
   glTF Y-up swap. The nose is drawn `anchor_offset` lengths ahead of the
-  drawn head. Every rider shares the model: `RiderShape` no longer changes the
-  body.
+  drawn head. Every rider shares the model.
 - **Other riders** are step-interpolated. No client-side guesses about them
   without a netcode decision (`NETWORK.md`).
 - A held state (the brake) is a `PlayerInput` field; a one-shot player action

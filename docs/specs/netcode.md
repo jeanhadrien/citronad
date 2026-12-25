@@ -98,7 +98,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 - **Respawn outcome:** the server's answer to one respawn request.
 - **Trail change:** what one tick does to a trail: corners added at the head
   end, corners dropped at the tail end.
-- **Look:** the color and shape a player chose for their rider.
+- **Look:** the color a player chose for their rider.
 - **Chat line:** a line of text a player sends to the room.
 - **Kill line:** the server's line that tells the room about one death.
 - **Server figures:** the server's tick time, rider counts, and one link's loss

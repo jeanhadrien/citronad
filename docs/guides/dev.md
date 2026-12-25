@@ -351,8 +351,7 @@ clickhouse -- clickhouse-client -q ...`) look in
 
 ## Settings file
 
-The client persists the player name, turn and brake key bindings, rider look (color,
-shape), theme, effects toggle, performance overlay level (F3), audio volumes and mute (F8), telemetry toggle, saved accounts
+The client persists the player name, turn and brake key bindings, rider color, theme, effects toggle, performance overlay level (F3), audio volumes and mute (F8), telemetry toggle, saved accounts
 and an optional `manager_url`
 to `client.json` in the platform config dir under `citronad\`
 (`%APPDATA%\citronad\client.json` on Windows; `CITRONAD_CONFIG_FILE` overrides).

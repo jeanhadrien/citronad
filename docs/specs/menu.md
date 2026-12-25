@@ -177,7 +177,6 @@ server browser and leaderboard screens.
   screen MUST show why.
 - **MAIN-4** If a connection fails or ends without the player asking for it,
   then the main screen MUST show why.
-- **MAIN-5** The main screen MUST offer an entry to set the player's name.
 - **MAIN-6** The main screen MUST offer an entry to play a ranked match in a
   room picked for the player.
 - **MAIN-7** The main screen MUST offer one leave entry. It leaves the game on
@@ -197,8 +196,10 @@ server browser and leaderboard screens.
 - **MAIN-18** Where the app can quit, the main screen MUST offer an entry to
   quit.
 - **MAIN-19** While a game is on screen, a connection is in progress or the
-  app is in the queue, the entries that set the name, play a ranked match and
-  join the hosted server MUST be unavailable.
+  app is in the queue, the entries that play a ranked match and join the hosted
+  server MUST be unavailable.
+- **MAIN-26** While a game is on screen, a connection is in progress or the
+  app is in the queue, the name entry on the player page MUST be unavailable.
 - **MAIN-20** While a game is on screen or a connection is in progress, the
   entries that start the tutorial and start a practice match MUST be
   unavailable. The queue leaves them available.
@@ -207,15 +208,16 @@ server browser and leaderboard screens.
 - **MAIN-22** While no hosted server runs, the entry that joins the hosted
   server MUST be unavailable.
 - **MAIN-24** Where the app keeps replays, the main screen MUST offer an entry
-  to open the replay screen.
+  to open the History screen.
 - **MAIN-25** While a game is on screen, a connection is in progress or the app
-  is in the queue, the entry that opens the replay screen MUST be unavailable.
+  is in the queue, the History screen MUST stay available and the entries that
+  start a replay MUST be unavailable.
 - **MAIN-23** When the queue ends with a connection while a local game runs,
   the local game MUST end.
 
-### Replay screen
+### History screen
 
-- **REPL-1** The replay screen MUST list the saved replays, newest first.
+- **REPL-1** The History screen MUST list the saved replays, newest first.
 - **REPL-2** Each replay MUST show its date, duration, riders and result.
 - **REPL-3** A replay that only holds what this app saw (REC-15 of
   [replay.md](replay.md)) MUST be marked as partial.
@@ -237,7 +239,7 @@ server browser and leaderboard screens.
 - **SET-4** Changing a setting MUST NOT ask for a confirmation.
 - **SET-5** A settings screen MUST offer an entry that resets the settings of
   that screen to their defaults.
-- **SET-6** The default rider look MUST be a random look: its reset entry
+- **SET-6** The default rider look MUST be a random color: its reset entry
   draws a new one.
 
 ### Size and scaling
