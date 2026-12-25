@@ -6,6 +6,8 @@
 //! - `perf profile <bench> --with samply|tracy [--only T,..] [--set k=v]..`:
 //!   one run with the instrument's build, captures kept, nothing uploaded.
 //!
+//! - `perf capacity run|serve`: the CPU of full rooms (`capacity`).
+//!
 //! Every run writes `target/perf/<date>-<sha>-<label>/`: `manifest.json`,
 //! `input/` (what every target was given), `<target>/<n>.bmf|.log|.json`,
 //! captures, and `bencher.bmf` (what was uploaded). It drives the programs
@@ -17,6 +19,7 @@
 
 mod bench;
 mod bencher;
+mod capacity;
 mod cargo;
 mod frame;
 mod run;
@@ -47,6 +50,9 @@ enum Verb {
     Run(RunArgs),
     /// Diagnose: one run with samply or Tracy, captures kept, no upload
     Profile(RunArgs),
+    /// Size a server: the CPU of full rooms, over a sweep of combinations
+    #[command(subcommand)]
+    Capacity(capacity::Capacity),
 }
 
 #[derive(Args)]
@@ -113,6 +119,12 @@ fn stamp(secs: u64) -> String {
         rem % 3600 / 60,
         rem % 60
     )
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// A label made safe for a directory name.
@@ -187,9 +199,7 @@ fn execute(verb: &str, args: RunArgs) -> Result<(), String> {
         .clone()
         .or_else(|| git(&root, &["rev-parse", "--abbrev-ref", "HEAD"]))
         .unwrap_or_else(|| "main".into());
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let now = now_secs();
     let perf_dir = root.join("target").join("perf");
     let short = sha.get(..7).unwrap_or(&sha);
     let dir = perf_dir.join(format!(
@@ -443,6 +453,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Verb::Run(args) => execute("run", args),
         Verb::Profile(args) => execute("profile", args),
+        Verb::Capacity(verb) => capacity::execute(&root(), verb, &stamp(now_secs())),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

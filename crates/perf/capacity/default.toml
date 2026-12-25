@@ -1,0 +1,24 @@
+# The default capacity sweep: `perf capacity run` (docs/guides/dev.md
+# § Capacity). Every combination of each [[sweep]]'s lists is measured.
+config = "crates/server/config/official.toml" # the server's own tables
+roster = "crates/bots/rosters/default.toml"   # bots, cycled up to `bots`
+behaviour = "bot:Moth"                        # the humans, or "idle"
+rtt_ms = 20
+secs = 30                                     # measured while a round is played
+bot_valve = false                             # off: the bots never cheapen under load
+
+# One full room: two modes at both rates.
+[[sweep]]
+modes = ["rounds", "ffa"]
+tick_hz = [60, 120]
+humans = [2, 8]
+bots = [2]
+rooms = [1]
+
+# Several rooms at once.
+[[sweep]]
+modes = ["rounds"]
+tick_hz = [60]
+humans = [8]
+bots = [2]
+rooms = [2, 4]

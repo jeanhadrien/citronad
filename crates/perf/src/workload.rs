@@ -60,19 +60,7 @@ pub fn write(bench: &Bench, root: &Path, dir: &Path) -> Result<Inputs, String> {
         .filter(|b| !b.is_empty())
         .ok_or_else(|| format!("{}: no [[build]]", source.display()))?;
     let seats = bench.bots.unwrap_or(builds.len());
-    let cycled: Vec<Value> = (0..seats)
-        .map(|i| {
-            let mut build = builds[i % builds.len()].clone();
-            if i >= builds.len()
-                && let Some(table) = build.as_table_mut()
-            {
-                let name = table.get("name").and_then(Value::as_str).unwrap_or("Bot");
-                let renamed = format!("{name} {}", i / builds.len() + 1);
-                table.insert("name".into(), Value::String(renamed));
-            }
-            build
-        })
-        .collect();
+    let cycled = cycled(builds, seats);
     let roster_path = dir.join("roster.toml");
     write_table(&roster_path, &with_builds(&roster, cycled))?;
 
@@ -137,9 +125,26 @@ pub fn write(bench: &Bench, root: &Path, dir: &Path) -> Result<Inputs, String> {
     })
 }
 
+/// `builds` cycled up to `seats`, the repeats renamed `Name 2`, `Name 3`...
+pub fn cycled(builds: &[Value], seats: usize) -> Vec<Value> {
+    (0..seats)
+        .map(|i| {
+            let mut build = builds[i % builds.len()].clone();
+            if i >= builds.len()
+                && let Some(table) = build.as_table_mut()
+            {
+                let name = table.get("name").and_then(Value::as_str).unwrap_or("Bot");
+                let renamed = format!("{name} {}", i / builds.len() + 1);
+                table.insert("name".into(), Value::String(renamed));
+            }
+            build
+        })
+        .collect()
+}
+
 /// The build named `wanted`, else the only one whose name contains it
 /// (ignoring case).
-fn find_build<'a>(builds: &'a [Value], wanted: &str) -> Option<&'a Table> {
+pub fn find_build<'a>(builds: &'a [Value], wanted: &str) -> Option<&'a Table> {
     let name = |b: &'a Value| b.get("name").and_then(Value::as_str).unwrap_or("");
     if let Some(exact) = builds.iter().find(|b| name(b) == wanted) {
         return exact.as_table();
@@ -155,13 +160,13 @@ fn find_build<'a>(builds: &'a [Value], wanted: &str) -> Option<&'a Table> {
 }
 
 /// `roster` with its `[[build]]` replaced.
-fn with_builds(roster: &Table, builds: Vec<Value>) -> Table {
+pub fn with_builds(roster: &Table, builds: Vec<Value>) -> Table {
     let mut out = roster.clone();
     out.insert("build".into(), Value::Array(builds));
     out
 }
 
-fn read_table(path: &Path) -> Result<Table, String> {
+pub fn read_table(path: &Path) -> Result<Table, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
