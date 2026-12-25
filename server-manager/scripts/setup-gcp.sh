@@ -31,6 +31,10 @@ for order in descending ascending; do
   gcloud firestore indexes composite create --project "$PROJECT" --collection-group ratings     --field-config field-path=eligible,order=ascending     --field-config "field-path=rating,order=$order" --quiet || echo "index ($order) exists or is building"
 done
 
+# Expired replay metadata removes itself (the bucket lifecycle below removes the files).
+gcloud firestore fields ttls update expireAt --project "$PROJECT" \
+  --collection-group=replays --enable-ttl --async
+
 # The identity the service runs as (the default compute account unless one was set).
 SA="$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
   --format='value(spec.template.spec.serviceAccountName)' 2>/dev/null || true)"
@@ -53,7 +57,8 @@ gcloud secrets add-iam-policy-binding "$SECRET" --project "$PROJECT" \
   --member "serviceAccount:$SA" --role roles/secretmanager.secretAccessor >/dev/null
 
 # Replay object storage bucket: lifecycle deletes objects after 4 days
-# (covers the 72h official TTL with headroom), CORS allows browser downloads.
+# (covers the 72h official TTL with headroom), without the default 7 billed days
+# of soft delete; CORS allows browser downloads.
 if ! gcloud storage buckets describe "gs://$REPLAY_BUCKET" --project "$PROJECT" >/dev/null 2>&1; then
   gcloud storage buckets create "gs://$REPLAY_BUCKET" --project "$PROJECT" \
     --location "$REGION" --uniform-bucket-level-access
@@ -68,7 +73,7 @@ cat >"$CORS_FILE" <<JSON
 [{"origin":["$WEB_ORIGIN"],"method":["GET","HEAD"],"responseHeader":["Content-Type","Content-Length"],"maxAgeSeconds":3600}]
 JSON
 gcloud storage buckets update "gs://$REPLAY_BUCKET" \
-  --lifecycle-file="$LIFECYCLE_FILE" --cors-file="$CORS_FILE" >/dev/null
+  --lifecycle-file="$LIFECYCLE_FILE" --cors-file="$CORS_FILE" --clear-soft-delete >/dev/null
 
 gcloud storage buckets add-iam-policy-binding "gs://$REPLAY_BUCKET" \
   --member "serviceAccount:$SA" --role roles/storage.objectAdmin >/dev/null

@@ -7,7 +7,7 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "typecheck": "tsc --noEmit",
-    "smoke": "bun scripts/smoke.ts && bun scripts/identity.ts"
+    "smoke": "bun scripts/smoke.ts && bun scripts/identity.ts && bun scripts/replays.ts"
   },
   "dependencies": {
     "@google-cloud/firestore": "^9.4.0",

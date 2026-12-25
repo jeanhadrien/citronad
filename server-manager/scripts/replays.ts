@@ -80,6 +80,33 @@ try {
   const downloaded = Buffer.from(await dl.arrayBuffer());
   assert.deepEqual(downloaded, payload);
 
+  // The room may restart its unfinished upload; another room may not take it over.
+  const other = await json(`${base}/api/rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ host: '127.0.0.1', port: 5002, displayName: 'Other', maxPlayers: 8 }),
+  });
+  const { id: otherId, token: otherToken } = other.body as { id: string; token: string };
+  const begin = (id: string, token: string, match: string) => json(`${base}/api/rooms/${id}/replays`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ matchId: match, bytes: 64, ticks: 1, date: 0, room: 'Other', complete: true }),
+  });
+  const retryId = '00000000000000aa';
+  assert.equal((await begin(otherId, otherToken, retryId)).status, 200);
+  assert.equal((await begin(otherId, otherToken, retryId)).status, 200);
+  const third = await json(`${base}/api/rooms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ host: '127.0.0.1', port: 5003, displayName: 'Third', maxPlayers: 8 }),
+  });
+  const { id: thirdId, token: thirdToken } = third.body as { id: string; token: string };
+  assert.equal((await begin(thirdId, thirdToken, retryId)).status, 409);
+
+  // An unsigned upload is refused.
+  const unsigned = await fetch(`${base}/api/replays/blob/${retryId}`, { method: 'PUT', body: payload });
+  assert.equal(unsigned.status, 403);
+
   // 5. Reject non-CTRP garbage on complete and delete it.
   const badId = 'fedcba9876543210';
   const badPayload = Buffer.from('NOT_A_REPLAY_FILE_123456', 'ascii');

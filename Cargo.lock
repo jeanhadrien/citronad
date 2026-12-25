@@ -3078,6 +3078,7 @@ dependencies = [
  "bevy",
  "citronad-client-core",
  "citronad-client-session",
+ "citronad-replay",
  "citronad-shared",
  "citronad-telemetry",
  "ehttp",

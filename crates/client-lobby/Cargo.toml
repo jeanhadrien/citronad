@@ -12,6 +12,7 @@ telemetry = { path = "../telemetry", package = "citronad-telemetry", features = 
 # The facade the figures are published to (same version as Lightyear's).
 metrics = "0.24"
 ehttp = "0.7"
+citronad-replay = { path = "../replay" }
 # Join tickets arrive base64-encoded from the manager.
 base64 = "0.22"
 serde.workspace = true

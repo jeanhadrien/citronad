@@ -17,5 +17,7 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "replays", "fieldPath": "expireAt", "ttl": true, "indexes": [] }
+  ]
 }

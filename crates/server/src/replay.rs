@@ -17,14 +17,21 @@ use crate::turns::TurnQueue;
 
 /// Timeout for the control-plane JSON calls (`POST /replays`, `POST /complete`).
 const API_TIMEOUT: Duration = Duration::from_secs(10);
-/// Timeout for uploading the replay bytes to object storage.
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// Timeout for uploading the replay bytes to object storage: as long as the
+/// manager's signed URL lasts, for slow uplinks.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 /// Bounded backlog of finished replays waiting to upload so memory stays capped.
 const UPLOAD_QUEUE_CAP: usize = 4;
 
 /// Destination for finished truth replay files.
 #[derive(Resource, Clone)]
 pub struct ReplaySink(pub Arc<dyn Fn(Vec<u8>) + Send + Sync>);
+
+impl std::fmt::Debug for ReplaySink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReplaySink(..)")
+    }
+}
 
 /// The recording and sink-drain systems; they idle until [`enable`].
 pub(crate) fn add(app: &mut App) {

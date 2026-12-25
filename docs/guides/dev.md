@@ -407,10 +407,13 @@ and retries a failure once (a pass on retry is reported as `FLAKY`). The contrac
 ## Debugging netcode with a replay
 
 Every online match leaves a client track, and a server with replays on (the
-default; off in `official.toml`) sends its truth track at the end of the match.
+default; off in `official.toml`) uploads its truth track to the manager it is
+registered with at the end of the match.
 Spec: `docs/specs/replay.md` (DBG rules).
 
-1. Start a server: `just server`.
+1. Start the lobby, `just lobby`, then a server that records:
+   `$env:SERVER_CONFIG = "crates/server/config/local.toml"; just server`.
+   Without the lobby the truth track is dropped.
 2. Start a client over a bad link (PowerShell):
 
    ```powershell
@@ -419,8 +422,9 @@ Spec: `docs/specs/replay.md` (DBG rules).
    just client
    ```
 
-3. Play a whole match (leaving early keeps the client track only).
-4. Menu, REPLAYS, open it, then `F4`.
+3. Play a match, and let the server finish it.
+4. Menu, REPLAYS, `SERVER` on its row to download the truth track, open it,
+   then `F4`.
 
 In the drawer: `V` switches "same moment" / "same tick", `N` and `B` jump to
 the next and previous problem, the usual keys play, step and seek.

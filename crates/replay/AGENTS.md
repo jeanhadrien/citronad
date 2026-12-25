@@ -35,9 +35,9 @@ playback into a world, and netcode debugging's reading of a match's two tracks.
 - `compare.rs` (spec DBG rules): which entry each timeline shows, ghosts and
   problems. Its UI: `client-session/src/viewer/netdebug.rs`,
   `client-ui/src/dev/netdebug.rs`, `client-render/src/ghosts.rs`.
-- Who calls it: `server/src/replay.rs` (record, send),
-  `client-session/src/replay.rs` (client track, receive) and `local/replay.rs`
-  (practice), `client-core/src/replays.rs` (disk).
+- Who calls it: `server/src/replay.rs` (record, upload),
+  `client-session/src/replay.rs` (client track) and `local/replay.rs`
+  (practice), `client-core/src/replays.rs` (disk), `client-lobby/src/replays.rs` (download).
 
 ## Test
 

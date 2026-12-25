@@ -11,8 +11,9 @@ const LEADERBOARD_CACHE_MS = 30_000;
  * - `ratings/{id}`         humans and bots alike; the leaderboard queries it
  * - `rankedKeys/{id}`      operator-issued keys (see `scripts/add-key.ts`)
  * - `cursors/{keyId}:{session}`  last accepted result batch of a server session
+ * - `replays/{matchId}`    replay metadata; a TTL policy on `expireAt` removes it
  *
- * The leaderboard query needs the composite index in `firestore.indexes.json`.
+ * The leaderboard index and the TTL policy are in `firestore.indexes.json`.
  * REST is preferred over gRPC, which is unreliable under Bun. Setting
  * `FIRESTORE_EMULATOR_HOST` points the client at an emulator.
  */
@@ -111,7 +112,8 @@ export class FirestoreStore implements Store {
   }
 
   async putReplay(doc: ReplayDoc): Promise<void> {
-    await this.ref('replays', doc.matchId).set(doc);
+    // `expireAt` drives the TTL policy, which only reads timestamps.
+    await this.ref('replays', doc.matchId).set({ ...doc, expireAt: new Date(doc.expiresAt) });
   }
 
   async replay(matchId: string): Promise<ReplayDoc | undefined> {

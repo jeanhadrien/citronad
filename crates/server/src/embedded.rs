@@ -21,6 +21,7 @@ use lightyear::prelude::server::RawServer;
 use scene::room::GameConfig;
 
 use crate::config::ServerConfig;
+use crate::replay::ReplaySink;
 use crate::tuning::TuningCell;
 
 /// How long a port is given to answer a discovery probe before it counts as free.
@@ -54,16 +55,6 @@ impl Transport {
     }
 }
 
-/// Callback handed finished truth replay bytes by an embedded hosted server.
-#[derive(Clone)]
-pub struct LocalReplaySink(pub Arc<dyn Fn(Vec<u8>) + Send + Sync>);
-
-impl std::fmt::Debug for LocalReplaySink {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LocalReplaySink(..)")
-    }
-}
-
 /// What to host.
 #[derive(Clone, Debug)]
 pub struct HostConfig {
@@ -78,7 +69,7 @@ pub struct HostConfig {
     pub carry: Option<Carry>,
     /// Optional sink for finished truth replay files (e.g. the host's local
     /// replay store).
-    pub replay_sink: Option<LocalReplaySink>,
+    pub replay_sink: Option<ReplaySink>,
 }
 
 /// The room's values that survive a restart at another tick rate: the match
@@ -337,7 +328,7 @@ fn build(config: &HostConfig, bind: SocketAddr, tuning: &TuningSlot) -> Result<A
     let debug = game::bot::BotDebugConfig::default();
     let cell = crate::add_game(&mut app, &server, bind, roster, debug)?;
     if let Some(sink) = &config.replay_sink {
-        app.insert_resource(crate::replay::ReplaySink(Arc::clone(&sink.0)));
+        app.insert_resource(sink.clone());
     }
     if let Some(text) = carried.and_then(|c| c.roster.as_ref())
         && bots

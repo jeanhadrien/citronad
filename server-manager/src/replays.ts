@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { Storage } from '@google-cloud/storage';
+import { FixedWindow } from './rateLimit';
 import type { ReplayDoc, Store } from './store/types';
 
 /** Lowercase 16-char hex u64 match id. */
@@ -288,33 +289,15 @@ export function parseUploadRequest(raw: unknown, official: boolean): ReplayUploa
   };
 }
 
-/** Simple sliding-window upload quota for non-official rooms (per room & per IP). */
-class UploadQuotas {
-  private byRoom = new Map<string, number[]>();
-  private byIp = new Map<string, number[]>();
+// Upload quotas of non-official rooms.
+const roomUploads = new FixedWindow(2, 60_000);
+const ipUploads = new FixedWindow(12, HOUR_MS);
 
-  check(roomId: string, ip: string, now: number): string | undefined {
-    const prune = (list: number[] | undefined, windowMs: number) =>
-      (list ?? []).filter((t) => now - t < windowMs);
-
-    const roomHits = prune(this.byRoom.get(roomId), 60_000);
-    if (roomHits.length >= 2) return 'Room replay upload rate limit exceeded';
-
-    const ipHits = prune(this.byIp.get(ip), HOUR_MS);
-    if (ipHits.length >= 12) return 'IP replay upload quota exceeded';
-
-    roomHits.push(now);
-    ipHits.push(now);
-    this.byRoom.set(roomId, roomHits);
-    this.byIp.set(ip, ipHits);
-    return undefined;
-  }
-}
-
-const uploadQuotas = new UploadQuotas();
-
-export function checkCommunityUploadQuota(roomId: string, ip: string, now = Date.now()): string | undefined {
-  return uploadQuotas.check(roomId, ip, now);
+/** Counts an upload of a non-official room; the reason when it is refused. */
+export function checkCommunityUploadQuota(roomId: string, ip: string): string | undefined {
+  if (roomUploads.hit(roomId) > 0) return 'Room replay upload rate limit exceeded';
+  if (ipUploads.hit(ip) > 0) return 'IP replay upload quota exceeded';
+  return undefined;
 }
 
 export function replayTtlMs(official: boolean): number {
@@ -329,6 +312,10 @@ export function hasCtrpMagic(head: Uint8Array): boolean {
     && head[3] === CTRP_MAGIC[3];
 }
 
+/**
+ * A pending upload only lives as long as its signed URL, so one that failed does
+ * not hold the match id; `/complete` starts the real lifetime.
+ */
 export function buildReplayDoc(req: ReplayUploadRequest, roomId: string, official: boolean, now = Date.now()): ReplayDoc {
   return {
     matchId: req.matchId,
@@ -341,6 +328,6 @@ export function buildReplayDoc(req: ReplayUploadRequest, roomId: string, officia
     complete: req.complete,
     status: 'pending',
     createdAt: now,
-    expiresAt: now + replayTtlMs(official),
+    expiresAt: now + SIGNED_URL_TTL_MS,
   };
 }

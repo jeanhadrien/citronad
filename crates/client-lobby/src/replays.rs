@@ -6,16 +6,21 @@
 //! [`ReplayStore::save_received_with`].
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::time::Duration;
 
 use bevy::prelude::*;
+use citronad_replay::MAX_FILE_BYTES;
 use client_core::replays::ReplayStore;
 use serde::Deserialize;
 
-use crate::account::{Accounts, SavedAccount};
+use crate::account::{
+    Accounts, SavedAccount, Slot, create_account, parse_json, send, take, with_credential,
+};
 use crate::browser::ManagerConfig;
 
-type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
+/// Longest the file itself may take: as long as its signed URL lasts.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadStatus {
@@ -40,6 +45,7 @@ struct InFlight {
 #[serde(rename_all = "camelCase")]
 struct MetaResponse {
     download_url: String,
+    bytes: u64,
 }
 
 /// Tracks on-demand truth-replay downloads triggered from the Replays menu.
@@ -90,67 +96,21 @@ impl ReplayDownloads {
     }
 }
 
-fn send<T: Send + 'static>(
-    request: ehttp::Request,
-    parse: impl FnOnce(&[u8]) -> Result<T, String> + Send + 'static,
-) -> Slot<T> {
-    let slot: Slot<T> = Arc::default();
-    let out = Arc::clone(&slot);
-    ehttp::fetch(request, move |result| {
-        let outcome = match result {
-            Ok(response) if response.ok => parse(&response.bytes),
-            Ok(response) => Err(error_text(response.status, &response.bytes)),
-            Err(err) => Err(format!("Could not reach the lobby manager: {err}")),
-        };
-        if let Ok(mut guard) = out.lock() {
-            *guard = Some(outcome);
-        }
-    });
-    slot
-}
-
-fn take<T>(slot: &Slot<T>) -> Option<Result<T, String>> {
-    slot.lock().ok()?.take()
-}
-
-fn error_text(status: u16, body: &[u8]) -> String {
-    if status == 404 {
-        return "Server replay not available (expired or not uploaded).".into();
-    }
-    #[derive(Deserialize)]
-    struct ApiError {
-        error: String,
-    }
-    if let Ok(err) = serde_json::from_slice::<ApiError>(body)
-        && !err.error.is_empty()
-    {
-        return err.error;
-    }
-    format!("HTTP {status}")
-}
-
-fn create_account(config: &ManagerConfig, name: &str) -> Slot<SavedAccount> {
-    let url = format!("{}/api/accounts", config.base_url);
-    let body = serde_json::to_vec(&serde_json::json!({ "displayName": name })).unwrap_or_default();
-    let mut req = ehttp::Request::post(url, body);
-    req.headers.insert("Content-Type", "application/json");
-    send(req, |bytes| {
-        serde_json::from_slice(bytes).map_err(|e| format!("Invalid account response: {e}"))
-    })
-}
-
 fn fetch_meta(config: &ManagerConfig, account: &SavedAccount, match_id: u64) -> Slot<MetaResponse> {
     let url = format!("{}/api/replays/{match_id:016x}", config.base_url);
-    let mut req = ehttp::Request::get(url);
-    req.headers
-        .insert("Authorization", format!("Bearer {}", account.credential));
-    send(req, |bytes| {
-        serde_json::from_slice(bytes).map_err(|e| format!("Invalid replay metadata: {e}"))
+    let request = with_credential(ehttp::Request::get(url), Some(&account.credential));
+    send(request, |bytes| {
+        let meta: MetaResponse = parse_json(bytes)?;
+        if meta.bytes > MAX_FILE_BYTES as u64 {
+            return Err("The server replay is too large.".into());
+        }
+        Ok(meta)
     })
 }
 
 fn fetch_bytes(url: String) -> Slot<Vec<u8>> {
-    send(ehttp::Request::get(url), |bytes| Ok(bytes.to_vec()))
+    let request = ehttp::Request::get(url).with_timeout(Some(DOWNLOAD_TIMEOUT));
+    send(request, |bytes| Ok(bytes.to_vec()))
 }
 
 /// Advance in-flight replay downloads each frame.
@@ -173,8 +133,9 @@ pub fn poll_replay_downloads(
             Step::Account(slot) => match take(slot) {
                 None => Action::Wait,
                 Some(Ok(account)) => {
-                    let next = fetch_meta(&config, &account, match_id);
-                    accounts.0.insert(config.base_url.clone(), account);
+                    // Another request may have signed up meanwhile: keep that account.
+                    let account = accounts.0.entry(config.base_url.clone()).or_insert(account);
+                    let next = fetch_meta(&config, account, match_id);
                     Action::Next(Step::Meta(next))
                 }
                 Some(Err(err)) => Action::Fail(err),

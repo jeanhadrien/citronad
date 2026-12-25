@@ -33,10 +33,12 @@ bun run typecheck
 | `REPLAY_STORAGE` | `local` | `local` (temp disk dir, HMAC-signed `/api/replays/blob/:matchId`) or `gcs` (GCS V4 signed URLs, needs `REPLAY_BUCKET`). |
 | `REPLAY_BUCKET` | none | GCS bucket name when `REPLAY_STORAGE=gcs`. |
 | `REPLAY_LOCAL_DIR` | `<tmpdir>/citronad-replays` | Local disk directory when `REPLAY_STORAGE=local`. |
+| `REPLAY_LOCAL_SIGNING_SECRET` | random per start | Key of the local blob URLs when `REPLAY_STORAGE=local`. |
+| `PUBLIC_URL` | request host | Base of the local blob URLs; set it behind a proxy that rewrites the host or ends TLS. |
 | `REPLAY_TTL_HOURS` | `24` | Replay lifetime (hours) for community rooms. |
 | `REPLAY_OFFICIAL_TTL_HOURS` | `72` | Replay lifetime (hours) for official rooms. |
 
-Firestore needs the two composite indexes in `firestore.indexes.json` (`firebase deploy --only firestore:indexes`, or create it from the console). `bun scripts/firestore-live.ts` exercises the store against a real database and cleans up after itself (set `GCLOUD_TOKEN=$(gcloud auth print-access-token)` if there are no Application Default Credentials).
+Firestore needs the two composite indexes and the `replays` TTL policy in `firestore.indexes.json` (`firebase deploy --only firestore:indexes`, or create them from the console). `bun scripts/firestore-live.ts` exercises the store against a real database and cleans up after itself (set `GCLOUD_TOKEN=$(gcloud auth print-access-token)` if there are no Application Default Credentials).
 
 ## API
 
@@ -68,7 +70,7 @@ Accounts, tickets and ratings (see `docs/to_handle/matchmaking-elo.md`). Account
 | `GET /api/leaderboard` | `?limit=` (default 50, max 100) | `[{ rank, id, kind, displayName, rating }]` |
 | `GET /api/keys` | | Ed25519 public keys for verifying tickets |
 | `POST /api/rooms/:id/results` | elimination report + room bearer token | `{ ok, ... }`; `403` if the room is not ranked |
-| `POST /api/rooms/:id/replays` | `{ matchId, bytes, ticks, date, room, complete }` + room bearer token | `{ uploadUrl, expiresAt }`; `409` duplicate, `429` community quota |
+| `POST /api/rooms/:id/replays` | `{ matchId, bytes, ticks, date, room, complete }` + room bearer token | `{ uploadUrl, expiresAt }` (the upload deadline; the room may ask again until it completes); `409` duplicate, `429` community quota |
 | `POST /api/rooms/:id/replays/:matchId/complete` | `{}` + room bearer token | `{ ok: true, expiresAt }`; `400` if blob missing, wrong size, or lacks `CTRP` magic |
 | `GET /api/replays/:matchId` | account bearer token (30/min/IP) | `{ downloadUrl, bytes, ticks, date, room, complete, expiresAt }`; `401` unauthenticated, `404` missing/expired |
 

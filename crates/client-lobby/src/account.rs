@@ -53,11 +53,11 @@ pub struct SavedAccount {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct Accounts(pub BTreeMap<String, SavedAccount>);
 
-type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
+pub(crate) type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
 
 /// Fire `request`; `parse` turns a successful body into the result. Both run
 /// on the network callback, the caller only polls the returned slot.
-fn send<T: Send + 'static>(
+pub(crate) fn send<T: Send + 'static>(
     request: ehttp::Request,
     parse: impl FnOnce(&[u8]) -> Result<T, String> + Send + 'static,
 ) -> Slot<T> {
@@ -77,7 +77,7 @@ fn send<T: Send + 'static>(
 }
 
 /// The finished result, if any (once: it is taken out of the slot).
-fn take<T>(slot: &Slot<T>) -> Option<Result<T, String>> {
+pub(crate) fn take<T>(slot: &Slot<T>) -> Option<Result<T, String>> {
     slot.try_lock().ok()?.take()
 }
 
@@ -92,7 +92,7 @@ fn error_text(status: u16, body: &[u8]) -> String {
         .unwrap_or_else(|_| format!("The lobby manager answered HTTP {status}."))
 }
 
-fn parse_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+pub(crate) fn parse_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     serde_json::from_slice(bytes).map_err(|err| format!("Unexpected reply from the manager: {err}"))
 }
 
@@ -106,14 +106,14 @@ fn json_post(url: String, body: serde_json::Value, credential: Option<&str>) -> 
     with_credential(request, credential)
 }
 
-fn with_credential(request: ehttp::Request, credential: Option<&str>) -> ehttp::Request {
+pub(crate) fn with_credential(request: ehttp::Request, credential: Option<&str>) -> ehttp::Request {
     match credential {
         Some(credential) => request.with_header("Authorization", format!("Bearer {credential}")),
         None => request,
     }
 }
 
-fn create_account(config: &ManagerConfig, name: &str) -> Slot<SavedAccount> {
+pub(crate) fn create_account(config: &ManagerConfig, name: &str) -> Slot<SavedAccount> {
     let url = format!("{}/api/accounts", config.base_url);
     send(
         json_post(url, serde_json::json!({ "displayName": name }), None),

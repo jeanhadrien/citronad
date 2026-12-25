@@ -11,7 +11,7 @@ anonymous accounts, join tickets, Elo ratings, leaderboard and placement.
 
 - Separate from the Rust workspace: it shares no code with it, only the HTTP
   contract. A change to that contract is made on both sides in the same change
-  (`crates/server/src/announce.rs`, `ranked.rs`; `crates/client/src/browser.rs`, `account.rs`).
+  (`crates/server/src/announce.rs`, `ranked.rs`, `replay.rs`; `crates/client-lobby/src/browser.rs`, `account.rs`, `replays.rs`).
 - It knows nothing about the simulation. It rates the elimination events the
   game server reports; it never re-derives who killed whom.
 - Rooms are in memory. Accounts, ratings, keys and tickets go through the store

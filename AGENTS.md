@@ -37,9 +37,9 @@ one for the area you work in.
 - `crates/client-core/` — shared client foundation: `platform`, `theme`, `settings`, `play`, `look`, `replays` (the replay folder), `ui` (minimal Bevy, desktop + wasm32).
 - `crates/client-audio/` — client audio (`bevy_seedling`, sound bank, cues, voices, music director, streamed bed).
 - `crates/client-render/` — pure 3D world rendering, smoothing, camera (follow and first-person), soldiers and their tracers, netcode ghosts, fog, look preview and bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
-- `crates/client-session/` — headless client runtime (connection, network, input/outbox, sim, look sync, local game, headless chat, replay recording and receipt, stats; desktop + wasm32, no GPU/audio/UI). Used by `client` and `nettest`.
+- `crates/client-session/` — headless client runtime (connection, network, input/outbox, sim, look sync, local game, headless chat, replay recording, stats; desktop + wasm32, no GPU/audio/UI). Used by `client` and `nettest`.
 - `crates/client-host/` — desktop-only embedded server hosting (`host`) and match-draft tuning (`draft`); the sole client crate depending on `citronad-server`.
-- `crates/client-lobby/` — LAN server scan (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
+- `crates/client-lobby/` — LAN server scan (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), truth replay download (`replays`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
 - `crates/client-ui/` — `bevy_ui` + `bevy_flair` foundation (`shell`, `icons`, `widgets`, `notice`), Arena Command menus (`menu/`), in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`), and egui dev overlays (`dev/`: `perf`, `debug_panel`, `netdebug`); desktop + wasm32 (no 3D rendering, no audio, no server).
 - `crates/client-workbench/` — desktop-only optional F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs) and source/TOML savers.
 - `crates/client/` — thin desktop (UDP) and browser (wasm32, WebTransport) assembly shell (`main.rs`, `config.rs`, desktop `bench.rs` and `priority.rs`, `assets/`, `examples/export_smoke.rs`).

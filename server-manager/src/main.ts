@@ -12,10 +12,12 @@ import { issueTicket, publicKeys } from './tickets';
 import { applyResults, parseResults } from './results';
 import {
   MATCH_ID_RE,
+  MAX_OFFICIAL_REPLAY_BYTES,
   buildReplayDoc,
   checkCommunityUploadQuota,
   hasCtrpMagic,
   parseUploadRequest,
+  replayTtlMs,
   replayStorage,
 } from './replays';
 import { store } from './store';
@@ -359,7 +361,9 @@ app.post('/api/rooms/:id/replays', async (req, res) => {
     return;
   }
   const existing = await store.replay(parsed.matchId);
-  if (existing && existing.expiresAt > Date.now()) {
+  // The room that started an upload may start it again until it is complete.
+  const retry = existing?.status === 'pending' && existing.roomId === req.params.id;
+  if (existing && !retry && existing.expiresAt > Date.now()) {
     res.status(409).json({ error: 'Replay already exists for this matchId' });
     return;
   }
@@ -397,6 +401,7 @@ app.post('/api/rooms/:id/replays/:matchId/complete', async (req, res) => {
     return;
   }
   doc.status = 'ready';
+  doc.expiresAt = Date.now() + replayTtlMs(doc.official);
   await store.putReplay(doc);
   logger.info(`Replay ready — match=${matchId} room=${req.params.id} bytes=${doc.bytes}`);
   res.json({ ok: true, expiresAt: doc.expiresAt });
@@ -416,7 +421,7 @@ app.get('/api/replays/:matchId', rateLimit(30, 60_000), async (req, res) => {
   }
   const doc = await store.replay(matchId);
   if (!doc || doc.status !== 'ready' || doc.expiresAt <= Date.now()) {
-    res.status(404).json({ error: 'Replay not available' });
+    res.status(404).json({ error: 'Server replay not available (expired or not uploaded)' });
     return;
   }
   const signed = await replayStorage.signedDownload(matchId, requestBaseUrl(req));
@@ -433,20 +438,24 @@ app.get('/api/replays/:matchId', rateLimit(30, 60_000), async (req, res) => {
 
 // Local disk blob endpoints (used only when REPLAY_STORAGE=local).
 if (replayStorage.kind === 'local') {
-  const rawReplay = express.raw({ type: '*/*', limit: '34mb' });
-  app.put('/api/replays/blob/:matchId', rawReplay, async (req, res) => {
-    const matchId = String(req.params.matchId);
-    const check = replayStorage.verifyLocalToken!('put', matchId, req.query as Record<string, unknown>);
+  // The signature is checked before the body is read into memory.
+  const signedPut: express.RequestHandler = (req, res, next) => {
+    const check = replayStorage.verifyLocalToken!('put', String(req.params.matchId), req.query as Record<string, unknown>);
     if (!check.ok) {
       res.status(403).json({ error: check.error });
       return;
     }
+    res.locals.bytes = check.bytes;
+    next();
+  };
+  const rawReplay = express.raw({ type: '*/*', limit: MAX_OFFICIAL_REPLAY_BYTES });
+  app.put('/api/replays/blob/:matchId', signedPut, rawReplay, async (req, res) => {
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    if (body.length !== check.bytes) {
-      res.status(400).json({ error: `Expected ${check.bytes} bytes, got ${body.length}` });
+    if (body.length !== res.locals.bytes) {
+      res.status(400).json({ error: `Expected ${res.locals.bytes} bytes, got ${body.length}` });
       return;
     }
-    await replayStorage.writeLocal!(matchId, body);
+    await replayStorage.writeLocal!(String(req.params.matchId), body);
     res.status(200).end();
   });
 

@@ -94,7 +94,7 @@ impl HostState {
         self.view = HostView::Starting;
         self.stop_when_offline = false;
         let replay_sink = store.map(|store| {
-            server::embedded::LocalReplaySink(std::sync::Arc::new(move |bytes| {
+            server::replay::ReplaySink(std::sync::Arc::new(move |bytes| {
                 store.save(bytes);
             }))
         });

@@ -27,7 +27,7 @@ match, seat bots, announce to the lobby, report ranked results.
 - `replicate` — observers adding the network to what `game` spawns (keyed on `Seated` players and their riders, never on the absence of `Human`; the status entity and zones) and the per-link visibility filters of a rider's components (`Drive` owner only; `Grinding`/`Braking`/`SpeedMult` everyone but the owner). A soldier is predicted by its owner, interpolated for the rest.
 - `shots` — a soldier's `FireShot` into the sim's `ShotOrders` (none during a countdown), and the sim's `ShotLog` out as `ShotFired`.
 - `systems` — connect/disconnect, arena, the respawn queue. `game` — match counters only.
-- `replay` — records each match (`citronad-replay`) and sends the file to the admitted clients after it (`[replay]` in the config).
+- `replay` — records each match (`citronad-replay`) and hands the file to a `ReplaySink`: the manager uploader (`main.rs`) or the host's own store (`embedded`). `[replay]` in the config.
 - `config` — the server config file: game tables through `scene::room::GameConfig`, the server's own tables (`[server]`, `[session]`, `[net]`, `[fog]`) from the rest. `config/official.toml` is embedded; `local.toml` (`just play`) and `dev-cloud.toml` (`just dev-cloud`) are local.
 - `tuning` — live tuning of a room (physics, arena, net, rules, fog), applied at a break. `roster` — roster swap at a break, `roster_changes`.
 - `bot/` — what the server adds to `game::bot`: cost recording, `BotThreads` (`BOT_THREADS`), `BOT_VALVE`, `CITRONAD_BOT_DEBUG`, `fill` (only the bots the humans need, `[server] min_riders`).
