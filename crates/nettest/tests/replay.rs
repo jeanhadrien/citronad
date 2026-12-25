@@ -11,11 +11,13 @@
 )]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use citronad_client_core::replays::{ReplayEntry, ReplayStore};
 use citronad_nettest::{Impairment, Net, serial};
 use citronad_replay::{Compare, Kind, NetEntry, ProblemKind, Replay};
+use citronad_server::replay::ReplaySink;
 use glam::Vec2;
 use shared::MatchPhase;
 
@@ -60,6 +62,13 @@ fn a_client_gets_the_servers_replay_and_keeps_its_own_track() {
     let _serial = serial();
     let (stays, leaves) = (folder("stays"), folder("leaves"));
     let mut net = Net::in_room_over(ROOM, Impairment::new(60, 10, 0.03));
+    let truth_files: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let sink_files = Arc::clone(&truth_files);
+    net.server
+        .app
+        .insert_resource(ReplaySink(Arc::new(move |bytes| {
+            sink_files.lock().unwrap().push(bytes);
+        })));
     for dir in [&stays, &leaves] {
         let store = ReplayStore::new(dir.clone());
         net.add_client_with("Player", |client| {
@@ -95,12 +104,20 @@ fn a_client_gets_the_servers_replay_and_keeps_its_own_track() {
     assert!(
         net.run_until(WAIT, |_| saved(&stays)
             .first()
-            .is_some_and(|e| e.truth.is_some() && e.client.is_some())),
+            .is_some_and(|e| e.client.is_some())
+            && !truth_files.lock().unwrap().is_empty()),
         "the server's file and the client's own: {:?}",
         saved(&stays)
     );
     let entry = saved(&stays).remove(0);
     assert_eq!(entry.match_id, left.match_id);
+    // Simulate on-demand download of the server truth file into the store.
+    let truth_bytes = truth_files.lock().unwrap().remove(0);
+    let stays_store = ReplayStore::new(stays.clone());
+    stays_store.save_received(truth_bytes, entry.match_id);
+    stays_store.flush();
+    let entry = saved(&stays).remove(0);
+    assert!(entry.truth.is_some() && entry.client.is_some());
     let truth = ReplayStore::open(entry.truth.as_ref().unwrap()).unwrap();
     assert_eq!(truth.summary().kind, Kind::Truth);
     assert_eq!(truth.summary().room, "Replay test");
@@ -186,6 +203,13 @@ fn every_correction_of_a_slow_link_is_in_the_replay() {
     let _serial = serial();
     let dir = folder("slow");
     let mut net = Net::in_room_over(ROOM, Impairment::new(200, 0, 0.0));
+    let truth_files: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let sink_files = Arc::clone(&truth_files);
+    net.server
+        .app
+        .insert_resource(ReplaySink(Arc::new(move |bytes| {
+            sink_files.lock().unwrap().push(bytes);
+        })));
     let store = ReplayStore::new(dir.clone());
     net.add_client_with("Player", |client| {
         client.app.insert_resource(store);
@@ -217,10 +241,16 @@ fn every_correction_of_a_slow_link_is_in_the_replay() {
     assert!(
         net.run_until(WAIT, |_| saved(&dir)
             .first()
-            .is_some_and(|e| e.truth.is_some() && e.client.is_some())),
+            .is_some_and(|e| e.client.is_some())
+            && !truth_files.lock().unwrap().is_empty()),
         "both files: {:?}",
         saved(&dir)
     );
+    let entry = saved(&dir).remove(0);
+    let truth_bytes = truth_files.lock().unwrap().remove(0);
+    let dir_store = ReplayStore::new(dir.clone());
+    dir_store.save_received(truth_bytes, entry.match_id);
+    dir_store.flush();
     let entry = saved(&dir).remove(0);
     let client = ReplayStore::open(entry.client.as_ref().unwrap()).unwrap();
     let truth = ReplayStore::open(entry.truth.as_ref().unwrap()).unwrap();

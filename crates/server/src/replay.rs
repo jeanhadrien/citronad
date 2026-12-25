@@ -1,71 +1,33 @@
 //! Replays of this server's matches: the truth recorder around each tick, and
-//! the finished file sent to every admitted client, in small pieces at a rate
-//! all links share, so turns and state updates keep their place.
+//! a pluggable sink for finished files — either the background HTTP uploader to
+//! `server-manager` (standalone servers) or a local callback (embedded host).
 
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
 use citronad_replay::{MatchStamp, TruthRecorder};
 use game::GameSet;
 use lightyear::prelude::*;
+use serde::{Deserialize, Serialize};
 use shared::Rider;
-use shared::protocol::{
-    REPLAY_PIECE_BYTES, REPLAY_WINDOW_BYTES, ReplayAck, ReplayChannel, ReplayPiece,
-};
 
-use crate::admission::AwaitingHello;
-use crate::budget::{LinkBudget, Meter};
-use crate::session::SessionLease;
+use crate::announce::AnnounceHandle;
 use crate::turns::TurnQueue;
 
-/// How fast files leave, for all clients together.
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct ReplayParams {
-    pub bytes_per_sec: f64,
-}
+/// Timeout for the control-plane JSON calls (`POST /replays`, `POST /complete`).
+const API_TIMEOUT: Duration = Duration::from_secs(10);
+/// Timeout for uploading the replay bytes to object storage.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// Bounded backlog of finished replays waiting to upload so memory stays capped.
+const UPLOAD_QUEUE_CAP: usize = 4;
 
-/// A link that acknowledges nothing for this long loses its file: a client
-/// that records nothing must not keep it in memory.
-const ACK_TIMEOUT_SECS: f64 = 30.0;
+/// Destination for finished truth replay files.
+#[derive(Resource, Clone)]
+pub struct ReplaySink(pub Arc<dyn Fn(Vec<u8>) + Send + Sync>);
 
-/// One file on its way to one link.
-struct Outgoing {
-    match_id: u64,
-    file: Arc<[u8]>,
-    sent: usize,
-    acked: usize,
-    /// Seconds spent with bytes in flight and no new ack.
-    silent_secs: f64,
-}
-
-impl Outgoing {
-    fn new(match_id: u64, file: Arc<[u8]>) -> Self {
-        Self {
-            match_id,
-            file,
-            sent: 0,
-            acked: 0,
-            silent_secs: 0.0,
-        }
-    }
-
-    fn done(&self) -> bool {
-        self.acked >= self.file.len()
-    }
-}
-
-/// On a link: the file being sent and the one after it. A link that cannot
-/// keep up keeps only the newest match waiting, so its memory is bounded.
-#[derive(Component, Default)]
-pub struct ReplaySend {
-    current: Option<Outgoing>,
-    next: Option<Outgoing>,
-}
-
-/// The transfer and the recording systems; they idle until [`enable`].
+/// The recording and sink-drain systems; they idle until [`enable`].
 pub(crate) fn add(app: &mut App) {
-    app.add_systems(PreUpdate, collect_acks.after(MessageSystems::Receive));
     app.add_systems(
         FixedUpdate,
         (
@@ -81,16 +43,12 @@ pub(crate) fn add(app: &mut App) {
     );
     app.add_systems(
         PostUpdate,
-        (queue_finished, send_pieces)
-            .chain()
-            .before(MessageSystems::Send)
-            .run_if(resource_exists::<TruthRecorder>),
+        drain_finished.run_if(resource_exists::<TruthRecorder>),
     );
 }
 
 /// Record this server's matches (`[replay]` of the config) as `room`.
-pub(crate) fn enable(app: &mut App, room: &str, hz: f64, params: ReplayParams) {
-    app.insert_resource(params);
+pub(crate) fn enable(app: &mut App, room: &str, hz: f64) {
     app.insert_resource(TruthRecorder::new(
         stamp,
         room.to_owned(),
@@ -138,151 +96,122 @@ fn note_turns(world: &mut World) {
     }
 }
 
-fn queue_finished(
-    mut recorder: ResMut<TruthRecorder>,
-    mut links: Query<(Entity, Option<&mut ReplaySend>), (With<Connected>, Without<AwaitingHello>)>,
-    mut commands: Commands,
-) {
+fn drain_finished(mut recorder: ResMut<TruthRecorder>, sink: Option<Res<ReplaySink>>) {
     for file in recorder.take_finished() {
         let Ok(summary) = citronad_replay::read_summary(file.as_slice()) else {
             warn!("Replay: the recorder made a file it cannot read");
             continue;
         };
         info!(
+            match_id = format!("{:016x}", summary.match_id),
             bytes = file.len(),
             ticks = summary.ticks,
             "Replay: match recorded"
         );
-        let file: Arc<[u8]> = file.into();
-        for (link, send) in &mut links {
-            let outgoing = Outgoing::new(summary.match_id, file.clone());
-            match send {
-                Some(mut send) if send.current.is_some() => send.next = Some(outgoing),
-                _ => {
-                    commands.entity(link).insert(ReplaySend {
-                        current: Some(outgoing),
-                        ..default()
-                    });
-                }
-            }
+        if let Some(sink) = &sink {
+            (sink.0)(file);
         }
     }
 }
 
-fn collect_acks(
-    time: Res<Time<Real>>,
-    mut links: Query<
-        (
-            Entity,
-            &mut MessageReceiver<ReplayAck>,
-            &mut LinkBudget,
-            &mut SessionLease,
-            Option<&mut ReplaySend>,
-        ),
-        (With<Connected>, Without<AwaitingHello>),
-    >,
-) {
-    let now = time.elapsed_secs_f64();
-    for (link, mut receiver, mut budget, mut lease, mut send) in &mut links {
-        for ack in receiver.receive() {
-            if lease.is_closing() {
-                break;
-            }
-            if !budget.spend(Meter::ReplayAcks, 1, now) {
-                warn!(?link, "Replay ack flood; closing the link");
-                lease.close();
-                break;
-            }
-            let Some(current) = send.as_mut().and_then(|send| send.current.as_mut()) else {
-                continue;
-            };
-            if current.match_id == ack.match_id {
-                let acked = current.acked;
-                // Never past what was sent.
-                current.acked = current.acked.max((ack.received as usize).min(current.sent));
-                if current.acked > acked {
-                    current.silent_secs = 0.0;
-                }
-            }
-        }
-    }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadRequest<'a> {
+    match_id: String,
+    bytes: usize,
+    ticks: u32,
+    date: u64,
+    room: &'a str,
+    complete: bool,
 }
 
-fn send_pieces(
-    time: Res<Time<Real>>,
-    params: Res<ReplayParams>,
-    mut links: Query<
-        (
-            Entity,
-            &mut ReplaySend,
-            &mut MessageSender<ReplayPiece>,
-            &SessionLease,
-        ),
-        With<Connected>,
-    >,
-    // Bytes the rate still allows, and whose turn it is.
-    mut allowance: Local<f64>,
-    mut turn: Local<usize>,
-    mut commands: Commands,
-) {
-    let delta = time.delta_secs_f64();
-    let mut sending = Vec::new();
-    for (link, mut send, _, lease) in &mut links {
-        if lease.is_closing() {
-            continue;
-        }
-        if let Some(current) = &mut send.current
-            && current.sent > current.acked
-        {
-            current.silent_secs += delta;
-            if current.silent_secs > ACK_TIMEOUT_SECS {
-                warn!(?link, "Replay: file not acknowledged; dropped");
-                send.current = None;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadResponse {
+    upload_url: String,
+}
+
+/// Background HTTP uploader: posts finished truth replays to `server-manager`
+/// using the announcer's live room bearer token, then PUTs the bytes to the
+/// signed upload URL and marks the upload complete.
+pub fn manager_uploader(manager_url: String, announce: Arc<AnnounceHandle>) -> ReplaySink {
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(UPLOAD_QUEUE_CAP);
+    std::thread::Builder::new()
+        .name("replay-uploader".into())
+        .spawn(move || {
+            let api_agent = ureq::Agent::new_with_config(
+                ureq::config::Config::builder()
+                    .timeout_global(Some(API_TIMEOUT))
+                    .build(),
+            );
+            let upload_agent = ureq::Agent::new_with_config(
+                ureq::config::Config::builder()
+                    .timeout_global(Some(UPLOAD_TIMEOUT))
+                    .build(),
+            );
+            while let Ok(file) = rx.recv() {
+                if let Err(err) =
+                    upload_one(&api_agent, &upload_agent, &manager_url, &announce, &file)
+                {
+                    warn!(error = %err, bytes = file.len(), "Replay: upload to manager failed");
+                }
             }
+        })
+        .ok();
+
+    ReplaySink(Arc::new(move |file| {
+        if tx.try_send(file).is_err() {
+            warn!("Replay: upload queue full; dropping finished match replay");
         }
-        if send.current.as_ref().is_none_or(Outgoing::done) {
-            send.current = send.next.take();
-        }
-        if send.current.is_some() {
-            sending.push(link);
-        } else {
-            commands.entity(link).remove::<ReplaySend>();
-        }
-    }
-    if sending.is_empty() {
-        *allowance = 0.0;
-        return;
-    }
-    // A stalled frame does not turn into a burst.
-    *allowance = (*allowance + params.bytes_per_sec * delta).min(REPLAY_WINDOW_BYTES as f64);
-    // One piece per link in turn, until the rate or every window is used up.
-    let mut idle = 0;
-    while idle < sending.len() {
-        let link = sending[*turn % sending.len()];
-        let Ok((_, mut send, mut sender, _)) = links.get_mut(link) else {
-            break;
-        };
-        let Some(current) = &mut send.current else {
-            break;
-        };
-        let end = (current.sent + REPLAY_PIECE_BYTES).min(current.file.len());
-        let length = end - current.sent;
-        if length == 0 || current.sent - current.acked >= REPLAY_WINDOW_BYTES {
-            idle += 1;
-        } else if *allowance < length as f64 {
-            // This link goes first when the rate allows again.
-            break;
-        } else {
-            sender.send::<ReplayChannel>(ReplayPiece {
-                match_id: current.match_id,
-                total: current.file.len() as u32,
-                offset: current.sent as u32,
-                bytes: current.file[current.sent..end].to_vec(),
-            });
-            *allowance -= length as f64;
-            current.sent = end;
-            idle = 0;
-        }
-        *turn = turn.wrapping_add(1);
-    }
+    }))
+}
+
+fn upload_one(
+    api: &ureq::Agent,
+    uploader: &ureq::Agent,
+    manager_url: &str,
+    announce: &AnnounceHandle,
+    file: &[u8],
+) -> Result<(), String> {
+    let summary = citronad_replay::read_summary(file).map_err(|e| format!("bad replay: {e}"))?;
+    let Some(reg) = announce.registration() else {
+        debug!("Replay: room not registered with manager; skipping upload");
+        return Ok(());
+    };
+    let match_id = format!("{:016x}", summary.match_id);
+    let auth = format!("Bearer {}", reg.token);
+    let base = manager_url.trim_end_matches('/');
+
+    let start_url = format!("{base}/api/rooms/{}/replays", reg.id);
+    let mut start_res = api
+        .post(&start_url)
+        .header("Authorization", &auth)
+        .send_json(UploadRequest {
+            match_id: match_id.clone(),
+            bytes: file.len(),
+            ticks: summary.ticks,
+            date: summary.date,
+            room: &summary.room,
+            complete: summary.complete,
+        })
+        .map_err(|e| format!("start upload: {e}"))?;
+    let start: UploadResponse = start_res
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("decode upload url: {e}"))?;
+
+    uploader
+        .put(&start.upload_url)
+        .header("Content-Type", "application/octet-stream")
+        .send(file)
+        .map_err(|e| format!("put replay bytes: {e}"))?;
+
+    let complete_url = format!("{base}/api/rooms/{}/replays/{match_id}/complete", reg.id);
+    api.post(&complete_url)
+        .header("Authorization", &auth)
+        .send_json(serde_json::json!({}))
+        .map_err(|e| format!("complete upload: {e}"))?;
+
+    info!(match_id = %match_id, bytes = file.len(), "Replay: uploaded to manager");
+    Ok(())
 }

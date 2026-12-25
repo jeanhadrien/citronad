@@ -1,5 +1,5 @@
 import { Firestore, type DocumentReference } from '@google-cloud/firestore';
-import type { AccountDoc, BatchCursor, RankedKeyDoc, RatingDoc, Store, TrustedIdentityDoc, Tx } from './types';
+import type { AccountDoc, BatchCursor, RankedKeyDoc, RatingDoc, ReplayDoc, Store, TrustedIdentityDoc, Tx } from './types';
 
 /** How long a leaderboard page is served from memory. */
 const LEADERBOARD_CACHE_MS = 30_000;
@@ -108,5 +108,18 @@ export class FirestoreStore implements Store {
   async countEligibleAbove(rating: number): Promise<number> {
     const query = this.db.collection('ratings').where('eligible', '==', true).where('rating', '>', rating);
     return (await query.count().get()).data().count;
+  }
+
+  async putReplay(doc: ReplayDoc): Promise<void> {
+    await this.ref('replays', doc.matchId).set(doc);
+  }
+
+  async replay(matchId: string): Promise<ReplayDoc | undefined> {
+    const doc = await this.ref('replays', matchId).get();
+    return doc.exists ? (doc.data() as ReplayDoc) : undefined;
+  }
+
+  async deleteReplay(matchId: string): Promise<void> {
+    await this.ref('replays', matchId).delete();
   }
 }

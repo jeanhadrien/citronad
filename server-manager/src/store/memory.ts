@@ -1,4 +1,4 @@
-import type { AccountDoc, BatchCursor, RankedKeyDoc, RatingDoc, Store, TrustedIdentityDoc, Tx } from './types';
+import type { AccountDoc, BatchCursor, RankedKeyDoc, RatingDoc, ReplayDoc, Store, TrustedIdentityDoc, Tx } from './types';
 
 /** Process-local store. Everything is lost on restart. */
 export class MemoryStore implements Store {
@@ -6,6 +6,7 @@ export class MemoryStore implements Store {
   private ratings = new Map<string, RatingDoc>();
   private keys = new Map<string, RankedKeyDoc>();
   private cursors = new Map<string, BatchCursor>();
+  private replays = new Map<string, ReplayDoc>();
   /** Serializes transactions, like a single writer would. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -76,5 +77,18 @@ export class MemoryStore implements Store {
     let n = 0;
     for (const r of this.ratings.values()) if (r.eligible && r.rating > rating) n++;
     return n;
+  }
+
+  async putReplay(doc: ReplayDoc) {
+    this.replays.set(doc.matchId, { ...doc });
+  }
+
+  async replay(matchId: string) {
+    const doc = this.replays.get(matchId);
+    return doc ? { ...doc } : undefined;
+  }
+
+  async deleteReplay(matchId: string) {
+    this.replays.delete(matchId);
   }
 }

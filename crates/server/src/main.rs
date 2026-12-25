@@ -149,6 +149,12 @@ fn main() {
             Arc::clone(&announce_handle),
             ranked_state.clone(),
         );
+        if config.replay.enabled {
+            app.insert_resource(citronad_server::replay::manager_uploader(
+                announce_cfg.manager_url.clone(),
+                Arc::clone(&announce_handle),
+            ));
+        }
     }
 
     if let Some(state) = ranked_state {

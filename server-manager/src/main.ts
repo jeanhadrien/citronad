@@ -10,6 +10,14 @@ import { checkRankedKey, forgetRankedRoom, getRankedRoom, markRanked, pruneRanke
 import { checkIdentityToken } from './identity';
 import { issueTicket, publicKeys } from './tickets';
 import { applyResults, parseResults } from './results';
+import {
+  MATCH_ID_RE,
+  buildReplayDoc,
+  checkCommunityUploadQuota,
+  hasCtrpMagic,
+  parseUploadRequest,
+  replayStorage,
+} from './replays';
 import { store } from './store';
 import { candidatesFor, forgetReservations, pickRoom, pruneReservations, reserve } from './placement';
 import { humanRatingId } from './rating/pool';
@@ -44,14 +52,18 @@ const accountCors = cors({
   methods: ['GET', 'POST'],
   allowedHeaders: ['Authorization', 'Content-Type'],
 });
-app.use(['/api/accounts', '/api/tickets', '/api/me', '/api/play'], accountCors);
+app.use(['/api/accounts', '/api/tickets', '/api/me', '/api/play', '/api/replays'], accountCors);
 // Everything else is read-only for browsers: they may list rooms but not mutate
 // them (non-GET preflights fail). Game servers are not browsers and need no CORS.
 app.use(cors({ methods: ['GET'] }));
 // Result batches are larger than any other body; they get their own limit.
+// Local-storage replay blobs use their own raw body parser on their route.
 const smallJson = express.json({ limit: '16kb' });
 const resultsJson = express.json({ limit: '256kb' });
-app.use((req, res, next) => (req.path.endsWith('/results') ? resultsJson : smallJson)(req, res, next));
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/replays/blob/')) return next();
+  return (req.path.endsWith('/results') ? resultsJson : smallJson)(req, res, next);
+});
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, uptime: Math.floor((Date.now() - startedAt) / 1000) });
@@ -322,12 +334,149 @@ app.post('/api/rooms/:id/results', async (req, res) => {
   res.json({ ok: true, ...outcome });
 });
 
+function requestBaseUrl(req: express.Request): string {
+  const configured = process.env.PUBLIC_URL?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  return `${req.protocol}://${req.get('host')}`;
+}
+
+// Start a replay upload from a registered game server (official or community).
+app.post('/api/rooms/:id/replays', async (req, res) => {
+  const room = authorizedRoom(req, res);
+  if (!room) return;
+  const official = !!room.official;
+  if (!official) {
+    const quotaError = checkCommunityUploadQuota(req.params.id, req.ip ?? 'unknown');
+    if (quotaError) {
+      logger.warn(`Replay upload rejected (${quotaError}) — room=${req.params.id} ip=${req.ip}`);
+      res.status(429).json({ error: quotaError });
+      return;
+    }
+  }
+  const parsed = parseUploadRequest(req.body, official);
+  if (typeof parsed === 'string') {
+    res.status(400).json({ error: parsed });
+    return;
+  }
+  const existing = await store.replay(parsed.matchId);
+  if (existing && existing.expiresAt > Date.now()) {
+    res.status(409).json({ error: 'Replay already exists for this matchId' });
+    return;
+  }
+  const doc = buildReplayDoc(parsed, req.params.id, official);
+  await store.putReplay(doc);
+  const signed = await replayStorage.signedUpload(parsed.matchId, parsed.bytes, requestBaseUrl(req));
+  logger.info(`Replay upload issued — match=${parsed.matchId} room=${req.params.id} bytes=${parsed.bytes} official=${official}`);
+  res.json({ uploadUrl: signed.url, expiresAt: doc.expiresAt });
+});
+
+// Confirm a replay upload after the game server PUTs the bytes to storage.
+app.post('/api/rooms/:id/replays/:matchId/complete', async (req, res) => {
+  const room = authorizedRoom(req, res);
+  if (!room) return;
+  const matchId = String(req.params.matchId);
+  if (!MATCH_ID_RE.test(matchId)) {
+    res.status(400).json({ error: 'Invalid matchId' });
+    return;
+  }
+  const doc = await store.replay(matchId);
+  if (!doc || doc.roomId !== req.params.id) {
+    res.status(404).json({ error: 'Replay upload not found' });
+    return;
+  }
+  if (doc.status === 'ready') {
+    res.json({ ok: true, expiresAt: doc.expiresAt });
+    return;
+  }
+  const info = await replayStorage.inspect(matchId);
+  if (!info || info.size !== doc.bytes || !hasCtrpMagic(info.head)) {
+    await replayStorage.deleteObject(matchId).catch(() => undefined);
+    await store.deleteReplay(matchId).catch(() => undefined);
+    logger.warn(`Replay upload failed validation — match=${matchId} room=${req.params.id} size=${info?.size ?? 'missing'}`);
+    res.status(400).json({ error: 'Uploaded object is missing, wrong size, or not a replay' });
+    return;
+  }
+  doc.status = 'ready';
+  await store.putReplay(doc);
+  logger.info(`Replay ready — match=${matchId} room=${req.params.id} bytes=${doc.bytes}`);
+  res.json({ ok: true, expiresAt: doc.expiresAt });
+});
+
+// Download a truth replay (authenticated registered players only).
+app.get('/api/replays/:matchId', rateLimit(30, 60_000), async (req, res) => {
+  const account = await authenticate(bearerToken(req.header('authorization')));
+  if (!account) {
+    res.status(401).json({ error: 'Invalid or missing account credential' });
+    return;
+  }
+  const matchId = String(req.params.matchId);
+  if (!MATCH_ID_RE.test(matchId)) {
+    res.status(400).json({ error: 'Invalid matchId' });
+    return;
+  }
+  const doc = await store.replay(matchId);
+  if (!doc || doc.status !== 'ready' || doc.expiresAt <= Date.now()) {
+    res.status(404).json({ error: 'Replay not available' });
+    return;
+  }
+  const signed = await replayStorage.signedDownload(matchId, requestBaseUrl(req));
+  res.json({
+    downloadUrl: signed.url,
+    bytes: doc.bytes,
+    ticks: doc.ticks,
+    date: doc.date,
+    room: doc.room,
+    complete: doc.complete,
+    expiresAt: doc.expiresAt,
+  });
+});
+
+// Local disk blob endpoints (used only when REPLAY_STORAGE=local).
+if (replayStorage.kind === 'local') {
+  const rawReplay = express.raw({ type: '*/*', limit: '34mb' });
+  app.put('/api/replays/blob/:matchId', rawReplay, async (req, res) => {
+    const matchId = String(req.params.matchId);
+    const check = replayStorage.verifyLocalToken!('put', matchId, req.query as Record<string, unknown>);
+    if (!check.ok) {
+      res.status(403).json({ error: check.error });
+      return;
+    }
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (body.length !== check.bytes) {
+      res.status(400).json({ error: `Expected ${check.bytes} bytes, got ${body.length}` });
+      return;
+    }
+    await replayStorage.writeLocal!(matchId, body);
+    res.status(200).end();
+  });
+
+  app.get('/api/replays/blob/:matchId', async (req, res) => {
+    const matchId = String(req.params.matchId);
+    const check = replayStorage.verifyLocalToken!('get', matchId, req.query as Record<string, unknown>);
+    if (!check.ok) {
+      res.status(403).json({ error: check.error });
+      return;
+    }
+    const bytes = await replayStorage.readLocal!(matchId);
+    if (!bytes) {
+      res.status(404).json({ error: 'Replay blob not found' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(bytes.length));
+    res.send(bytes);
+  });
+}
+
 // Malformed JSON bodies etc. => JSON error instead of an HTML stack page.
 app.use((err: { status?: number; statusCode?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   const status = err.status ?? err.statusCode ?? 500;
   if (status >= 500) logger.error('Unhandled error', err);
   res.status(status).json({ error: status >= 500 ? 'Internal error' : 'Bad request' });
 });
+
+let lastReplaySweep = 0;
+const REPLAY_SWEEP_MS = 5 * 60_000;
 
 const evictionInterval = setInterval(() => {
   const removed = evictStale(HEARTBEAT_INTERVAL + EVICT_GRACE);
@@ -336,6 +485,13 @@ const evictionInterval = setInterval(() => {
   pruneReservations(liveIds);
   if (removed > 0) {
     logger.warn(`Evicted ${removed} stale room(s)`);
+  }
+  const now = Date.now();
+  if (replayStorage.sweepLocal && now - lastReplaySweep >= REPLAY_SWEEP_MS) {
+    lastReplaySweep = now;
+    replayStorage.sweepLocal(store, now).then((swept) => {
+      if (swept > 0) logger.info(`Swept ${swept} expired local replay(s)`);
+    }).catch((err) => logger.warn('Local replay sweep failed:', err));
   }
 }, EVICT_SCAN_MS);
 

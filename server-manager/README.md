@@ -29,7 +29,12 @@ bun run typecheck
 | `TRUSTED_IDENTITIES` | none | Memory store only: comma-separated `serviceAccountEmail:official` (`1`/`0`). With Firestore, trust one with `STORE=firestore bun scripts/add-identity.ts <email> [official]`. |
 | `TICKET_SIGNING_KEY` | ephemeral | Ed25519 key that signs join tickets; unset generates a new one per start (tickets die with a restart). |
 | `TICKET_VERIFY_KEYS` | none | Extra Ed25519 public keys (raw hex, comma-separated) that are advertised to game servers and accepted when verifying tickets, never used to sign. Rotation: deploy once listing the new key's public half (servers re-register on a manager restart and learn it), then deploy with `TICKET_SIGNING_KEY` switched to the new key and the old public key listed until its tickets expire (60 s). `bun scripts/rotation.ts` checks the verification side. |
-| `WEB_ORIGINS` | none | Origins allowed to call `/api/accounts`, `/api/tickets` and `/api/me` from a browser. |
+| `WEB_ORIGINS` | none | Origins allowed to call `/api/accounts`, `/api/tickets`, `/api/me`, `/api/play` and `/api/replays/:matchId` from a browser. |
+| `REPLAY_STORAGE` | `local` | `local` (temp disk dir, HMAC-signed `/api/replays/blob/:matchId`) or `gcs` (GCS V4 signed URLs, needs `REPLAY_BUCKET`). |
+| `REPLAY_BUCKET` | none | GCS bucket name when `REPLAY_STORAGE=gcs`. |
+| `REPLAY_LOCAL_DIR` | `<tmpdir>/citronad-replays` | Local disk directory when `REPLAY_STORAGE=local`. |
+| `REPLAY_TTL_HOURS` | `24` | Replay lifetime (hours) for community rooms. |
+| `REPLAY_OFFICIAL_TTL_HOURS` | `72` | Replay lifetime (hours) for official rooms. |
 
 Firestore needs the two composite indexes in `firestore.indexes.json` (`firebase deploy --only firestore:indexes`, or create it from the console). `bun scripts/firestore-live.ts` exercises the store against a real database and cleans up after itself (set `GCLOUD_TOKEN=$(gcloud auth print-access-token)` if there are no Application Default Credentials).
 
@@ -63,6 +68,9 @@ Accounts, tickets and ratings (see `docs/to_handle/matchmaking-elo.md`). Account
 | `GET /api/leaderboard` | `?limit=` (default 50, max 100) | `[{ rank, id, kind, displayName, rating }]` |
 | `GET /api/keys` | | Ed25519 public keys for verifying tickets |
 | `POST /api/rooms/:id/results` | elimination report + room bearer token | `{ ok, ... }`; `403` if the room is not ranked |
+| `POST /api/rooms/:id/replays` | `{ matchId, bytes, ticks, date, room, complete }` + room bearer token | `{ uploadUrl, expiresAt }`; `409` duplicate, `429` community quota |
+| `POST /api/rooms/:id/replays/:matchId/complete` | `{}` + room bearer token | `{ ok: true, expiresAt }`; `400` if blob missing, wrong size, or lacks `CTRP` magic |
+| `GET /api/replays/:matchId` | account bearer token (30/min/IP) | `{ downloadUrl, bytes, ticks, date, room, complete, expiresAt }`; `401` unauthenticated, `404` missing/expired |
 
 `RoomEntry` = `{ id, host, port, secure?, webPort?, certHash?, displayName, playerCount, botCount?, maxPlayers, lastHeartbeat }`
 (`lastHeartbeat` is epoch ms). `playerCount` is **humans only** and is capped by `maxPlayers`;

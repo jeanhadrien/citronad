@@ -403,21 +403,19 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 
 - **FILE-1** The server MUST give each recorded match ([replay.md](replay.md))
   a match id and MUST send it to every admitted client with the match status.
-- **FILE-2** When a server records replays and a recorded match ends, the
-  server MUST send its replay file of that match to every client admitted at
-  that moment.
-- **FILE-3** Sending a replay file MUST NOT delay turns, turn answers or state
-  updates, and the next match MUST NOT wait for it. The server MUST limit the
-  rate of all its file transfers together.
-- **FILE-4** The memory a server holds to send replay files to one link MUST be
-  bounded, and a link that closes mid-transfer, or that acknowledges nothing
-  for 30 seconds, MUST free it.
-- **FILE-5** A client MUST treat a received replay file as untrusted: it MUST
-  bound its size and MUST NOT save it unless the whole file reads as that
-  match's replay.
-- **FILE-6** A client MUST take a replay file only for a match it has recorded
-  for at least 10 seconds on this connection, and only once per match. Checking
-  it MUST NOT stall a frame.
+- **FILE-2** Truth replay files MUST NOT be transferred over the game
+  connection. When a server records replays and is registered with the lobby
+  manager, it MUST upload each finished truth file out-of-band through the
+  manager's HTTP API without delaying ticks or game traffic.
+- **FILE-3** The manager MUST enforce per-replay expiry (TTL), size bounds,
+  upload rate limits for non-official rooms, and replay header validation
+  before serving an uploaded file.
+- **FILE-4** Downloading a truth replay from the manager MUST require an
+  authenticated player account and MUST happen on demand when requested by the
+  player.
+- **FILE-5** A client MUST treat a downloaded replay file as untrusted: it
+  MUST bound its size and MUST NOT save it unless the whole file reads as that
+  match's truth replay. Checking it MUST NOT stall a frame.
 
 ### Messages between players
 

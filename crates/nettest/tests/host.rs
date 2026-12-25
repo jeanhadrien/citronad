@@ -24,6 +24,7 @@ fn host(ports: &[u16]) -> HostHandle {
         mode: HostMode::Play { bots: true },
         tick_hz: None,
         carry: None,
+        replay_sink: None,
     })
 }
 

@@ -662,6 +662,11 @@ impl AnnounceHandle {
         self.lock().registration = None;
     }
 
+    /// Snapshot of the current room registration, if registered with the manager.
+    pub fn registration(&self) -> Option<Registration> {
+        self.lock().registration.clone()
+    }
+
     /// Flags shutdown and hands back the room to unregister, if any.
     fn begin_shutdown(&self) -> Option<Registration> {
         let mut state = self.lock();

@@ -46,9 +46,8 @@
 //!                             # replays; absent: random, as in production.
 //!
 //! [replay]                    # optional table, every key optional
-//! enabled = true              # record matches and send each file to the
-//!                             # clients after it
-//! send_kb_per_sec = 256       # how fast files leave, all clients together
+//! enabled = true              # record matches and upload each truth file
+//!                             # to the manager (or save locally when hosted)
 //! ```
 //!
 //! Every key is required unless marked optional. An invalid file stops the
@@ -122,24 +121,16 @@ pub struct Session {
     pub seed: Option<u64>,
 }
 
-/// `[replay]`: whether matches are recorded and sent to the clients.
+/// `[replay]`: whether matches are recorded.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Replay {
     pub enabled: bool,
-    /// How fast finished files leave, for all clients together.
-    pub send_kb_per_sec: u32,
 }
-
-/// Default of `replay.send_kb_per_sec`.
-pub const REPLAY_SEND_KB_PER_SEC: u32 = 256;
 
 impl Default for Replay {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            send_kb_per_sec: REPLAY_SEND_KB_PER_SEC,
-        }
+        Self { enabled: true }
     }
 }
 

@@ -20,6 +20,7 @@ use client_core::ui::InterfaceScale;
 use client_lobby::account::{Accounts, RankedJoin, Standing};
 use client_lobby::browser::{BrowserRow, BrowserState, ManagerConfig};
 use client_lobby::local_scan::LocalServers;
+use client_lobby::replays::ReplayDownloads;
 use client_lobby::telemetry::{TelemetryChoice, TelemetryExport};
 use client_session::connection::{ConnectionPhase, Endpoint, Session};
 use shared::RiderShape;
@@ -224,6 +225,7 @@ pub(super) enum UiAction {
     RefreshBoard,
     // Replays
     PlayReplay(usize),
+    DownloadReplay(usize),
     AskDeleteReplay(usize),
     // Host tab
     SetHostMode(HostMode),
@@ -320,6 +322,7 @@ pub(super) struct Ctx<'w> {
     pub tutorial: Res<'w, TutorialState>,
     pub notices: Option<ResMut<'w, Notices>>,
     pub replays: Option<Res<'w, ReplayStore>>,
+    pub replay_downloads: ResMut<'w, ReplayDownloads>,
     pub replay_view: Option<Res<'w, ReplayView>>,
 }
 
@@ -399,10 +402,11 @@ pub(super) fn state_hash(
     act.queued.hash(&mut h);
     act.replay.hash(&mut h);
     ctx.replays.is_some().hash(&mut h);
+    ctx.replay_downloads.generation().hash(&mut h);
     ui.replay_selected.hash(&mut h);
     ui.replay_error.hash(&mut h);
     for entry in &ui.replays {
-        entry.match_id.hash(&mut h);
+        (entry.match_id, entry.truth.is_some()).hash(&mut h);
     }
     ctx.session.status.hash(&mut h);
     ctx.look.color.hash(&mut h);

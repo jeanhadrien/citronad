@@ -148,6 +148,16 @@ pub(super) fn apply_action(
                 replays::play(ui, ctx.replays.as_deref(), index, commands);
             }
         }
+        UiAction::DownloadReplay(index) => {
+            if let Some(entry) = ui.replays.get(index) {
+                ctx.replay_downloads.request(
+                    entry.match_id,
+                    &join_name,
+                    &ctx.config,
+                    &ctx.accounts,
+                );
+            }
+        }
         UiAction::AskDeleteReplay(index) => {
             replays::ask_delete(ui, ctx.notices.as_deref_mut(), index);
         }

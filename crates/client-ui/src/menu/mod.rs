@@ -123,7 +123,7 @@ fn rebuild_menu_ui(
     mut commands: Commands,
     menu: Res<MenuState>,
     mut ui: ResMut<MenuUiState>,
-    ctx: Ctx,
+    mut ctx: Ctx,
     fields: FieldFocus,
     fonts: Option<Res<UiFonts>>,
     layers: Query<Entity, With<MenuLayer>>,
@@ -149,6 +149,9 @@ fn rebuild_menu_ui(
     } else {
         Vec::new()
     };
+    if ctx.replay_downloads.take_list_refresh() && menu.screen == MenuScreen::Replays {
+        replays::refresh(&mut ui, ctx.replays.as_deref());
+    }
     let hash = state_hash(&menu, &ui, &ctx, &rooms);
     if !ui.dirty && ui.last_hash == Some(hash) {
         return;
@@ -201,7 +204,13 @@ fn rebuild_menu_ui(
                                 rider::spawn_rider_tab(stage, &mut ui, &ctx, &fonts);
                             }
                             MenuScreen::Replays => {
-                                replays::spawn_replays_screen(stage, activity, &ui, &fonts);
+                                replays::spawn_replays_screen(
+                                    stage,
+                                    activity,
+                                    &ui,
+                                    &ctx.replay_downloads,
+                                    &fonts,
+                                );
                             }
                             MenuScreen::Settings | MenuScreen::Audio => {
                                 settings::spawn_settings_tab(stage, &ui, &ctx, &fonts);

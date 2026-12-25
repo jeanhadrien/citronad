@@ -139,13 +139,16 @@ and browser hosting ([web.md](../to_handle/web.md)).
   practice), and, for an online match, the **client track**, what that client
   predicted, received and showed, for netcode debugging. Each is its own file;
   both carry the match id, and the library MUST list them as one replay.
-- **REC-15** The app MUST play back the truth track. Without it (the player
-  left early, or the server records no replays), the app MUST play back the
-  client track, and the values it never received (another rider's rubber,
-  brake tank, turn cooldown and inputs) MUST read as unknown, never as a
-  default value. A player who leaves early does not receive the truth track.
-- **REC-16** A server setting MUST turn match recording and file sending off.
-  The official servers run with it off; local and hosted games run with it on.
+- **REC-15** The app MUST play back the truth track when present. Without it
+  (before downloading it from the lobby manager, after it expires, or when the
+  server records no replays), the app MUST play back the client track, and the
+  values it never received (another rider's rubber, brake tank, turn cooldown
+  and inputs) MUST read as unknown, never as a default value. A player who
+  leaves early keeps their client track and MAY download the truth track on
+  demand once the match ends, until it expires on the manager.
+- **REC-16** A server setting MUST turn match recording off. Truth files from
+  registered servers are uploaded out-of-band to the lobby manager; an embedded
+  local host saves its truth file directly on the host machine.
 - **REC-17** A replay MUST NOT hold chat messages or network addresses.
 - **REC-18** A recording too long to keep whole MUST keep its newest part.
 - **REC-19** An online client MUST NOT save a recording shorter than 10

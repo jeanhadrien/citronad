@@ -8,6 +8,7 @@ use citronad_replay::{Error, Summary};
 use client_core::play::MenuScreen;
 use client_core::replays::{ReplayEntry, ReplayStore};
 use client_core::theme::Rgb;
+use client_lobby::replays::{DownloadStatus, ReplayDownloads};
 use client_session::viewer;
 use tracing::warn;
 
@@ -209,6 +210,7 @@ pub(super) fn spawn_replays_screen(
     parent: &mut ChildSpawnerCommands,
     activity: Activity,
     ui: &MenuUiState,
+    downloads: &ReplayDownloads,
     fonts: &UiFonts,
 ) {
     spawn_box(parent, "stage-container", |row| {
@@ -249,6 +251,7 @@ pub(super) fn spawn_replays_screen(
                         card,
                         index,
                         entry,
+                        downloads.status(entry.match_id),
                         index == ui.replay_selected,
                         activity,
                         fonts,
@@ -263,6 +266,7 @@ fn spawn_row(
     card: &mut ChildSpawnerCommands,
     index: usize,
     entry: &ReplayEntry,
+    download: Option<&DownloadStatus>,
     selected: bool,
     activity: Activity,
     fonts: &UiFonts,
@@ -301,6 +305,9 @@ fn spawn_row(
                         ));
                     }
                 });
+                if let Some(DownloadStatus::Failed(err)) = download {
+                    row.spawn((Text::new(err.clone()), ClassList::new("text-danger hint")));
+                }
             }
             Err(error) => {
                 row.spawn((
@@ -309,6 +316,18 @@ fn spawn_row(
                 ));
             }
         });
+        if entry.truth.is_none() && entry.client.is_some() {
+            let pending = matches!(download, Some(DownloadStatus::Pending));
+            action_btn(
+                line,
+                Icon::RefreshCw,
+                if pending { "LOADING..." } else { "SERVER" },
+                "btn",
+                UiAction::DownloadReplay(index),
+                !pending,
+                fonts,
+            );
+        }
         spawn_icon_button(
             line,
             Icon::X,

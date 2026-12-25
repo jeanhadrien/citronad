@@ -182,6 +182,17 @@ impl ReplayStore {
     /// the truth of `match_id`, unless that match has one already. Which
     /// matches to take a file for is the caller's rule.
     pub fn save_received(&self, bytes: Vec<u8>, match_id: u64) {
+        self.save_received_with(bytes, match_id, |_| {});
+    }
+
+    /// Like [`Self::save_received`], invoking `on_done` once validation and
+    /// disk write finish (on the writer thread).
+    pub fn save_received_with(
+        &self,
+        bytes: Vec<u8>,
+        match_id: u64,
+        on_done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) {
         let writing = self.writing.clone();
         self.spawn(move |dir| {
             // Checked before the lock: a slow file delays no other write.
@@ -201,9 +212,10 @@ impl ReplayStore {
                     }
                     write(dir, replay.bytes())
                 });
-            if let Err(error) = checked {
+            if let Err(error) = &checked {
                 warn!(%error, "Replay from the server not saved");
             }
+            on_done(checked);
         });
     }
 

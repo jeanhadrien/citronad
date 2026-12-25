@@ -20,7 +20,7 @@ anonymous accounts, join tickets, Elo ratings, leaderboard and placement.
 ## Map
 
 - `main.ts`, `index.ts` — Express app. `room.ts`, `roomStore.ts` — registry.
-- `accounts.ts`, `identity.ts`, `tickets.ts`, `ranked.ts`, `results.ts`, `placement.ts`.
+- `accounts.ts`, `identity.ts`, `tickets.ts`, `ranked.ts`, `results.ts`, `placement.ts`, `replays.ts`.
 - `rating/` — Elo (`elo.ts`, `pool.ts`, `replay.ts`); tuning constants in `rating/config.ts`.
 - `rateLimit.ts`, `logger.ts`, `scripts/` (ops and smoke scripts).
 

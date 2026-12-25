@@ -161,14 +161,7 @@ pub fn add_game(
     tuning::install(app, source);
     add_core(app, bind, Director::Match(rules));
     if config.replay.enabled {
-        replay::enable(
-            app,
-            &config.server.name,
-            hz,
-            replay::ReplayParams {
-                bytes_per_sec: f64::from(config.replay.send_kb_per_sec) * 1024.0,
-            },
-        );
+        replay::enable(app, &config.server.name, hz);
     }
     // The room's mode (teams, zones, walls, rules) lasts as long as the server.
     if let Some(mut state) = app.world_mut().remove_resource::<MatchState>() {

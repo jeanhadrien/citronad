@@ -52,6 +52,22 @@ export interface BatchCursor {
   seq: number;
 }
 
+/** Metadata of a server-uploaded truth replay; bytes live in object storage. */
+export interface ReplayDoc {
+  /** 16-char lowercase hex match id (`u64`). */
+  matchId: string;
+  roomId: string;
+  official: boolean;
+  bytes: number;
+  ticks: number;
+  date: number;
+  room: string;
+  complete: boolean;
+  status: 'pending' | 'ready';
+  createdAt: number;
+  expiresAt: number;
+}
+
 /** Reads and writes inside one atomic rating update. */
 export interface Tx {
   rating(id: string): Promise<RatingDoc | undefined>;
@@ -74,4 +90,7 @@ export interface Store {
   leaderboard(limit: number): Promise<RatingDoc[]>;
   /** Eligible players rated strictly above `rating`. */
   countEligibleAbove(rating: number): Promise<number>;
+  putReplay(doc: ReplayDoc): Promise<void>;
+  replay(matchId: string): Promise<ReplayDoc | undefined>;
+  deleteReplay(matchId: string): Promise<void>;
 }

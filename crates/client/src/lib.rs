@@ -10,7 +10,7 @@ pub use client_audio as audio;
 pub use client_core::{platform, play, settings, theme, ui as ui_core};
 #[cfg(not(target_family = "wasm"))]
 pub use client_host::{draft, host};
-pub use client_lobby::{account, browser, local_scan, telemetry};
+pub use client_lobby::{account, browser, local_scan, replays as lobby_replays, telemetry};
 pub use client_render as render;
 pub use client_session::{
     add_input_and_prediction, add_network, attach_local_input, connection, input, local, look,

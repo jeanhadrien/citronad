@@ -5,4 +5,5 @@
 pub mod account;
 pub mod browser;
 pub mod local_scan;
+pub mod replays;
 pub mod telemetry;

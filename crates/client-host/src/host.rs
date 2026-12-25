@@ -12,6 +12,7 @@ pub use crate::draft::MatchDraft;
 use bevy::prelude::*;
 use client_core::platform::LOCAL_PORTS;
 pub use client_core::play::{HostAction, HostCommand, HostPanel, HostView};
+use client_core::replays::ReplayStore;
 use client_core::settings::PlayerName;
 use client_session::connection::{ConnectionPhase, Session};
 use server::embedded::{HostStatus, TuningState};
@@ -74,19 +75,29 @@ impl HostState {
 impl HostState {
     /// Start hosting at `hz` ticks per second (the client's own rate: the
     /// hello must match): bots on, all interfaces, first free local-scan port.
-    pub fn start(&mut self, hz: f64, room: Option<String>) {
+    pub fn start(&mut self, hz: f64, room: Option<String>, store: Option<ReplayStore>) {
         if self.handle.is_none() {
             self.room = room;
         }
-        self.spawn(hz, None);
+        self.spawn(hz, None, store);
     }
 
-    fn spawn(&mut self, hz: f64, carry: Option<server::embedded::Carry>) {
+    fn spawn(
+        &mut self,
+        hz: f64,
+        carry: Option<server::embedded::Carry>,
+        store: Option<ReplayStore>,
+    ) {
         if self.handle.is_some() {
             return;
         }
         self.view = HostView::Starting;
         self.stop_when_offline = false;
+        let replay_sink = store.map(|store| {
+            server::embedded::LocalReplaySink(std::sync::Arc::new(move |bytes| {
+                store.save(bytes);
+            }))
+        });
         self.handle = Some(server::embedded::spawn(server::embedded::HostConfig {
             transport: server::embedded::Transport::udp_any(LOCAL_PORTS),
             mode: match &self.room {
@@ -98,6 +109,7 @@ impl HostState {
             },
             tick_hz: Some(hz),
             carry,
+            replay_sink,
         }));
     }
 
@@ -236,10 +248,13 @@ fn handle_host_commands(
     mut commands: MessageReader<HostCommand>,
     mut host: ResMut<HostState>,
     mut session: ResMut<Session>,
+    store: Option<Res<ReplayStore>>,
 ) {
     for cmd in commands.read() {
         match cmd {
-            HostCommand::Start { hz, room } => host.start(*hz, room.clone()),
+            HostCommand::Start { hz, room } => {
+                host.start(*hz, room.clone(), store.as_deref().cloned());
+            }
             HostCommand::Stop => host.stop(&mut session),
             HostCommand::JoinedOwn => host.joined_own(),
         }
@@ -353,8 +368,9 @@ fn drive_restart(world: &mut World) {
         return;
     }
     let rate = client_session::set_tick_rate(world, hz);
+    let store = world.get_resource::<ReplayStore>().cloned();
     let mut host = world.resource_mut::<HostState>();
-    host.spawn(rate.hz(), Some(carry));
+    host.spawn(rate.hz(), Some(carry), store);
     if let Some(r) = host.restart.as_mut() {
         r.phase = RestartPhase::Starting;
     }
@@ -462,6 +478,7 @@ mod tests {
             mode: HostMode::Play { bots: false },
             tick_hz: None,
             carry: None,
+            replay_sink: None,
         });
         let end = Instant::now() + Duration::from_secs(15);
         while handle.tuning().is_none() && Instant::now() < end {

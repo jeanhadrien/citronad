@@ -54,6 +54,16 @@ impl Transport {
     }
 }
 
+/// Callback handed finished truth replay bytes by an embedded hosted server.
+#[derive(Clone)]
+pub struct LocalReplaySink(pub Arc<dyn Fn(Vec<u8>) + Send + Sync>);
+
+impl std::fmt::Debug for LocalReplaySink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LocalReplaySink(..)")
+    }
+}
+
 /// What to host.
 #[derive(Clone, Debug)]
 pub struct HostConfig {
@@ -66,6 +76,9 @@ pub struct HostConfig {
     /// What a restarted room starts with instead of the local config's own
     /// values (the workbench's "Restart room"); `None` for a fresh host.
     pub carry: Option<Carry>,
+    /// Optional sink for finished truth replay files (e.g. the host's local
+    /// replay store).
+    pub replay_sink: Option<LocalReplaySink>,
 }
 
 /// The room's values that survive a restart at another tick rate: the match
@@ -323,6 +336,9 @@ fn build(config: &HostConfig, bind: SocketAddr, tuning: &TuningSlot) -> Result<A
     }
     let debug = game::bot::BotDebugConfig::default();
     let cell = crate::add_game(&mut app, &server, bind, roster, debug)?;
+    if let Some(sink) = &config.replay_sink {
+        app.insert_resource(crate::replay::ReplaySink(Arc::clone(&sink.0)));
+    }
     if let Some(text) = carried.and_then(|c| c.roster.as_ref())
         && bots
     {
@@ -428,6 +444,7 @@ mod tests {
             mode: HostMode::Play { bots: false },
             tick_hz: None,
             carry: None,
+            replay_sink: None,
         });
         running(&play);
         let state = play.tuning().expect("a hosted match has a tuning cell");

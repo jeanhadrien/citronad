@@ -16,7 +16,8 @@ use bevy_egui::{
 };
 use citronad_client::{
     account, add_input_and_prediction, add_network, audio, browser, chat, config, connection,
-    input, local_scan, menu, render, settings, sim, stats, telemetry, tutorial, ui, ui_core,
+    input, lobby_replays, local_scan, menu, render, settings, sim, stats, telemetry, tutorial, ui,
+    ui_core,
 };
 
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
@@ -142,10 +143,15 @@ fn main() {
     app.init_resource::<account::RankedJoin>();
     app.init_resource::<account::Standing>();
     app.init_resource::<account::AccountParams>();
+    app.init_resource::<lobby_replays::ReplayDownloads>();
     app.add_systems(Startup, account::initial_standing);
     app.add_systems(
         PreUpdate,
-        (account::poll_ranked_join, account::poll_standing),
+        (
+            account::poll_ranked_join,
+            account::poll_standing,
+            lobby_replays::poll_replay_downloads,
+        ),
     );
     app.add_systems(PreUpdate, local_scan::scan_local_servers);
     app.add_systems(Startup, browser::initial_refresh);

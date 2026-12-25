@@ -704,33 +704,6 @@ pub const TURN_LATE_WINDOW_TICKS: u32 = 12;
 /// Lightyear's own `MAX_INPUT_LOOKAHEAD_TICKS` for native inputs.
 pub const TURN_MAX_LEAD_TICKS: i32 = 64;
 
-/// Server -> client: a piece of the replay file of the match `match_id`,
-/// `bytes` of `total` starting at `offset`, in order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReplayPiece {
-    pub match_id: u64,
-    pub total: u32,
-    pub offset: u32,
-    pub bytes: Vec<u8>,
-}
-
-/// Client -> server: it holds `received` bytes of the file of `match_id`. The
-/// server keeps at most [`REPLAY_WINDOW_BYTES`] beyond that in flight.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReplayAck {
-    pub match_id: u64,
-    pub received: u32,
-}
-
-/// Payload of one [`ReplayPiece`]: under every link's datagram size.
-pub const REPLAY_PIECE_BYTES: usize = 800;
-/// Most bytes of a file in flight to one client.
-pub const REPLAY_WINDOW_BYTES: usize = 64 * 1024;
-
-/// Ordered-reliable channel for [`ReplayPiece`] and [`ReplayAck`]. The sender
-/// limits the rate itself.
-pub struct ReplayChannel;
-
 pub fn register_protocol(app: &mut App) {
     app.add_channel::<SessionChannel>(ChannelSettings {
         mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
@@ -919,18 +892,9 @@ pub fn register_protocol(app: &mut App) {
     app.register_message::<ShotFired>()
         .add_direction(NetworkDirection::ServerToClient);
 
-    // Appended last. Replays: the match id, and the server's file of a match
-    // that ended, sent in small pieces the client acknowledges.
+    // Appended last. Replays: the match id that pairs a client's local track
+    // with the truth file uploaded to the manager.
     app.component::<ReplayMatch>().replicate();
-    app.add_channel::<ReplayChannel>(ChannelSettings {
-        mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
-        ..Default::default()
-    })
-    .add_direction(NetworkDirection::Bidirectional);
-    app.register_message::<ReplayPiece>()
-        .add_direction(NetworkDirection::ServerToClient);
-    app.register_message::<ReplayAck>()
-        .add_direction(NetworkDirection::ClientToServer);
 
     // ActionState is local per-tick state (written by input systems, read by
     // simulate_riders). Not replicated — the lightyear input system handles
