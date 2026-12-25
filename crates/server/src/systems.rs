@@ -147,7 +147,6 @@ pub(crate) fn spawn_human(
             shared::Profile {
                 name,
                 color: shared::PlayerColor(look.color),
-                shape: look.shape,
             },
             // A human has a link to measure: no round trip yet is 0 ms.
             shared::Standing {
@@ -453,7 +452,6 @@ mod tests {
         let seat = game::rider::player_of(&world, rider).unwrap();
         world.entity_mut(seat).insert(Profile {
             color: PlayerColor(0x123456),
-            shape: RiderShape::Hexagon,
             ..Profile::default()
         });
         let request = RespawnRequest { generation: 7 };
@@ -463,7 +461,6 @@ mod tests {
         );
         let profile = world.get::<Profile>(seat).unwrap();
         assert_eq!(profile.color.0, 0x123456);
-        assert_eq!(profile.shape, RiderShape::Hexagon);
         assert_eq!(
             world
                 .query_filtered::<Entity, With<Player>>()

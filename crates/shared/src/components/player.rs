@@ -39,14 +39,13 @@ impl Pawn {
 pub struct PlayerId(pub String);
 
 /// What a player is called and how its pawn looks. `name` is display-only (identity
-/// stays in `PlayerId`; e.g. `"Player"`, `"trapper-2500 #3"`). `color` and
-/// `shape` are chosen by the player and changeable live (see `SetLook`), so
-/// the whole component replicates plainly. Cosmetic: never read by the sim.
+/// stays in `PlayerId`; e.g. `"Player"`, `"trapper-2500 #3"`). `color` is
+/// chosen by the player and changeable live (see `SetLook`), so the whole
+/// component replicates plainly. Cosmetic: never read by the sim.
 #[derive(Component, Clone, Debug, Default, Serialize, Deserialize, PartialEq, Reflect)]
 pub struct Profile {
     pub name: String,
     pub color: PlayerColor,
-    pub shape: RiderShape,
 }
 
 impl Profile {
@@ -81,40 +80,6 @@ impl PlayerColor {
 impl Default for PlayerColor {
     fn default() -> Self {
         Self::DEFAULT
-    }
-}
-
-/// Outline drawn for a rider. Cosmetic: no hitbox, centered on the head point.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash, Reflect)]
-pub enum RiderShape {
-    #[default]
-    Circle,
-    Triangle,
-    Square,
-    Diamond,
-    Hexagon,
-    Chevron,
-}
-
-impl RiderShape {
-    pub const ALL: [Self; 6] = [
-        Self::Circle,
-        Self::Triangle,
-        Self::Square,
-        Self::Diamond,
-        Self::Hexagon,
-        Self::Chevron,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Circle => "Circle",
-            Self::Triangle => "Triangle",
-            Self::Square => "Square",
-            Self::Diamond => "Diamond",
-            Self::Hexagon => "Hexagon",
-            Self::Chevron => "Chevron",
-        }
     }
 }
 

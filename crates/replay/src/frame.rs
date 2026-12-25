@@ -145,24 +145,12 @@ pub struct Fog {
     pub sparks_secs: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Shape {
-    #[default]
-    Circle,
-    Triangle,
-    Square,
-    Diamond,
-    Hexagon,
-    Chevron,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlayerInfo {
     /// The `PlayerId` label (`human-3`, `bot-1`): never an address.
     pub id: String,
     pub name: String,
     pub color: u32,
-    pub shape: Shape,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

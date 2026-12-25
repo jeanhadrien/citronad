@@ -19,7 +19,7 @@ use crate::frame::{Event, NetEntry};
 
 pub(crate) const MAGIC: [u8; 4] = *b"CTRP";
 /// Bumped when a type of the file changes.
-pub const FORMAT_VERSION: u16 = 3;
+pub const FORMAT_VERSION: u16 = 4;
 /// Seconds of records per chunk: the cost of a seek.
 pub(crate) const KEYFRAME_SECS: f64 = 1.0;
 /// Stored size past which a recording drops its oldest chunks: what bounds the

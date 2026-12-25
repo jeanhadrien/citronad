@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+use shared::PlayerColor;
 use shared::protocol::clean_name;
-use shared::{PlayerColor, RiderShape};
 
 use crate::account::{Accounts, SavedAccount};
 use crate::look::{Look, random_look};
@@ -99,9 +99,6 @@ pub struct SavedConfig {
     /// Rider color (packed RGB); `None` means "roll one on first launch".
     #[serde(deserialize_with = "lenient")]
     pub rider_color: Option<u32>,
-    /// Rider shape; `None` (or an unknown name) means "roll one".
-    #[serde(deserialize_with = "lenient")]
-    pub rider_shape: Option<RiderShape>,
     /// Volumes and mute; `None` (or an unreadable block) means the defaults.
     #[serde(deserialize_with = "lenient")]
     pub audio: Option<AudioSettings>,
@@ -109,7 +106,7 @@ pub struct SavedConfig {
     pub accounts: BTreeMap<String, SavedAccount>,
 }
 
-/// A value this build cannot read (an unknown theme or shape saved by another
+/// A value this build cannot read (an unknown theme or level saved by another
 /// version, a typo) reads as "not set" instead of failing the whole file, which
 /// would throw away the name and key bindings too.
 fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -163,23 +160,17 @@ impl SavedConfig {
         Theme::from_id(self.theme.unwrap_or_default())
     }
 
-    /// The look to start with. Missing parts are rolled randomly; the flag says
-    /// whether anything was rolled, so the caller can save it (a look that is
-    /// not saved would change on every launch).
+    /// The look to start with. A missing color is rolled randomly; the flag
+    /// says so, so the caller can save it (a look that is not saved would
+    /// change on every launch).
     pub fn look(&self) -> (Look, bool) {
-        let rolled = (self.rider_color.is_none() || self.rider_shape.is_none()).then(random_look);
-        let look = Look {
-            color: self
-                .rider_color
-                .map(|color| PlayerColor::masked(color).0)
-                .or(rolled.map(|r| r.color))
-                .unwrap_or_default(),
-            shape: self
-                .rider_shape
-                .or(rolled.map(|r| r.shape))
-                .unwrap_or_default(),
-        };
-        (look, rolled.is_some())
+        match self.rider_color {
+            Some(color) => {
+                let color = PlayerColor::masked(color).0;
+                (Look { color }, false)
+            }
+            None => (random_look(), true),
+        }
     }
 
     /// The name to start with (sanitized so a bad file cannot poison it). A
@@ -385,7 +376,6 @@ pub fn persist_preferences(
         telemetry: Some(telemetry.0),
         audio: Some(*audio),
         rider_color: Some(look.color),
-        rider_shape: Some(look.shape),
         accounts: accounts.0.clone(),
     };
     if let Err(err) = save_to(path, &config) {
@@ -427,7 +417,6 @@ mod tests {
                 ..default()
             }),
             rider_color: Some(0x12_34AB),
-            rider_shape: Some(RiderShape::Hexagon),
             accounts: BTreeMap::from([(
                 "http://lobby.example:3001".into(),
                 SavedAccount {
@@ -449,7 +438,6 @@ mod tests {
         let (look, rolled) = loaded.look();
         assert!(!rolled, "a complete saved look is never re-rolled");
         assert_eq!(look.color, 0x12_34AB);
-        assert_eq!(look.shape, RiderShape::Hexagon);
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 
@@ -480,10 +468,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_shape_or_bad_color_is_rolled_without_losing_the_file() {
-        let text = r#"{ "player_name": "Neo", "rider_shape": "Blob", "rider_color": -4 }"#;
+    fn a_field_it_does_not_know_or_a_bad_color_does_not_lose_the_file() {
+        let text = r#"{ "player_name": "Neo", "some_unknown_field": "x", "rider_color": -4 }"#;
         let config: SavedConfig = serde_json::from_str(text).unwrap();
-        assert_eq!((config.rider_shape, config.rider_color), (None, None));
+        assert_eq!(config.rider_color, None);
         assert_eq!(config.name().0.0, "Neo");
         let (_, rolled) = config.look();
         assert!(rolled);
@@ -509,28 +497,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_missing_part_of_the_look_is_rolled() {
-        let color_only = SavedConfig {
-            rider_color: Some(0xABCDEF),
-            ..Default::default()
-        };
-        let (look, rolled) = color_only.look();
-        assert!(rolled);
-        assert_eq!(look.color, 0xABCDEF);
-        let shape_only = SavedConfig {
-            rider_shape: Some(RiderShape::Chevron),
-            ..Default::default()
-        };
-        let (look, rolled) = shape_only.look();
-        assert!(rolled);
-        assert_eq!(look.shape, RiderShape::Chevron);
-        // The wire only carries 24 bits; a hand-edited wider value is masked.
+    fn a_saved_color_is_masked_to_what_the_wire_carries() {
         let wide = SavedConfig {
             rider_color: Some(0xFF12_3456),
-            rider_shape: Some(RiderShape::Circle),
             ..Default::default()
         };
-        assert_eq!(wide.look().0.color, 0x12_3456);
+        assert_eq!(wide.look(), (Look { color: 0x12_3456 }, false));
     }
 
     #[test]
@@ -545,7 +517,6 @@ mod tests {
         frame(&mut world, &mut schedule, 600);
         let saved = load_from(&path);
         assert_eq!(saved.rider_color, Some(Look::default().color));
-        assert_eq!(saved.rider_shape, Some(Look::default().shape));
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 
@@ -556,10 +527,10 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems(persist_preferences);
         frame(&mut world, &mut schedule, 1);
-        world.resource_mut::<Look>().shape = RiderShape::Diamond;
+        world.resource_mut::<Look>().color = 0x12_34AB;
         frame(&mut world, &mut schedule, 100);
         frame(&mut world, &mut schedule, 600);
-        assert_eq!(load_from(&path).rider_shape, Some(RiderShape::Diamond));
+        assert_eq!(load_from(&path).rider_color, Some(0x12_34AB));
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 
@@ -737,7 +708,6 @@ mod tests {
             telemetry: None,
             audio: None,
             rider_color: None,
-            rider_shape: None,
             accounts: BTreeMap::new(),
         };
         assert_eq!(config.bindings(), TurnBindings::default());

@@ -511,8 +511,8 @@ pub enum MenuScreen {
     #[default]
     Main,
     Settings,
-    /// Color and shape of the player's rider.
-    Look,
+    /// The player's page: name, color and ranking.
+    Player,
     /// Volumes and mute (legacy Settings sub-screen).
     Audio,
     Rooms,
@@ -521,7 +521,7 @@ pub enum MenuScreen {
     /// Ranked standings.
     Leaderboard,
     /// The saved replays.
-    Replays,
+    History,
 }
 
 #[derive(Resource)]
@@ -559,11 +559,11 @@ impl MenuState {
         match self.screen {
             MenuScreen::Audio => self.screen = MenuScreen::Settings,
             MenuScreen::Settings
-            | MenuScreen::Look
+            | MenuScreen::Player
             | MenuScreen::Rooms
             | MenuScreen::Host
             | MenuScreen::Leaderboard
-            | MenuScreen::Replays => {
+            | MenuScreen::History => {
                 self.screen = MenuScreen::Main;
             }
             MenuScreen::Main => self.open = !playing,

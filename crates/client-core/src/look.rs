@@ -1,8 +1,8 @@
-//! The player's chosen rider look (color + shape).
+//! The player's chosen rider look: its color.
 
 use bevy::color::{ColorToPacked, Hsva, Srgba};
 use bevy::prelude::Resource;
-use shared::{PlayerColor, RiderShape};
+use shared::PlayerColor;
 
 /// What this player's rider looks like. Local source of truth: the client's
 /// network layer forwards it to the server, which replicates it to everyone.
@@ -10,32 +10,27 @@ use shared::{PlayerColor, RiderShape};
 pub struct Look {
     /// Packed RGB.
     pub color: u32,
-    pub shape: RiderShape,
 }
 
 impl Default for Look {
     fn default() -> Self {
         Self {
             color: PlayerColor::DEFAULT.0,
-            shape: RiderShape::default(),
         }
     }
 }
 
-/// A random vivid look: random hue at full saturation and value, random shape.
+/// A random vivid look: random hue at full saturation and value.
 pub fn random_look() -> Look {
-    let pick = rand::random_range(0..RiderShape::ALL.len());
-    look_from(rand::random::<f32>(), pick)
+    look_from(rand::random::<f32>())
 }
 
-/// Deterministic core of [`random_look`]: `hue` in `[0, 1)`, `shape_index`
-/// into [`RiderShape::ALL`] (wrapped).
-fn look_from(hue: f32, shape_index: usize) -> Look {
+/// Deterministic core of [`random_look`]: `hue` in `[0, 1)`.
+fn look_from(hue: f32) -> Look {
     let rgb = Srgba::from(Hsva::new(hue * 360.0, 1.0, 1.0, 1.0));
     let [r, g, b, _] = rgb.to_u8_array();
     Look {
         color: u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b),
-        shape: RiderShape::ALL[shape_index % RiderShape::ALL.len()],
     }
 }
 
@@ -44,12 +39,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn random_looks_are_vivid_and_cover_every_shape() {
-        for index in 0..RiderShape::ALL.len() {
-            assert_eq!(look_from(0.0, index).shape, RiderShape::ALL[index]);
-        }
-        assert_eq!(look_from(0.0, 0).color, 0xFF0000);
-        let green = look_from(1.0 / 3.0, 0).color;
+    fn random_looks_are_vivid() {
+        assert_eq!(look_from(0.0).color, 0xFF0000);
+        let green = look_from(1.0 / 3.0).color;
         assert_eq!(green >> 16 & 0xFF, 0);
         assert_eq!(green >> 8 & 0xFF, 0xFF);
         for _ in 0..50 {

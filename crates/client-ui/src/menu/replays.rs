@@ -1,4 +1,4 @@
-//! REPLAYS screen: the saved replays, newest first; play or delete one.
+//! HISTORY screen: the saved replays, newest first; play or delete one.
 
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
@@ -6,7 +6,6 @@ use bevy_flair::prelude::ClassList;
 use chrono::{DateTime, Local};
 use citronad_replay::{Error, Summary};
 use client_core::platform::unix_secs;
-use client_core::play::MenuScreen;
 use client_core::replays::{ReplayEntry, ReplayStore};
 use client_core::theme::Rgb;
 use client_lobby::replays::{DownloadStatus, ReplayDownloads};
@@ -222,17 +221,8 @@ pub(super) fn spawn_replays_screen(
                 spawn_card_header(
                     card,
                     Icon::Play,
-                    "REPLAYS",
+                    "HISTORY",
                     &format!("{} SAVED", ui.replays.len()),
-                    fonts,
-                );
-                action_btn(
-                    card,
-                    Icon::X,
-                    "BACK",
-                    "btn",
-                    UiAction::SwitchScreen(MenuScreen::Main),
-                    true,
                     fonts,
                 );
                 if let Some(error) = &ui.replay_error {

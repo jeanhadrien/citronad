@@ -2,7 +2,8 @@
 //! Spec: `docs/specs/menu.md`.
 //!
 //! Persistent top navigation bar (`PLAY`, `SERVERS`, `HOST`, `BOARD`,
-//! `RIDER`, plus `Settings` and `Quit`) over the live 3D arena. When opened
+//! `HISTORY`, the player's name, plus `Settings` and `Quit`) over the live 3D
+//! arena. When opened
 //! over a live game, collapses to a slim top bar + upper pause dock with no
 //! Resume button (`OPEN-9`: Escape is the only way back to the game).
 //!
@@ -17,8 +18,8 @@ pub mod host_configs;
 mod host_import;
 mod input;
 mod play;
+mod player;
 mod replays;
-mod rider;
 mod rooms;
 mod settings;
 mod state;
@@ -43,7 +44,7 @@ use host_configs::{HostConfigStore, HostRoomsDir};
 pub use input::menu_controls;
 pub(crate) use replays::clock;
 pub use state::MenuUiState;
-use state::{Ctx, MenuButtonAction, Scroll, TOP_TABS, UiAction, can_quit, state_hash};
+use state::{Ctx, MenuButtonAction, Scroll, UiAction, can_quit, state_hash, top_tabs};
 
 /// Register the Arena Command menu resources, messages, and systems.
 pub fn add_menu(app: &mut App) {
@@ -99,7 +100,11 @@ pub fn add_menu(app: &mut App) {
     // Right after Bevy applies the fields' edits, before they are laid out.
     app.add_systems(
         PostUpdate,
-        (fields::pull_fields, host::update_host_indicators)
+        (
+            fields::pull_fields,
+            host::update_host_indicators,
+            player::update_tab_label,
+        )
             .chain()
             .after(EditableTextSystems)
             .before(UiSystems::PostLayout)
@@ -149,7 +154,7 @@ fn rebuild_menu_ui(
     } else {
         Vec::new()
     };
-    if ctx.replay_downloads.take_list_refresh() && menu.screen == MenuScreen::Replays {
+    if ctx.replay_downloads.take_list_refresh() && menu.screen == MenuScreen::History {
         replays::refresh(&mut ui, ctx.replays.as_deref());
     }
     let hash = state_hash(&menu, &ui, &ctx, &rooms);
@@ -169,7 +174,7 @@ fn rebuild_menu_ui(
 
     commands.entity(layer).with_children(|root| {
         spawn_box(root, "menu-scrim", |scrim| {
-            spawn_top_bar(scrim, &menu, &fonts);
+            spawn_top_bar(scrim, &menu, &ctx, &fonts);
 
             scrim
                 .spawn((
@@ -200,10 +205,10 @@ fn rebuild_menu_ui(
                             MenuScreen::Leaderboard => {
                                 board::spawn_board_tab(stage, &ctx, &fonts);
                             }
-                            MenuScreen::Look => {
-                                rider::spawn_rider_tab(stage, &mut ui, &ctx, &fonts);
+                            MenuScreen::Player => {
+                                player::spawn_player_tab(stage, activity, &mut ui, &ctx, &fonts);
                             }
-                            MenuScreen::Replays => {
+                            MenuScreen::History => {
                                 replays::spawn_replays_screen(
                                     stage,
                                     activity,
@@ -237,31 +242,36 @@ fn rebuild_menu_ui(
     });
 }
 
-fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, fonts: &UiFonts) {
+fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, ctx: &Ctx, fonts: &UiFonts) {
     spawn_box(parent, "top-bar", |bar| {
         // Left: Brand + Tabs
         spawn_box(bar, "brand-group", |left| {
             left.spawn((Text::new("CITRONAD"), ClassList::new("brand-title")));
             spawn_box(left, "nav-tabs", |tabs| {
-                for screen in TOP_TABS {
-                    let (icon, label) = match screen {
-                        MenuScreen::Rooms => (Icon::Globe, "SERVERS"),
-                        MenuScreen::Host => (Icon::Server, "HOST"),
-                        MenuScreen::Leaderboard => (Icon::Trophy, "BOARD"),
-                        MenuScreen::Look => (Icon::User, "RIDER"),
-                        _ => (Icon::Play, "PLAY"),
-                    };
+                for screen in top_tabs(ctx.replays.is_some()) {
                     let cls = if menu.screen == screen {
                         "nav-tab active"
                     } else {
                         "nav-tab"
+                    };
+                    let action = UiAction::SwitchScreen(screen);
+                    let (icon, label) = match screen {
+                        MenuScreen::Rooms => (Icon::Globe, "SERVERS"),
+                        MenuScreen::Host => (Icon::Server, "HOST"),
+                        MenuScreen::Leaderboard => (Icon::Trophy, "BOARD"),
+                        MenuScreen::History => (Icon::RotateCcw, "HISTORY"),
+                        MenuScreen::Player => {
+                            player::spawn_tab(tabs, cls, action, &ctx.name, fonts);
+                            continue;
+                        }
+                        _ => (Icon::Play, "PLAY"),
                     };
                     spawn_button(
                         tabs,
                         icon,
                         label,
                         cls,
-                        MenuButtonAction::enabled(UiAction::SwitchScreen(screen)),
+                        MenuButtonAction::enabled(action),
                         fonts,
                     );
                 }

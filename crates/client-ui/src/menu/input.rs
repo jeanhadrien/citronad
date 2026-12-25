@@ -19,11 +19,11 @@ use client_session::input::PendingInput;
 use super::actions::apply_action;
 use super::fields::{FieldFocus, TextField};
 use super::host_import::HostImport;
+use super::player::{pack_hsv, sync_hsv};
 use super::replays;
-use super::rider::{pack_hsv, sync_hsv};
 use super::state::{
     Ctx, LookPreviewSlot, MenuButtonAction, MenuSlider, MenuUiState, Scroll, SliderTarget,
-    TOP_TABS, UiAction,
+    UiAction, top_tabs,
 };
 use crate::notice::Notices;
 
@@ -193,7 +193,7 @@ pub(super) fn menu_keyboard_and_clicks(
         }
     } else if !egui_keys {
         // The replay list's own keys (Up, Down, Enter, Delete).
-        if menu.screen == MenuScreen::Replays
+        if menu.screen == MenuScreen::History
             && let Some(action) = replays::key_action(&mut ui, &keys)
         {
             apply_action(
@@ -209,7 +209,7 @@ pub(super) fn menu_keyboard_and_clicks(
             );
         }
         // 3. Global tab navigation (`Q` / `E`) when not editing text.
-        let tabs = TOP_TABS;
+        let tabs: Vec<_> = top_tabs(ctx.replays.is_some()).collect();
         if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
             let dir = if keys.just_pressed(KeyCode::KeyE) {
                 1isize
@@ -315,7 +315,7 @@ pub(super) fn drag_sliders(
             }
             ui.hsv = Some(hsv);
             let color = pack_hsv(hsv);
-            look.set_if_neq(Look { color, ..*look });
+            look.set_if_neq(Look { color });
         }
         SliderTarget::Fader(fader) => {
             if (audio.level(fader) - frac).abs() > 1e-4 {
@@ -402,6 +402,7 @@ pub(super) fn scroll_menu(
 pub(super) fn sync_look_preview_viewport(
     menu: Res<MenuState>,
     slots: Query<(&ComputedNode, &UiGlobalTransform), With<LookPreviewSlot>>,
+    areas: Query<(&Scroll, &ComputedNode, &UiGlobalTransform)>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut viewport: ResMut<LookPreviewViewport>,
 ) {
@@ -420,11 +421,17 @@ pub(super) fn sync_look_preview_viewport(
     };
     let win_w = window.physical_width();
     let win_h = window.physical_height();
-    let center = transform.translation;
-    let min_x = (center.x - size.x * 0.5).max(0.0) as u32;
-    let min_y = (center.y - size.y * 0.5).max(0.0) as u32;
-    let w = (size.x as u32).min(win_w.saturating_sub(min_x));
-    let h = (size.y as u32).min(win_h.saturating_sub(min_y));
+    let mut seen = Rect::from_center_size(transform.translation, size);
+    // The camera ignores UI clipping: keep a scrolled slot inside the stage.
+    for (area, node, at) in &areas {
+        if *area == Scroll::Stage {
+            seen = seen.intersect(Rect::from_center_size(at.translation, node.size()));
+        }
+    }
+    let min_x = seen.min.x.max(0.0) as u32;
+    let min_y = seen.min.y.max(0.0) as u32;
+    let w = (seen.width() as u32).min(win_w.saturating_sub(min_x));
+    let h = (seen.height() as u32).min(win_h.saturating_sub(min_y));
     let next = (w > 0 && h > 0).then_some((UVec2::new(min_x, min_y), UVec2::new(w, h)));
     if viewport.0 != next {
         viewport.0 = next;

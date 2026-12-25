@@ -303,7 +303,7 @@ pub struct BrakeLamp;
 /// pose: its yaw sweeps after the sim heading and it leans into turns
 /// (`poise`). A dead rider is hidden and starts upright when it comes back; a
 /// rider that changes look changes color; a braking rider shows its brake
-/// light. Every rider shares the one model, its `RiderShape` included.
+/// light. Every rider shares the one model.
 pub fn sync_riders(
     mut commands: Commands,
     meshes: Res<RiderMeshes>,

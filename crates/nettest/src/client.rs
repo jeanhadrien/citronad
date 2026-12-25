@@ -20,7 +20,7 @@ use shared::protocol::{
 };
 use shared::{
     ActionState, Arena, ArenaSize, Life, NetParams, PawnOf, Player, PlayerId, PlayerInput, Pose,
-    Profile, Rider, RiderShape, SimParams, Turn,
+    Profile, Rider, SimParams, Turn,
 };
 use tc::connection::{ConnectionPhase, Session};
 use tc::input::{PendingInput, TurnAckState};
@@ -622,32 +622,32 @@ impl TestClient {
 
     /// Choose the rider look, as the menu does. Before connecting it is sent
     /// with the hello; afterwards it is a live change.
-    pub fn set_look(&mut self, color: u32, shape: RiderShape) {
+    pub fn set_look(&mut self, color: u32) {
         self.app
             .world_mut()
-            .insert_resource(tc::look::Look { color, shape });
+            .insert_resource(tc::look::Look { color });
     }
 
-    /// Color and shape of the rider named `name` as this client sees it
-    /// (its own predicted rider or a replicated copy).
-    pub fn look_of(&mut self, name: &str) -> Option<(u32, RiderShape)> {
+    /// Color of the rider named `name` as this client sees it (its own
+    /// predicted rider or a replicated copy).
+    pub fn look_of(&mut self, name: &str) -> Option<u32> {
         let world = self.app.world_mut();
         let mut query = world.query_filtered::<&Profile, With<Player>>();
         query
             .iter(world)
             .find(|profile| profile.name == name)
-            .map(|profile| (profile.color.0, profile.shape))
+            .map(|profile| profile.color.0)
     }
 
-    /// Color and shape of the player of this client's own predicted,
-    /// controlled rider (the one the renderer draws for the local player).
-    pub fn own_look(&mut self) -> Option<(u32, RiderShape)> {
+    /// Color of the player of this client's own predicted, controlled rider
+    /// (the one the renderer draws for the local player).
+    pub fn own_look(&mut self) -> Option<u32> {
         let world = self.app.world_mut();
         let mut query =
             world.query_filtered::<&PawnOf, (With<Rider>, With<Predicted>, With<Controlled>)>();
         let player = query.iter(world).next()?.0;
         let profile = world.get::<Profile>(player)?;
-        Some((profile.color.0, profile.shape))
+        Some(profile.color.0)
     }
 
     /// Cheat: put a hand-made chat message on the wire (what a modified client

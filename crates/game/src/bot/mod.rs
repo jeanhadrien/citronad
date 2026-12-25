@@ -30,9 +30,7 @@ use bots::{Brain, Decision};
 use shared::TickRate;
 use shared::match_rules::{RESPAWN_DELAY_SECS, RESPAWN_DELAY_TICKS};
 use shared::spawn::SpawnField;
-use shared::{
-    ActionState, Life, Pawn, Player, PlayerColor, PlayerInput, Profile, Rider, RiderShape, Standing,
-};
+use shared::{ActionState, Life, Pawn, Player, PlayerColor, PlayerInput, Profile, Rider, Standing};
 use tracing::{debug, info, warn};
 
 pub use bots::schedule::SchedulerConfig;
@@ -211,7 +209,6 @@ pub fn seat(id: String, name: String, slot: usize) -> impl Bundle {
         Profile {
             name,
             color: PlayerColor(BOT_COLORS[slot % BOT_COLORS.len()]),
-            shape: RiderShape::default(),
         },
         Standing::default(),
     )

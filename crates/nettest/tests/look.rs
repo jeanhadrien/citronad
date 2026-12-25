@@ -15,17 +15,16 @@ use std::time::Duration;
 
 use bevy::input::keyboard::KeyCode;
 use citronad_nettest::{Impairment, Net, serial};
-use shared::RiderShape;
 
 const WAIT: Duration = Duration::from_secs(15);
 
-const ANN: (u32, RiderShape) = (0xFF3300, RiderShape::Hexagon);
-const BOB: (u32, RiderShape) = (0x2255FF, RiderShape::Chevron);
+const ANN: u32 = 0xFF3300;
+const BOB: u32 = 0x2255FF;
 
-fn two_players(ann: (u32, RiderShape), bob: (u32, RiderShape)) -> (Net, usize, usize) {
+fn two_players(ann: u32, bob: u32) -> (Net, usize, usize) {
     let mut net = Net::new(Impairment::NONE);
-    let a = net.add_client_with("Ann", |c| c.set_look(ann.0, ann.1));
-    let b = net.add_client_with("Bob", |c| c.set_look(bob.0, bob.1));
+    let a = net.add_client_with("Ann", |c| c.set_look(ann));
+    let b = net.add_client_with("Bob", |c| c.set_look(bob));
     let ready = net.run_until(WAIT, |net| {
         net.clients
             .iter_mut()
@@ -37,7 +36,7 @@ fn two_players(ann: (u32, RiderShape), bob: (u32, RiderShape)) -> (Net, usize, u
 
 /// Every client sees both riders as given, and each one's own predicted rider
 /// (client 0 is Ann, client 1 is Bob) carries its owner's look too.
-fn sees(net: &mut Net, ann: (u32, RiderShape), bob: (u32, RiderShape)) -> bool {
+fn sees(net: &mut Net, ann: u32, bob: u32) -> bool {
     net.clients[0].own_look() == Some(ann)
         && net.clients[1].own_look() == Some(bob)
         && net
@@ -47,7 +46,7 @@ fn sees(net: &mut Net, ann: (u32, RiderShape), bob: (u32, RiderShape)) -> bool {
 }
 
 /// Wait until every client sees both riders with the expected looks.
-fn all_see(net: &mut Net, ann: (u32, RiderShape), bob: (u32, RiderShape)) -> bool {
+fn all_see(net: &mut Net, ann: u32, bob: u32) -> bool {
     net.run_until(WAIT, |net| sees(net, ann, bob))
 }
 
@@ -73,8 +72,8 @@ fn a_live_change_reaches_the_server_the_own_predicted_rider_and_others() {
     let (mut net, a, _) = two_players(ANN, BOB);
     assert!(all_see(&mut net, ANN, BOB));
 
-    let changed = (0x10EE80, RiderShape::Diamond);
-    net.clients[a].set_look(changed.0, changed.1);
+    let changed = 0x10EE80;
+    net.clients[a].set_look(changed);
     // `own_look` reads Ann's own Predicted + Controlled rider, the one the
     // renderer draws for her; `look_of` reads whichever rider carries her name.
     let propagated = net.run_until(WAIT, |net| sees(net, changed, BOB));
@@ -121,7 +120,7 @@ fn chat_lines_carry_the_sender_color() {
     let delivered = net.run_until(WAIT, |net| {
         [a, b]
             .iter()
-            .all(|&i| net.clients[i].chat_colors() == [ANN.0])
+            .all(|&i| net.clients[i].chat_colors() == [ANN])
     });
     assert!(delivered, "ann's line not tinted with her color");
 }
@@ -130,9 +129,9 @@ fn chat_lines_carry_the_sender_color() {
 fn a_server_side_rider_look_reaches_every_client() {
     let _guard = serial();
     let (mut net, a, b) = two_players(ANN, BOB);
-    // Non-default on both axes: the clients cannot guess it locally.
-    let botty = (0x123456, RiderShape::Hexagon);
-    net.server.spawn_bot_rider("Botty", botty.0, botty.1);
+    // Not the default color: the clients cannot guess it locally.
+    let botty = 0x123456;
+    net.server.spawn_bot_rider("Botty", botty);
     let seen = net.run_until(WAIT, |net| {
         [a, b]
             .iter()

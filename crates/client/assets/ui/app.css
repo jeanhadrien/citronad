@@ -153,6 +153,13 @@
   border-bottom: 1px solid var(--border-strong);
 }
 
+/* The tabs wrap beside the settings and quit buttons, not above them. */
+.top-bar > .brand-group {
+  flex-grow: 1;
+  flex-basis: 0;
+  min-width: 0;
+}
+
 .brand-group {
   display: flex;
   flex-direction: row;
@@ -294,19 +301,19 @@
   min-width: 260px;
 }
 
-.col-play-left {
-  flex-grow: 5;
-  flex-basis: 0;
+/* PLAY: two equal columns, narrower than the other screens. */
+.stage-play {
+  max-width: 960px;
 }
 
-.col-play-mid {
-  flex-grow: 4;
-  flex-basis: 0;
-}
-
+.col-play-left,
 .col-play-right {
-  flex-grow: 3;
+  flex-grow: 1;
   flex-basis: 0;
+}
+
+.card-fill {
+  flex-grow: 1;
 }
 
 .col-master {
@@ -714,13 +721,6 @@
 }
 
 .preview-slot {
-  width: 100%;
-  min-height: 180px;
-  border: 1px solid var(--border-subtle);
-  background-color: transparent;
-}
-
-.preview-slot-large {
   width: 100%;
   min-height: 260px;
   border: 1px solid var(--border-subtle);

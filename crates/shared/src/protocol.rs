@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -422,7 +422,6 @@ impl KillLine {
 pub struct SetLook {
     /// Packed RGB; the server masks it to 24 bits.
     pub color: u32,
-    pub shape: RiderShape,
 }
 
 /// Ordered-reliable channel for [`ChatSend`], [`ChatLine`] and [`KillLine`].
@@ -832,10 +831,9 @@ pub fn register_protocol(app: &mut App) {
     app.component::<PawnOf>().replicate_once();
     app.component::<Player>().replicate_once();
     app.component::<PlayerId>().replicate_once();
-    // Name, color and shape: the name is final at spawn (the server admits a
-    // player before spawning it), color and shape are player-chosen and
-    // change live, so it replicates plainly. Cosmetic: never read by the
-    // sim, no prediction.
+    // Name and color: the name is final at spawn (the server admits a player
+    // before spawning it), the color is player-chosen and changes live, so it
+    // replicates plainly. Cosmetic: never read by the sim, no prediction.
     app.component::<Profile>().replicate();
 
     // Match status and scoreboard: server-decided display data, changes about
@@ -995,19 +993,6 @@ mod tests {
             MAX_CHAT_CHARS
         );
         assert_eq!(sanitize_chat(&"a".repeat(MAX_CHAT_RAW_BYTES + 1)), None);
-    }
-
-    #[test]
-    fn set_look_round_trips_through_postcard() {
-        for shape in RiderShape::ALL {
-            let look = SetLook {
-                color: 0x12_34_56,
-                shape,
-            };
-            let mut buffer = [0u8; 16];
-            let bytes = postcard::to_slice(&look, &mut buffer).unwrap();
-            assert_eq!(postcard::from_bytes::<SetLook>(bytes).unwrap(), look);
-        }
     }
 
     #[test]

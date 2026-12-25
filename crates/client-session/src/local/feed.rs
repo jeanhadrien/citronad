@@ -44,7 +44,6 @@ mod tests {
                 .spawn(Profile {
                     name: name.into(),
                     color: shared::PlayerColor(1),
-                    ..Profile::default()
                 })
                 .id();
             app.world_mut().spawn(PawnOf(player)).id()

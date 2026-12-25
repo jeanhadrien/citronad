@@ -1,15 +1,13 @@
-//! PLAY tab (Ranked Match, Tutorial, Solo Practice, Your Rider pedestal) and
-//! the compact live-game pause dock (`OPEN-9`).
+//! PLAY tab (Ranked Match and Tutorial, Solo Practice) and the compact
+//! live-game pause dock (`OPEN-9`).
 
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
-use client_core::play::MenuScreen;
 use client_session::connection::IDLE_STATUS;
 use game::practice::PRESETS as MODES;
 
 use super::action_btn;
-use super::fields::{TextField, spawn_text_field};
-use super::state::{Activity, Ctx, LookPreviewSlot, MenuButtonAction, MenuUiState, UiAction};
+use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
 use crate::widgets::{spawn_box, spawn_card_header, spawn_selectable_row};
@@ -57,7 +55,7 @@ pub(super) fn spawn_play_tab(
         ));
     }
 
-    spawn_box(parent, "stage-container", |row| {
+    spawn_box(parent, "stage-container stage-play", |row| {
         // Column 1: Ranked Match + Tutorial
         spawn_box(row, "stage-column col-play-left", |col| {
             spawn_box(col, "card card-accent-top", |card| {
@@ -99,7 +97,7 @@ pub(super) fn spawn_play_tab(
                 }
             });
 
-            spawn_box(col, "card", |card| {
+            spawn_box(col, "card card-fill", |card| {
                 spawn_card_header(card, Icon::BookOpen, "TUTORIAL", "LOCAL", fonts);
                 card.spawn((
                     Text::new("Learn grinding, rubber buffer, and braking in 2 minutes."),
@@ -115,26 +113,11 @@ pub(super) fn spawn_play_tab(
                     fonts,
                 );
             });
-
-            // Shown dimmed while it cannot act (NAV-1).
-            let watch = idle && ctx.replays.is_some();
-            spawn_box(col, "card", |card| {
-                spawn_card_header(card, Icon::Play, "REPLAYS", "SAVED", fonts);
-                action_btn(
-                    card,
-                    Icon::Play,
-                    "WATCH REPLAYS",
-                    if watch { "btn" } else { "btn disabled" },
-                    UiAction::SwitchScreen(MenuScreen::Replays),
-                    watch,
-                    fonts,
-                );
-            });
         });
 
         // Column 2: Solo Practice
-        spawn_box(row, "stage-column col-play-mid", |col| {
-            spawn_box(col, "card card-live-top", |card| {
+        spawn_box(row, "stage-column col-play-right", |col| {
+            spawn_box(col, "card card-live-top card-fill", |card| {
                 spawn_card_header(card, Icon::Swords, "SOLO PRACTICE", "BOTS", fonts);
                 for (idx, preset) in MODES.iter().enumerate() {
                     let selected = ui.practice_mode % MODES.len() == idx;
@@ -157,50 +140,6 @@ pub(super) fn spawn_play_tab(
                     },
                     UiAction::Practice,
                     local_ok,
-                    fonts,
-                );
-            });
-        });
-
-        // Column 3: Your Rider Pedestal (Live 3D Preview)
-        spawn_box(row, "stage-column col-play-right", |col| {
-            spawn_box(col, "card", |card| {
-                spawn_card_header(
-                    card,
-                    Icon::User,
-                    "YOUR RIDER",
-                    ctx.look.shape.label(),
-                    fonts,
-                );
-                // Transparent slot rendered into by `LookPreview` (Camera order 2).
-                card.spawn((
-                    LookPreviewSlot,
-                    Node::default(),
-                    ClassList::new("preview-slot"),
-                ));
-
-                card.spawn((Text::new("PLAYER NAME"), ClassList::new("muted")));
-                // MAIN-19: read-only (dimmed) while busy.
-                spawn_text_field(
-                    card,
-                    TextField::PlayerName,
-                    if idle {
-                        "text-input"
-                    } else {
-                        "text-input read-only"
-                    },
-                    !idle,
-                    (&ctx.name, &ctx.host_store, ui),
-                    &ctx.theme,
-                );
-
-                action_btn(
-                    card,
-                    Icon::Palette,
-                    "CUSTOMIZE RIDER",
-                    "btn",
-                    UiAction::SwitchScreen(MenuScreen::Look),
-                    true,
                     fonts,
                 );
             });

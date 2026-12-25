@@ -80,27 +80,20 @@ pub(crate) fn send_look(
     let Ok(mut sender) = senders.get_mut(link) else {
         return;
     };
-    sender.send::<SessionChannel>(SetLook {
-        color: look.color,
-        shape: look.shape,
-    });
+    sender.send::<SessionChannel>(SetLook { color: look.color });
     sync.record(link, *look, now);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::RiderShape;
 
     fn entity(n: u32) -> Entity {
         Entity::from_raw_u32(n).unwrap()
     }
 
     fn look(color: u32) -> Look {
-        Look {
-            color,
-            shape: RiderShape::Circle,
-        }
+        Look { color }
     }
 
     #[test]
@@ -135,16 +128,5 @@ mod tests {
         assert!(sync.due(Some(entity(1)), look(3), 10.5, LOOK_SEND_MIN_SECS));
         sync.record(entity(1), look(3), 10.5);
         assert!(!sync.due(Some(entity(1)), look(3), 99.0, LOOK_SEND_MIN_SECS));
-    }
-
-    #[test]
-    fn a_shape_change_counts_as_a_change() {
-        let mut sync = LookSync::default();
-        sync.record(entity(1), look(1), 0.0);
-        let square = Look {
-            shape: RiderShape::Square,
-            ..look(1)
-        };
-        assert!(sync.due(Some(entity(1)), square, 1.0, LOOK_SEND_MIN_SECS));
     }
 }

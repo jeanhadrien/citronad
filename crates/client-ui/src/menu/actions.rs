@@ -63,11 +63,11 @@ pub(super) fn apply_action(
         UiAction::None => {}
         UiAction::SwitchScreen(target) => {
             menu.screen = target;
-            if target == MenuScreen::Replays {
+            if target == MenuScreen::History {
                 replays::refresh(ui, ctx.replays.as_deref());
             } else if target == MenuScreen::Rooms {
                 ctx.browser.request_refresh(&ctx.config);
-            } else if target == MenuScreen::Leaderboard {
+            } else if matches!(target, MenuScreen::Leaderboard | MenuScreen::Player) {
                 ctx.standing.refresh(&ctx.config, &ctx.accounts);
             }
         }
@@ -213,11 +213,8 @@ pub(super) fn apply_action(
         UiAction::ToggleOnlinePrivate => ui.online.private = !ui.online.private,
         UiAction::ToggleShowPassword => ui.online.show_password = !ui.online.show_password,
         UiAction::SetLookColor(color) => {
-            ctx.look.set_if_neq(Look { color, ..*ctx.look });
+            ctx.look.set_if_neq(Look { color });
             ui.hsv = None;
-        }
-        UiAction::SetLookShape(shape) => {
-            ctx.look.set_if_neq(Look { shape, ..*ctx.look });
         }
         UiAction::RandomizeLook => {
             ctx.look.set_if_neq(random_look());

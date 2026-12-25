@@ -24,12 +24,11 @@ pub(crate) fn heading_vec(code: u8) -> Vec2 {
 }
 
 pub(crate) fn info(id: &shared::PlayerId, profile: &shared::Profile) -> PlayerInfo {
-    let shared::Profile { name, color, shape } = profile;
+    let shared::Profile { name, color } = profile;
     PlayerInfo {
         id: id.0.clone(),
         name: name.clone(),
         color: color.0,
-        shape: shape_in(*shape),
     }
 }
 
@@ -37,25 +36,6 @@ pub(crate) fn profile(info: &PlayerInfo) -> shared::Profile {
     shared::Profile {
         name: info.name.clone(),
         color: shared::PlayerColor(info.color),
-        shape: match info.shape {
-            Shape::Circle => shared::RiderShape::Circle,
-            Shape::Triangle => shared::RiderShape::Triangle,
-            Shape::Square => shared::RiderShape::Square,
-            Shape::Diamond => shared::RiderShape::Diamond,
-            Shape::Hexagon => shared::RiderShape::Hexagon,
-            Shape::Chevron => shared::RiderShape::Chevron,
-        },
-    }
-}
-
-fn shape_in(shape: shared::RiderShape) -> Shape {
-    match shape {
-        shared::RiderShape::Circle => Shape::Circle,
-        shared::RiderShape::Triangle => Shape::Triangle,
-        shared::RiderShape::Square => Shape::Square,
-        shared::RiderShape::Diamond => Shape::Diamond,
-        shared::RiderShape::Hexagon => Shape::Hexagon,
-        shared::RiderShape::Chevron => Shape::Chevron,
     }
 }
 

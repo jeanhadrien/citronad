@@ -283,20 +283,20 @@ impl TestServer {
             .map(|(id, _)| id.0.clone())
     }
 
-    /// Color and shape of the human rider displayed as `name`.
-    pub fn look_of(&mut self, name: &str) -> Option<(u32, shared::RiderShape)> {
+    /// Color of the human rider displayed as `name`.
+    pub fn look_of(&mut self, name: &str) -> Option<u32> {
         let world = self.app.world_mut();
         let mut query = world.query_filtered::<&shared::Profile, With<Human>>();
         query
             .iter(world)
             .find(|profile| profile.name == name)
-            .map(|profile| (profile.color.0, profile.shape))
+            .map(|profile| profile.color.0)
     }
 
     /// Spawn a brainless rider with an explicit look. It is replicated and
     /// interpolated like a bot (`replicate_riders`) but is only a reduced stand-in for
     /// `spawn_bot_entity`'s bundle (no bot components).
-    pub fn spawn_bot_rider(&mut self, name: &str, color: u32, shape: shared::RiderShape) {
+    pub fn spawn_bot_rider(&mut self, name: &str, color: u32) {
         let world = self.app.world_mut();
         let player = world
             .spawn((
@@ -306,7 +306,6 @@ impl TestServer {
                 shared::Profile {
                     name: name.into(),
                     color: shared::PlayerColor(color),
-                    shape,
                 },
             ))
             .id();

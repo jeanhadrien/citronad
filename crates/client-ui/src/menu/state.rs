@@ -23,7 +23,6 @@ use client_lobby::local_scan::LocalServers;
 use client_lobby::replays::ReplayDownloads;
 use client_lobby::telemetry::{TelemetryChoice, TelemetryExport};
 use client_session::connection::{ConnectionPhase, Endpoint, Session};
-use shared::RiderShape;
 
 use super::fields::TextField;
 use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection};
@@ -166,7 +165,7 @@ pub struct MenuUiState {
     /// The text field that had the keyboard when the tree was last rebuilt:
     /// its replacement takes it back.
     pub(super) restore_focus: Option<TextField>,
-    /// The REPLAYS screen's list, read when the screen opens.
+    /// The HISTORY screen's list, read when the screen opens.
     pub(super) replays: Vec<ReplayEntry>,
     pub(super) replay_selected: usize,
     /// Why the last replay would not open.
@@ -240,9 +239,8 @@ pub(super) enum UiAction {
     DeleteHostSaved(String),
     ToggleOnlinePrivate,
     ToggleShowPassword,
-    // Look tab
+    // Player page
     SetLookColor(u32),
-    SetLookShape(RiderShape),
     RandomizeLook,
     // Settings
     SetTheme(ThemeId),
@@ -277,7 +275,6 @@ impl UiAction {
             | Self::StepInterfaceScale(_)
             | Self::StepOverlay(_)
             | Self::SetLookColor(_)
-            | Self::SetLookShape(_)
             | Self::SetMute(_)
             | Self::ToggleOnlinePrivate
             | Self::ToggleShowPassword
@@ -349,14 +346,20 @@ pub(super) const fn can_quit() -> bool {
     cfg!(not(target_family = "wasm"))
 }
 
-/// The top bar's tabs, in `Q` / `E` order.
-pub(super) const TOP_TABS: [MenuScreen; 5] = [
-    MenuScreen::Main,
-    MenuScreen::Rooms,
-    MenuScreen::Host,
-    MenuScreen::Leaderboard,
-    MenuScreen::Look,
-];
+/// The top bar's tabs, in `Q` / `E` order. HISTORY only where the app keeps
+/// replays.
+pub(super) fn top_tabs(replays: bool) -> impl Iterator<Item = MenuScreen> {
+    [
+        MenuScreen::Main,
+        MenuScreen::Rooms,
+        MenuScreen::Host,
+        MenuScreen::Leaderboard,
+        MenuScreen::History,
+        MenuScreen::Player,
+    ]
+    .into_iter()
+    .filter(move |screen| replays || *screen != MenuScreen::History)
+}
 
 /// Compute a fast, allocation-free hash of all state shown in the menu so the
 /// `bevy_ui` tree rebuilds only when something visible actually changes.
@@ -410,7 +413,6 @@ pub(super) fn state_hash(
     }
     ctx.session.status.hash(&mut h);
     ctx.look.color.hash(&mut h);
-    (ctx.look.shape as u8).hash(&mut h);
     (ctx.theme.id as u8).hash(&mut h);
     ctx.fx.enabled.hash(&mut h);
     ctx.camera.rotate.hash(&mut h);
@@ -457,13 +459,21 @@ pub(super) fn state_hash(
         (room.ranked, r.is_local, r.play_port()).hash(&mut h);
         (r.endpoint.is_some(), &r.problem).hash(&mut h);
     }
-    ctx.standing.me.as_ref().map(|me| me.summary()).hash(&mut h);
-    for entry in &ctx.standing.board {
-        (entry.rank, &entry.display_name, &entry.kind).hash(&mut h);
-        entry.rating.to_bits().hash(&mut h);
+    ctx.standing
+        .me
+        .as_ref()
+        .map(|me| (me.rating.to_bits(), me.rank, me.rated_events))
+        .hash(&mut h);
+    // Only where it shows: a fetch must not rebuild a screen under a name
+    // being typed.
+    if menu.screen == MenuScreen::Leaderboard {
+        for entry in &ctx.standing.board {
+            (entry.rank, &entry.display_name, &entry.kind).hash(&mut h);
+            entry.rating.to_bits().hash(&mut h);
+        }
+        ctx.standing.loading().hash(&mut h);
+        ctx.standing.error.hash(&mut h);
     }
-    ctx.standing.loading().hash(&mut h);
-    ctx.standing.error.hash(&mut h);
     h.finish()
 }
 

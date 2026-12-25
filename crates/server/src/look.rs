@@ -1,4 +1,4 @@
-//! Player-chosen rider look (color + shape).
+//! Player-chosen rider look (its color).
 //!
 //! The newest `SetLook` of a link is kept on the link itself, so a look sent
 //! before the player exists (right after the hello) is not lost, and applied
@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use shared::protocol::SetLook;
-use shared::{Player, PlayerColor, Profile, RiderShape};
+use shared::{Player, PlayerColor, Profile};
 
 use crate::budget::{LinkBudget, Meter};
 use crate::session::SessionLease;
@@ -19,14 +19,12 @@ use game::player::Human;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LinkLook {
     pub(crate) color: u32,
-    pub(crate) shape: RiderShape,
 }
 
 impl Default for LinkLook {
     fn default() -> Self {
         Self {
             color: PlayerColor::DEFAULT.0,
-            shape: RiderShape::default(),
         }
     }
 }
@@ -78,19 +76,12 @@ pub(crate) fn collect_looks(
 
 /// Keep `look` on the link and copy it to the link's human player, if any.
 fn apply_look(link: Entity, look: SetLook, stash: &mut LinkLook, players: &mut OwnedPlayers) {
-    let look = LinkLook {
-        color: PlayerColor::masked(look.color).0,
-        shape: look.shape,
-    };
-    *stash = look;
+    let color = PlayerColor::masked(look.color);
+    *stash = LinkLook { color: color.0 };
     for (owner, mut profile) in players {
-        if owner.owner == link {
-            let color = PlayerColor(look.color);
-            // One write, so one change flag, and none when nothing changed.
-            if profile.color != color || profile.shape != look.shape {
-                profile.color = color;
-                profile.shape = look.shape;
-            }
+        // No change flag when nothing changed.
+        if owner.owner == link && profile.color != color {
+            profile.color = color;
         }
     }
 }
@@ -128,17 +119,9 @@ mod tests {
     fn a_look_without_a_player_is_stashed_and_masked() {
         let mut world = World::new();
         let link = world.spawn(LinkLook::default()).id();
-        send(
-            &mut world,
-            link,
-            SetLook {
-                color: 0xFF12_3456,
-                shape: RiderShape::Hexagon,
-            },
-        );
+        send(&mut world, link, SetLook { color: 0xFF12_3456 });
         let stash = world.get::<LinkLook>(link).unwrap();
         assert_eq!(stash.color, 0x12_3456);
-        assert_eq!(stash.shape, RiderShape::Hexagon);
     }
 
     #[test]
@@ -148,19 +131,10 @@ mod tests {
         let other = world.spawn(LinkLook::default()).id();
         let my_player = player_for(&mut world, mine);
         let other_player = player_for(&mut world, other);
-        send(
-            &mut world,
-            mine,
-            SetLook {
-                color: 0x0A0B0C,
-                shape: RiderShape::Chevron,
-            },
-        );
+        send(&mut world, mine, SetLook { color: 0x0A0B0C });
         let mine = world.get::<Profile>(my_player).unwrap();
         assert_eq!(mine.color.0, 0x0A0B0C);
-        assert_eq!(mine.shape, RiderShape::Chevron);
         let theirs = world.get::<Profile>(other_player).unwrap();
         assert_eq!(theirs.color, PlayerColor::default());
-        assert_eq!(theirs.shape, RiderShape::Circle);
     }
 }

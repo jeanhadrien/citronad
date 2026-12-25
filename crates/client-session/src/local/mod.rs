@@ -277,7 +277,6 @@ fn spawn_human(world: &mut World) {
             Profile {
                 name,
                 color: PlayerColor(look.color),
-                shape: look.shape,
             },
             // The local player has a link to measure, like a hosted human.
             Standing {

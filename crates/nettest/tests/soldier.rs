@@ -112,7 +112,7 @@ fn a_dead_human_walks_fires_and_rides_again_and_only_its_link_fires_it() {
             shot.end.z.abs() < 1e-3 && shot.end.x > shot.origin.x,
             "{shot:?}"
         );
-        assert_eq!(Some(shot.color), net.server.look_of("Ann").map(|l| l.0));
+        assert_eq!(Some(shot.color), net.server.look_of("Ann"));
     }
     let (still, _, state) = net.server.soldier_of(&ann_id).unwrap();
     assert_eq!((still, state.ammo), (soldier, 0));
