@@ -49,5 +49,12 @@ profiling = ["bots/profiling"]
 # and schedule, and a zone per bot kernel (`bots/tracy`).
 tracy = ["bevy/trace_tracy", "bots/tracy"]
 
+# Whole-process CPU time, for the bench mode (`src/cpu.rs`).
+[target.'cfg(not(all(windows, target_arch = "x86_64")))'.dependencies]
+cpu-time = "1"
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_System_WindowsProgramming"] }
+
 [lints]
 workspace = true

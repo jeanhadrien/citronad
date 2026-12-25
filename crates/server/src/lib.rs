@@ -11,6 +11,7 @@ pub mod bot;
 pub mod budget;
 pub mod chat;
 pub mod config;
+mod cpu;
 pub mod debug_http;
 pub mod elimination;
 pub mod embedded;
@@ -99,10 +100,17 @@ fn run_per_tick(mut app: App) -> AppExit {
         }
         deadline += tick;
         let now = Instant::now();
+        let mut dropped = 0;
         if let Some(wait) = deadline.checked_duration_since(now) {
             std::thread::sleep(wait);
         } else if now - deadline > tick * MAX_CATCH_UP_TICKS {
+            dropped = (now - deadline).div_duration_f64(tick) as u32;
             deadline = now;
+        }
+        // Only a bench server measures this.
+        if let Some(mut pacing) = app.world_mut().get_resource_mut::<bench::Pacing>() {
+            pacing.late = Instant::now().saturating_duration_since(deadline);
+            pacing.dropped = dropped;
         }
     }
 }
