@@ -26,12 +26,20 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 pub enum DownloadStatus {
     Pending,
     Done,
+    /// Server returned 404 (expired, or the server did not record/upload).
+    Unavailable,
+    /// Transient failure (still uploading, network error, etc.); retryable.
     Failed(String),
+}
+
+enum MetaOutcome {
+    Ready(MetaResponse),
+    Unavailable,
 }
 
 enum Step {
     Account(Slot<SavedAccount>),
-    Meta(Slot<MetaResponse>),
+    Meta(Slot<MetaOutcome>),
     Bytes(Slot<Vec<u8>>),
     Saving(Slot<()>),
 }
@@ -96,16 +104,45 @@ impl ReplayDownloads {
     }
 }
 
-fn fetch_meta(config: &ManagerConfig, account: &SavedAccount, match_id: u64) -> Slot<MetaResponse> {
+fn fetch_meta(config: &ManagerConfig, account: &SavedAccount, match_id: u64) -> Slot<MetaOutcome> {
     let url = format!("{}/api/replays/{match_id:016x}", config.base_url);
     let request = with_credential(ehttp::Request::get(url), Some(&account.credential));
-    send(request, |bytes| {
-        let meta: MetaResponse = parse_json(bytes)?;
-        if meta.bytes > MAX_FILE_BYTES as u64 {
-            return Err("The server replay is too large.".into());
+    let slot: Slot<MetaOutcome> = Arc::default();
+    let out = Arc::clone(&slot);
+    ehttp::fetch(request, move |result| {
+        let outcome = match result {
+            Ok(response) if response.ok => {
+                parse_json::<MetaResponse>(&response.bytes).and_then(|meta| {
+                    if meta.bytes > MAX_FILE_BYTES as u64 {
+                        Err("The server replay is too large.".into())
+                    } else {
+                        Ok(MetaOutcome::Ready(meta))
+                    }
+                })
+            }
+            Ok(response) if response.status == 404 => Ok(MetaOutcome::Unavailable),
+            Ok(response) if response.status == 409 => {
+                Err("Server replay is still uploading — try again in a moment.".into())
+            }
+            Ok(response) => {
+                #[derive(Deserialize)]
+                struct ApiError {
+                    error: String,
+                }
+                let msg = serde_json::from_slice::<ApiError>(&response.bytes)
+                    .ok()
+                    .map(|e| e.error)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("HTTP {}", response.status));
+                Err(msg)
+            }
+            Err(err) => Err(format!("Could not reach the lobby manager: {err}")),
+        };
+        if let Ok(mut guard) = out.lock() {
+            *guard = Some(outcome);
         }
-        Ok(meta)
-    })
+    });
+    slot
 }
 
 fn fetch_bytes(url: String) -> Slot<Vec<u8>> {
@@ -127,6 +164,7 @@ pub fn poll_replay_downloads(
             Wait,
             Next(Step),
             Done,
+            Unavailable,
             Fail(String),
         }
         let action = match &downloads.in_flight[i].step {
@@ -142,7 +180,10 @@ pub fn poll_replay_downloads(
             },
             Step::Meta(slot) => match take(slot) {
                 None => Action::Wait,
-                Some(Ok(meta)) => Action::Next(Step::Bytes(fetch_bytes(meta.download_url))),
+                Some(Ok(MetaOutcome::Ready(meta))) => {
+                    Action::Next(Step::Bytes(fetch_bytes(meta.download_url)))
+                }
+                Some(Ok(MetaOutcome::Unavailable)) => Action::Unavailable,
                 Some(Err(err)) => Action::Fail(err),
             },
             Step::Bytes(slot) => match take(slot) {
@@ -180,6 +221,13 @@ pub fn poll_replay_downloads(
                 downloads.in_flight.remove(i);
                 downloads.statuses.insert(match_id, DownloadStatus::Done);
                 downloads.needs_list_refresh = true;
+                downloads.generation = downloads.generation.wrapping_add(1);
+            }
+            Action::Unavailable => {
+                downloads.in_flight.remove(i);
+                downloads
+                    .statuses
+                    .insert(match_id, DownloadStatus::Unavailable);
                 downloads.generation = downloads.generation.wrapping_add(1);
             }
             Action::Fail(err) => {

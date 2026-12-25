@@ -2,7 +2,8 @@
 //! a pluggable sink for finished files — either the background HTTP uploader to
 //! `server-manager` (standalone servers) or a local callback (embedded host).
 
-use std::sync::{Arc, mpsc};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
@@ -10,6 +11,7 @@ use citronad_replay::{MatchStamp, TruthRecorder};
 use game::GameSet;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared::Rider;
 
 use crate::announce::AnnounceHandle;
@@ -22,6 +24,42 @@ const API_TIMEOUT: Duration = Duration::from_secs(10);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 /// Bounded backlog of finished replays waiting to upload so memory stays capped.
 const UPLOAD_QUEUE_CAP: usize = 4;
+/// Recent match secrets kept for proving ownership of `match_id` to the manager.
+const SECRET_RING_CAP: usize = 16;
+/// Backoff delays before retrying a failed upload.
+const UPLOAD_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+
+fn secrets() -> &'static Mutex<VecDeque<(u64, [u8; 32])>> {
+    static SECRETS: OnceLock<Mutex<VecDeque<(u64, [u8; 32])>>> = OnceLock::new();
+    SECRETS.get_or_init(|| Mutex::new(VecDeque::with_capacity(SECRET_RING_CAP)))
+}
+
+/// First 8 bytes of `SHA-256(secret)` as big-endian `u64` (its `{:016x}` hex
+/// matches the raw prefix hex checked by `server-manager`).
+fn match_id_of(secret: &[u8; 32]) -> u64 {
+    let digest = Sha256::digest(secret);
+    let mut prefix = [0u8; 8];
+    prefix.copy_from_slice(&digest[..8]);
+    u64::from_be_bytes(prefix)
+}
+
+fn secret_hex(secret: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for b in secret {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn take_secret(match_id: u64) -> Option<[u8; 32]> {
+    let guard = secrets().lock().unwrap_or_else(PoisonError::into_inner);
+    guard
+        .iter()
+        .rev()
+        .find(|(id, _)| *id == match_id)
+        .map(|(_, secret)| *secret)
+}
 
 /// Destination for finished truth replay files.
 #[derive(Resource, Clone)]
@@ -65,9 +103,20 @@ pub(crate) fn enable(app: &mut App, room: &str, hz: f64) {
 }
 
 /// A new match's id and date: neither touches the sim.
+/// `match_id` commits to a random 32-byte secret revealed only when uploading
+/// to `server-manager`, preventing clients from squatting on the id.
 fn stamp() -> MatchStamp {
+    let secret: [u8; 32] = rand::random();
+    let match_id = match_id_of(&secret);
+    {
+        let mut ring = secrets().lock().unwrap_or_else(PoisonError::into_inner);
+        if ring.len() >= SECRET_RING_CAP {
+            ring.pop_front();
+        }
+        ring.push_back((match_id, secret));
+    }
     MatchStamp {
-        match_id: rand::random(),
+        match_id,
         date: SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs()),
@@ -125,6 +174,7 @@ fn drain_finished(mut recorder: ResMut<TruthRecorder>, sink: Option<Res<ReplaySi
 #[serde(rename_all = "camelCase")]
 struct UploadRequest<'a> {
     match_id: String,
+    secret: String,
     bytes: usize,
     ticks: u32,
     date: u64,
@@ -136,6 +186,8 @@ struct UploadRequest<'a> {
 #[serde(rename_all = "camelCase")]
 struct UploadResponse {
     upload_url: String,
+    #[serde(default)]
+    upload_headers: BTreeMap<String, String>,
 }
 
 /// Background HTTP uploader: posts finished truth replays to `server-manager`
@@ -157,11 +209,7 @@ pub fn manager_uploader(manager_url: String, announce: Arc<AnnounceHandle>) -> R
                     .build(),
             );
             while let Ok(file) = rx.recv() {
-                if let Err(err) =
-                    upload_one(&api_agent, &upload_agent, &manager_url, &announce, &file)
-                {
-                    warn!(error = %err, bytes = file.len(), "Replay: upload to manager failed");
-                }
+                upload_with_retries(&api_agent, &upload_agent, &manager_url, &announce, &file);
             }
         })
         .ok();
@@ -171,6 +219,33 @@ pub fn manager_uploader(manager_url: String, announce: Arc<AnnounceHandle>) -> R
             warn!("Replay: upload queue full; dropping finished match replay");
         }
     }))
+}
+
+fn upload_with_retries(
+    api: &ureq::Agent,
+    uploader: &ureq::Agent,
+    manager_url: &str,
+    announce: &AnnounceHandle,
+    file: &[u8],
+) {
+    for attempt in 0..=UPLOAD_RETRY_DELAYS.len() {
+        match upload_one(api, uploader, manager_url, announce, file) {
+            Ok(()) => return,
+            Err(err) => {
+                if let Some(&delay) = UPLOAD_RETRY_DELAYS.get(attempt) {
+                    warn!(
+                        error = %err,
+                        attempt = attempt + 1,
+                        delay_secs = delay.as_secs(),
+                        "Replay: upload failed; retrying"
+                    );
+                    std::thread::sleep(delay);
+                } else {
+                    warn!(error = %err, bytes = file.len(), "Replay: upload to manager failed");
+                }
+            }
+        }
+    }
 }
 
 fn upload_one(
@@ -185,6 +260,9 @@ fn upload_one(
         debug!("Replay: room not registered with manager; skipping upload");
         return Ok(());
     };
+    let Some(secret) = take_secret(summary.match_id) else {
+        return Err("missing match upload secret".into());
+    };
     let match_id = format!("{:016x}", summary.match_id);
     let auth = format!("Bearer {}", reg.token);
     let base = manager_url.trim_end_matches('/');
@@ -195,6 +273,7 @@ fn upload_one(
         .header("Authorization", &auth)
         .send_json(UploadRequest {
             match_id: match_id.clone(),
+            secret: secret_hex(&secret),
             bytes: file.len(),
             ticks: summary.ticks,
             date: summary.date,
@@ -207,10 +286,15 @@ fn upload_one(
         .read_json()
         .map_err(|e| format!("decode upload url: {e}"))?;
 
-    uploader
-        .put(&start.upload_url)
-        .header("Content-Type", "application/octet-stream")
-        .send(file)
+    let mut put = uploader.put(&start.upload_url);
+    if start.upload_headers.is_empty() {
+        put = put.header("Content-Type", "application/octet-stream");
+    } else {
+        for (name, value) in &start.upload_headers {
+            put = put.header(name.as_str(), value.as_str());
+        }
+    }
+    put.send(file)
         .map_err(|e| format!("put replay bytes: {e}"))?;
 
     let complete_url = format!("{base}/api/rooms/{}/replays/{match_id}/complete", reg.id);
@@ -221,4 +305,17 @@ fn upload_one(
 
     info!(match_id = %match_id, bytes = file.len(), "Replay: uploaded to manager");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn match_id_commitment_matches_sha256_prefix() {
+        let secret = [0u8; 32];
+        // SHA-256 of 32 zero bytes starts with 66687aadf862bd77.
+        assert_eq!(format!("{:016x}", match_id_of(&secret)), "66687aadf862bd77");
+        assert_eq!(secret_hex(&secret), "0".repeat(64));
+    }
 }

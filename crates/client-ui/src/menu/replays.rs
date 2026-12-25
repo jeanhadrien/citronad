@@ -5,6 +5,7 @@ use bevy::ui::UiGlobalTransform;
 use bevy_flair::prelude::ClassList;
 use chrono::{DateTime, Local};
 use citronad_replay::{Error, Summary};
+use client_core::platform::unix_secs;
 use client_core::play::MenuScreen;
 use client_core::replays::{ReplayEntry, ReplayStore};
 use client_core::theme::Rgb;
@@ -22,6 +23,8 @@ use crate::widgets::{spawn_box, spawn_card_header, spawn_icon_button};
 /// Tag of the alert that asks before a replay is deleted.
 const DELETE_ALERT: &str = "replay-delete";
 const DELETE_CHOICE: usize = 0;
+/// Longest a replay stays on the lobby manager (72h official TTL).
+const MAX_SERVER_REPLAY_AGE_SECS: u64 = 72 * 3600;
 
 /// The selected row, for scrolling it into view.
 #[derive(Component)]
@@ -307,6 +310,11 @@ fn spawn_row(
                 });
                 if let Some(DownloadStatus::Failed(err)) = download {
                     row.spawn((Text::new(err.clone()), ClassList::new("text-danger hint")));
+                } else if matches!(download, Some(DownloadStatus::Unavailable)) {
+                    row.spawn((
+                        Text::new("Server replay unavailable (expired or not recorded)."),
+                        ClassList::new("muted hint"),
+                    ));
                 }
             }
             Err(error) => {
@@ -316,12 +324,22 @@ fn spawn_row(
                 ));
             }
         });
-        if entry.truth.is_none() && entry.client.is_some() {
+        let fresh = unix_secs().saturating_sub(entry.saved) <= MAX_SERVER_REPLAY_AGE_SECS;
+        if entry.truth.is_none()
+            && entry.client.is_some()
+            && fresh
+            && !matches!(download, Some(DownloadStatus::Unavailable))
+        {
             let pending = matches!(download, Some(DownloadStatus::Pending));
+            let label = match download {
+                Some(DownloadStatus::Pending) => "LOADING...",
+                Some(DownloadStatus::Failed(_)) => "RETRY",
+                _ => "SERVER",
+            };
             action_btn(
                 line,
                 Icon::RefreshCw,
-                if pending { "LOADING..." } else { "SERVER" },
+                label,
                 "btn",
                 UiAction::DownloadReplay(index),
                 !pending,

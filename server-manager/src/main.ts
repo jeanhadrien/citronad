@@ -371,7 +371,7 @@ app.post('/api/rooms/:id/replays', async (req, res) => {
   await store.putReplay(doc);
   const signed = await replayStorage.signedUpload(parsed.matchId, parsed.bytes, requestBaseUrl(req));
   logger.info(`Replay upload issued — match=${parsed.matchId} room=${req.params.id} bytes=${parsed.bytes} official=${official}`);
-  res.json({ uploadUrl: signed.url, expiresAt: doc.expiresAt });
+  res.json({ uploadUrl: signed.url, uploadHeaders: signed.headers, expiresAt: doc.expiresAt });
 });
 
 // Confirm a replay upload after the game server PUTs the bytes to storage.
@@ -420,8 +420,13 @@ app.get('/api/replays/:matchId', rateLimit(30, 60_000), async (req, res) => {
     return;
   }
   const doc = await store.replay(matchId);
-  if (!doc || doc.status !== 'ready' || doc.expiresAt <= Date.now()) {
-    res.status(404).json({ error: 'Server replay not available (expired or not uploaded)' });
+  const now = Date.now();
+  if (!doc || doc.expiresAt <= now) {
+    res.status(404).json({ error: 'Server replay not available (expired or not recorded)' });
+    return;
+  }
+  if (doc.status === 'pending') {
+    res.status(409).json({ error: 'Server replay is still uploading — try again in a moment.', pending: true });
     return;
   }
   const signed = await replayStorage.signedDownload(matchId, requestBaseUrl(req));
@@ -450,12 +455,18 @@ if (replayStorage.kind === 'local') {
   };
   const rawReplay = express.raw({ type: '*/*', limit: MAX_OFFICIAL_REPLAY_BYTES });
   app.put('/api/replays/blob/:matchId', signedPut, rawReplay, async (req, res) => {
+    const matchId = String(req.params.matchId);
+    const existing = await store.replay(matchId);
+    if (existing?.status === 'ready') {
+      res.status(412).json({ error: 'Replay already finalized' });
+      return;
+    }
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (body.length !== res.locals.bytes) {
       res.status(400).json({ error: `Expected ${res.locals.bytes} bytes, got ${body.length}` });
       return;
     }
-    await replayStorage.writeLocal!(String(req.params.matchId), body);
+    await replayStorage.writeLocal!(matchId, body);
     res.status(200).end();
   });
 

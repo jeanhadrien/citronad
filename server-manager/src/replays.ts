@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -6,8 +6,10 @@ import { Storage } from '@google-cloud/storage';
 import { FixedWindow } from './rateLimit';
 import type { ReplayDoc, Store } from './store/types';
 
-/** Lowercase 16-char hex u64 match id. */
+/** Lowercase 16-char hex u64 match id (first 8 bytes of SHA-256 of the match secret). */
 export const MATCH_ID_RE = /^[0-9a-f]{16}$/;
+/** 32-byte per-match upload secret as 64 lowercase hex chars. */
+export const SECRET_RE = /^[0-9a-f]{64}$/;
 
 /** Magic bytes at the start of every `.ctrp` replay file (`crates/replay/src/file.rs`). */
 const CTRP_MAGIC = Buffer.from('CTRP', 'ascii');
@@ -28,6 +30,11 @@ export interface SignedUrl {
   expiresAt: number;
 }
 
+export interface SignedUpload extends SignedUrl {
+  /** Headers the uploader MUST send with the PUT request (signed into the URL). */
+  headers: Record<string, string>;
+}
+
 export interface ReplayObjectInfo {
   size: number;
   head: Uint8Array;
@@ -35,7 +42,7 @@ export interface ReplayObjectInfo {
 
 export interface ReplayStorage {
   readonly kind: 'local' | 'gcs';
-  signedUpload(matchId: string, bytes: number, baseUrl: string): Promise<SignedUrl>;
+  signedUpload(matchId: string, bytes: number, baseUrl: string): Promise<SignedUpload>;
   signedDownload(matchId: string, baseUrl: string): Promise<SignedUrl>;
   inspect(matchId: string): Promise<ReplayObjectInfo | undefined>;
   deleteObject(matchId: string): Promise<void>;
@@ -73,11 +80,15 @@ export class LocalReplayStorage implements ReplayStorage {
     return createHmac('sha256', this.secret).update(payload).digest('hex');
   }
 
-  async signedUpload(matchId: string, bytes: number, baseUrl: string): Promise<SignedUrl> {
+  async signedUpload(matchId: string, bytes: number, baseUrl: string): Promise<SignedUpload> {
     const expiresAt = Date.now() + SIGNED_URL_TTL_MS;
     const sig = this.sign('put', matchId, expiresAt, bytes);
     const url = `${baseUrl}/api/replays/blob/${matchId}?op=put&bytes=${bytes}&exp=${expiresAt}&sig=${sig}`;
-    return { url, expiresAt };
+    return {
+      url,
+      headers: { 'content-type': 'application/octet-stream' },
+      expiresAt,
+    };
   }
 
   async signedDownload(matchId: string, baseUrl: string): Promise<SignedUrl> {
@@ -191,19 +202,28 @@ export class GcsReplayStorage implements ReplayStorage {
     return `replays/${matchId}.ctrp`;
   }
 
-  async signedUpload(matchId: string, bytes: number): Promise<SignedUrl> {
+  async signedUpload(matchId: string, bytes: number): Promise<SignedUpload> {
     const expiresAt = Date.now() + SIGNED_URL_TTL_MS;
     const file = this.storage.bucket(this.bucketName).file(this.objectPath(matchId));
+    const extensionHeaders = {
+      'x-goog-content-length-range': `${bytes},${bytes}`,
+      'x-goog-if-generation-match': '0',
+    };
     const [url] = await file.getSignedUrl({
       version: 'v4',
       action: 'write',
       expires: expiresAt,
       contentType: 'application/octet-stream',
-      extensionHeaders: {
-        'content-length': String(bytes),
-      },
+      extensionHeaders,
     });
-    return { url, expiresAt };
+    return {
+      url,
+      headers: {
+        'content-type': 'application/octet-stream',
+        ...extensionHeaders,
+      },
+      expiresAt,
+    };
   }
 
   async signedDownload(matchId: string): Promise<SignedUrl> {
@@ -235,7 +255,14 @@ export class GcsReplayStorage implements ReplayStorage {
 }
 
 function createReplayStorage(): ReplayStorage {
-  const mode = (process.env.REPLAY_STORAGE ?? 'local').toLowerCase();
+  const configured = process.env.REPLAY_STORAGE?.trim().toLowerCase();
+  const storeMode = (process.env.STORE ?? 'memory').trim().toLowerCase();
+  if (!configured && storeMode === 'firestore') {
+    throw new Error(
+      'STORE=firestore requires REPLAY_STORAGE to be set explicitly ("gcs" on Cloud Run, or "local" for dev)',
+    );
+  }
+  const mode = configured || 'local';
   if (mode === 'gcs') {
     const bucket = process.env.REPLAY_BUCKET?.trim();
     if (!bucket) throw new Error('REPLAY_STORAGE=gcs requires REPLAY_BUCKET');
@@ -251,6 +278,7 @@ export const replayStorage: ReplayStorage = createReplayStorage();
 
 export interface ReplayUploadRequest {
   matchId: string;
+  secret: string;
   bytes: number;
   ticks: number;
   date: number;
@@ -258,10 +286,27 @@ export interface ReplayUploadRequest {
   complete: boolean;
 }
 
+/** Verify that `matchId` is the first 8 bytes of SHA-256(`secret`). */
+export function verifyMatchSecret(matchId: string, secret: string): boolean {
+  if (!MATCH_ID_RE.test(matchId) || !SECRET_RE.test(secret)) return false;
+  const expected = createHash('sha256')
+    .update(Buffer.from(secret, 'hex'))
+    .digest()
+    .subarray(0, 8)
+    .toString('hex');
+  return timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(matchId, 'hex'));
+}
+
 export function parseUploadRequest(raw: unknown, official: boolean): ReplayUploadRequest | string {
   const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   if (typeof b.matchId !== 'string' || !MATCH_ID_RE.test(b.matchId)) {
     return 'Invalid matchId (expected 16 lowercase hex chars)';
+  }
+  if (typeof b.secret !== 'string' || !SECRET_RE.test(b.secret)) {
+    return 'Invalid secret (expected 64 lowercase hex chars)';
+  }
+  if (!verifyMatchSecret(b.matchId, b.secret)) {
+    return 'secret does not match matchId';
   }
   const maxBytes = official ? MAX_OFFICIAL_REPLAY_BYTES : MAX_COMMUNITY_REPLAY_BYTES;
   if (typeof b.bytes !== 'number' || !Number.isInteger(b.bytes) || b.bytes < 16 || b.bytes > maxBytes) {
@@ -281,6 +326,7 @@ export function parseUploadRequest(raw: unknown, official: boolean): ReplayUploa
   }
   return {
     matchId: b.matchId,
+    secret: b.secret,
     bytes: b.bytes,
     ticks: b.ticks,
     date: b.date,
@@ -289,9 +335,11 @@ export function parseUploadRequest(raw: unknown, official: boolean): ReplayUploa
   };
 }
 
-// Upload quotas of non-official rooms.
-const roomUploads = new FixedWindow(2, 60_000);
-const ipUploads = new FixedWindow(12, HOUR_MS);
+// Upload quotas of non-official rooms (high enough for multi-room hosts).
+const COMMUNITY_ROOM_LIMIT_PER_MIN = Number(process.env.REPLAY_ROOM_LIMIT_PER_MIN) || 4;
+const COMMUNITY_IP_LIMIT_PER_HOUR = Number(process.env.REPLAY_IP_LIMIT_PER_HOUR) || 40;
+const roomUploads = new FixedWindow(COMMUNITY_ROOM_LIMIT_PER_MIN, 60_000);
+const ipUploads = new FixedWindow(COMMUNITY_IP_LIMIT_PER_HOUR, HOUR_MS);
 
 /** Counts an upload of a non-official room; the reason when it is refused. */
 export function checkCommunityUploadQuota(roomId: string, ip: string): string | undefined {

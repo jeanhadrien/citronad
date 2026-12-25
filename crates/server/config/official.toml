@@ -33,6 +33,6 @@ roster = "builtin"
 [fog]
 enabled = false
 
-# No replays on the official servers: no recording, no file transfer.
+# Record matches and upload truth replays out-of-band to server-manager.
 [replay]
-enabled = false
+enabled = true

@@ -38,6 +38,7 @@ toml = "0.9"
 ureq = { version = "3", features = ["json"] }
 # Ranked mode (`ranked.rs`): join tickets are Ed25519-signed by the manager, carried as base64 in heartbeats.
 ed25519-dalek = "2"
+sha2 = "0.10"
 base64 = "0.22"
 ctrlc = { version = "3", features = ["termination"] }
 

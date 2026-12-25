@@ -30,13 +30,15 @@ bun run typecheck
 | `TICKET_SIGNING_KEY` | ephemeral | Ed25519 key that signs join tickets; unset generates a new one per start (tickets die with a restart). |
 | `TICKET_VERIFY_KEYS` | none | Extra Ed25519 public keys (raw hex, comma-separated) that are advertised to game servers and accepted when verifying tickets, never used to sign. Rotation: deploy once listing the new key's public half (servers re-register on a manager restart and learn it), then deploy with `TICKET_SIGNING_KEY` switched to the new key and the old public key listed until its tickets expire (60 s). `bun scripts/rotation.ts` checks the verification side. |
 | `WEB_ORIGINS` | none | Origins allowed to call `/api/accounts`, `/api/tickets`, `/api/me`, `/api/play` and `/api/replays/:matchId` from a browser. |
-| `REPLAY_STORAGE` | `local` | `local` (temp disk dir, HMAC-signed `/api/replays/blob/:matchId`) or `gcs` (GCS V4 signed URLs, needs `REPLAY_BUCKET`). |
+| `REPLAY_STORAGE` | `local` (memory store only) | `local` (temp disk dir, HMAC-signed `/api/replays/blob/:matchId`) or `gcs` (GCS V4 signed URLs, needs `REPLAY_BUCKET`). Must be set explicitly when `STORE=firestore`. |
 | `REPLAY_BUCKET` | none | GCS bucket name when `REPLAY_STORAGE=gcs`. |
 | `REPLAY_LOCAL_DIR` | `<tmpdir>/citronad-replays` | Local disk directory when `REPLAY_STORAGE=local`. |
 | `REPLAY_LOCAL_SIGNING_SECRET` | random per start | Key of the local blob URLs when `REPLAY_STORAGE=local`. |
 | `PUBLIC_URL` | request host | Base of the local blob URLs; set it behind a proxy that rewrites the host or ends TLS. |
 | `REPLAY_TTL_HOURS` | `24` | Replay lifetime (hours) for community rooms. |
 | `REPLAY_OFFICIAL_TTL_HOURS` | `72` | Replay lifetime (hours) for official rooms. |
+| `REPLAY_ROOM_LIMIT_PER_MIN` | `4` | Max replay uploads per minute for a non-official room. |
+| `REPLAY_IP_LIMIT_PER_HOUR` | `40` | Max replay uploads per hour per IP for non-official rooms. |
 
 Firestore needs the two composite indexes and the `replays` TTL policy in `firestore.indexes.json` (`firebase deploy --only firestore:indexes`, or create them from the console). `bun scripts/firestore-live.ts` exercises the store against a real database and cleans up after itself (set `GCLOUD_TOKEN=$(gcloud auth print-access-token)` if there are no Application Default Credentials).
 
@@ -70,9 +72,9 @@ Accounts, tickets and ratings (see `docs/to_handle/matchmaking-elo.md`). Account
 | `GET /api/leaderboard` | `?limit=` (default 50, max 100) | `[{ rank, id, kind, displayName, rating }]` |
 | `GET /api/keys` | | Ed25519 public keys for verifying tickets |
 | `POST /api/rooms/:id/results` | elimination report + room bearer token | `{ ok, ... }`; `403` if the room is not ranked |
-| `POST /api/rooms/:id/replays` | `{ matchId, bytes, ticks, date, room, complete }` + room bearer token | `{ uploadUrl, expiresAt }` (the upload deadline; the room may ask again until it completes); `409` duplicate, `429` community quota |
+| `POST /api/rooms/:id/replays` | `{ matchId, secret, bytes, ticks, date, room, complete }` + room bearer token | `{ uploadUrl, uploadHeaders, expiresAt }` (`matchId` must be first 8 bytes of SHA-256 of `secret`; the room may ask again until it completes); `400` bad secret, `409` duplicate, `429` community quota |
 | `POST /api/rooms/:id/replays/:matchId/complete` | `{}` + room bearer token | `{ ok: true, expiresAt }`; `400` if blob missing, wrong size, or lacks `CTRP` magic |
-| `GET /api/replays/:matchId` | account bearer token (30/min/IP) | `{ downloadUrl, bytes, ticks, date, room, complete, expiresAt }`; `401` unauthenticated, `404` missing/expired |
+| `GET /api/replays/:matchId` | account bearer token (30/min/IP) | `{ downloadUrl, bytes, ticks, date, room, complete, expiresAt }`; `401` unauthenticated, `409` still uploading, `404` missing/expired |
 
 `RoomEntry` = `{ id, host, port, secure?, webPort?, certHash?, displayName, playerCount, botCount?, maxPlayers, lastHeartbeat }`
 (`lastHeartbeat` is epoch ms). `playerCount` is **humans only** and is capped by `maxPlayers`;
