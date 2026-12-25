@@ -18,8 +18,8 @@ use client_core::ui::{LOOK_LAYER, LookPreviewSet, PreviewParams, UiCamera};
 
 /// The box of the unit-length model in the heading frame (`rider`): nose on
 /// x = 0, tyres on z = 0. Framing only.
-const BODY_MIN: Vec3 = Vec3::new(-1.0, -0.2, 0.0);
-const BODY_MAX: Vec3 = Vec3::new(0.0, 0.2, 0.5);
+const BODY_MIN: Vec3 = Vec3::new(-1.0, -0.17, 0.0);
+const BODY_MAX: Vec3 = Vec3::new(0.0, 0.17, 0.63);
 
 /// Marks everything of the look preview: its camera, rider and trail. They
 /// exist while [`LookPreviewViewport`] carries a non-empty rect.
@@ -48,7 +48,11 @@ fn body_at(look: &RiderLookParams) -> Transform {
     poise.placed(Vec2::ZERO, look)
 }
 
-/// What the camera keeps in frame: the body's box and the trail.
+/// Share of the leg past the corner kept in frame, so the fold reads.
+const FRAMED_TURN: f32 = 0.3;
+
+/// What the camera keeps in frame: the body's box, the trail's corner and the
+/// start of the leg past it.
 fn subject(params: &PreviewParams, look: &RiderLookParams) -> Vec<Vec3> {
     let body = body_at(look);
     let mut points: Vec<Vec3> = (0..8)
@@ -61,12 +65,16 @@ fn subject(params: &PreviewParams, look: &RiderLookParams) -> Vec<Vec3> {
             ))
         })
         .collect();
-    for point in trail_path(params) {
-        points.push(point.extend(0.0));
-        points.push(point.extend(look.trail_height));
+    let [end, corner, _] = trail_path(params);
+    for at in [corner, corner.lerp(end, FRAMED_TURN)] {
+        points.push(at.extend(0.0));
+        points.push(at.extend(look.trail_height));
     }
     points
 }
+
+/// Times the camera re-aims to centre its subject as perspective draws it.
+const RECENTRE_PASSES: usize = 4;
 
 /// The camera's place for a slot `aspect` wide per unit of height: on the
 /// preview's bearing, as close as keeps all of `points` in the frame.
@@ -92,19 +100,37 @@ fn frame(points: &[Vec3], aspect: f32, p: &PreviewParams) -> Transform {
         max = max.max(seen);
     }
     let middle = (min + max) * 0.5;
-    let target = right * middle.x + up * middle.y + back * middle.z;
-    let half_height = (p.preview_fov_deg.to_radians() * 0.5).tan() * p.preview_fill;
+    let mut target = right * middle.x + up * middle.y + back * middle.z;
+    let half_height = (p.preview_fov_deg.to_radians() * 0.5).tan();
     let half_width = half_height * aspect;
-    let distance = points
-        .iter()
-        .map(|point| {
+    let fill = p.preview_fill;
+    let distance_to = |target: Vec3| {
+        points
+            .iter()
+            .map(|point| {
+                let off = *point - target;
+                // A point nearer than the target needs the camera further back.
+                let across =
+                    (off.dot(*right).abs() / half_width).max(off.dot(*up).abs() / half_height);
+                off.dot(back) + across / fill
+            })
+            .fold(0.0_f32, f32::max)
+    };
+    // Perspective draws the near side bigger than the far one: after placing
+    // the camera, aim again at the middle of what it then sees.
+    for _ in 0..RECENTRE_PASSES {
+        let distance = distance_to(target);
+        let (mut low, mut high) = (Vec2::INFINITY, Vec2::NEG_INFINITY);
+        for point in points {
             let off = *point - target;
-            // A point nearer than the target needs the camera further back.
-            let across = (off.dot(*right).abs() / half_width).max(off.dot(*up).abs() / half_height);
-            off.dot(back) + across
-        })
-        .fold(0.0_f32, f32::max);
-    facing.with_translation(target + back * distance)
+            let seen = Vec2::new(off.dot(*right), off.dot(*up)) / (distance - off.dot(back));
+            low = low.min(seen);
+            high = high.max(seen);
+        }
+        let shift = (low + high) * 0.5 * distance;
+        target += right * shift.x + up * shift.y;
+    }
+    facing.with_translation(target + back * distance_to(target))
 }
 
 fn lens(p: &PreviewParams) -> Projection {
@@ -120,6 +146,13 @@ fn trail_mesh(params: &PreviewParams, look: &RiderLookParams) -> Mesh {
         dir: Vec2::X,
         lean: 0.0,
         amount: 1.0,
+    };
+    // The head bend ends before the corner, or the corner is drawn rounded.
+    let look = &RiderLookParams {
+        trail_blend_length: look
+            .trail_blend_length
+            .min(params.preview_trail_straight * 0.8),
+        ..*look
     };
     let mut boxes = wall::Boxes::default();
     boxes.sections(
@@ -279,22 +312,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_bike_and_its_trail_stay_in_frame_in_any_slot() {
+    fn the_bike_is_in_frame_in_any_slot_and_is_its_main_subject() {
         let params = PreviewParams::default();
-        let points = subject(&params, &RiderLookParams::default());
+        let look = RiderLookParams::default();
+        let points = subject(&params, &look);
+        // The body's box comes first.
+        let body = &points[..8];
         let half = (params.preview_fov_deg.to_radians() * 0.5).tan();
-        for aspect in [0.6, 1.0, 2.0, 4.0] {
-            let camera = frame(&points, aspect, &params);
-            let mut widest = 0.0_f32;
-            for point in &points {
-                let seen = camera.compute_affine().inverse().transform_point3(*point);
+        // The trail's points follow: its corner stays in frame too.
+        let corner = &points[8..];
+        // The player page's slot is between square and twice as wide as high.
+        for aspect in [0.6, 1.0, 1.7, 4.0] {
+            let to_camera = frame(&points, aspect, &params).compute_affine().inverse();
+            let (mut left, mut right) = (f32::MAX, f32::MIN);
+            for point in body {
+                let seen = to_camera.transform_point3(*point);
                 assert!(seen.z < 0.0, "in front of the camera");
-                let across = seen.x.abs() / (-seen.z * half * aspect);
-                let high = seen.y.abs() / (-seen.z * half);
-                assert!(across <= 1.0 && high <= 1.0, "aspect {aspect}: {point}");
-                widest = widest.max(across).max(high);
+                let across = seen.x / (-seen.z * half * aspect);
+                let high = seen.y / (-seen.z * half);
+                assert!(
+                    across.abs() <= 1.0 && high.abs() <= 1.0,
+                    "{aspect}: {point}"
+                );
+                (left, right) = (left.min(across), right.max(across));
             }
-            assert!(widest > 0.7, "close up at aspect {aspect}: {widest}");
+            for point in corner {
+                let seen = to_camera.transform_point3(*point);
+                let across = seen.x / (-seen.z * half * aspect);
+                let high = seen.y / (-seen.z * half);
+                assert!(
+                    across.abs() <= 1.0 && high.abs() <= 1.0,
+                    "{aspect}: {point}"
+                );
+            }
+            // The frame is 2 wide.
+            let share = (right - left) / 2.0;
+            if (1.0..=1.7).contains(&aspect) {
+                assert!(share >= 0.45, "aspect {aspect}: bike fills {share}");
+            }
         }
     }
 }

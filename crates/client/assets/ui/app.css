@@ -452,6 +452,7 @@
 /* Text fields are Bevy `TextInput` nodes: the node is the box (padding,
  * border) and draws its own text, caret and selection. `:focus` while edited. */
 .text-input {
+  height: 36px;
   min-height: 36px;
   padding: 8px 10px;
   background-color: var(--surface-input);

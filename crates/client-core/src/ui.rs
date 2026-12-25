@@ -53,16 +53,16 @@ impl Default for InterfaceScale {
 
 /// Where the preview camera stands around the bike: degrees from its nose
 /// toward its right side.
-pub const PREVIEW_CAMERA_YAW_DEG: f32 = 55.0;
+pub const PREVIEW_CAMERA_YAW_DEG: f32 = 50.0;
 /// The preview camera's height, in degrees above the plane.
-pub const PREVIEW_CAMERA_PITCH_DEG: f32 = 24.0;
+pub const PREVIEW_CAMERA_PITCH_DEG: f32 = 20.0;
 /// The preview camera's vertical field of view, in degrees.
-pub const PREVIEW_FOV_DEG: f32 = 30.0;
-/// Share of the slot the bike and its trail fill, on the tighter axis.
-pub const PREVIEW_FILL: f32 = 0.88;
-/// Trail from the bike's head back to the corner, in world units. Longer than
-/// the head bend (`trail_blend_length`), or the corner is drawn rounded.
-pub const PREVIEW_TRAIL_STRAIGHT: f32 = 34.0;
+pub const PREVIEW_FOV_DEG: f32 = 40.0;
+/// Share of the slot the framed subject fills, on the tighter axis.
+pub const PREVIEW_FILL: f32 = 0.95;
+/// Trail from the bike's head back to the corner, in world units. The corner is
+/// kept in frame with the bike; the leg past it may run out.
+pub const PREVIEW_TRAIL_STRAIGHT: f32 = 23.0;
 /// Trail past the corner, in world units.
 pub const PREVIEW_TRAIL_TURNED: f32 = 24.0;
 
