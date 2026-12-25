@@ -1,8 +1,9 @@
 //! Simulated humans for benchmarks (`citronad_nettest::humans`): `humans
-//! --port P --count Z [--roster R] [--rtt-ms MS] [--stop-when FILE] [--bmf
-//! PATH]`. With a roster, human i is driven by its build i (cycling); without,
+//! [--host H] --port P --count Z [--tick-hz HZ] [--roster R] [--rtt-ms MS]
+//! [--stop-when FILE] [--bmf PATH]`. With a roster, human i is driven by its build i (cycling); without,
 //! the humans idle. Runs until FILE exists, the server is gone, or --secs.
 
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -17,9 +18,15 @@ use clap::Parser;
     about = "Headless simulated humans for a running server"
 )]
 struct Cli {
-    /// UDP port of the server on 127.0.0.1
+    /// The server's address or name (IPv4)
+    #[arg(long, default_value = "127.0.0.1")]
+    host: String,
+    /// UDP port of the server
     #[arg(long, default_value_t = 5000)]
     port: u16,
+    /// Ticks per second of the server's session
+    #[arg(long, value_name = "HZ", default_value_t = shared::TICK_HZ)]
+    tick_hz: f64,
     /// Humans to connect
     #[arg(long, default_value_t = 1)]
     count: usize,
@@ -54,11 +61,20 @@ fn main() -> ExitCode {
         },
         None => Vec::new(),
     };
+    let Some(server) = resolve(&cli.host, cli.port) else {
+        error!("humans: no IPv4 address for {:?}", cli.host);
+        return ExitCode::FAILURE;
+    };
+    if shared::TickRate::new(cli.tick_hz).is_none() {
+        error!("humans: {} is not a tick rate", cli.tick_hz);
+        return ExitCode::FAILURE;
+    }
     let specs = humans::specs(cli.count, &builds, cli.rtt_ms);
-    info!(count = specs.len(), port = cli.port, "Humans: connecting");
+    info!(count = specs.len(), %server, "Humans: connecting");
     let record = humans::run(
         &specs,
-        cli.port,
+        server,
+        cli.tick_hz,
         cli.stop_when.as_deref(),
         Duration::from_secs(cli.secs),
     );
@@ -74,6 +90,14 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// The client's sockets are IPv4.
+fn resolve(host: &str, port: u16) -> Option<SocketAddr> {
+    (host, port)
+        .to_socket_addrs()
+        .ok()?
+        .find(SocketAddr::is_ipv4)
 }
 
 /// A plain stderr subscriber at `info` (`RUST_LOG` overrides).

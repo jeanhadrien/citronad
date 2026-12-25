@@ -1,6 +1,6 @@
 //! Simulated humans for benchmarks (`humans` binary, the `perf` tool's
 //! `server` and `client-net` targets): headless clients that
-//! join a running server over loopback UDP, each with its own link
+//! join a running server over UDP (this machine or another), each with its own link
 //! conditioner RTT, and either idle or let a bot brain press their keys.
 //!
 //! A bot human decides on its client's world (its predicted rider, the others
@@ -12,7 +12,11 @@
 //! each client's whole frame (`app.update()`: receive, prediction, rollback
 //! replays, send), the bot's decision left out; and the rollbacks and
 //! replayed ticks of every client, as counts.
+//!
+//! And what shows the run really happened: the humans still playing at the
+//! end, the slowest and fastest tick rate a client ran at, and the turns sent.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -76,6 +80,24 @@ struct Human {
     played: bool,
     dialed: f64,
     respawned: f64,
+    /// Where the tick rate is measured from: the time, the tick and the
+    /// resyncs seen then; and the same at the newest frame.
+    first: Option<(Instant, u32, usize)>,
+    last: Option<(Instant, u32, usize)>,
+}
+
+impl Human {
+    /// Ticks per second this client ran at while connected, its timeline
+    /// resyncs left out.
+    fn tick_hz(&self) -> Option<f64> {
+        let ((from, first, seen), (to, last, _)) = (self.first?, self.last?);
+        let secs = (to - from).as_secs_f64();
+        let jumps: i64 = self.client.trace().resyncs[seen..]
+            .iter()
+            .map(|&d| i64::from(d))
+            .sum();
+        (secs >= 1.0).then(|| (i64::from(last) - i64::from(first) - jumps) as f64 / secs)
+    }
 }
 
 /// The run's measurements.
@@ -85,27 +107,38 @@ pub struct Record {
     pub rollbacks: u64,
     pub replayed_ticks: u64,
     pub clients: usize,
+    /// Humans that joined and still play at the end.
+    pub joined: usize,
+    /// Slowest and fastest client tick rate.
+    pub tick_hz: Option<(f64, f64)>,
+    pub turns: u64,
 }
 
-/// Play `specs` against `127.0.0.1:port` until `stop` exists, every client
-/// has lost its server after playing, or `max` has passed.
-pub fn run(specs: &[Spec], port: u16, stop: Option<&Path>, max: Duration) -> Record {
+/// Play `specs` against the server at `server`, ticking at `hz`, until `stop`
+/// exists, every client has lost its server after playing, or `max` has passed.
+pub fn run(
+    specs: &[Spec],
+    server: SocketAddr,
+    hz: f64,
+    stop: Option<&Path>,
+    max: Duration,
+) -> Record {
     let started = Instant::now();
     let mut humans: Vec<Human> = specs
         .iter()
         .enumerate()
         .map(|(i, spec)| {
-            let mut client = TestClient::new(Impairment::new(spec.rtt_ms, 0, 0.0));
+            let mut client = TestClient::at_rate(hz, Impairment::new(spec.rtt_ms, 0, 0.0));
             if let Behaviour::Bot(build) = &spec.behaviour {
                 client.app.insert_resource(Hands {
-                    brain: Brain::new((**build).clone(), i as u64 + 1, i, shared::TICK_HZ),
+                    brain: Brain::new((**build).clone(), i as u64 + 1, i, hz),
                     memory: Memory::default(),
                     scheduler: SchedulerConfig::default(),
                     last_tick: None,
                 });
             }
             let name: &'static str = Box::leak(spec.name.clone().into_boxed_str());
-            client.connect_as(port, name);
+            client.connect_to(server, name);
             Human {
                 client,
                 name,
@@ -113,6 +146,8 @@ pub fn run(specs: &[Spec], port: u16, stop: Option<&Path>, max: Duration) -> Rec
                 played: false,
                 dialed: 0.0,
                 respawned: 0.0,
+                first: None,
+                last: None,
             }
         })
         .collect();
@@ -135,7 +170,7 @@ pub fn run(specs: &[Spec], port: u16, stop: Option<&Path>, max: Duration) -> Rec
             } else if phase == ConnectionPhase::Offline && !human.played {
                 if now - human.dialed >= REDIAL_SECS {
                     human.dialed = now;
-                    human.client.connect_as(port, human.name);
+                    human.client.connect_to(server, human.name);
                 }
                 continue;
             }
@@ -143,6 +178,17 @@ pub fn run(specs: &[Spec], port: u16, stop: Option<&Path>, max: Duration) -> Rec
                 .client
                 .match_status()
                 .is_some_and(|status| status.phase == MatchPhase::Playing);
+            if phase == ConnectionPhase::Playing {
+                let sample = (
+                    Instant::now(),
+                    human.client.tick(),
+                    human.client.trace().resyncs.len(),
+                );
+                if playing {
+                    human.first.get_or_insert(sample);
+                }
+                human.last = Some(sample);
+            }
             if playing && phase == ConnectionPhase::Playing {
                 record
                     .frame_nanos
@@ -163,6 +209,12 @@ pub fn run(specs: &[Spec], port: u16, stop: Option<&Path>, max: Duration) -> Rec
     for human in &humans {
         record.rollbacks += u64::from(human.client.rollbacks());
         record.replayed_ticks += u64::from(human.client.trace().replayed_ticks);
+        record.turns += human.client.turns_sent();
+        record.joined += usize::from(human.client.is_playing());
+        if let Some(hz) = human.tick_hz() {
+            let (low, high) = record.tick_hz.unwrap_or((hz, hz));
+            record.tick_hz = Some((low.min(hz), high.max(hz)));
+        }
     }
     record
 }
@@ -271,6 +323,15 @@ impl Record {
             "replayed_ticks".into(),
             json!({ "count": { "value": self.replayed_ticks } }),
         );
+        let mut count = |name: &str, measure: &str, value: f64| {
+            bmf.insert(name.into(), json!({ measure: { "value": value } }));
+        };
+        count("joined", "count", self.joined as f64);
+        count("turns", "count", self.turns as f64);
+        if let Some((low, high)) = self.tick_hz {
+            count("tick_hz/min", "hertz", low);
+            count("tick_hz/max", "hertz", high);
+        }
         Value::Object(bmf)
     }
 }
