@@ -51,29 +51,47 @@ impl Default for InterfaceScale {
     }
 }
 
-/// Trail samples behind the preview rider, and the time between them (s).
-pub const PREVIEW_TRAIL_POINTS: usize = 56;
-pub const PREVIEW_TRAIL_STEP: f32 = 0.035;
-/// World units the preview camera sees vertically at the origin.
-pub const PREVIEW_VIEW_HEIGHT: f32 = 105.0;
+/// Where the preview camera stands around the bike: degrees from its nose
+/// toward its right side.
+pub const PREVIEW_CAMERA_YAW_DEG: f32 = 55.0;
+/// The preview camera's height, in degrees above the plane.
+pub const PREVIEW_CAMERA_PITCH_DEG: f32 = 24.0;
+/// The preview camera's vertical field of view, in degrees.
+pub const PREVIEW_FOV_DEG: f32 = 30.0;
+/// Share of the slot the bike and its trail fill, on the tighter axis.
+pub const PREVIEW_FILL: f32 = 0.88;
+/// Trail from the bike's head back to the corner, in world units. Longer than
+/// the head bend (`trail_blend_length`), or the corner is drawn rounded.
+pub const PREVIEW_TRAIL_STRAIGHT: f32 = 34.0;
+/// Trail past the corner, in world units.
+pub const PREVIEW_TRAIL_TURNED: f32 = 24.0;
 
 /// Tuning numbers for the 3D look preview, exposed in the workbench.
 #[derive(Resource, Reflect, Clone, Copy, Debug, PartialEq)]
 pub struct PreviewParams {
-    #[reflect(@2.0..=100.0)]
-    pub preview_trail_points: usize,
-    #[reflect(@0.001..=0.2)]
-    pub preview_trail_step: f32,
-    #[reflect(@20.0..=300.0)]
-    pub preview_view_height: f32,
+    #[reflect(@-180.0..=180.0)]
+    pub preview_camera_yaw_deg: f32,
+    #[reflect(@0.0..=80.0)]
+    pub preview_camera_pitch_deg: f32,
+    #[reflect(@10.0..=90.0)]
+    pub preview_fov_deg: f32,
+    #[reflect(@0.3..=1.0)]
+    pub preview_fill: f32,
+    #[reflect(@0.0..=100.0)]
+    pub preview_trail_straight: f32,
+    #[reflect(@0.0..=100.0)]
+    pub preview_trail_turned: f32,
 }
 
 impl Default for PreviewParams {
     fn default() -> Self {
         Self {
-            preview_trail_points: PREVIEW_TRAIL_POINTS,
-            preview_trail_step: PREVIEW_TRAIL_STEP,
-            preview_view_height: PREVIEW_VIEW_HEIGHT,
+            preview_camera_yaw_deg: PREVIEW_CAMERA_YAW_DEG,
+            preview_camera_pitch_deg: PREVIEW_CAMERA_PITCH_DEG,
+            preview_fov_deg: PREVIEW_FOV_DEG,
+            preview_fill: PREVIEW_FILL,
+            preview_trail_straight: PREVIEW_TRAIL_STRAIGHT,
+            preview_trail_turned: PREVIEW_TRAIL_TURNED,
         }
     }
 }
