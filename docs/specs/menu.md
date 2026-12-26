@@ -53,6 +53,11 @@ server browser and leaderboard screens.
 - **Key entry:** an entry that waits for the next key the player presses.
 - **Setting:** a value the player changes in a settings screen.
 - **Interface size:** the setting that scales the menu's text and controls.
+- **Key list:** the keys bound to one action. On-foot actions also take mouse
+  buttons, which "key" includes in the rules about key lists.
+- **Key group:** **riding** (turn left, turn right, brake), **on foot** (walk
+  forward, back, left, right, fire) or **general** (chat, scoreboard, mute,
+  performance overlay).
 
 ## Rules
 
@@ -161,6 +166,9 @@ server browser and leaderboard screens.
   that entry.
 - **INPUT-10** While a key entry waits, the key it receives MUST NOT act on the
   menu.
+- **INPUT-14** While a key entry of an on-foot action waits, the next mouse
+  button pressed MUST go to that entry. The click that started the wait MUST
+  NOT.
 - **INPUT-11** While a key entry waits, when the player presses Escape, the wait
   MUST end with nothing changed.
 - **INPUT-12** While a text entry is being edited or a key entry waits, when the
@@ -241,6 +249,37 @@ server browser and leaderboard screens.
   that screen to their defaults.
 - **SET-6** The default rider look MUST be a random color: its reset entry
   draws a new one.
+- **SET-7** The settings screen MUST have these tabs, in this order: General,
+  Controls, On foot, Graphics, Audio, Telemetry.
+- **SET-8** Where the app runs in the browser, there MUST be no Graphics tab.
+- **SET-9** A tab's reset entry MUST reset what that tab shows and nothing
+  else. A default key that another tab's action holds MUST stay there.
+- **SET-10** The Controls tab MUST show the riding and general key lists. The
+  On foot tab MUST show the on-foot key lists, the mouse sensitivity and the
+  vertical inversion of the mouse.
+- **SET-11** The Graphics tab MUST offer the window mode (windowed by default,
+  or borderless fullscreen), the monitor, vertical sync (on by default) and a
+  frame rate cap (off by default).
+- **SET-12** While the saved monitor is not connected, the app MUST leave the
+  choice of the monitor to the system and keep the saved one.
+
+### Key bindings
+
+- **KEYS-1** A key MUST NOT be in two lists of one key group.
+- **KEYS-2** A key of a general action MUST NOT be in any other list. A riding
+  and an on-foot action MAY share a key.
+- **KEYS-3** Escape and F10 MUST NOT be bound. Shift MUST NOT be bound to the
+  performance overlay. A key of the replay viewer
+  ([replay.md](replay.md)) MUST NOT be bound to the scoreboard, mute or the
+  performance overlay.
+- **KEYS-4** Text on screen that names a bound key MUST name the current one.
+- **KEYS-5** The key that opens the chat MUST NOT be typed into it. Enter MUST
+  send the message whatever the chat key is.
+- **KEYS-6** While a text entry is being edited, the mute and performance
+  overlay keys MUST NOT act.
+- **KEYS-7** When the app loads preferences saved without an action's keys,
+  the action MUST get its default keys, without those that the player's saved
+  keys already take.
 
 ### Size and scaling
 

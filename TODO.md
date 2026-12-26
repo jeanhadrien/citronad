@@ -71,12 +71,15 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 - AGENT: Tutorial / play-vs-bots on top of the hosted server (scripted scenarios may reuse the lab's `Scenario`).
 - AGENT: Notice to remote players when the host stops (needs a protocol bump). Today they time out after `SESSION_TIMEOUT_SECS`.
 
+## Settings
+
+- AGREED: Consider moving `client.json` persistence to Bevy's official `bevy-settings` crate (TOML file, browser localStorage). The migration must keep the ranked account credentials.
+
 ## Audio (not implemented)
 
 - AGENT: Design proposal (generative, synthesized from sim state): `docs/to_handle/audio.md`.
 - AGENT: Engine hum scaled with the rider's speed multiplier; explosion on death.
 - AGENT: Spatial listener on the local rider, so opponents' sounds pan and fade with distance.
-- AGENT: Volume setting in the settings screen (persisted in `client.json`).
 - AGENT: Client-only: no sim or protocol change. Keep it out of `shared/` and the server.
 - AGENT: The `bevy` feature set is trimmed (no audio compiled in, see `docs/guides/building.md`). Enabling it grows the wasm size, so measure first.
 
