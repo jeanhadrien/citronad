@@ -564,8 +564,13 @@ impl TestClient {
     /// One physical key press of the chat box: `logical_key` plus the text it
     /// would type, if any.
     fn press_chat_key(&mut self, logical_key: Key, text: Option<&str>) {
+        // The chat binding is a physical key: Enter carries its code.
+        let key_code = match logical_key {
+            Key::Enter => KeyCode::Enter,
+            _ => KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified),
+        };
         self.app.world_mut().write_message(KeyboardInput {
-            key_code: KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified),
+            key_code,
             logical_key,
             state: ButtonState::Pressed,
             text: text.map(Into::into),
