@@ -10,6 +10,7 @@ pub mod menu;
 pub mod notice;
 pub mod overlay;
 pub mod shell;
+pub mod tooltip;
 pub mod widgets;
 
 // Module aliases preserving flat paths used by `client`.

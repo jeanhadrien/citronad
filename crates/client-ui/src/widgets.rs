@@ -13,6 +13,7 @@ use bevy_flair::prelude::ClassList;
 
 use crate::icons::Icon;
 use crate::shell::UiFonts;
+use crate::tooltip::Tooltip;
 
 /// Clickable / hoverable UI button marker. Requires [`Hovered`] so
 /// `bevy_flair` drives CSS `:hover`, plus [`Node`] and [`FocusPolicy::Block`].
@@ -107,17 +108,25 @@ pub fn spawn_icon(parent: &mut ChildSpawnerCommands, icon: Icon, class: &str, fo
     ));
 }
 
-/// Spawn an icon-only button carrying caller-defined action/marker component `A`.
+/// Spawn an icon-only button carrying caller-defined action/marker component
+/// `A`. `label` says what it does, as its tooltip.
 pub fn spawn_icon_button<A: Bundle>(
     parent: &mut ChildSpawnerCommands,
     icon: Icon,
     icon_class: &str,
     btn_class: &str,
+    label: &str,
     marker: A,
     fonts: &UiFonts,
 ) {
     parent
-        .spawn((UiButton, Node::default(), ClassList::new(btn_class), marker))
+        .spawn((
+            UiButton,
+            Node::default(),
+            ClassList::new(btn_class),
+            Tooltip(label.to_owned()),
+            marker,
+        ))
         .with_children(|b| {
             spawn_icon(b, icon, icon_class, fonts);
         });
@@ -314,9 +323,25 @@ pub fn spawn_stepper_row<A: Bundle>(
         .with_children(|r| {
             r.spawn(Text::new(label));
             spawn_box(r, "brand-group", |ctl| {
-                spawn_icon_button(ctl, Icon::ChevronLeft, "icon-sm", "icon-btn", dec, fonts);
+                spawn_icon_button(
+                    ctl,
+                    Icon::ChevronLeft,
+                    "icon-sm",
+                    "icon-btn",
+                    "Decrease",
+                    dec,
+                    fonts,
+                );
                 ctl.spawn((Text::new(value), ClassList::new("bold")));
-                spawn_icon_button(ctl, Icon::ChevronRight, "icon-sm", "icon-btn", inc, fonts);
+                spawn_icon_button(
+                    ctl,
+                    Icon::ChevronRight,
+                    "icon-sm",
+                    "icon-btn",
+                    "Increase",
+                    inc,
+                    fonts,
+                );
             });
         });
 }

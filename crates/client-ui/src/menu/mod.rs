@@ -30,6 +30,7 @@ use bevy::prelude::*;
 use bevy::text::EditableTextSystems;
 use bevy::ui::UiSystems;
 use bevy::ui_widgets::TextInputPlugin;
+use bevy::ui_widgets::popover::PopoverPlugin;
 use bevy_flair::prelude::ClassList;
 use client_core::play::{HostCommand, LookPreviewViewport};
 pub use client_core::play::{MenuScreen, MenuState, UiSound, add_menu_follow, begin_input_frame};
@@ -63,6 +64,9 @@ pub fn add_menu(app: &mut App) {
     if !app.is_plugin_added::<TextInputPlugin>() {
         app.add_plugins(TextInputPlugin);
     }
+    if !app.is_plugin_added::<PopoverPlugin>() {
+        app.add_plugins(PopoverPlugin);
+    }
     app.add_message::<UiSound>();
     app.add_message::<HostCommand>();
     app.add_message::<AlertResolved>();
@@ -95,6 +99,7 @@ fn add_menu_systems(app: &mut App) {
                 fields::push_fields,
                 rebuild_menu_ui,
                 replays::reveal_selected,
+                crate::tooltip::show_tooltips,
             )
                 .chain()
                 .run_if(menu_open),
@@ -340,6 +345,7 @@ fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, ctx: &Ctx,
                 } else {
                     "icon-btn"
                 },
+                "Settings",
                 MenuButtonAction(UiAction::SwitchScreen(MenuScreen::Settings)),
                 fonts,
             );
@@ -350,6 +356,7 @@ fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, ctx: &Ctx,
                     Icon::Power,
                     "icon",
                     "icon-btn danger",
+                    "Quit",
                     MenuButtonAction(UiAction::Quit),
                     fonts,
                 );

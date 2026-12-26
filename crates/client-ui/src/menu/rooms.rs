@@ -8,7 +8,10 @@ use super::action_btn;
 use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{ControlState, UiButton, spawn_box, spawn_card_header, spawn_list_state};
+use crate::tooltip::ReasonWritten;
+use crate::widgets::{
+    ControlState, UiButton, spawn_box, spawn_button, spawn_card_header, spawn_list_state,
+};
 
 pub(super) fn spawn_rooms_tab(
     parent: &mut ChildSpawnerCommands,
@@ -123,13 +126,14 @@ pub(super) fn spawn_rooms_tab(
                     Some(ep) => UiAction::ConnectRoom(ep.clone()),
                     None => UiAction::None,
                 };
-                action_btn(
+                let label = state.label("JOIN ROOM").to_owned();
+                spawn_button(
                     card,
                     Icon::Play,
-                    "JOIN ROOM",
+                    &label,
                     "btn btn-primary",
-                    join,
-                    state,
+                    // The reason is written under it.
+                    (MenuButtonAction(join), state, ReasonWritten),
                     fonts,
                 );
                 if let Some(why) = why {

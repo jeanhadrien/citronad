@@ -154,6 +154,7 @@ fn spawn_controls_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFont
                             Icon::X,
                             "icon-sm",
                             "icon-btn danger",
+                            "Remove this key",
                             MenuButtonAction(UiAction::RemoveKey(side, idx)),
                             fonts,
                         );

@@ -257,6 +257,17 @@
   color: var(--intent-danger);
 }
 
+/* Placed by Bevy's `Popover` under or over its control. */
+.tooltip {
+  position: absolute;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface-elevated);
+  color: var(--ink-primary);
+  font-family: "JetBrains Mono";
+  font-size: 12px;
+}
+
 /* ── Main Content Stage ─────────────────────────────────────────────────── */
 
 /* The stage scrolls (mouse wheel, `menu::scroll_menu`) when its screen is

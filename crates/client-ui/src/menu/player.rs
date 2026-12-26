@@ -116,6 +116,12 @@ pub(super) fn spawn_player_tab(
                     (&ctx.name, &ctx.host_store, ui),
                     &ctx.theme,
                 );
+                if !idle {
+                    card.spawn((
+                        Text::new("Locked during a match, a connection or the queue."),
+                        ClassList::new("muted hint"),
+                    ));
+                }
             });
 
             spawn_box(col, "card", |card| {

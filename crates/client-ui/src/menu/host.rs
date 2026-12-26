@@ -346,6 +346,11 @@ fn spawn_online_host(
                     icon,
                     "icon-sm",
                     cls,
+                    if ui.online.show_password {
+                        "Hide password"
+                    } else {
+                        "Show password"
+                    },
                     MenuButtonAction(UiAction::ToggleShowPassword),
                     fonts,
                 );
@@ -415,6 +420,7 @@ fn spawn_config_editor(
                     } else {
                         "combo-btn"
                     },
+                    "Choose a config",
                     MenuButtonAction(UiAction::ToggleHostDropdown),
                     fonts,
                 );
@@ -588,6 +594,7 @@ fn spawn_list_row(
                     Icon::Trash,
                     "icon-sm",
                     "icon-btn danger",
+                    "Delete config",
                     MenuButtonAction(UiAction::DeleteHostSaved(slug)),
                     fonts,
                 );

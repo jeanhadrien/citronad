@@ -47,6 +47,7 @@ pub enum Icon {
     Eye,
     EyeOff,
     FolderOpen,
+    Download,
 }
 
 impl Icon {
@@ -94,6 +95,7 @@ impl Icon {
             Self::Eye => "\u{e0ba}",
             Self::EyeOff => "\u{e0bb}",
             Self::FolderOpen => "\u{e247}",
+            Self::Download => "\u{e0b2}",
         }
     }
 

@@ -342,14 +342,14 @@ fn spawn_row(
         {
             let (label, state) = match download {
                 Some(DownloadStatus::Pending) => {
-                    ("SERVER", ControlState::Busy("LOADING...".into()))
+                    ("FULL REPLAY", ControlState::Busy("LOADING...".into()))
                 }
                 Some(DownloadStatus::Failed(_)) => ("RETRY", ControlState::Ready),
-                _ => ("SERVER", ControlState::Ready),
+                _ => ("FULL REPLAY", ControlState::Ready),
             };
             action_btn(
                 line,
-                Icon::RefreshCw,
+                Icon::Download,
                 label,
                 "btn",
                 UiAction::DownloadReplay(index),
@@ -359,9 +359,10 @@ fn spawn_row(
         }
         spawn_icon_button(
             line,
-            Icon::X,
+            Icon::Trash,
             "icon",
             "icon-btn danger",
+            "Delete replay",
             MenuButtonAction(UiAction::AskDeleteReplay(index)),
             fonts,
         );
