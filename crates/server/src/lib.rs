@@ -86,6 +86,8 @@ fn run_per_tick(mut app: App) -> AppExit {
         app.cleanup();
     }
 
+    // Only a bench server measures its pacing.
+    let benched = app.world().contains_resource::<bench::Pacing>();
     let mut deadline = Instant::now();
     let mut fed = Duration::ZERO;
     loop {
@@ -107,8 +109,8 @@ fn run_per_tick(mut app: App) -> AppExit {
             dropped = (now - deadline).div_duration_f64(tick) as u32;
             deadline = now;
         }
-        // Only a bench server measures this.
-        if let Some(mut pacing) = app.world_mut().get_resource_mut::<bench::Pacing>() {
+        if benched {
+            let mut pacing = app.world_mut().resource_mut::<bench::Pacing>();
             pacing.late = Instant::now().saturating_duration_since(deadline);
             pacing.dropped = dropped;
         }
