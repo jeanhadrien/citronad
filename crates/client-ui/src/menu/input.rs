@@ -7,7 +7,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
-use bevy::ui::UiGlobalTransform;
+use bevy::ui::{InteractionDisabled, UiGlobalTransform};
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
 use client_core::look::Look;
@@ -107,21 +107,26 @@ pub(super) fn end_capture(rebind: &mut ResMut<RebindState>) {
 /// Button actions queued by [`on_menu_button_press`] and drained in
 /// [`menu_keyboard_and_clicks`].
 #[derive(Resource, Default)]
-pub(super) struct PendingMenuClicks(Vec<UiAction>);
+pub(super) struct PendingMenuClicks {
+    actions: Vec<UiAction>,
+    /// The primary button went down on anything.
+    pressed: bool,
+}
 
 /// Queue primary-button presses on menu buttons so `menu_keyboard_and_clicks`
 /// applies them with the usual open-menu / modal / egui guards.
 pub(super) fn on_menu_button_press(
     mut ev: On<PointerPress>,
-    buttons: Query<&MenuButtonAction>,
+    buttons: Query<(&MenuButtonAction, Has<InteractionDisabled>)>,
     mut pending: ResMut<PendingMenuClicks>,
 ) {
     if ev.button != PointerButton::Primary {
         return;
     }
-    if let Ok(btn) = buttons.get(ev.entity) {
-        if btn.enabled {
-            pending.0.push(btn.action.clone());
+    pending.pressed = true;
+    if let Ok((button, disabled)) = buttons.get(ev.entity) {
+        if !disabled {
+            pending.actions.push(button.0.clone());
         }
         ev.propagate(false);
     }
@@ -154,7 +159,8 @@ pub(super) fn menu_keyboard_and_clicks(
 ) {
     // Taken every frame, so a press ignored below (alert, rebind capture,
     // egui) never fires on a later frame.
-    let click = pending_clicks.0.drain(..).next();
+    let click = pending_clicks.actions.drain(..).next();
+    let pressed = std::mem::take(&mut pending_clicks.pressed);
     if ui.reopened || ctx.notices.as_deref().is_some_and(Notices::has_alert) {
         key_events.clear();
         return;
@@ -163,6 +169,12 @@ pub(super) fn menu_keyboard_and_clicks(
     let now = time.elapsed_secs_f64();
     let egui_keys = egui.as_deref().is_some_and(|e| e.wants_keyboard_input());
     let egui_ptr = egui.as_deref().is_some_and(|e| e.wants_pointer_input());
+
+    // A click while a key is awaited ends the wait, then acts as usual.
+    if pressed && !egui_ptr && ctx.rebind.capturing.is_some() {
+        end_capture(&mut ctx.rebind);
+        ui.dirty = true;
+    }
 
     // 1. Key-rebind capture takes priority over all other keys.
     if let Some((side, idx)) = ctx.rebind.capturing {

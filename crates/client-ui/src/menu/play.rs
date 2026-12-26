@@ -10,7 +10,7 @@ use super::action_btn;
 use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{spawn_box, spawn_card_header, spawn_selectable_row};
+use crate::widgets::{ControlState, spawn_box, spawn_card_header, spawn_selectable_row};
 
 pub(super) fn spawn_live_pause_dock(
     parent: &mut ChildSpawnerCommands,
@@ -44,8 +44,16 @@ pub(super) fn spawn_play_tab(
     ctx: &Ctx,
     fonts: &UiFonts,
 ) {
-    let idle = activity.idle();
-    let local_ok = activity.can_play_local();
+    // Only reachable without a leave button while a connection closes.
+    let ranked = if activity.idle() {
+        ControlState::Ready
+    } else {
+        ControlState::Busy("DISCONNECTING...".into())
+    };
+    let local = ControlState::ready_if(
+        activity.can_play_local(),
+        "Not available during a match or a connection.",
+    );
 
     // MAIN-3: why the last tutorial or practice start failed.
     if let Some(error) = ctx.tutorial.error() {
@@ -81,13 +89,9 @@ pub(super) fn spawn_play_tab(
                         card,
                         Icon::Play,
                         "PLAY RANKED",
-                        if idle {
-                            "btn btn-primary"
-                        } else {
-                            "btn disabled"
-                        },
+                        "btn btn-primary",
                         UiAction::PlayRanked,
-                        idle,
+                        ranked,
                         fonts,
                     );
                 }
@@ -109,9 +113,9 @@ pub(super) fn spawn_play_tab(
                     card,
                     Icon::Play,
                     "START TUTORIAL",
-                    if local_ok { "btn" } else { "btn disabled" },
+                    "btn",
                     UiAction::Tutorial,
-                    local_ok,
+                    local.clone(),
                     fonts,
                 );
             });
@@ -127,7 +131,7 @@ pub(super) fn spawn_play_tab(
                         card,
                         preset.label,
                         selected,
-                        MenuButtonAction::enabled(UiAction::SelectPracticeMode(idx)),
+                        MenuButtonAction(UiAction::SelectPracticeMode(idx)),
                         fonts,
                     );
                 }
@@ -135,13 +139,9 @@ pub(super) fn spawn_play_tab(
                     card,
                     Icon::Play,
                     "START PRACTICE",
-                    if local_ok {
-                        "btn btn-primary"
-                    } else {
-                        "btn disabled"
-                    },
+                    "btn btn-primary",
                     UiAction::Practice,
-                    local_ok,
+                    local,
                     fonts,
                 );
             });
@@ -168,7 +168,7 @@ fn spawn_leave_btn(parent: &mut ChildSpawnerCommands, activity: Activity, fonts:
         label,
         "btn btn-danger",
         action,
-        true,
+        ControlState::Ready,
         fonts,
     );
 }

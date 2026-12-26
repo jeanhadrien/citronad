@@ -17,13 +17,16 @@ use super::state::{Activity, MenuButtonAction, MenuUiState, Scroll, UiAction};
 use crate::icons::Icon;
 use crate::notice::{Alert, AlertButton, AlertResolved, NoticeLevel, Notices};
 use crate::shell::{UiFonts, ink};
-use crate::widgets::{spawn_box, spawn_card_header, spawn_icon_button};
+use crate::widgets::{ControlState, UiButton, spawn_box, spawn_card_header, spawn_icon_button};
 
 /// Tag of the alert that asks before a replay is deleted.
 const DELETE_ALERT: &str = "replay-delete";
 const DELETE_CHOICE: usize = 0;
 /// Longest a replay stays on the lobby manager (72h official TTL).
 const MAX_SERVER_REPLAY_AGE_SECS: u64 = 72 * 3600;
+
+/// Alpha of a rider's name on a row that cannot be played.
+const DIMMED_ALPHA: f32 = 0.4;
 
 /// The selected row, for scrolling it into view.
 #[derive(Component)]
@@ -274,10 +277,27 @@ fn spawn_row(
         line.insert(SelectedReplay);
     }
     line.with_children(|line| {
+        let state = if entry.summary.is_err() {
+            // The row says why.
+            ControlState::Disabled(None)
+        } else {
+            ControlState::ready_if(
+                activity.idle(),
+                "Not available during a match, a connection or the queue.",
+            )
+        };
+        // Rider colors are set inline, out of the stylesheet's reach.
+        let ink_alpha = if state == ControlState::Ready {
+            1.0
+        } else {
+            DIMMED_ALPHA
+        };
         let mut pick = line.spawn((
+            UiButton,
             Node::default(),
             ClassList::new(class),
-            MenuButtonAction::new(UiAction::PlayReplay(index), activity.idle()),
+            MenuButtonAction(UiAction::PlayReplay(index)),
+            state,
         ));
         pick.with_children(|row| match &entry.summary {
             Ok(summary) => {
@@ -293,7 +313,7 @@ fn spawn_row(
                     for rider in &summary.riders {
                         riders.spawn((
                             Text::new(rider.name.clone()),
-                            ink(Rgb::from_u32(rider.color), 1.0),
+                            ink(Rgb::from_u32(rider.color), ink_alpha),
                             ClassList::new("hint"),
                         ));
                     }
@@ -320,11 +340,12 @@ fn spawn_row(
             && fresh
             && !matches!(download, Some(DownloadStatus::Unavailable))
         {
-            let pending = matches!(download, Some(DownloadStatus::Pending));
-            let label = match download {
-                Some(DownloadStatus::Pending) => "LOADING...",
-                Some(DownloadStatus::Failed(_)) => "RETRY",
-                _ => "SERVER",
+            let (label, state) = match download {
+                Some(DownloadStatus::Pending) => {
+                    ("SERVER", ControlState::Busy("LOADING...".into()))
+                }
+                Some(DownloadStatus::Failed(_)) => ("RETRY", ControlState::Ready),
+                _ => ("SERVER", ControlState::Ready),
             };
             action_btn(
                 line,
@@ -332,7 +353,7 @@ fn spawn_row(
                 label,
                 "btn",
                 UiAction::DownloadReplay(index),
-                !pending,
+                state,
                 fonts,
             );
         }
@@ -341,7 +362,7 @@ fn spawn_row(
             Icon::X,
             "icon",
             "icon-btn danger",
-            MenuButtonAction::enabled(UiAction::AskDeleteReplay(index)),
+            MenuButtonAction(UiAction::AskDeleteReplay(index)),
             fonts,
         );
     });

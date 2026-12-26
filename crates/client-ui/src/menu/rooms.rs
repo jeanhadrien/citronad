@@ -8,7 +8,7 @@ use super::action_btn;
 use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{UiButton, spawn_box, spawn_card_header};
+use crate::widgets::{ControlState, UiButton, spawn_box, spawn_card_header};
 
 pub(super) fn spawn_rooms_tab(
     parent: &mut ChildSpawnerCommands,
@@ -30,13 +30,18 @@ pub(super) fn spawn_rooms_tab(
                     FetchStatus::Failed => "FAILED",
                 };
                 spawn_card_header(card, Icon::Globe, "SERVERS", status, fonts);
+                let refresh = if ctx.browser.status == FetchStatus::Loading {
+                    ControlState::Busy("LOADING...".into())
+                } else {
+                    ControlState::Ready
+                };
                 action_btn(
                     card,
                     Icon::RefreshCw,
                     "REFRESH",
                     "btn",
                     UiAction::RefreshRooms,
-                    ctx.browser.status != FetchStatus::Loading,
+                    refresh,
                     fonts,
                 );
                 if rooms.is_empty() {
@@ -47,22 +52,19 @@ pub(super) fn spawn_rooms_tab(
                 }
                 for (idx, r) in rooms.iter().enumerate() {
                     let is_sel = idx == selected_idx;
-                    let unjoinable = r.problem.is_some()
-                        || r.endpoint.is_none()
-                        || r.room.is_full()
-                        || !activity.idle();
-                    let cls = if is_sel {
-                        "row-item selected"
-                    } else if unjoinable {
-                        "row-item disabled"
-                    } else {
-                        "row-item"
+                    // The row stays clickable: it shows why (NAV-4).
+                    let unjoinable = join_state(r, activity).0 != ControlState::Ready;
+                    let cls = match (is_sel, unjoinable) {
+                        (true, true) => "row-item selected unavailable",
+                        (true, false) => "row-item selected",
+                        (false, true) => "row-item unavailable",
+                        (false, false) => "row-item",
                     };
                     card.spawn((
                         UiButton,
                         Node::default(),
                         ClassList::new(cls),
-                        MenuButtonAction::enabled(UiAction::SelectRoom(idx)),
+                        MenuButtonAction(UiAction::SelectRoom(idx)),
                     ))
                     .with_children(|item| {
                         let tag = if r.is_local {
@@ -111,37 +113,53 @@ pub(super) fn spawn_rooms_tab(
                     )),
                     ClassList::new("muted"),
                 ));
-                let reason: Option<&str> = match (&r.endpoint, &r.problem) {
-                    (_, Some(p)) => Some(p.as_str()),
-                    (None, None) => Some("No address to connect to."),
-                    (Some(_), None) if r.room.is_full() => Some("Room is full."),
-                    (Some(_), None) if !activity.idle() => {
-                        Some("Not available while in a match or queue.")
+                let (state, fault) = join_state(r, activity);
+                let why = state.reason().map(str::to_owned);
+                let join = match &r.endpoint {
+                    Some(ep) if r.room.ranked => {
+                        UiAction::ConnectRanked(ep.clone(), r.room.id.clone())
                     }
-                    (Some(_), None) => None,
+                    Some(ep) => UiAction::ConnectRoom(ep.clone()),
+                    None => UiAction::None,
                 };
-                if let Some(why) = reason {
+                action_btn(
+                    card,
+                    Icon::Play,
+                    "JOIN ROOM",
+                    "btn btn-primary",
+                    join,
+                    state,
+                    fonts,
+                );
+                if let Some(why) = why {
                     card.spawn((
                         Text::new(format!("Cannot join: {why}")),
-                        ClassList::new("banner-error"),
+                        ClassList::new(if fault {
+                            "banner-error"
+                        } else {
+                            "banner-neutral"
+                        }),
                     ));
-                } else if let Some(ep) = &r.endpoint {
-                    let join_action = if r.room.ranked {
-                        UiAction::ConnectRanked(ep.clone(), r.room.id.clone())
-                    } else {
-                        UiAction::ConnectRoom(ep.clone())
-                    };
-                    action_btn(
-                        card,
-                        Icon::Play,
-                        "JOIN ROOM",
-                        "btn btn-primary",
-                        join_action,
-                        true,
-                        fonts,
-                    );
                 }
             });
         });
     });
+}
+
+/// Whether the room can be joined now, and whether the reason it cannot is a
+/// fault of the room (being busy is not).
+fn join_state(r: &BrowserRow, activity: Activity) -> (ControlState, bool) {
+    let fault = match (&r.endpoint, &r.problem) {
+        (_, Some(problem)) => Some(problem.as_str()),
+        (None, None) => Some("No address to connect to."),
+        (Some(_), None) if r.room.is_full() => Some("Room is full."),
+        (Some(_), None) => None,
+    };
+    match fault {
+        Some(why) => (ControlState::Disabled(Some(why.to_owned())), true),
+        None => (
+            ControlState::ready_if(activity.idle(), "Not available while in a match or queue."),
+            false,
+        ),
+    }
 }

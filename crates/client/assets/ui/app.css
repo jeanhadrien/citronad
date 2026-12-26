@@ -410,7 +410,21 @@
   outline: 1px var(--accent);
 }
 
-.btn.disabled {
+.btn:disabled,
+.btn:disabled:hover {
+  border-color: var(--border-subtle);
+  background-color: var(--surface-panel);
+  color: var(--ink-muted);
+}
+
+/* Waiting for a key: cannot be pressed, but is what the player acts on. */
+.btn.waiting:disabled,
+.btn.waiting:disabled:hover {
+  border-color: var(--accent);
+}
+
+.icon-btn:disabled,
+.icon-btn:disabled:hover {
   border-color: var(--border-subtle);
   background-color: var(--surface-panel);
   color: var(--ink-muted);
@@ -445,7 +459,26 @@
   color: var(--accent-ink);
 }
 
-.row-item.disabled {
+/* Disabled rows, and rows that can be selected but not used. */
+.row-item:disabled,
+.row-item.unavailable {
+  color: var(--ink-muted);
+}
+
+.row-item:disabled:hover {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.row-item.selected:disabled,
+.row-item.selected:disabled:hover {
+  background-color: var(--surface-elevated);
+  border-color: var(--accent);
+}
+
+.row-item:disabled .bold,
+.row-item:disabled .text-accent,
+.row-item:disabled .text-danger {
   color: var(--ink-muted);
 }
 
@@ -584,7 +617,8 @@
   border-color: var(--accent);
 }
 
-.segment.disabled {
+.segment:disabled,
+.segment:disabled:hover {
   color: var(--ink-muted);
   background-color: transparent;
   border-color: transparent;
@@ -810,6 +844,14 @@
   border: 1px solid var(--intent-danger);
   background-color: var(--surface-elevated);
   color: var(--intent-danger);
+  font-size: 12px;
+}
+
+.banner-neutral {
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-elevated);
+  color: var(--ink-muted);
   font-size: 12px;
 }
 

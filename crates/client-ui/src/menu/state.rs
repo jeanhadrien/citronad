@@ -186,25 +186,10 @@ pub struct MenuUiState {
     pub(super) seen: Option<(bool, MenuScreen, bool)>,
 }
 
-/// Action bound to a clickable `bevy_ui` control in the menu.
+/// Action bound to a clickable `bevy_ui` control in the menu. Its
+/// [`crate::widgets::ControlState`] says whether it can act now.
 #[derive(Component, Clone)]
-pub(super) struct MenuButtonAction {
-    pub action: UiAction,
-    pub enabled: bool,
-}
-
-impl MenuButtonAction {
-    pub fn new(action: UiAction, enabled: bool) -> Self {
-        Self { action, enabled }
-    }
-
-    pub fn enabled(action: UiAction) -> Self {
-        Self {
-            action,
-            enabled: true,
-        }
-    }
-}
+pub(super) struct MenuButtonAction(pub UiAction);
 
 #[derive(Clone)]
 pub(super) enum UiAction {

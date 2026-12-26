@@ -2,8 +2,10 @@
 
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
+use client_core::settings::OverlayLevel;
 use client_core::settings::{Fader, KeyAction, MAX_KEYS_PER_ACTION, key_label};
 use client_core::theme::ThemeId;
+use client_core::ui::InterfaceScale;
 
 use super::action_btn;
 use super::state::{
@@ -12,8 +14,8 @@ use super::state::{
 use crate::icons::Icon;
 use crate::shell::UiFonts;
 use crate::widgets::{
-    spawn_box, spawn_card_header, spawn_icon_button, spawn_slider_row, spawn_stepper_row,
-    spawn_text_button, spawn_toggle_row,
+    ControlState, spawn_box, spawn_card_header, spawn_icon_button, spawn_slider_row,
+    spawn_stepper_row, spawn_text_button, spawn_toggle_row,
 };
 
 pub(super) fn spawn_settings_tab(
@@ -33,7 +35,7 @@ pub(super) fn spawn_settings_tab(
                             tabs,
                             tab.label(),
                             if active { "nav-tab active" } else { "nav-tab" },
-                            MenuButtonAction::enabled(UiAction::SwitchSettingsTab(tab)),
+                            MenuButtonAction(UiAction::SwitchSettingsTab(tab)),
                         );
                     }
                 });
@@ -51,7 +53,7 @@ pub(super) fn spawn_settings_tab(
                     "RESET TAB TO DEFAULTS",
                     "btn",
                     UiAction::ResetSettingsTab,
-                    true,
+                    ControlState::Ready,
                     fonts,
                 );
             });
@@ -87,18 +89,40 @@ fn spawn_general_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts
         card,
         "Interface Scale",
         &ctx.interface.label(),
-        MenuButtonAction::enabled(UiAction::StepInterfaceScale(-1)),
-        MenuButtonAction::enabled(UiAction::StepInterfaceScale(1)),
+        step_button(
+            UiAction::StepInterfaceScale(-1),
+            InterfaceScale::ALL.first() != Some(&*ctx.interface),
+        ),
+        step_button(
+            UiAction::StepInterfaceScale(1),
+            InterfaceScale::ALL.last() != Some(&*ctx.interface),
+        ),
         fonts,
     );
     spawn_stepper_row(
         card,
         "Perf Overlay (F3)",
         ctx.overlay.label(),
-        MenuButtonAction::enabled(UiAction::StepOverlay(-1)),
-        MenuButtonAction::enabled(UiAction::StepOverlay(1)),
+        step_button(
+            UiAction::StepOverlay(-1),
+            OverlayLevel::ALL.first() != Some(&*ctx.overlay),
+        ),
+        step_button(
+            UiAction::StepOverlay(1),
+            OverlayLevel::ALL.last() != Some(&*ctx.overlay),
+        ),
         fonts,
     );
+}
+
+/// One arrow of a stepper row, disabled at its end of the list.
+fn step_button(action: UiAction, ready: bool) -> (MenuButtonAction, ControlState) {
+    let state = if ready {
+        ControlState::Ready
+    } else {
+        ControlState::Disabled(None)
+    };
+    (MenuButtonAction(action), state)
 }
 
 fn spawn_controls_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
@@ -116,19 +140,12 @@ fn spawn_controls_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFont
             spawn_box(r, "brand-group", |chips| {
                 let bound = ctx.bindings.keys(side);
                 for (idx, b) in bound.iter().enumerate() {
-                    let waiting = ctx.rebind.capturing == Some((side, idx));
-                    let text = if waiting {
-                        "PRESS KEY...".to_owned()
-                    } else {
-                        key_label(b).to_owned()
-                    };
-                    action_btn(
+                    spawn_capture_button(
                         chips,
                         Icon::Keyboard,
-                        &text,
-                        if waiting { "btn btn-primary" } else { "btn" },
-                        UiAction::StartCapture(side, idx),
-                        true,
+                        key_label(b),
+                        (side, idx),
+                        ctx,
                         fonts,
                     );
                     if bound.len() > 1 || side == KeyAction::Brake {
@@ -137,25 +154,46 @@ fn spawn_controls_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFont
                             Icon::X,
                             "icon-sm",
                             "icon-btn danger",
-                            MenuButtonAction::enabled(UiAction::RemoveKey(side, idx)),
+                            MenuButtonAction(UiAction::RemoveKey(side, idx)),
                             fonts,
                         );
                     }
                 }
                 if bound.len() < MAX_KEYS_PER_ACTION {
-                    action_btn(
-                        chips,
-                        Icon::Plus,
-                        "ADD",
-                        "btn",
-                        UiAction::StartCapture(side, bound.len()),
-                        true,
-                        fonts,
-                    );
+                    spawn_capture_button(chips, Icon::Plus, "ADD", (side, bound.len()), ctx, fonts);
                 }
             });
         });
     }
+}
+
+/// A button that asks for the key of one binding slot, and says so while it
+/// waits for it.
+fn spawn_capture_button(
+    parent: &mut ChildSpawnerCommands,
+    icon: Icon,
+    label: &str,
+    (side, idx): (KeyAction, usize),
+    ctx: &Ctx,
+    fonts: &UiFonts,
+) {
+    let (class, state) = if ctx.rebind.capturing == Some((side, idx)) {
+        (
+            "btn waiting",
+            ControlState::Busy("PRESS A KEY · ESC CANCELS".into()),
+        )
+    } else {
+        ("btn", ControlState::Ready)
+    };
+    action_btn(
+        parent,
+        icon,
+        label,
+        class,
+        UiAction::StartCapture(side, idx),
+        state,
+        fonts,
+    );
 }
 
 fn spawn_audio_tab(card: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx) {
@@ -187,15 +225,20 @@ fn spawn_telemetry_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFon
         None if ctx.telemetry.0 => "ON",
         None => "OFF",
     };
-    spawn_menu_toggle(
+    // Why it is locked is its value.
+    let (action, control) = if locked.is_none() {
+        (
+            UiAction::SetTelemetry(!ctx.telemetry.0),
+            ControlState::Ready,
+        )
+    } else {
+        (UiAction::None, ControlState::Disabled(None))
+    };
+    spawn_toggle_row(
         card,
         "Anonymous Telemetry",
         state,
-        if locked.is_none() {
-            UiAction::SetTelemetry(!ctx.telemetry.0)
-        } else {
-            UiAction::None
-        },
+        (MenuButtonAction(action), control),
     );
     action_btn(
         card,
@@ -203,18 +246,11 @@ fn spawn_telemetry_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFon
         "WHAT IS SENT (PRIVACY.MD)",
         "btn",
         UiAction::OpenPrivacy,
-        true,
+        ControlState::Ready,
         fonts,
     );
 }
 
 fn spawn_menu_toggle(card: &mut ChildSpawnerCommands, label: &str, value: &str, action: UiAction) {
-    let enabled = !matches!(action, UiAction::None);
-    spawn_toggle_row(
-        card,
-        label,
-        value,
-        enabled,
-        MenuButtonAction::new(action, enabled),
-    );
+    spawn_toggle_row(card, label, value, MenuButtonAction(action));
 }

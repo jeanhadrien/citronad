@@ -12,7 +12,7 @@ use game::practice::PRESETS as MODES;
 use super::action_btn;
 use super::actions::{DISCARD_ALERT, DISCARD_CHOICE};
 use super::fields::{TextField, spawn_text_field};
-use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection};
+use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection, sanitize_slug};
 use super::state::{
     Activity, Ctx, HostMode, MenuButtonAction, MenuUiState, Scroll, UiAction, can_host,
 };
@@ -20,7 +20,8 @@ use crate::icons::Icon;
 use crate::notice::AlertResolved;
 use crate::shell::UiFonts;
 use crate::widgets::{
-    UiButton, spawn_box, spawn_card_header, spawn_icon, spawn_icon_button, spawn_toggle_row,
+    ControlState, UiButton, spawn_box, spawn_card_header, spawn_icon, spawn_icon_button,
+    spawn_toggle_row,
 };
 
 /// Paint order of the open `▾` list: above the menu, below notices
@@ -62,9 +63,10 @@ pub(super) fn resolve_host_discard(
 /// rebuilding the tab (which would take the keyboard from the field).
 #[allow(clippy::type_complexity)]
 pub(super) fn update_host_indicators(
+    mut commands: Commands,
     store: Res<HostConfigStore>,
     mut marks: Query<&mut Visibility, (With<HostDirtyMark>, Without<HostBanner>)>,
-    mut saves: Query<(&mut MenuButtonAction, &mut ClassList), With<HostSaveButton>>,
+    saves: Query<(Entity, &ControlState), With<HostSaveButton>>,
     mut banners: Query<
         (&mut Text, &mut ClassList, &mut Visibility),
         (With<HostBanner>, Without<HostSaveButton>),
@@ -77,11 +79,10 @@ pub(super) fn update_host_indicators(
     for mut vis in &mut marks {
         vis.set_if_neq(visible(dirty));
     }
-    let can_save = store.can_save();
-    for (mut action, mut classes) in &mut saves {
-        if action.enabled != can_save {
-            action.enabled = can_save;
-            classes.toggle("disabled");
+    let save = save_state(&store);
+    for (entity, state) in &saves {
+        if *state != save {
+            commands.entity(entity).insert(save.clone());
         }
     }
     let (line, class) = banner(&store);
@@ -101,6 +102,20 @@ pub(super) fn update_host_indicators(
             classes.remove(other);
             classes.add(class);
         }
+    }
+}
+
+/// Whether `Save` would write something, and if not, why where the tab does
+/// not already say it.
+fn save_state(store: &HostConfigStore) -> ControlState {
+    if store.can_save() {
+        ControlState::Ready
+    } else if !can_host() || store.validation_error.is_some() {
+        ControlState::Disabled(None)
+    } else if sanitize_slug(&store.save_name).is_empty() {
+        ControlState::Disabled(Some("Enter a file name first.".into()))
+    } else {
+        ControlState::Disabled(Some("No unsaved changes.".into()))
     }
 }
 
@@ -151,16 +166,23 @@ fn spawn_mode_toggle(parent: &mut ChildSpawnerCommands, mode: HostMode, fonts: &
                 (HostMode::Online, Icon::Globe, "ONLINE HOST", true),
             ];
             for (target, icon, label, available) in segments {
-                let class = match (mode == target, available) {
-                    (true, _) => "segment active",
-                    (false, true) => "segment",
-                    (false, false) => "segment disabled",
+                let class = if mode == target {
+                    "segment active"
+                } else {
+                    "segment"
+                };
+                // Why is written under the toggle.
+                let state = if available {
+                    ControlState::Ready
+                } else {
+                    ControlState::Disabled(None)
                 };
                 seg.spawn((
                     UiButton,
                     Node::default(),
                     ClassList::new(class),
-                    MenuButtonAction::new(UiAction::SetHostMode(target), available),
+                    MenuButtonAction(UiAction::SetHostMode(target)),
+                    state,
                 ))
                 .with_children(|b| {
                     spawn_icon(b, icon, "icon-sm", fonts);
@@ -210,47 +232,41 @@ fn spawn_self_host(
             card.spawn((Text::new(line.clone()), ClassList::new(cls)));
         }
         spawn_box(card, "btn-row", |actions| {
-            let (icon, label, cls, act) = match panel.action {
+            let (icon, label, cls, act, state) = match panel.action {
                 Some(HostAction::Start) => (
                     Icon::Play,
                     "START SERVER",
                     "btn btn-primary",
                     UiAction::HostStart,
+                    ControlState::Ready,
                 ),
                 Some(HostAction::Stop) => (
                     Icon::Square,
                     "STOP SERVER",
                     "btn btn-danger",
                     UiAction::HostStop,
+                    ControlState::Ready,
                 ),
                 None => (
                     Icon::RefreshCw,
                     panel.caption,
-                    "btn disabled",
+                    "btn",
                     UiAction::None,
+                    ControlState::Busy(panel.caption.to_owned()),
                 ),
             };
-            action_btn(
-                actions,
-                icon,
-                label,
-                cls,
-                act,
-                panel.action.is_some(),
-                fonts,
-            );
+            action_btn(actions, icon, label, cls, act, state, fonts);
             if let Some(port) = panel.join_port {
                 action_btn(
                     actions,
                     Icon::Zap,
                     "JOIN MY SERVER",
-                    if activity.idle() {
-                        "btn btn-primary"
-                    } else {
-                        "btn disabled"
-                    },
+                    "btn btn-primary",
                     UiAction::JoinMine(port),
-                    activity.idle(),
+                    ControlState::ready_if(
+                        activity.idle(),
+                        "Not available while in a match or queue.",
+                    ),
                     fonts,
                 );
             }
@@ -295,8 +311,7 @@ fn spawn_online_host(
             card,
             "PRIVATE (PASSWORD)",
             if ui.online.private { "ON" } else { "OFF" },
-            true,
-            MenuButtonAction::enabled(UiAction::ToggleOnlinePrivate),
+            MenuButtonAction(UiAction::ToggleOnlinePrivate),
         );
         if ui.online.private {
             card.spawn((Text::new("PASSWORD"), ClassList::new("field-label")));
@@ -319,7 +334,7 @@ fn spawn_online_host(
                     icon,
                     "icon-sm",
                     cls,
-                    MenuButtonAction::enabled(UiAction::ToggleShowPassword),
+                    MenuButtonAction(UiAction::ToggleShowPassword),
                     fonts,
                 );
             });
@@ -329,9 +344,10 @@ fn spawn_online_host(
             card,
             Icon::Globe,
             "CREATE ONLINE ROOM",
-            "btn disabled",
+            "btn",
             UiAction::None,
-            false,
+            // Why is written under it.
+            ControlState::Disabled(None),
             fonts,
         );
         card.spawn((
@@ -387,7 +403,7 @@ fn spawn_config_editor(
                     } else {
                         "combo-btn"
                     },
-                    MenuButtonAction::enabled(UiAction::ToggleHostDropdown),
+                    MenuButtonAction(UiAction::ToggleHostDropdown),
                     fonts,
                 );
                 if ui.host_dropdown {
@@ -401,15 +417,15 @@ fn spawn_config_editor(
                 "LOAD",
                 "btn",
                 UiAction::LoadHostFile,
-                true,
+                ControlState::Ready,
                 fonts,
             );
-            let can_save = store.can_save();
             bar.spawn((
                 UiButton,
                 Node::default(),
-                ClassList::new(if can_save { "btn" } else { "btn disabled" }),
-                MenuButtonAction::new(UiAction::SaveHostCopy, can_save),
+                ClassList::new("btn"),
+                MenuButtonAction(UiAction::SaveHostCopy),
+                save_state(store),
                 HostSaveButton,
             ))
             .with_children(|b| {
@@ -461,7 +477,7 @@ pub(super) fn spawn_dropdown_backdrop(parent: &mut ChildSpawnerCommands) {
         Node::default(),
         ClassList::new("dropdown-backdrop"),
         GlobalZIndex(DROPDOWN_Z - 1),
-        MenuButtonAction::enabled(UiAction::CloseHostDropdown),
+        MenuButtonAction(UiAction::CloseHostDropdown),
     ));
 }
 
@@ -546,7 +562,7 @@ fn spawn_list_row(
                 UiButton,
                 Node::default(),
                 ClassList::new("dropdown-pick"),
-                MenuButtonAction::enabled(UiAction::SelectHostEntry(sel)),
+                MenuButtonAction(UiAction::SelectHostEntry(sel)),
             ))
             .with_children(|b| {
                 b.spawn(Text::new(label));
@@ -560,7 +576,7 @@ fn spawn_list_row(
                     Icon::Trash,
                     "icon-sm",
                     "icon-btn danger",
-                    MenuButtonAction::enabled(UiAction::DeleteHostSaved(slug)),
+                    MenuButtonAction(UiAction::DeleteHostSaved(slug)),
                     fonts,
                 );
             }

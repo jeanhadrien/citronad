@@ -39,7 +39,7 @@ use client_lobby::browser;
 use crate::icons::Icon;
 use crate::notice::AlertResolved;
 use crate::shell::{MenuLayer, UiFonts};
-use crate::widgets::{spawn_box, spawn_button, spawn_icon_button};
+use crate::widgets::{ControlState, spawn_box, spawn_button, spawn_icon_button};
 pub use fields::FieldFocus;
 use host_configs::{HostConfigStore, HostRoomsDir};
 pub use input::menu_controls;
@@ -308,14 +308,7 @@ fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, ctx: &Ctx,
                         }
                         _ => (Icon::Play, "PLAY"),
                     };
-                    spawn_button(
-                        tabs,
-                        icon,
-                        label,
-                        cls,
-                        MenuButtonAction::enabled(action),
-                        fonts,
-                    );
+                    spawn_button(tabs, icon, label, cls, MenuButtonAction(action), fonts);
                 }
             });
         });
@@ -332,7 +325,7 @@ fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, ctx: &Ctx,
                 } else {
                     "icon-btn"
                 },
-                MenuButtonAction::enabled(UiAction::SwitchScreen(MenuScreen::Settings)),
+                MenuButtonAction(UiAction::SwitchScreen(MenuScreen::Settings)),
                 fonts,
             );
 
@@ -342,7 +335,7 @@ fn spawn_top_bar(parent: &mut ChildSpawnerCommands, menu: &MenuState, ctx: &Ctx,
                     Icon::Power,
                     "icon",
                     "icon-btn danger",
-                    MenuButtonAction::enabled(UiAction::Quit),
+                    MenuButtonAction(UiAction::Quit),
                     fonts,
                 );
             }
@@ -357,15 +350,16 @@ fn action_btn(
     label: &str,
     class: &str,
     action: UiAction,
-    enabled: bool,
+    state: ControlState,
     fonts: &UiFonts,
 ) {
+    let label = state.label(label).to_owned();
     spawn_button(
         parent,
         icon,
-        label,
+        &label,
         class,
-        MenuButtonAction::new(action, enabled),
+        (MenuButtonAction(action), state),
         fonts,
     );
 }

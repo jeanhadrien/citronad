@@ -4,9 +4,11 @@
 //! Styling lives in `crates/client/assets/ui/app.css`; these helpers attach the
 //! semantic CSS classes and caller-provided interaction markers.
 
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::world::DeferredWorld;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::FocusPolicy;
+use bevy::ui::{FocusPolicy, InteractionDisabled};
 use bevy_flair::prelude::ClassList;
 
 use crate::icons::Icon;
@@ -17,6 +19,58 @@ use crate::shell::UiFonts;
 #[derive(Component, Default)]
 #[require(Node, Hovered, FocusPolicy::Block)]
 pub struct UiButton;
+
+/// Whether a button or clickable row can act now: the one value its look
+/// (CSS `:disabled`), its clickability and the reason it shows come from.
+/// Inserting it keeps [`InteractionDisabled`] in step; a control without it is
+/// ready. Change it by inserting a new one.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+#[component(immutable, on_insert = sync_disabled)]
+pub enum ControlState {
+    #[default]
+    Ready,
+    /// Waiting for something; the label replaces the control's own.
+    Busy(String),
+    /// Cannot act, with the reason to tell the player unless it is obvious or
+    /// written next to the control.
+    Disabled(Option<String>),
+}
+
+impl ControlState {
+    /// Ready when `ready`, else disabled because of `reason`.
+    pub fn ready_if(ready: bool, reason: &str) -> Self {
+        if ready {
+            Self::Ready
+        } else {
+            Self::Disabled(Some(reason.to_owned()))
+        }
+    }
+
+    pub fn label<'a>(&'a self, ready: &'a str) -> &'a str {
+        match self {
+            Self::Busy(label) => label,
+            _ => ready,
+        }
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Disabled(reason) => reason.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn sync_disabled(mut world: DeferredWorld, context: HookContext) {
+    let ready = world.get::<ControlState>(context.entity) == Some(&ControlState::Ready);
+    let mut commands = world.commands();
+    let mut entity = commands.entity(context.entity);
+    if ready {
+        entity.remove::<InteractionDisabled>();
+    } else {
+        entity.insert(InteractionDisabled);
+    }
+}
 
 /// Toggle a node's visibility in place without triggering unnecessary change
 /// detection.
@@ -54,7 +108,7 @@ pub fn spawn_icon(parent: &mut ChildSpawnerCommands, icon: Icon, class: &str, fo
 }
 
 /// Spawn an icon-only button carrying caller-defined action/marker component `A`.
-pub fn spawn_icon_button<A: Component>(
+pub fn spawn_icon_button<A: Bundle>(
     parent: &mut ChildSpawnerCommands,
     icon: Icon,
     icon_class: &str,
@@ -70,7 +124,7 @@ pub fn spawn_icon_button<A: Component>(
 }
 
 /// Spawn a text-only button carrying caller-defined action/marker component `A`.
-pub fn spawn_text_button<A: Component>(
+pub fn spawn_text_button<A: Bundle>(
     parent: &mut ChildSpawnerCommands,
     label: impl Into<String>,
     class: &str,
@@ -84,7 +138,7 @@ pub fn spawn_text_button<A: Component>(
 }
 
 /// Spawn a button with a leading small icon and text label.
-pub fn spawn_button<A: Component>(
+pub fn spawn_button<A: Bundle>(
     parent: &mut ChildSpawnerCommands,
     icon: Icon,
     label: &str,
@@ -120,7 +174,7 @@ pub fn spawn_card_header(
 }
 
 /// Spawn a selectable list row with a trailing check icon when active.
-pub fn spawn_selectable_row<A: Component>(
+pub fn spawn_selectable_row<A: Bundle>(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     selected: bool,
@@ -148,22 +202,17 @@ pub fn spawn_selectable_row<A: Component>(
 
 /// Spawn a clickable setting row showing a label on the left and its value on
 /// the right.
-pub fn spawn_toggle_row<A: Component>(
+pub fn spawn_toggle_row<A: Bundle>(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     value: &str,
-    enabled: bool,
     marker: A,
 ) {
     parent
         .spawn((
             UiButton,
             Node::default(),
-            ClassList::new(if enabled {
-                "row-item"
-            } else {
-                "row-item disabled"
-            }),
+            ClassList::new("row-item"),
             marker,
         ))
         .with_children(|r| {
@@ -226,7 +275,7 @@ pub fn spawn_slider_row<S: Component>(
 }
 
 /// Spawn a discrete `< value >` stepper row for small ordered option lists.
-pub fn spawn_stepper_row<A: Component>(
+pub fn spawn_stepper_row<A: Bundle>(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     value: &str,
@@ -248,4 +297,25 @@ pub fn spawn_stepper_row<A: Component>(
                 spawn_icon_button(ctl, Icon::ChevronRight, "icon-sm", "icon-btn", inc, fonts);
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_ready_control_is_left_enabled() {
+        let mut world = World::new();
+        let button = world.spawn(ControlState::Busy("WAIT".into())).id();
+        world.flush();
+        assert!(world.get::<InteractionDisabled>(button).is_some());
+        for (state, disabled) in [
+            (ControlState::Ready, false),
+            (ControlState::Disabled(None), true),
+        ] {
+            world.entity_mut(button).insert(state);
+            world.flush();
+            assert_eq!(world.get::<InteractionDisabled>(button).is_some(), disabled);
+        }
+    }
 }

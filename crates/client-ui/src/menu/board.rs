@@ -7,7 +7,7 @@ use super::action_btn;
 use super::state::{Ctx, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{spawn_box, spawn_card_header};
+use crate::widgets::{ControlState, spawn_box, spawn_card_header};
 
 pub(super) fn spawn_board_tab(parent: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
     spawn_box(parent, "stage-container", |row| {
@@ -19,13 +19,18 @@ pub(super) fn spawn_board_tab(parent: &mut ChildSpawnerCommands, ctx: &Ctx, font
                     .as_ref()
                     .map_or_else(|| "Play ranked to get a rating".into(), |me| me.summary());
                 spawn_card_header(card, Icon::Trophy, "LEADERBOARD", &summary, fonts);
+                let refresh = if ctx.standing.loading() {
+                    ControlState::Busy("LOADING...".into())
+                } else {
+                    ControlState::Ready
+                };
                 action_btn(
                     card,
                     Icon::RefreshCw,
                     "REFRESH",
                     "btn",
                     UiAction::RefreshBoard,
-                    !ctx.standing.loading(),
+                    refresh,
                     fonts,
                 );
                 if let Some(err) = &ctx.standing.error {

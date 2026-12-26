@@ -15,7 +15,9 @@ use super::state::{
 };
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{UiButton, spawn_box, spawn_card_header, spawn_icon, spawn_slider_row};
+use crate::widgets::{
+    ControlState, UiButton, spawn_box, spawn_card_header, spawn_icon, spawn_slider_row,
+};
 
 const COLOR_PRESETS: [u32; 9] = [
     0x00_FF_CC, 0xFF_F4_4F, 0xFF_3C_78, 0x38_B6_FF, 0xA2_59_FF, 0xFF_8A_00, 0x52_FF_00, 0xFF_FF_FF,
@@ -49,7 +51,7 @@ pub(super) fn spawn_tab(
             UiButton,
             Node::default(),
             ClassList::new(class),
-            MenuButtonAction::enabled(action),
+            MenuButtonAction(action),
         ))
         .with_children(|tab| {
             spawn_icon(tab, Icon::User, "icon-sm", fonts);
@@ -131,7 +133,7 @@ pub(super) fn spawn_player_tab(
                             Node::default(),
                             BackgroundColor(Color::srgb_u8(r, g, b)),
                             ClassList::new(cls),
-                            MenuButtonAction::enabled(UiAction::SetLookColor(hex)),
+                            MenuButtonAction(UiAction::SetLookColor(hex)),
                         ));
                     }
                 });
@@ -168,7 +170,7 @@ pub(super) fn spawn_player_tab(
                     "RANDOMIZE",
                     "btn",
                     UiAction::RandomizeLook,
-                    true,
+                    ControlState::Ready,
                     fonts,
                 );
             });
