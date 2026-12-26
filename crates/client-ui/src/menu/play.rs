@@ -28,6 +28,19 @@ pub(super) fn spawn_live_pause_dock(
     spawn_box(parent, "pause-dock", |dock| {
         dock.spawn((Text::new(mode_label), ClassList::new("bold")));
         spawn_leave_btn(dock, activity, fonts);
+        // MAIN-7: the queue goes on behind a local game, and can be left
+        // without leaving the game.
+        if activity.local.is_some() && activity.queued {
+            action_btn(
+                dock,
+                Icon::X,
+                "CANCEL QUEUE",
+                "btn btn-danger",
+                UiAction::LeaveQueue,
+                ControlState::Ready,
+                fonts,
+            );
+        }
         if !ctx.session.status.is_empty() && ctx.session.status != IDLE_STATUS {
             dock.spawn((
                 Text::new(ctx.session.status.clone()),
