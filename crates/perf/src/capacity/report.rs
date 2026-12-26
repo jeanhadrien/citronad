@@ -86,8 +86,16 @@ fn room(combo: &Combo, bmf: &Value) -> Result<Figures, Vec<String>> {
     }
 }
 
-/// The players' side of one room: what went wrong.
-fn players(combo: &Combo, idle: bool, bmf: &Value) -> Vec<String> {
+/// Whether a room's server missed its ticks.
+fn behind(figures: &Figures, hz: f64) -> bool {
+    figures.dropped_ticks > 0.0
+        || figures.late_p99_ms > 1000.0 / hz
+        || figures.ticks_per_sec < hz * (1.0 - RATE_TOLERANCE)
+}
+
+/// The players' side of one room: what went wrong. The clients follow the
+/// server's clock, so on a server that is behind they may run slow.
+fn players(combo: &Combo, idle: bool, server_behind: bool, bmf: &Value) -> Vec<String> {
     let mut problems = Vec::new();
     let joined = value(bmf, "joined");
     if joined != Some(combo.humans as f64) {
@@ -99,7 +107,8 @@ fn players(combo: &Combo, idle: bool, bmf: &Value) -> Vec<String> {
     let hz = f64::from(combo.tick_hz);
     match (value(bmf, "tick_hz/min"), value(bmf, "tick_hz/max")) {
         (Some(low), Some(high))
-            if low >= hz * (1.0 - RATE_TOLERANCE) && high <= hz * (1.0 + RATE_TOLERANCE) => {}
+            if (server_behind || low >= hz * (1.0 - RATE_TOLERANCE))
+                && high <= hz * (1.0 + RATE_TOLERANCE) => {}
         (low, high) => problems.push(format!(
             "players ticked at {low:.1?}..{high:.1?} Hz, not {hz}"
         )),
@@ -114,34 +123,35 @@ fn players(combo: &Combo, idle: bool, bmf: &Value) -> Vec<String> {
 pub fn judge(combo: Combo, idle: bool, rooms: &[Room], humans: &[Option<Value>]) -> Outcome {
     let mut problems = Vec::new();
     let mut figures = Vec::new();
+    let hz = f64::from(combo.tick_hz);
+    let mut any_behind = false;
     if rooms.len() != combo.rooms {
         problems.push(format!("{} of {} rooms ran", rooms.len(), combo.rooms));
     }
     for (i, result) in rooms.iter().enumerate() {
         let mut own = Vec::new();
+        let mut server_behind = false;
         match (&result.bmf, &result.error) {
             (Some(bmf), _) => match room(&combo, bmf) {
-                Ok(f) => figures.push(f),
+                Ok(f) => {
+                    server_behind = behind(&f, hz);
+                    any_behind |= server_behind;
+                    figures.push(f);
+                }
                 Err(e) => own.extend(e),
             },
             (None, error) => own.push(error.clone().unwrap_or_else(|| "no figures".into())),
         }
         match humans.get(i).and_then(Option::as_ref) {
-            Some(bmf) => own.extend(players(&combo, idle, bmf)),
+            Some(bmf) => own.extend(players(&combo, idle, server_behind, bmf)),
             None => own.push("the players' process wrote nothing".into()),
         }
         problems.extend(own.into_iter().map(|p| format!("room {i}: {p}")));
     }
-    let hz = f64::from(combo.tick_hz);
-    let behind = figures.iter().any(|f| {
-        f.dropped_ticks > 0.0
-            || f.late_p99_ms > 1000.0 / hz
-            || f.ticks_per_sec < hz * (1.0 - RATE_TOLERANCE)
-    });
     let status = if !problems.is_empty() {
         figures.clear();
         Status::Failed
-    } else if behind {
+    } else if any_behind {
         Status::Behind
     } else {
         Status::Ok
@@ -271,6 +281,27 @@ mod tests {
             &clients(2.0, 60.0, 9.0),
         );
         assert_eq!(late.status, Status::Behind);
+    }
+
+    #[test]
+    fn slow_clients_are_excused_only_by_a_server_that_is_behind() {
+        let late = || server(2.0, 3.0, 40.0);
+        let slow = judge(combo(), false, &[late()], &clients(2.0, 56.4, 9.0));
+        assert_eq!(slow.status, Status::Behind, "{:?}", slow.problems);
+        assert_eq!(slow.rooms.len(), 1);
+        for (what, room, players) in [
+            ("on time", server(2.0, 3.0, 1.0), clients(2.0, 56.4, 9.0)),
+            ("faster", late(), clients(2.0, 120.0, 9.0)),
+            ("a client out", late(), clients(1.0, 56.4, 9.0)),
+            (
+                "wrong bots",
+                server(2.0, 2.0, 40.0),
+                clients(2.0, 56.4, 9.0),
+            ),
+        ] {
+            let outcome = judge(combo(), false, &[room], &players);
+            assert_eq!(outcome.status, Status::Failed, "{what}");
+        }
     }
 
     #[test]

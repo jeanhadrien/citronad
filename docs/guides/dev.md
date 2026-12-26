@@ -874,11 +874,15 @@ or `rooms/` here when local).
 - `late`: how long after its deadline a tick started.
 - `kept up`: no tick dropped, late p99 under one tick, the tick rate held.
 - `FAILED`: a player missing or gone, a wrong bot count, a client at another
-  rate, no turn sent, or a server that exited. No figures.
+  rate, no turn sent, or a server that exited. No figures. Slow clients of a
+  server that did not keep up are not a failure: they follow its clock.
 
 The rooms run without a lobby or ranked reporting, so their cost is not
 counted, and replays are recorded but uploaded nowhere. On one machine the
 simulated players share the CPU with the server: only two machines size a VM.
+
+Shared-core VMs (such as e2-small) burst above their sustained CPU, so a short
+sweep overstates their capacity. Size them with a long run (a large `secs`).
 
 ## Profiling
 
