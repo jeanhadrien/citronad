@@ -27,7 +27,7 @@ use tc::input::{PendingInput, TurnAckState};
 
 use crate::{Impairment, install_conditioner};
 
-/// Default bindings: both of these are bound by `TurnBindings::default()`.
+/// Default bindings: both of these are bound by `KeyBindings::default()`.
 pub const LEFT: KeyCode = KeyCode::ArrowLeft;
 pub const RIGHT: KeyCode = KeyCode::ArrowRight;
 
@@ -127,7 +127,7 @@ impl TestClient {
         tc::add_network(&mut app);
         app.init_resource::<Session>();
         app.init_resource::<MenuState>();
-        app.init_resource::<cc::settings::TurnBindings>();
+        app.init_resource::<cc::settings::KeyBindings>();
         app.init_resource::<cc::settings::RebindState>();
         // The real client's lifecycle wiring, minus the menu's screens (it
         // still closes over a game and opens when it leaves).

@@ -92,9 +92,11 @@ fn add_menu_systems(app: &mut App) {
             (
                 input::reset_editing_on_transitions,
                 input::blur_fields_under_alert,
+                // Before the keys and clicks: while a capture waits for a
+                // mouse button, the press that answers it drags nothing.
+                input::drag_sliders,
                 input::menu_keyboard_and_clicks,
                 host_import::poll_import_dialog,
-                input::drag_sliders,
                 input::scroll_menu,
                 fields::push_fields,
                 rebuild_menu_ui,
@@ -177,6 +179,7 @@ fn close_menu(
     viewport.0 = None;
     fields.blur();
     input::end_capture(&mut rebind);
+    rebind.text_field = false;
     *clicks = default();
     ui.host_dropdown = false;
     ui.active_slider = None;

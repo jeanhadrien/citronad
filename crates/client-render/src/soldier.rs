@@ -21,7 +21,7 @@ use lightyear::prelude::Interpolated;
 use shared::protocol::ShotHitKind;
 use shared::{Arena, Footing, SimParams, Soldier, SoldierState};
 
-use super::fx::{Fx, FxSettings, WorldFxParams};
+use super::fx::{Fx, WorldFxParams};
 use super::smooth::{RenderSet, TickLerp};
 use client_core::play::{
     FirstPerson, LocalSoldier, RenderedSoldier, ReplayView, RiderPlayers, ShotSeen,
@@ -84,7 +84,6 @@ pub fn add_soldiers(app: &mut App) {
     app.init_resource::<FirstPerson>();
     app.init_resource::<Tracers>();
     app.init_resource::<Fx>();
-    app.init_resource::<FxSettings>();
     app.init_resource::<WorldFxParams>();
     app.add_message::<ShotSeen>();
     app.init_gizmo_group::<TracerGizmos>();
@@ -248,7 +247,7 @@ fn sync_soldiers(
     soldiers: Query<(Entity, &RenderedSoldier, &SoldierState, Has<LocalSoldier>), With<Soldier>>,
     mut bodies: Query<(Entity, &SoldierBody, &mut Transform, &mut Visibility)>,
     mut parts: Query<(&Part, &mut Transform), Without<SoldierBody>>,
-    (mut fx, fx_settings, fx_params): (ResMut<Fx>, Res<FxSettings>, Res<WorldFxParams>),
+    (mut fx, fx_params): (ResMut<Fx>, Res<WorldFxParams>),
     mut seen: Local<HashMap<Entity, bool>>,
     replay: Option<Res<ReplayView>>,
 ) {
@@ -264,7 +263,7 @@ fn sync_soldiers(
     for (soldier, rendered, state, mine) in &soldiers {
         let color = Color::srgb_u32(players.soldier_color(&colors, soldier));
         let was_alive = seen.insert(soldier, state.alive);
-        if was_alive == Some(true) && !state.alive && fx_settings.enabled && !hushed {
+        if was_alive == Some(true) && !state.alive && !hushed {
             fx.derez(rendered.position, color, theme.fx_scale, &fx_params, radius);
         }
         let shown = state.alive && !(mine && view.active()) && rendered.position.is_finite();

@@ -27,7 +27,7 @@ Dev start-up options: `CITRONAD_AUTOCONNECT=host:port` joins a server, `CITRONAD
 
 The client is split across 8 focused subcrates plus this thin assembly shell (`main.rs`, `lib.rs`, `config.rs`, desktop `bench.rs` and `priority.rs`, `assets/`, `examples/export_smoke.rs`):
 
-- `crates/client-core/` — `platform`, `theme`, `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `FirstPerson`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team`, `ui` (`UiCamera`, `LOOK_LAYER`, `InterfaceScale`, `PreviewParams`).
+- `crates/client-core/` — `platform`, `theme`, `keys` (bindings and their rules), `settings`, `play` (shared POD views, `MenuState`, `SpectatorView`, `FirstPerson`, `DebugOverlay`, `PlayThresholds`), `look::Look`, `team`, `ui` (`UiCamera`, `LOOK_LAYER`, `InterfaceScale`, `PreviewParams`).
 - `crates/client-audio/` — `bevy_seedling` graph, sound bank (`crates/client/assets/audio/sounds.toml`), cues, one-shot player, listener/rider voices, music director/ducks, streamed bed. Feature `diagnostics` forwards `bevy_seedling/diagnostics` and `CueLog`. Spec: `docs/to_handle/audio.md`.
 - `crates/client-render/` — pure 3D world rendering, smoothing, camera (follow and first-person), spectate, fog (`fog.wesl`), trail (`trail.wesl` + `wall`), rider meshes, `soldier` (soldier bodies and raygun tracers), `zone` (zones and the tutorial goal), player-page look preview, world fx, bot-debug gizmos (no `bevy_egui`, no `bevy_ui`).
 - `crates/client-session/` — headless client runtime (network, `connection`, `sim`, `input/`, `look`, `local/`, `viewer` (replay playback, `PlayMode::Replay`: sim and rules off, the file writes the world), `stats`, headless `chat`; desktop + wasm32, zero GPU/audio/UI). Also drives `nettest` and `tests/local_tutorial.rs`.
@@ -35,7 +35,7 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
 - `crates/client-lobby/` — LAN discovery (`local_scan`), room browser (`browser`), manager accounts & ranked queue (`account`), and OTLP client telemetry (`telemetry`); desktop + wasm32.
 - `crates/client-ui/` — `bevy_ui` + `bevy_flair` foundation (`shell`, `icons`, `widgets`, `notice`, `assets/ui/app.css`), Arena Command menus (`menu/`: tabs + `host_configs`, spec `docs/specs/menu.md`), in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`, `replay`), and egui dev overlays (`dev/`: `perf`, `debug_panel`); desktop + wasm32 (zero `client-render`, `client-audio`, `client-host`).
 - `crates/client-workbench/` — desktop-only optional crate (feature `workbench` on `citronad-client`): F10 live-tuning panel (Client, Match, Session, Bots, Audio tabs) and source/TOML savers (`source`). Client `*Params` structs are registered in `add_client_workbench` (`crates/client/src/lib.rs`).
-- `crates/client/src/` — `main.rs` (plugin & system wiring), `lib.rs` (re-exports + `add_client_workbench`), `config.rs` (persisted preferences), `cursor.rs` (cursor grab while a soldier is controlled), `bench.rs` (desktop `CITRONAD_BENCH_*` frame benchmark), `priority.rs` (desktop process priority: above normal on Windows, against background CPU load and ProBalance-style throttling).
+- `crates/client/src/` — `main.rs` (plugin & system wiring), `lib.rs` (re-exports + `add_client_workbench`), `config.rs` (persisted preferences), `display.rs` (desktop window settings and frame cap), `cursor.rs` (cursor grab while a soldier is controlled), `bench.rs` (desktop `CITRONAD_BENCH_*` frame benchmark), `priority.rs` (desktop process priority: above normal on Windows, against background CPU load and ProBalance-style throttling).
 
 ## Rules
 
@@ -66,6 +66,11 @@ The client is split across 8 focused subcrates plus this thin assembly shell (`m
   hash, except what the player types into a text field (it edits in place,
   `crates/client-ui/AGENTS.md` § Text fields). In-game overlays that change every frame (HUD, name tags) are spawned
   once and mutated in place.
+- **Key bindings:** every rebindable key is a `KeyAction` read from
+  `KeyBindings`, never a `KeyCode` in the code that acts on it. Rules and
+  validation live in `client_core::keys` (`docs/specs/menu.md` § Key bindings).
+  A new action never takes a saved key; a saved key the rules refuse is dropped
+  alone.
 - **Menu input:** the key that ends a rebind capture belongs to the capture. A
   text edit or capture ends when the menu closes, changes screen or a game
   comes or goes.

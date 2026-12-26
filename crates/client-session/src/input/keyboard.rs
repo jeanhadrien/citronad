@@ -55,7 +55,7 @@ use bevy::prelude::*;
 use client_core::play::{
     ChatState, FirstPerson, LocalRider, MenuState, PlayMode, RespawnRefused, TurnPlayed,
 };
-use client_core::settings::{KeyAction, RebindState, TurnBindings};
+use client_core::settings::{Binding, KeyAction, KeyBindings, RebindState};
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{
     Client, Connected, LocalTimeline, LocalTimelineSync, MessageReceiver, MessageSender, Rollback,
@@ -275,7 +275,7 @@ pub fn buffer_keyboard_input(
     mut pending: ResMut<PendingInput>,
     mut lifecycle: ResMut<InputLifecycle>,
     mut respawn: ResMut<RespawnUi>,
-    mut bindings: ResMut<TurnBindings>,
+    mut bindings: ResMut<KeyBindings>,
     mut rebind: ResMut<RebindState>,
     mut spectate: ResMut<SpectateSteps>,
     (menu, chat, first_person): (Res<MenuState>, Res<ChatState>, Option<Res<FirstPerson>>),
@@ -327,7 +327,8 @@ pub fn buffer_keyboard_input(
                 rebind.capturing = None;
                 rebind.error = None;
             } else {
-                match bindings.apply_capture(action, index, event.key_code, &event.logical_key) {
+                let binding = Binding::from_capture(event.key_code, &event.logical_key);
+                match bindings.apply_capture(action, index, binding) {
                     Ok(()) => {
                         rebind.capturing = None;
                         rebind.error = None;
@@ -363,7 +364,7 @@ pub fn buffer_keyboard_input(
         if event.repeat {
             continue;
         }
-        let action = bindings.action(key);
+        let action = bindings.riding_action(key);
         if action == Some(KeyAction::Brake) {
             brake.press(key);
         }
@@ -644,7 +645,7 @@ mod tests {
             block_this_frame: false,
             screen: client_core::play::MenuScreen::Main,
         });
-        world.init_resource::<TurnBindings>();
+        world.init_resource::<KeyBindings>();
         world.init_resource::<RebindState>();
         world.init_resource::<BrakeHold>();
         world.init_resource::<Messages<KeyboardFocusLost>>();
@@ -1200,7 +1201,7 @@ mod tests {
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
         world
-            .resource_mut::<TurnBindings>()
+            .resource_mut::<KeyBindings>()
             .add_key(KeyAction::Brake, KeyCode::KeyB, &Key::Character("b".into()))
             .unwrap();
         assert!(!collect_and_tick(&mut world));
@@ -1258,13 +1259,8 @@ mod tests {
             .entity_mut(player)
             .insert(Life::unplaced(Some(LifeGeneration(4))));
         world
-            .resource_mut::<TurnBindings>()
-            .rebind_key(
-                KeyAction::Brake,
-                0,
-                KeyCode::KeyB,
-                &Key::Character("b".into()),
-            )
+            .resource_mut::<KeyBindings>()
+            .apply_capture(KeyAction::Brake, 0, Binding::from_code(KeyCode::KeyB))
             .unwrap();
         press(&mut world, KeyCode::Space);
         world.run_system_once(buffer_keyboard_input).unwrap();
@@ -1298,7 +1294,10 @@ mod tests {
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert!(world.resource::<RebindState>().capturing.is_none());
         assert!(world.resource::<RebindState>().error.is_none());
-        assert_eq!(world.resource::<TurnBindings>().left[0].code, KeyCode::KeyT);
+        assert_eq!(
+            world.resource::<KeyBindings>().keys(KeyAction::Left)[0].code,
+            KeyCode::KeyT.into()
+        );
         world.resource_mut::<Messages<KeyboardInput>>().clear();
         // AZERTY glyph: physical KeyQ captured with logical "a" shows "A"
         // but still matches the physical code.
@@ -1306,9 +1305,14 @@ mod tests {
         press_logical(&mut world, KeyCode::KeyQ, Key::Character("a".into()));
         world.run_system_once(buffer_keyboard_input).unwrap();
         assert!(world.resource::<RebindState>().capturing.is_none());
-        assert_eq!(world.resource::<TurnBindings>().left[0].code, KeyCode::KeyQ);
         assert_eq!(
-            client_core::settings::key_label(&world.resource::<TurnBindings>().left[0]),
+            world.resource::<KeyBindings>().keys(KeyAction::Left)[0].code,
+            KeyCode::KeyQ.into()
+        );
+        assert_eq!(
+            client_core::settings::key_label(
+                &world.resource::<KeyBindings>().keys(KeyAction::Left)[0]
+            ),
             "A"
         );
     }
@@ -1325,10 +1329,8 @@ mod tests {
         assert!(world.resource::<PendingInput>().0.is_empty());
         assert!(
             !world
-                .resource::<TurnBindings>()
-                .right
-                .iter()
-                .any(|b| b.code == KeyCode::Escape)
+                .resource::<KeyBindings>()
+                .is(KeyAction::Right, KeyCode::Escape)
         );
     }
 

@@ -22,11 +22,13 @@ use tracing::warn;
 #[cfg(feature = "diagnostics")]
 pub use bevy_seedling::diagnostics::AudioDiagnosticsPlugin;
 use client_core::play::ChatState;
-use client_core::settings::RebindState;
 pub use client_core::settings::{AudioSettings, Fader};
+use client_core::settings::{KeyAction, KeyBindings, RebindState};
 
-/// Key that mutes and unmutes everything.
-pub const MUTE_KEY: KeyCode = KeyCode::F8;
+/// The mute key is read in `PreUpdate`, in this set: `main.rs` orders it before
+/// the rebind capture, so the key being bound does not also mute.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MuteKeySet;
 
 /// Cues are written from this frame's drawn state, then played.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,7 +88,7 @@ pub fn add_audio(app: &mut App) {
     // Before the device probe: the menu, the badge and the saved file work
     // without sound.
     app.init_resource::<AudioSettings>()
-        .add_systems(Update, toggle_mute);
+        .add_systems(PreUpdate, toggle_mute.in_set(MuteKeySet));
     // seedling's stream start fails with no device: leave seedling out rather
     // than run it with no stream. The browser always reports one.
     // shortcut: losing the last device mid-game fails seedling's stream restart
@@ -109,14 +111,19 @@ pub fn add_audio(app: &mut App) {
     music::add_music(app);
 }
 
-/// F8, except while a key binding is being captured or the chat box is open.
+/// The mute key, except while a capture or a text field has the keys or the
+/// chat box is open.
 fn toggle_mute(
     keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<KeyBindings>,
     rebind: Res<RebindState>,
     chat: Res<ChatState>,
     mut audio: ResMut<AudioSettings>,
 ) {
-    if keys.just_pressed(MUTE_KEY) && rebind.capturing.is_none() && !chat.captures_input() {
+    if bindings.just_pressed(KeyAction::Mute, &keys)
+        && !rebind.keys_taken()
+        && !chat.captures_input()
+    {
         audio.muted = !audio.muted;
     }
 }

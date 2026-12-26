@@ -4,7 +4,8 @@ use bevy::prelude::*;
 use client_core::look::{Look, random_look};
 use client_core::play::{HostCommand, MenuScreen, MenuState, StopLocalGame, UiSound};
 use client_core::settings::{
-    AudioSettings, CameraSettings, FxSettings, OverlayLevel, PlayerName, TurnBindings,
+    AimSettings, AudioSettings, CameraSettings, DisplaySettings, FPS_CAPS, KeyGroup, MonitorId,
+    Monitors, OverlayLevel, PlayerName,
 };
 use client_core::theme::Theme;
 use client_core::ui::InterfaceScale;
@@ -228,9 +229,36 @@ pub(super) fn apply_action(
                 *ctx.theme = Theme::from_id(id);
             }
         }
-        UiAction::SetEffects(enabled) => {
-            if ctx.fx.enabled != enabled {
-                ctx.fx.enabled = enabled;
+        UiAction::SetInvertY(invert) => {
+            if ctx.aim.invert_y != invert {
+                ctx.aim.invert_y = invert;
+            }
+        }
+        UiAction::SetFullscreen(fullscreen) => {
+            if ctx.display.fullscreen != fullscreen {
+                ctx.display.fullscreen = fullscreen;
+            }
+        }
+        UiAction::SetVsync(vsync) => {
+            if ctx.display.vsync != vsync {
+                ctx.display.vsync = vsync;
+            }
+        }
+        UiAction::StepFpsCap(delta) => {
+            let mut cap = ctx.display.fps_cap;
+            step_option(&mut cap, &FPS_CAPS, delta, 0);
+            if ctx.display.fps_cap != cap {
+                ctx.display.fps_cap = cap;
+            }
+        }
+        UiAction::StepMonitor(delta) => {
+            let none = Monitors::default();
+            let monitors = ctx.monitors.as_deref().unwrap_or(&none);
+            let mut choice = monitor_choice(monitors, ctx.display.monitor.as_ref());
+            step_option(&mut choice, &monitor_choices(monitors), delta, 0);
+            let monitor = choice.map(|index| monitors.0[index].clone());
+            if ctx.display.monitor != monitor {
+                ctx.display.monitor = monitor;
             }
         }
         UiAction::SetCameraRotation(rotate) => {
@@ -269,21 +297,40 @@ pub(super) fn apply_action(
         UiAction::ResetSettingsTab => match ui.settings_tab {
             SettingsTab::General => {
                 *ctx.theme = Theme::default();
-                *ctx.fx = FxSettings::default();
                 *ctx.camera = CameraSettings::default();
                 *ctx.interface = InterfaceScale::default();
                 *ctx.overlay = OverlayLevel::default();
             }
-            SettingsTab::Controls => {
-                *ctx.bindings = TurnBindings::default();
-                ctx.rebind.capturing = None;
-                ctx.rebind.error = None;
+            SettingsTab::Controls => reset_keys(ctx, &[KeyGroup::Riding, KeyGroup::General]),
+            SettingsTab::OnFoot => {
+                *ctx.aim = AimSettings::default();
+                reset_keys(ctx, &[KeyGroup::OnFoot]);
             }
+            SettingsTab::Graphics => *ctx.display = DisplaySettings::default(),
             SettingsTab::Audio => *ctx.audio = AudioSettings::default(),
             SettingsTab::Telemetry => *ctx.telemetry = TelemetryChoice::default(),
         },
     }
     ui.dirty = true;
+}
+
+/// Default keys for the groups a tab shows; another tab's keys stay.
+fn reset_keys(ctx: &mut Ctx, groups: &[KeyGroup]) {
+    ctx.rebind.capturing = None;
+    let all = ctx.bindings.reset(groups);
+    ctx.rebind.error = (!all).then(|| "Keys used on another tab were left there".to_owned());
+}
+
+/// The monitor entry's values: the system's choice, then each monitor.
+pub(super) fn monitor_choices(monitors: &Monitors) -> Vec<Option<usize>> {
+    std::iter::once(None)
+        .chain((0..monitors.0.len()).map(Some))
+        .collect()
+}
+
+/// The value the saved monitor shows as: a missing one is the system's choice.
+pub(super) fn monitor_choice(monitors: &Monitors, saved: Option<&MonitorId>) -> Option<usize> {
+    saved.and_then(|saved| monitors.find(saved))
 }
 
 /// Replace the host editor's buffer, or ask first when that would discard

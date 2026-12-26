@@ -26,7 +26,7 @@ pub use arena::apply_world_theme;
 pub use camera::{CameraSettings, follow_player, setup_camera};
 pub use debug::{DebugOverlay, draw_bot_debug};
 pub use fog::add_fog;
-pub use fx::{FxSettings, add_fx};
+pub use fx::add_fx;
 pub use ghosts::add_ghosts;
 pub use player::{sync_riders, sync_trails};
 pub use preview::add_look_preview;

@@ -54,6 +54,8 @@ serde_json = "1"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 client-host = { path = "../client-host", package = "citronad-client-host" }
 client-workbench = { path = "../client-workbench", package = "citronad-client-workbench", optional = true }
+# Frame cap (Settings, Graphics).
+bevy_framepace = { version = "0.23", default-features = false }
 bevy = { workspace = true, features = ["multi_threaded", "x11", "wayland"] }
 dirs = "6"
 

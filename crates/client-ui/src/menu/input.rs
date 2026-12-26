@@ -12,7 +12,9 @@ use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
 use client_core::look::Look;
 use client_core::play::{ChatState, GameView, LookPreviewViewport, MenuScreen, MenuState, UiSound};
-use client_core::settings::{AudioSettings, RebindState};
+use client_core::settings::{
+    AimSettings, AudioSettings, Binding, KeyGroup, MAX_SENSITIVITY, MIN_SENSITIVITY, RebindState,
+};
 use client_session::connection::AutoConnect;
 use client_session::input::PendingInput;
 
@@ -151,6 +153,7 @@ pub(super) fn menu_keyboard_and_clicks(
     mut fields: FieldFocus,
     mut key_events: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
     mut pending_clicks: ResMut<PendingMenuClicks>,
     egui: Option<Res<EguiWantsInput>>,
     mut auto: Option<ResMut<AutoConnect>>,
@@ -170,8 +173,44 @@ pub(super) fn menu_keyboard_and_clicks(
     let egui_keys = egui.as_deref().is_some_and(|e| e.wants_keyboard_input());
     let egui_ptr = egui.as_deref().is_some_and(|e| e.wants_pointer_input());
 
+    // Typed keys are the field's, not shortcuts.
+    let typing = fields.focused().is_some();
+    if ctx.rebind.text_field != typing {
+        ctx.rebind.text_field = typing;
+    }
+
+    // An on-foot action binds the mouse button pressed while it waits, and
+    // that press acts on nothing else. The click that started the wait is from
+    // an earlier frame.
+    if let Some((action, idx)) = ctx.rebind.capturing
+        && action.group() == KeyGroup::OnFoot
+        && !egui_ptr
+        && let Some(&button) = mouse.get_just_pressed().next()
+    {
+        match ctx
+            .bindings
+            .apply_capture(action, idx, Binding::mouse(button))
+        {
+            Ok(()) => {
+                ctx.rebind.capturing = None;
+                ctx.rebind.error = None;
+                sounds.write(UiSound::Confirm);
+            }
+            Err(err) => ctx.rebind.error = Some(err.to_owned()),
+        }
+        ui.dirty = true;
+        key_events.clear();
+        return;
+    }
+
     // A click while a key is awaited ends the wait, then acts as usual.
-    if pressed && !egui_ptr && ctx.rebind.capturing.is_some() {
+    if pressed
+        && !egui_ptr
+        && ctx
+            .rebind
+            .capturing
+            .is_some_and(|(action, _)| action.group() != KeyGroup::OnFoot)
+    {
         end_capture(&mut ctx.rebind);
         ui.dirty = true;
     }
@@ -183,10 +222,8 @@ pub(super) fn menu_keyboard_and_clicks(
                 if !ev.state.is_pressed() || ev.repeat || ev.key_code == KeyCode::Escape {
                     continue;
                 }
-                match ctx
-                    .bindings
-                    .apply_capture(side, idx, ev.key_code, &ev.logical_key)
-                {
+                let binding = Binding::from_capture(ev.key_code, &ev.logical_key);
+                match ctx.bindings.apply_capture(side, idx, binding) {
                     Ok(()) => {
                         ctx.rebind.capturing = None;
                         ctx.rebind.error = None;
@@ -277,11 +314,14 @@ pub(super) fn drag_sliders(
     mut ui: ResMut<MenuUiState>,
     mut look: ResMut<Look>,
     mut audio: ResMut<AudioSettings>,
+    mut aim: ResMut<AimSettings>,
+    rebind: Res<RebindState>,
     mut sounds: MessageWriter<UiSound>,
     sliders: Query<(&MenuSlider, &ComputedNode, &UiGlobalTransform)>,
 ) {
     if egui.is_some_and(|e| e.wants_pointer_input())
         || notices.as_deref().is_some_and(Notices::has_alert)
+        || rebind.capturing.is_some()
         || !mouse.pressed(MouseButton::Left)
     {
         if ui.active_slider.take().is_some() {
@@ -335,6 +375,14 @@ pub(super) fn drag_sliders(
         SliderTarget::Fader(fader) => {
             if (audio.level(fader) - frac).abs() > 1e-4 {
                 audio.set_level(fader, frac);
+            }
+        }
+        SliderTarget::Sensitivity => {
+            // In hundredths, as shown.
+            let value = MIN_SENSITIVITY + frac * (MAX_SENSITIVITY - MIN_SENSITIVITY);
+            let value = (value * 100.0).round() / 100.0;
+            if aim.sensitivity != value {
+                aim.sensitivity = value;
             }
         }
     }

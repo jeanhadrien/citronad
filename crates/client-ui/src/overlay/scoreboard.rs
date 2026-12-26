@@ -1,6 +1,6 @@
 //! Scoreboard overlay: every rider's match record (kills, deaths, round wins,
 //! points) and humans' ping, as the server replicates them, grouped under
-//! their team's score in a room with teams. Shown while Tab is held, and on its
+//! their team's score in a room with teams. Shown while its key is held, and on its
 //! own on the end screen of a match.
 
 use bevy::prelude::*;
@@ -10,11 +10,9 @@ use shared::{MatchPhase, MatchStatus, Pawn, Player, Profile, Score, Standing, Te
 use super::round::PanelParams;
 use crate::shell::{OverlayLayer, ink};
 use client_core::play::{ChatState, GameView, LocalRider, MenuState};
+use client_core::settings::{KeyAction, KeyBindings};
 use client_core::team::RiderColors;
 use client_core::theme::Rgb;
-
-/// Key held to show the scoreboard.
-const KEY: KeyCode = KeyCode::Tab;
 
 /// Longest name shown, in characters (longer names are cut).
 pub(super) const SCOREBOARD_NAME_MAX: u16 = 20;
@@ -144,7 +142,7 @@ fn draw_scoreboard(
     view: GameView,
     menu: Res<MenuState>,
     chat: Res<ChatState>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, bindings): (Res<ButtonInput<KeyCode>>, Res<KeyBindings>),
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
     colors: RiderColors,
@@ -163,7 +161,7 @@ fn draw_scoreboard(
         view.live(),
         menu.open,
         chat.typing,
-        keys.pressed(KEY),
+        bindings.pressed(KeyAction::Scoreboard, &keys),
         status,
     );
     if !shown.0 {

@@ -1,5 +1,5 @@
 //! The local soldier's input (`docs/specs/gameplay/soldier.md`): the mouse
-//! aims, the walk keys walk relative to the aim, a left click fires.
+//! aims, the walk keys walk relative to the aim, the fire binding fires.
 //!
 //! [`follow_soldier`] (PreUpdate) keeps [`FirstPerson`] in step every frame:
 //! which soldier is mine and alive, whether the game has the input, and the
@@ -18,7 +18,7 @@
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use client_core::play::{ChatState, FirstPerson, LocalSoldier, MenuState, ShotSeen};
-use client_core::settings::RebindState;
+use client_core::settings::{AimSettings, KeyAction, KeyBindings, RebindState};
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{Client, Connected, MessageReceiver, MessageSender, Rollback};
 use shared::protocol::{FireShot, ShotChannel, ShotFired};
@@ -51,13 +51,6 @@ impl Default for AimParams {
     }
 }
 
-/// Keys that walk forward, back, left and right. Physical positions, so an
-/// AZERTY player walks with ZQSD.
-const FORWARD_KEYS: [KeyCode; 2] = [KeyCode::KeyW, KeyCode::ArrowUp];
-const BACK_KEYS: [KeyCode; 2] = [KeyCode::KeyS, KeyCode::ArrowDown];
-const LEFT_KEYS: [KeyCode; 2] = [KeyCode::KeyA, KeyCode::ArrowLeft];
-const RIGHT_KEYS: [KeyCode; 2] = [KeyCode::KeyD, KeyCode::ArrowRight];
-
 /// What the fixed ticks give the local soldier: the walk held this frame,
 /// already turned into the world by the aim.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,10 +74,15 @@ pub fn walk_toward(forward: f32, right: f32, yaw: f32) -> Walk {
     }
 }
 
-/// `-1`, `0` or `1` from two sets of held keys.
-fn axis(keys: &ButtonInput<KeyCode>, plus: &[KeyCode], minus: &[KeyCode]) -> f32 {
-    f32::from(i8::from(keys.any_pressed(plus.iter().copied())))
-        - f32::from(i8::from(keys.any_pressed(minus.iter().copied())))
+/// `-1`, `0` or `1` from the held keys of two actions.
+fn axis(
+    keys: &ButtonInput<KeyCode>,
+    bindings: &KeyBindings,
+    plus: KeyAction,
+    minus: KeyAction,
+) -> f32 {
+    f32::from(i8::from(bindings.pressed(plus, keys)))
+        - f32::from(i8::from(bindings.pressed(minus, keys)))
 }
 
 /// The aim the view's yaw and pitch are, as the sim reads it.
@@ -93,7 +91,7 @@ pub fn aim_of(view: &FirstPerson) -> Aim {
 }
 
 /// Keep [`FirstPerson`] and [`SoldierHold`] in step with the local soldier,
-/// and fire on a left click. In `ClientInputSet`, before the rider's keys
+/// and fire on the fire binding. In `ClientInputSet`, before the rider's keys
 /// (`buffer_keyboard_input` reads whether a soldier lives).
 ///
 /// A new soldier looks where its footing does (its rider's heading). The
@@ -104,7 +102,7 @@ pub fn aim_of(view: &FirstPerson) -> Aim {
 /// the wire. Online it is a `FireShot`, locally a shot order of the tick.
 #[allow(clippy::too_many_arguments)]
 pub fn follow_soldier(
-    params: Res<AimParams>,
+    (params, aim_settings, bindings): (Res<AimParams>, Res<AimSettings>, Res<KeyBindings>),
     menu: Res<MenuState>,
     chat: Res<ChatState>,
     rebind: Option<Res<RebindState>>,
@@ -141,15 +139,25 @@ pub fn follow_soldier(
     {
         let limit = params.pitch_limit_deg.to_radians();
         // Right turns clockwise (the yaw falls), up looks up.
-        view.yaw = (view.yaw - motion.delta.x * params.mouse_sensitivity)
-            .rem_euclid(std::f32::consts::TAU);
-        view.pitch = (view.pitch - motion.delta.y * params.mouse_sensitivity).clamp(-limit, limit);
+        let delta = motion.delta * params.mouse_sensitivity * aim_settings.sensitivity;
+        let down = if aim_settings.invert_y {
+            -delta.y
+        } else {
+            delta.y
+        };
+        view.yaw = (view.yaw - delta.x).rem_euclid(std::f32::consts::TAU);
+        view.pitch = (view.pitch - down).clamp(-limit, limit);
     }
 
-    let walk = match keys.filter(|_| engaged) {
+    let walk = match keys.as_deref().filter(|_| engaged) {
         Some(keys) => walk_toward(
-            axis(&keys, &FORWARD_KEYS, &BACK_KEYS),
-            axis(&keys, &RIGHT_KEYS, &LEFT_KEYS),
+            axis(keys, &bindings, KeyAction::Forward, KeyAction::Back),
+            axis(
+                keys,
+                &bindings,
+                KeyAction::StrafeRight,
+                KeyAction::StrafeLeft,
+            ),
             view.yaw,
         ),
         None => Walk::default(),
@@ -161,11 +169,13 @@ pub fn follow_soldier(
     let Some((entity, state, _)) = soldier else {
         return;
     };
-    let clicked = buttons.is_some_and(|buttons| buttons.just_pressed(MouseButton::Left));
+    let fired = buttons
+        .is_some_and(|buttons| buttons.any_just_pressed(bindings.buttons(KeyAction::Fire)))
+        || keys.is_some_and(|keys| bindings.just_pressed(KeyAction::Fire, &keys));
     let raygun = arena
         .single()
         .map_or(SimParams::DEFAULT.raygun, |p| p.raygun);
-    if !(view.aiming() && clicked && raygun && state.may_fire()) {
+    if !(view.aiming() && fired && raygun && state.may_fire()) {
         return;
     }
     let aim = aim_of(&view);
@@ -249,6 +259,8 @@ mod tests {
     fn world() -> World {
         let mut world = World::new();
         world.init_resource::<AimParams>();
+        world.init_resource::<AimSettings>();
+        world.init_resource::<KeyBindings>();
         world.insert_resource(MenuState {
             open: false,
             block_this_frame: false,

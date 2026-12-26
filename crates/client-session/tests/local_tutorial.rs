@@ -16,7 +16,7 @@ use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use citronad_client_session as tc;
 use client_core::play::{LocalKind, LocalRider, MenuState, PlayMode};
-use client_core::settings::{RebindState, TurnBindings};
+use client_core::settings::{KeyBindings, RebindState};
 use game::bot::{BotMemory, BotValve, DriveTick};
 use game::tutorial::{Action, Phase, TutorialStatus};
 use shared::{Arena, Life, Player, SimulationRole};
@@ -41,7 +41,7 @@ fn client() -> App {
     tc::add_network(&mut app);
     app.init_resource::<Session>();
     app.init_resource::<MenuState>();
-    app.init_resource::<TurnBindings>();
+    app.init_resource::<KeyBindings>();
     app.init_resource::<RebindState>();
     tc::add_input_and_prediction(&mut app);
     tc::local::add_local(&mut app);

@@ -11,6 +11,7 @@ use bevy_egui::input::EguiWantsInput;
 use bevy_flair::prelude::ClassList;
 use citronad_replay::MarkerKind;
 use client_core::play::{MenuState, PlayThresholds, rubber_fraction};
+use client_core::settings::{KeyAction, KeyBindings};
 use client_core::team::RiderColors;
 use client_core::theme::{Rgb, Theme};
 use client_session::viewer::{Viewer, ViewerCommand, ViewerParams};
@@ -149,6 +150,23 @@ struct TankGroup;
 #[derive(Component)]
 struct Playhead;
 
+/// The line naming the scoreboard's key.
+#[derive(Component)]
+struct ScoreboardHint;
+
+fn name_scoreboard_key(
+    bindings: Res<KeyBindings>,
+    mut hints: Query<(&mut Text, Ref<ScoreboardHint>)>,
+) {
+    for (mut text, hint) in &mut hints {
+        if bindings.is_changed() || hint.is_added() {
+            text.0 = bindings
+                .first_label(KeyAction::Scoreboard)
+                .map_or_else(String::new, |key| format!("[{key}] SCOREBOARD"));
+        }
+    }
+}
+
 fn percent_along(index: u32, len: u32) -> f32 {
     index as f32 / len.saturating_sub(1).max(1) as f32 * 100.0
 }
@@ -231,7 +249,7 @@ fn spawn_controls(
                     });
                 root.spawn((Node::default(), ClassList::new("replay-top-right")))
                     .with_children(|head| {
-                        head.spawn((Text::new("[Tab] SCOREBOARD"), ClassList::new("muted")));
+                        head.spawn((ScoreboardHint, Text::new(""), ClassList::new("muted")));
                     });
                 root.spawn((Node::default(), ClassList::new("replay-panel")))
                     .with_children(|panel| {
@@ -497,13 +515,28 @@ pub fn add_replay_hud(app: &mut App) {
     app.add_message::<ViewerCommand>();
     app.add_systems(
         Update,
-        (viewer_keys, scrub, spawn_controls, update_controls).chain(),
+        (
+            viewer_keys,
+            scrub,
+            spawn_controls,
+            update_controls,
+            name_scoreboard_key,
+        )
+            .chain(),
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_key_the_bindings_keep_for_the_viewer_is_one_of_its_keys() {
+        for code in client_core::settings::VIEWER_KEYS {
+            let key = Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified);
+            assert!(command_for(code, &key, false).is_some(), "{code:?}");
+        }
+    }
 
     #[test]
     fn held_arrows_repeat_and_space_does_not() {

@@ -28,6 +28,8 @@ pub use client_workbench as workbench;
 pub mod bench;
 pub mod config;
 pub mod cursor;
+#[cfg(not(target_family = "wasm"))]
+pub mod display;
 // Scheduling priority: desktop only (a browser tab has none to set).
 #[cfg(not(target_family = "wasm"))]
 pub mod priority;

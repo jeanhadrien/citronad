@@ -18,7 +18,7 @@ use citronad_replay::{
 use client_core::play::{
     KillNotice, MenuState, PlayMode, Rendered, ReplayView, ShotSeen, StopLocalGame,
 };
-use client_core::settings::{RebindState, TurnBindings};
+use client_core::settings::{KeyBindings, RebindState};
 use tc::connection::Session;
 use tc::viewer::{self, Viewer, ViewerCommand};
 
@@ -164,7 +164,7 @@ fn client() -> App {
     tc::add_network(&mut app);
     app.init_resource::<Session>();
     app.init_resource::<MenuState>();
-    app.init_resource::<TurnBindings>();
+    app.init_resource::<KeyBindings>();
     app.init_resource::<RebindState>();
     tc::add_input_and_prediction(&mut app);
     tc::local::add_local(&mut app);

@@ -1,13 +1,17 @@
-//! SETTINGS tab: General, Controls, Audio, and Telemetry sub-tabs + Reset.
+//! SETTINGS tab: General, Controls, On foot, Graphics (desktop), Audio and
+//! Telemetry sub-tabs + Reset.
 
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
-use client_core::settings::OverlayLevel;
-use client_core::settings::{Fader, KeyAction, MAX_KEYS_PER_ACTION, key_label};
+use client_core::settings::{
+    FPS_CAPS, Fader, KeyAction, KeyGroup, MAX_KEYS_PER_ACTION, MAX_SENSITIVITY, MIN_SENSITIVITY,
+    Monitors, OverlayLevel, key_label,
+};
 use client_core::theme::ThemeId;
 use client_core::ui::InterfaceScale;
 
 use super::action_btn;
+use super::actions::{monitor_choice, monitor_choices};
 use super::state::{
     Ctx, MenuButtonAction, MenuSlider, MenuUiState, SettingsTab, SliderTarget, UiAction,
 };
@@ -29,7 +33,7 @@ pub(super) fn spawn_settings_tab(
             spawn_box(col, "card card-accent-top", |card| {
                 spawn_card_header(card, Icon::Settings, "SETTINGS", "", fonts);
                 spawn_box(card, "nav-tabs", |tabs| {
-                    for tab in SettingsTab::ALL {
+                    for tab in SettingsTab::shown() {
                         let active = ui.settings_tab == tab;
                         spawn_text_button(
                             tabs,
@@ -43,6 +47,8 @@ pub(super) fn spawn_settings_tab(
                 match ui.settings_tab {
                     SettingsTab::General => spawn_general_tab(card, ctx, fonts),
                     SettingsTab::Controls => spawn_controls_tab(card, ctx, fonts),
+                    SettingsTab::OnFoot => spawn_on_foot_tab(card, ui, ctx, fonts),
+                    SettingsTab::Graphics => spawn_graphics_tab(card, ctx, fonts),
                     SettingsTab::Audio => spawn_audio_tab(card, ui, ctx),
                     SettingsTab::Telemetry => spawn_telemetry_tab(card, ctx, fonts),
                 }
@@ -75,12 +81,6 @@ fn spawn_general_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts
     );
     spawn_menu_toggle(
         card,
-        "Particle Effects",
-        if ctx.fx.enabled { "ON" } else { "OFF" },
-        UiAction::SetEffects(!ctx.fx.enabled),
-    );
-    spawn_menu_toggle(
-        card,
         "Camera Rotation",
         if ctx.camera.rotate { "ON" } else { "OFF" },
         UiAction::SetCameraRotation(!ctx.camera.rotate),
@@ -99,9 +99,13 @@ fn spawn_general_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts
         ),
         fonts,
     );
+    let overlay_label = ctx.bindings.first_label(KeyAction::Overlay).map_or_else(
+        || "Perf Overlay".to_owned(),
+        |key| format!("Perf Overlay ({key})"),
+    );
     spawn_stepper_row(
         card,
-        "Perf Overlay (F3)",
+        &overlay_label,
         ctx.overlay.label(),
         step_button(
             UiAction::StepOverlay(-1),
@@ -126,42 +130,151 @@ fn step_button(action: UiAction, ready: bool) -> (MenuButtonAction, ControlState
 }
 
 fn spawn_controls_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
+    spawn_key_error(card, ctx);
+    spawn_key_rows(card, ctx, fonts, KeyGroup::Riding);
+    spawn_key_rows(card, ctx, fonts, KeyGroup::General);
+}
+
+fn spawn_on_foot_tab(
+    card: &mut ChildSpawnerCommands,
+    ui: &MenuUiState,
+    ctx: &Ctx,
+    fonts: &UiFonts,
+) {
+    let sensitivity = ctx.aim.sensitivity;
+    spawn_slider_row(
+        card,
+        "Mouse Sensitivity",
+        &format!("{sensitivity:.2}x"),
+        (sensitivity - MIN_SENSITIVITY) / (MAX_SENSITIVITY - MIN_SENSITIVITY),
+        ui.active_slider == Some(SliderTarget::Sensitivity),
+        MenuSlider(SliderTarget::Sensitivity),
+    );
+    spawn_menu_toggle(
+        card,
+        "Invert Y",
+        on_off(ctx.aim.invert_y),
+        UiAction::SetInvertY(!ctx.aim.invert_y),
+    );
+    spawn_key_error(card, ctx);
+    spawn_key_rows(card, ctx, fonts, KeyGroup::OnFoot);
+}
+
+fn spawn_graphics_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
+    let display = &*ctx.display;
+    spawn_menu_toggle(
+        card,
+        "Window Mode",
+        if display.fullscreen {
+            "BORDERLESS FULLSCREEN"
+        } else {
+            "WINDOWED"
+        },
+        UiAction::SetFullscreen(!display.fullscreen),
+    );
+    let none = Monitors::default();
+    let monitors = ctx.monitors.as_deref().unwrap_or(&none);
+    let choice = monitor_choice(monitors, display.monitor.as_ref());
+    let label = match choice {
+        Some(index) => format!("Monitor {}", index + 1),
+        None => "Auto".to_owned(),
+    };
+    spawn_stepper(
+        card,
+        "Monitor",
+        &label,
+        &monitor_choices(monitors),
+        &choice,
+        UiAction::StepMonitor,
+        fonts,
+    );
+    spawn_menu_toggle(
+        card,
+        "VSync",
+        on_off(display.vsync),
+        UiAction::SetVsync(!display.vsync),
+    );
+    let cap = display
+        .fps_cap
+        .map_or_else(|| "Off".to_owned(), |fps| format!("{fps} FPS"));
+    spawn_stepper(
+        card,
+        "FPS Cap",
+        &cap,
+        &FPS_CAPS,
+        &display.fps_cap,
+        UiAction::StepFpsCap,
+        fonts,
+    );
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "ON" } else { "OFF" }
+}
+
+/// A stepper over a list of values, each arrow disabled at its end.
+fn spawn_stepper<T: PartialEq>(
+    card: &mut ChildSpawnerCommands,
+    label: &str,
+    value: &str,
+    all: &[T],
+    current: &T,
+    step: fn(i32) -> UiAction,
+    fonts: &UiFonts,
+) {
+    spawn_stepper_row(
+        card,
+        label,
+        value,
+        step_button(step(-1), all.first() != Some(current)),
+        step_button(step(1), all.last() != Some(current)),
+        fonts,
+    );
+}
+
+fn spawn_key_error(card: &mut ChildSpawnerCommands, ctx: &Ctx) {
     if let Some(err) = &ctx.rebind.error {
         card.spawn((Text::new(err.clone()), ClassList::new("banner-error")));
     }
-    for side in KeyAction::ALL {
-        let label = match side {
-            KeyAction::Left => "Turn Left",
-            KeyAction::Right => "Turn Right",
-            KeyAction::Brake => "Brake",
-        };
+}
+
+/// One row per action of a group: its keys and the button that adds one.
+fn spawn_key_rows(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts, group: KeyGroup) {
+    for action in KeyAction::ALL.into_iter().filter(|a| a.group() == group) {
         spawn_box(card, "row-item", |r| {
-            r.spawn(Text::new(label));
+            r.spawn(Text::new(action.label()));
             spawn_box(r, "brand-group", |chips| {
-                let bound = ctx.bindings.keys(side);
+                let bound = ctx.bindings.keys(action);
                 for (idx, b) in bound.iter().enumerate() {
                     spawn_capture_button(
                         chips,
                         Icon::Keyboard,
                         key_label(b),
-                        (side, idx),
+                        (action, idx),
                         ctx,
                         fonts,
                     );
-                    if bound.len() > 1 || side == KeyAction::Brake {
+                    if bound.len() > 1 || action == KeyAction::Brake {
                         spawn_icon_button(
                             chips,
                             Icon::X,
                             "icon-sm",
                             "icon-btn danger",
                             "Remove this key",
-                            MenuButtonAction(UiAction::RemoveKey(side, idx)),
+                            MenuButtonAction(UiAction::RemoveKey(action, idx)),
                             fonts,
                         );
                     }
                 }
                 if bound.len() < MAX_KEYS_PER_ACTION {
-                    spawn_capture_button(chips, Icon::Plus, "ADD", (side, bound.len()), ctx, fonts);
+                    spawn_capture_button(
+                        chips,
+                        Icon::Plus,
+                        "ADD",
+                        (action, bound.len()),
+                        ctx,
+                        fonts,
+                    );
                 }
             });
         });
@@ -174,15 +287,17 @@ fn spawn_capture_button(
     parent: &mut ChildSpawnerCommands,
     icon: Icon,
     label: &str,
-    (side, idx): (KeyAction, usize),
+    (action, idx): (KeyAction, usize),
     ctx: &Ctx,
     fonts: &UiFonts,
 ) {
-    let (class, state) = if ctx.rebind.capturing == Some((side, idx)) {
-        (
-            "btn waiting",
-            ControlState::Busy("PRESS A KEY · ESC CANCELS".into()),
-        )
+    let (class, state) = if ctx.rebind.capturing == Some((action, idx)) {
+        let prompt = if action.group() == KeyGroup::OnFoot {
+            "PRESS A KEY OR MOUSE BUTTON · ESC CANCELS"
+        } else {
+            "PRESS A KEY · ESC CANCELS"
+        };
+        ("btn waiting", ControlState::Busy(prompt.into()))
     } else {
         ("btn", ControlState::Ready)
     };
@@ -191,7 +306,7 @@ fn spawn_capture_button(
         icon,
         label,
         class,
-        UiAction::StartCapture(side, idx),
+        UiAction::StartCapture(action, idx),
         state,
         fonts,
     );

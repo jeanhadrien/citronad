@@ -1,5 +1,5 @@
 //! Persisted client preferences (name, key bindings, rider look, theme,
-//! effects, interface size, performance overlay level, telemetry toggle,
+//! interface size, mouse aim, display, performance overlay level, telemetry toggle,
 //! manager URL, ranked accounts).
 //!
 //! A small JSON file in the platform config dir (override with
@@ -18,7 +18,8 @@ use shared::protocol::clean_name;
 use crate::account::{Accounts, SavedAccount};
 use crate::look::{Look, random_look};
 use crate::settings::{
-    AudioSettings, Binding, CameraSettings, FxSettings, OverlayLevel, PlayerName, TurnBindings,
+    AimSettings, AudioSettings, Binding, CameraSettings, DisplaySettings, KeyAction, KeyBindings,
+    OverlayLevel, PlayerName,
 };
 use crate::telemetry::TelemetryChoice;
 use crate::theme::{Theme, ThemeId};
@@ -77,13 +78,20 @@ pub struct SavedConfig {
     /// Brake keys; `None` (a file from before the brake) means the default,
     /// or none when the default key already turns.
     pub brake_keys: Option<Vec<Binding>>,
+    /// The other actions' keys, by [`KeyAction::id`].
+    #[serde(deserialize_with = "lenient")]
+    pub action_keys: Option<BTreeMap<String, serde_json::Value>>,
+    /// Mouse aim on foot; `None` means the defaults.
+    #[serde(deserialize_with = "lenient")]
+    pub aim: Option<AimSettings>,
+    /// The desktop window; `None` means the defaults.
+    #[serde(deserialize_with = "lenient")]
+    pub display: Option<DisplaySettings>,
     /// Lobby manager base URL; the `MANAGER_URL` env var still wins.
     pub manager_url: Option<String>,
     /// Selected visual theme; `None` (or an unknown name) means the default.
     #[serde(deserialize_with = "lenient")]
     pub theme: Option<ThemeId>,
-    /// Particle effects on or off; `None` means on.
-    pub effects: Option<bool>,
     /// The camera turns with the followed rider; `None` means yes.
     pub camera_rotation: Option<bool>,
     /// Interface size in eighths; `None` (or a size Settings doesn't offer)
@@ -119,11 +127,14 @@ where
 }
 
 impl SavedConfig {
-    /// Effects setting to start with.
-    pub fn fx(&self) -> FxSettings {
-        FxSettings {
-            enabled: self.effects.unwrap_or(true),
-        }
+    /// The mouse aim to start with (the file is a trust boundary).
+    pub fn aim(&self) -> AimSettings {
+        self.aim.unwrap_or_default().clamped()
+    }
+
+    /// The window settings to start with (the file is a trust boundary).
+    pub fn display(&self) -> DisplaySettings {
+        self.display.clone().unwrap_or_default().clamped()
     }
 
     /// Camera setting to start with.
@@ -183,26 +194,28 @@ impl SavedConfig {
         }
     }
 
-    /// Saved bindings if present and legal, else the defaults.
-    pub fn bindings(&self) -> TurnBindings {
-        let (Some(left), Some(right)) = (&self.left_keys, &self.right_keys) else {
-            return TurnBindings::default();
-        };
-        let loaded = match &self.brake_keys {
-            Some(brake) => TurnBindings {
-                left: left.clone(),
-                right: right.clone(),
-                brake: brake.clone(),
-            },
-            None => TurnBindings::without_brake(left.clone(), right.clone()),
-        };
-        if loaded.is_valid() {
-            loaded
-        } else {
-            warn!("Ignoring invalid saved key bindings");
-            TurnBindings::default()
-        }
+    /// The saved key bindings, completed with defaults
+    /// ([`KeyBindings::from_saved`]).
+    pub fn bindings(&self) -> KeyBindings {
+        KeyBindings::from_saved(|action| match action {
+            KeyAction::Left => self.left_keys.clone(),
+            KeyAction::Right => self.right_keys.clone(),
+            KeyAction::Brake => self.brake_keys.clone(),
+            other => {
+                let list = self.action_keys.as_ref()?.get(other.id())?;
+                serde_json::from_value(list.clone()).ok()
+            }
+        })
     }
+}
+
+/// [`SavedConfig::action_keys`] of these bindings.
+fn action_keys(bindings: &KeyBindings) -> BTreeMap<String, serde_json::Value> {
+    KeyAction::ALL
+        .into_iter()
+        .filter(|a| !matches!(a, KeyAction::Left | KeyAction::Right | KeyAction::Brake))
+        .map(|a| (a.id().to_owned(), serde_json::json!(bindings.keys(a))))
+        .collect()
 }
 
 /// Where the config lives, if the platform has a place for it. In the browser
@@ -320,9 +333,10 @@ impl Preferences {
 pub fn persist_preferences(
     mut prefs: ResMut<Preferences>,
     name: Res<PlayerName>,
-    bindings: Res<TurnBindings>,
+    bindings: Res<KeyBindings>,
     theme: Res<Theme>,
-    fx: Res<FxSettings>,
+    aim: Res<AimSettings>,
+    display: Res<DisplaySettings>,
     camera: Res<CameraSettings>,
     interface: Res<InterfaceScale>,
     overlay: Res<OverlayLevel>,
@@ -341,7 +355,8 @@ pub fn persist_preferences(
     } else if name.is_changed()
         || bindings.is_changed()
         || theme.is_changed()
-        || fx.is_changed()
+        || aim.is_changed()
+        || display.is_changed()
         || camera.is_changed()
         || interface.is_changed()
         || overlay.is_changed()
@@ -364,12 +379,14 @@ pub fn persist_preferences(
     };
     let config = SavedConfig {
         player_name: Some(name.0.clone()),
-        left_keys: Some(bindings.left.clone()),
-        right_keys: Some(bindings.right.clone()),
-        brake_keys: Some(bindings.brake.clone()),
+        left_keys: Some(bindings.keys(KeyAction::Left).to_vec()),
+        right_keys: Some(bindings.keys(KeyAction::Right).to_vec()),
+        brake_keys: Some(bindings.keys(KeyAction::Brake).to_vec()),
+        action_keys: Some(action_keys(&bindings)),
+        aim: Some(*aim),
+        display: Some(display.clone()),
         manager_url: prefs.manager_url.clone(),
         theme: Some(theme.id),
-        effects: Some(fx.enabled),
         camera_rotation: Some(camera.rotate),
         interface_scale: Some(*interface),
         overlay: Some(*overlay),
@@ -397,16 +414,26 @@ mod tests {
     #[test]
     fn round_trips_name_bindings_and_manager_url() {
         let path = temp_file("roundtrip");
-        let mut bindings = TurnBindings::default();
-        bindings.left.truncate(1);
+        let mut bindings = KeyBindings::default();
+        bindings.remove_key(KeyAction::Left, 0).unwrap();
+        bindings.remove_key(KeyAction::Forward, 0).unwrap();
         let config = SavedConfig {
             player_name: Some("Neo".into()),
-            left_keys: Some(bindings.left.clone()),
-            right_keys: Some(bindings.right.clone()),
-            brake_keys: Some(bindings.brake.clone()),
+            left_keys: Some(bindings.keys(KeyAction::Left).to_vec()),
+            right_keys: Some(bindings.keys(KeyAction::Right).to_vec()),
+            brake_keys: Some(bindings.keys(KeyAction::Brake).to_vec()),
+            action_keys: Some(action_keys(&bindings)),
+            aim: Some(AimSettings {
+                sensitivity: 2.0,
+                invert_y: true,
+            }),
+            display: Some(DisplaySettings {
+                fullscreen: true,
+                fps_cap: Some(120),
+                ..default()
+            }),
             manager_url: Some("http://lobby.example:3001".into()),
             theme: Some(ThemeId::Grid82),
-            effects: Some(false),
             camera_rotation: Some(true),
             interface_scale: Some(InterfaceScale(12)),
             overlay: Some(OverlayLevel::Net),
@@ -430,6 +457,8 @@ mod tests {
         assert_eq!(loaded, config);
         assert_eq!(loaded.name().0.0, "Neo");
         assert_eq!(loaded.bindings(), bindings);
+        assert_eq!(loaded.aim(), config.aim.unwrap());
+        assert_eq!(loaded.display(), config.display());
         assert_eq!(loaded.overlay(), OverlayLevel::Net);
         assert_eq!(loaded.interface_scale(), InterfaceScale(12));
         assert_eq!(loaded.telemetry(), TelemetryChoice(true));
@@ -442,29 +471,53 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_before_the_brake_gets_the_default_brake_unless_its_key_turns() {
-        let turns = TurnBindings::default();
-        let old = |left: Vec<Binding>| SavedConfig {
-            left_keys: Some(left),
-            right_keys: Some(turns.right.clone()),
-            ..Default::default()
-        };
-        assert_eq!(old(turns.left.clone()).bindings(), TurnBindings::default());
-        let mut left = turns.left.clone();
-        left.push(TurnBindings::default().brake[0].clone());
-        let loaded = old(left.clone()).bindings();
-        assert_eq!(loaded.left, left, "the saved turn keys are kept");
-        assert!(loaded.brake.is_empty());
+    fn a_file_from_before_the_rebinding_keeps_its_keys() {
+        // The shape an earlier build wrote, with a turn key on Tab.
+        let text = r#"{ "player_name": "Neo", "effects": false,
+            "left_keys": [{"code":"Tab","label":"Tab"}],
+            "right_keys": [{"code":"KeyK","label":"K"}],
+            "brake_keys": [{"code":"KeyB","label":"B"}],
+            "accounts": {"http://x": {"id":"u1","credential":"u1.secret"}} }"#;
+        let config: SavedConfig = serde_json::from_str(text).unwrap();
+        assert_eq!(config.name().0.0, "Neo");
+        assert_eq!(config.accounts.len(), 1);
+        let bindings = config.bindings();
+        let codes = |a| bindings.codes(a).collect::<Vec<_>>();
+        assert_eq!(codes(KeyAction::Left), [KeyCode::Tab]);
+        assert_eq!(codes(KeyAction::Brake), [KeyCode::KeyB]);
+        assert!(codes(KeyAction::Scoreboard).is_empty());
+        assert_eq!(
+            bindings.keys(KeyAction::Fire),
+            KeyBindings::default().keys(KeyAction::Fire)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_new_block_keeps_the_rest_of_the_file() {
+        let text = r#"{ "player_name": "Neo", "display": "big", "aim": 3,
+            "action_keys": {"chat": "nope", "mute": []} }"#;
+        let config: SavedConfig = serde_json::from_str(text).unwrap();
+        assert_eq!(config.name().0.0, "Neo");
+        assert_eq!(config.display(), DisplaySettings::default());
+        assert_eq!(config.aim(), AimSettings::default());
+        let bindings = config.bindings();
+        assert_eq!(
+            bindings.keys(KeyAction::Chat),
+            KeyBindings::default().keys(KeyAction::Chat)
+        );
+        assert!(
+            bindings.keys(KeyAction::Mute).is_empty(),
+            "removed stays so"
+        );
     }
 
     #[test]
     fn an_unknown_theme_keeps_the_rest_of_the_file() {
-        let text = r#"{ "player_name": "Neo", "theme": "FromTheFuture", "effects": false }"#;
+        let text = r#"{ "player_name": "Neo", "theme": "FromTheFuture" }"#;
         let config: SavedConfig = serde_json::from_str(text).unwrap();
         assert_eq!(config.theme, None);
         assert_eq!(config.theme().id, ThemeId::default());
         assert_eq!(config.name().0.0, "Neo");
-        assert_eq!(config.effects, Some(false));
     }
 
     #[test]
@@ -552,12 +605,11 @@ mod tests {
 
     #[test]
     fn an_overlay_level_from_a_newer_build_reads_as_off() {
-        let text = r#"{ "player_name": "Neo", "overlay": "Everything", "effects": false }"#;
+        let text = r#"{ "player_name": "Neo", "overlay": "Everything" }"#;
         let config: SavedConfig = serde_json::from_str(text).unwrap();
         assert_eq!(config.overlay, None);
         assert_eq!(config.overlay(), OverlayLevel::Off);
         assert_eq!(config.name().0.0, "Neo");
-        assert_eq!(config.effects, Some(false));
         // An older file without the field: off.
         let config: SavedConfig = serde_json::from_str(r#"{ "player_name": "Neo" }"#).unwrap();
         assert_eq!(config.overlay(), OverlayLevel::Off);
@@ -629,10 +681,11 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time<Real>>();
         world.init_resource::<Messages<AppExit>>();
-        world.init_resource::<TurnBindings>();
+        world.init_resource::<KeyBindings>();
         world.insert_resource(PlayerName("Neo".into()));
         world.init_resource::<Theme>();
-        world.init_resource::<FxSettings>();
+        world.init_resource::<AimSettings>();
+        world.init_resource::<DisplaySettings>();
         world.init_resource::<CameraSettings>();
         world.init_resource::<InterfaceScale>();
         world.init_resource::<OverlayLevel>();
@@ -691,26 +744,14 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "{ not json").unwrap();
         assert_eq!(load_from(&path), SavedConfig::default());
-        // Parses, but binds Escape: the bindings are rejected, the name kept.
-        let mut bindings = TurnBindings::default();
-        bindings.left[0] = Binding::from_code(KeyCode::Escape);
+        // Parses, but binds Escape: that key is dropped, the rest kept.
+        let escape = Binding::from_code(KeyCode::Escape);
         let config = SavedConfig {
             player_name: Some("  Trin\u{7}ity  ".into()),
-            left_keys: Some(bindings.left),
-            right_keys: Some(bindings.right),
-            brake_keys: Some(bindings.brake),
-            manager_url: None,
-            theme: None,
-            effects: None,
-            camera_rotation: None,
-            interface_scale: None,
-            overlay: None,
-            telemetry: None,
-            audio: None,
-            rider_color: None,
-            accounts: BTreeMap::new(),
+            left_keys: Some(vec![escape]),
+            ..Default::default()
         };
-        assert_eq!(config.bindings(), TurnBindings::default());
+        assert_eq!(config.bindings(), KeyBindings::default());
         assert_eq!(config.name().0.0, "Trinity");
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }

@@ -17,14 +17,12 @@ use serde::Serialize;
 
 use client_core::play::ChatState;
 pub use client_core::settings::OverlayLevel;
-use client_core::settings::RebindState;
+use client_core::settings::{KeyAction, KeyBindings, RebindState};
 use client_core::theme::{Rgb, Theme};
 use client_session::stats::{
     FrameStats, GRAPH_SAMPLES, GraphHistory, NetStats, RemoteServerStats, SeriesSummary,
 };
 
-/// Key that cycles the overlay level.
-pub const OVERLAY_KEY: KeyCode = KeyCode::F3;
 /// Overlay text size (points).
 const TEXT_SIZE: f32 = 9.0;
 /// Distance from the screen corner (points).
@@ -96,17 +94,21 @@ pub fn add_perf(app: &mut App) {
     app.init_resource::<DiagnosticCopy>();
 }
 
-/// F3 cycles the level, and Shift+F3 queues a diagnostic bundle copy, except
+/// The overlay key cycles the level, and Shift + the key queues a diagnostic bundle copy, except
 /// while a key binding is being captured (the capture owns the next press) or
 /// the chat box is open.
 pub fn cycle_overlay(
     keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<KeyBindings>,
     rebind: Res<RebindState>,
     chat: Res<ChatState>,
     mut level: ResMut<OverlayLevel>,
     mut copy: ResMut<DiagnosticCopy>,
 ) {
-    if keys.just_pressed(OVERLAY_KEY) && rebind.capturing.is_none() && !chat.captures_input() {
+    if bindings.just_pressed(KeyAction::Overlay, &keys)
+        && !rebind.keys_taken()
+        && !chat.captures_input()
+    {
         if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
             copy.pending = true;
         } else {
@@ -363,7 +365,10 @@ pub fn diagnostic_bundle(
         ),
     ];
     if net.connected && server.latest.is_none() {
-        lines.push("  \"server_note\": \"open F3 Full to capture server figures\",".to_owned());
+        lines.push(
+            "  \"server_note\": \"show the Full performance overlay to capture server figures\","
+                .to_owned(),
+        );
     }
     lines.push("  \"history\": {".to_owned());
     lines.push(format!(
@@ -501,6 +506,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<ButtonInput<KeyCode>>();
         world.init_resource::<RebindState>();
+        world.init_resource::<KeyBindings>();
         world.init_resource::<ChatState>();
         world.init_resource::<OverlayLevel>();
         world.init_resource::<DiagnosticCopy>();
@@ -509,9 +515,9 @@ mod tests {
 
     fn press_f3(world: &mut World) {
         let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
-        keys.release(OVERLAY_KEY);
+        keys.release(KeyCode::F3);
         keys.clear();
-        keys.press(OVERLAY_KEY);
+        keys.press(KeyCode::F3);
         world.run_system_once(cycle_overlay).unwrap();
     }
 
@@ -670,7 +676,12 @@ mod tests {
         assert_eq!(parsed["tick_hz"], 120.0);
         assert_eq!(parsed["net"]["resyncs"], 2);
         assert_eq!(parsed["net"]["local_trail_corners"], 14);
-        assert!(parsed["server_note"].as_str().unwrap().contains("F3 Full"));
+        assert!(
+            parsed["server_note"]
+                .as_str()
+                .unwrap()
+                .contains("Full performance overlay")
+        );
         let samples = parsed["history"]["frame_ms"]["samples"].as_array().unwrap();
         assert_eq!(samples.len(), SeriesSummary::SPARKLINE_POINTS);
     }

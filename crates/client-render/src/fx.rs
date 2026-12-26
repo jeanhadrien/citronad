@@ -8,8 +8,7 @@
 //! * **Sparks**: a rider grinding anything (`Grinding`: a side sensor within
 //!   reach of a wall or a trail, its own included) sheds sparks.
 //!
-//! Effects can be switched off ([`FxSettings`]); the theme scales how many
-//! particles each effect makes.
+//! The theme scales how many particles each effect makes.
 
 use bevy::color::Mix;
 use bevy::platform::collections::HashMap;
@@ -67,8 +66,6 @@ impl Default for WorldFxParams {
         }
     }
 }
-
-pub use client_core::settings::FxSettings;
 
 #[derive(Debug, Clone, Copy)]
 enum Shape {
@@ -219,7 +216,6 @@ fn step_particles(particles: &mut Vec<Particle>, dt: f32, drag_per_sec: f32) {
 /// Spot deaths, spawns and grinding, and make the matching particles.
 fn emit_fx(
     time: Res<Time>,
-    settings: Res<FxSettings>,
     theme: Res<Theme>,
     params: Res<WorldFxParams>,
     thresholds: Res<PlayThresholds>,
@@ -243,7 +239,7 @@ fn emit_fx(
     for (entity, rendered, pose, life, grinding, speed) in &riders {
         let was_alive = fx.seen.insert(entity, life.alive);
         // After a jump the lives are only noted: nothing happened here.
-        if !settings.enabled || jumped {
+        if jumped {
             continue;
         }
         if !rendered.is_finite() {
@@ -306,7 +302,6 @@ fn draw_fx(fx: Res<Fx>, mut gizmos: Gizmos) {
 /// systems, after the render poses are up to date.
 pub fn add_fx(app: &mut App) {
     app.init_resource::<Fx>();
-    app.init_resource::<FxSettings>();
     app.init_resource::<WorldFxParams>();
     app.init_resource::<PlayThresholds>();
     app.init_resource::<RiderLookParams>();
@@ -397,7 +392,6 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time>();
         world.init_resource::<Fx>();
-        world.init_resource::<FxSettings>();
         world.init_resource::<Theme>();
         world.init_resource::<WorldFxParams>();
         world.init_resource::<PlayThresholds>();
@@ -438,20 +432,6 @@ mod tests {
         world.spawn(rider(vec![Vec2::ZERO], true));
         world.run_system_once(emit_fx).unwrap();
         assert_eq!(particles(&world), 1);
-    }
-
-    #[test]
-    fn disabled_effects_stay_silent_and_do_not_burst_on_re_enable() {
-        let mut world = fx_world();
-        world.resource_mut::<FxSettings>().enabled = false;
-        let entity = world.spawn(rider(long_trail(), true)).id();
-        world.run_system_once(emit_fx).unwrap();
-        world.get_mut::<Life>(entity).unwrap().alive = false;
-        world.run_system_once(emit_fx).unwrap();
-        assert_eq!(particles(&world), 0);
-        world.resource_mut::<FxSettings>().enabled = true;
-        world.run_system_once(emit_fx).unwrap();
-        assert_eq!(particles(&world), 0, "the death was already seen");
     }
 
     #[test]

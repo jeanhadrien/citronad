@@ -12,8 +12,8 @@ use client_core::play::{
 };
 use client_core::replays::{ReplayEntry, ReplayStore};
 use client_core::settings::{
-    AudioSettings, CameraSettings, Fader, FxSettings, KeyAction, OverlayLevel, PlayerName,
-    RebindState, TurnBindings, key_label,
+    AimSettings, AudioSettings, CameraSettings, DisplaySettings, Fader, KeyAction, KeyBindings,
+    Monitors, OverlayLevel, PlayerName, RebindState, key_label,
 };
 use client_core::theme::{Theme, ThemeId};
 use client_core::ui::InterfaceScale;
@@ -73,17 +73,34 @@ pub(super) enum SettingsTab {
     #[default]
     General,
     Controls,
+    OnFoot,
+    /// Desktop only.
+    Graphics,
     Audio,
     Telemetry,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 4] = [Self::General, Self::Controls, Self::Audio, Self::Telemetry];
+    /// The tabs this build shows, in order.
+    pub fn shown() -> impl Iterator<Item = Self> {
+        [
+            Self::General,
+            Self::Controls,
+            Self::OnFoot,
+            Self::Graphics,
+            Self::Audio,
+            Self::Telemetry,
+        ]
+        .into_iter()
+        .filter(|tab| *tab != Self::Graphics || cfg!(not(target_family = "wasm")))
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "GENERAL",
             Self::Controls => "CONTROLS",
+            Self::OnFoot => "ON FOOT",
+            Self::Graphics => "GRAPHICS",
             Self::Audio => "AUDIO",
             Self::Telemetry => "TELEMETRY",
         }
@@ -97,6 +114,8 @@ pub(super) enum SliderTarget {
     Hsv(u8),
     /// Audio mixer fader.
     Fader(Fader),
+    /// Mouse sensitivity on foot.
+    Sensitivity,
 }
 
 /// Interactive slider hit area in the menu.
@@ -236,8 +255,12 @@ pub(super) enum UiAction {
     RandomizeLook,
     // Settings
     SetTheme(ThemeId),
-    SetEffects(bool),
     SetCameraRotation(bool),
+    SetInvertY(bool),
+    SetFullscreen(bool),
+    StepMonitor(i32),
+    SetVsync(bool),
+    StepFpsCap(i32),
     StepInterfaceScale(i32),
     StepOverlay(i32),
     StartCapture(KeyAction, usize),
@@ -262,8 +285,12 @@ impl UiAction {
             | Self::CloseHostDropdown
             | Self::SelectHostEntry(_) => Some(UiSound::Move),
             Self::SetTheme(_)
-            | Self::SetEffects(_)
             | Self::SetCameraRotation(_)
+            | Self::SetInvertY(_)
+            | Self::SetFullscreen(_)
+            | Self::StepMonitor(_)
+            | Self::SetVsync(_)
+            | Self::StepFpsCap(_)
             | Self::StepInterfaceScale(_)
             | Self::StepOverlay(_)
             | Self::SetLookColor(_)
@@ -284,11 +311,14 @@ impl UiAction {
 #[derive(SystemParam)]
 pub(super) struct Ctx<'w> {
     pub session: ResMut<'w, Session>,
-    pub bindings: ResMut<'w, TurnBindings>,
+    pub bindings: ResMut<'w, KeyBindings>,
     pub name: ResMut<'w, PlayerName>,
     pub rebind: ResMut<'w, RebindState>,
     pub theme: ResMut<'w, Theme>,
-    pub fx: ResMut<'w, FxSettings>,
+    pub aim: ResMut<'w, AimSettings>,
+    pub display: ResMut<'w, DisplaySettings>,
+    /// Empty where the app does not manage its window.
+    pub monitors: Option<Res<'w, Monitors>>,
     pub camera: ResMut<'w, CameraSettings>,
     pub interface: ResMut<'w, InterfaceScale>,
     pub overlay: ResMut<'w, OverlayLevel>,
@@ -382,6 +412,7 @@ pub(super) fn state_hash(
         .map(|t| match t {
             SliderTarget::Hsv(c) => (0u8, c),
             SliderTarget::Fader(f) => (1u8, f as u8),
+            SliderTarget::Sensitivity => (2u8, 0),
         })
         .hash(&mut h);
     if let Some(hsv) = ui.hsv {
@@ -407,7 +438,19 @@ pub(super) fn state_hash(
     ctx.session.status.hash(&mut h);
     ctx.look.color.hash(&mut h);
     (ctx.theme.id as u8).hash(&mut h);
-    ctx.fx.enabled.hash(&mut h);
+    ctx.aim.sensitivity.to_bits().hash(&mut h);
+    ctx.aim.invert_y.hash(&mut h);
+    ctx.display.fullscreen.hash(&mut h);
+    ctx.display.vsync.hash(&mut h);
+    ctx.display.fps_cap.hash(&mut h);
+    ctx.display
+        .monitor
+        .as_ref()
+        .map(|m| (&m.name, m.x, m.y))
+        .hash(&mut h);
+    for monitor in ctx.monitors.iter().flat_map(|m| &m.0) {
+        (&monitor.name, monitor.x, monitor.y).hash(&mut h);
+    }
     ctx.camera.rotate.hash(&mut h);
     ctx.interface.0.hash(&mut h);
     (*ctx.overlay as u8).hash(&mut h);
@@ -425,8 +468,8 @@ pub(super) fn state_hash(
         .map(|(side, idx)| (side as u8, idx))
         .hash(&mut h);
     ctx.rebind.error.hash(&mut h);
-    for side in KeyAction::ALL {
-        for binding in ctx.bindings.keys(side) {
+    for action in KeyAction::ALL {
+        for binding in ctx.bindings.keys(action) {
             key_label(binding).hash(&mut h);
         }
         usize::MAX.hash(&mut h);

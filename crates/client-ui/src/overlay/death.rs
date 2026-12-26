@@ -12,7 +12,7 @@ use client_core::play::{
     FirstPerson, GameView, LocalRider, MenuState, RiderPlayers, SpectatorView, TutorialView,
     shown_name,
 };
-use client_core::settings::{TurnBindings, key_label};
+use client_core::settings::{KeyAction, KeyBindings};
 use client_core::team::RiderColors;
 use client_core::theme::Rgb;
 use client_session::input::RespawnUi;
@@ -71,11 +71,6 @@ pub fn death_message(
     }
 }
 
-/// The label of the first brake key, the one the prompt names.
-fn brake_label(bindings: &TurnBindings) -> Option<&str> {
-    bindings.brake.first().map(key_label)
-}
-
 /// The hint under a dead rider: the respawn prompt, then what the turn keys
 /// do while spectating with somebody else to switch to.
 fn hint_line(prompt: &str, spectating: bool, switchable: bool) -> String {
@@ -106,7 +101,7 @@ fn draw_death(
     scoreboard: Res<ScoreboardShown>,
     tutorial: TutorialView,
     respawn: Res<RespawnUi>,
-    bindings: Res<TurnBindings>,
+    bindings: Res<KeyBindings>,
     spectator: Res<SpectatorView>,
     first_person: Res<FirstPerson>,
     (colors, players): (RiderColors, RiderPlayers),
@@ -132,7 +127,7 @@ fn draw_death(
             on_foot,
             &respawn,
             round.as_deref().copied(),
-            brake_label(&bindings),
+            bindings.first_label(KeyAction::Brake),
         )
     };
 
@@ -251,22 +246,17 @@ mod tests {
 
     #[test]
     fn the_prompt_names_the_first_brake_key_or_asks_for_one() {
-        let mut bindings = TurnBindings::default();
-        bindings
-            .add_key(
-                client_core::settings::KeyAction::Brake,
-                KeyCode::KeyB,
-                &bevy::input::keyboard::Key::Character("b".into()),
-            )
-            .unwrap();
-        bindings.brake.swap(0, 1);
+        let mut bindings = KeyBindings::default();
+        let b = client_core::settings::Binding::from_code(KeyCode::KeyB);
+        bindings.apply_capture(KeyAction::Brake, 0, b).unwrap();
         let ui = RespawnUi::default();
         assert_eq!(
-            prompt(false, &ui, brake_label(&bindings)),
+            prompt(false, &ui, bindings.first_label(KeyAction::Brake)),
             "Press B to respawn"
         );
-        bindings.brake.clear();
-        assert!(prompt(false, &ui, brake_label(&bindings)).contains("Bind a brake key"));
+        let unbound = KeyBindings::from_saved(|_| Some(Vec::new()));
+        let label = unbound.first_label(KeyAction::Brake);
+        assert!(prompt(false, &ui, label).contains("Bind a brake key"));
     }
 
     #[test]

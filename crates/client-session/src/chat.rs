@@ -13,6 +13,7 @@ use bevy::ecs::message::MessageReader;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use client_core::play::{ConnectionPhase, GameView, MenuState, SessionSnapshot};
+use client_core::settings::{KeyAction, KeyBindings};
 use lightyear::prelude::{Client, Connected, MessageReceiver, MessageSender};
 use shared::protocol::{
     ChatChannel, ChatLine, ChatSend, KillCause, KillLine, MAX_CHAT_CHARS, is_chat_char,
@@ -159,8 +160,8 @@ fn push_char(buffer: &mut String, c: char) {
     }
 }
 
-/// Keyboard side of the chat: Enter opens the box (and sends when open),
-/// Escape cancels, Backspace erases and printable text is appended.
+/// Keyboard side of the chat: the chat key opens the box (and is not typed
+/// into it, held or not), Enter sends, Escape cancels, Backspace erases and printable text is appended.
 ///
 /// Runs in `PreUpdate` after `menu_controls` (which leaves Escape alone while
 /// the box is open) and before the turn keys are read.
@@ -171,7 +172,9 @@ pub fn chat_controls(
     session: Res<SessionSnapshot>,
     view: GameView,
     menu: Res<MenuState>,
+    bindings: Res<KeyBindings>,
     mut senders: Query<&mut MessageSender<ChatSend>, (With<Client>, With<Connected>)>,
+    mut opener: Local<Option<KeyCode>>,
 ) {
     chat.swallow_this_frame = false;
     // No chat in a local game or a replay: nobody to talk to.
@@ -191,13 +194,24 @@ pub fn chat_controls(
         return;
     }
     for event in key_events.read() {
+        // The key that opened the box stays out of it until released.
+        if *opener == Some(event.key_code) && (event.repeat || !event.state.is_pressed()) {
+            if !event.state.is_pressed() {
+                *opener = None;
+            }
+            continue;
+        }
         if !event.state.is_pressed() {
             continue;
         }
         if !chat.typing {
-            if event.logical_key == Key::Enter && !event.repeat && !menu.block_this_frame {
+            if bindings.is(KeyAction::Chat, event.key_code)
+                && !event.repeat
+                && !menu.block_this_frame
+            {
                 chat.typing = true;
                 chat.swallow_this_frame = true;
+                *opener = Some(event.key_code);
             }
             continue;
         }

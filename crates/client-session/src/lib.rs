@@ -124,6 +124,8 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.init_resource::<play::FirstPerson>();
     app.init_resource::<input::SoldierHold>();
     app.init_resource::<input::AimParams>();
+    app.init_resource::<client_core::settings::AimSettings>();
+    app.init_resource::<client_core::settings::KeyBindings>();
     app.add_message::<play::ShotSeen>();
     app.add_systems(
         PreUpdate,

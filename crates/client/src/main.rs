@@ -89,7 +89,8 @@ fn main() {
     app.insert_resource(name);
     app.insert_resource(saved.bindings());
     app.insert_resource(saved.theme());
-    app.insert_resource(saved.fx());
+    app.insert_resource(saved.aim());
+    app.insert_resource(saved.display());
     app.insert_resource(saved.camera());
     app.insert_resource(saved.interface_scale());
     app.insert_resource(saved.overlay());
@@ -178,9 +179,16 @@ fn main() {
         PreUpdate,
         input::ClientInputSet.after(EguiPreUpdateSet::ProcessInput),
     );
+    // Before the rebind capture, like the overlay key below.
+    app.configure_sets(
+        PreUpdate,
+        audio::MuteKeySet
+            .after(EguiPreUpdateSet::ProcessInput)
+            .before(input::buffer_keyboard_input),
+    );
     app.add_systems(
         PreUpdate,
-        // Before the rebind capture: F3 pressed while capturing is bound,
+        // Before the rebind capture: the key pressed while capturing is bound,
         // and must not also cycle once the capture has closed.
         ui::cycle_overlay
             .after(EguiPreUpdateSet::ProcessInput)
@@ -257,9 +265,15 @@ fn main() {
     audio::add_audio(&mut app);
     app.configure_sets(Update, audio::AudioSet::Cues.after(render::RenderSet::Draw));
 
+    // The benchmark keeps its own window: uncapped and without vsync whatever
+    // the player saved.
     #[cfg(not(target_family = "wasm"))]
-    if let Some(bench) = bench {
-        citronad_client::bench::add(&mut app, bench);
+    {
+        citronad_client::display::add_framepace(&mut app);
+        match bench {
+            Some(bench) => citronad_client::bench::add(&mut app, bench),
+            None => citronad_client::display::add_display(&mut app),
+        }
     }
 
     // Run every schedule single-threaded on both Main and RenderApp: the
@@ -291,7 +305,7 @@ fn primary_window() -> Window {
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        Window::default()
+        citronad_client::display::primary_window()
     }
 }
 

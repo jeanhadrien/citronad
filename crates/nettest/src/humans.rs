@@ -52,7 +52,7 @@ const REDIAL_SECS: f64 = 2.0;
 const MAX_BOT_CATCH_UP: u32 = 8;
 /// A dead bot human presses the respawn key this often.
 const RESPAWN_EVERY_SECS: f64 = 1.0;
-/// The respawn key: the default brake key (`settings::TurnBindings`).
+/// The respawn key: the default brake key (`settings::KeyBindings`).
 const RESPAWN: KeyCode = KeyCode::Space;
 
 /// What a simulated human does.
