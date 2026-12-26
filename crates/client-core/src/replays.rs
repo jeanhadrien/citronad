@@ -1,6 +1,7 @@
 //! The replays on disk: one folder, one file per track, the last [`KEEP`]
 //! replays. A replay is every file of one match id (the truth file, the
-//! client's own, or both). Writes run on their own thread; reads are the
+//! client's own, or both). A save leaves one file per match and track, the
+//! longest one, and removes what failed saves left behind. Writes run on their own thread; reads are the
 //! caller's (a listing reads only the front of each file). The browser has no
 //! folder: nothing is saved there.
 
@@ -9,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
 use citronad_replay::{Error, Kind, MAX_FILE_BYTES, Replay, Summary, read_summary};
@@ -18,6 +19,9 @@ use tracing::{info, warn};
 /// Replays kept; saving one more drops the least recently saved.
 pub const KEEP: usize = 50;
 const EXTENSION: &str = "ctrp";
+/// An unfinished file this old is a failed save's, not one another running
+/// app is writing.
+const STALE_PART: Duration = Duration::from_secs(10 * 60);
 
 /// One replay of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,15 +56,12 @@ pub struct ReplayStore {
     writers: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
-fn file_name(summary: &Summary, saved_us: u128) -> String {
-    let kind = match summary.kind {
+fn file_name(match_id: u64, kind: Kind, saved_us: u64) -> String {
+    let kind = match kind {
         Kind::Truth => "truth",
         Kind::Client => "client",
     };
-    format!(
-        "{saved_us:020}-{:016x}-{kind}.{EXTENSION}",
-        summary.match_id
-    )
+    format!("{saved_us:020}-{match_id:016x}-{kind}.{EXTENSION}")
 }
 
 /// `(save time in microseconds, match id, kind)` of a file this store wrote.
@@ -79,6 +80,31 @@ fn parse_name(path: &Path) -> Option<(u64, u64, Kind)> {
     Some((saved, id, kind))
 }
 
+/// A file of the folder that this store wrote.
+struct StoredFile {
+    saved_us: u64,
+    match_id: u64,
+    kind: Kind,
+    path: PathBuf,
+}
+
+fn files(dir: &Path) -> impl Iterator<Item = StoredFile> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let (saved_us, match_id, kind) = parse_name(&path)?;
+            Some(StoredFile {
+                saved_us,
+                match_id,
+                kind,
+                path,
+            })
+        })
+}
+
 /// The files of one match.
 struct Group {
     match_id: u64,
@@ -90,11 +116,13 @@ struct Group {
 /// Newest saved first.
 fn groups(dir: &Path) -> Vec<Group> {
     let mut found: BTreeMap<u64, Group> = BTreeMap::new();
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let Some((saved_us, match_id, kind)) = parse_name(&path) else {
-            continue;
-        };
+    for StoredFile {
+        saved_us,
+        match_id,
+        kind,
+        path,
+    } in files(dir)
+    {
         let group = found.entry(match_id).or_insert(Group {
             match_id,
             saved_us,
@@ -123,22 +151,74 @@ pub fn client_track_of(truth: &Path) -> Option<PathBuf> {
         .client
 }
 
+fn now_us() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_micros() as u64)
+}
+
 fn write(dir: &Path, bytes: &[u8]) -> Result<(), String> {
     let summary = read_summary(bytes).map_err(|e| e.to_string())?;
-    let saved_us = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| since.as_micros());
-    let name = file_name(&summary, saved_us);
+    let name = file_name(summary.match_id, summary.kind, now_us());
     let part = dir.join(format!("{name}.part"));
-    fs::create_dir_all(dir)
-        .and_then(|()| fs::write(&part, bytes))
-        .and_then(|()| fs::rename(&part, dir.join(&name)))
-        .map_err(|e| e.to_string())?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if let Err(error) = fs::write(&part, bytes).and_then(|()| fs::rename(&part, dir.join(&name))) {
+        // A failed write may leave nothing to remove.
+        let _ = fs::remove_file(&part);
+        return Err(error.to_string());
+    }
     info!(file = %name, bytes = bytes.len(), "Replay saved");
+    remove_stale_parts(dir);
+    keep_longest(dir);
     for old in groups(dir).into_iter().skip(KEEP) {
         remove(old.truth.iter().chain(&old.client));
     }
     Ok(())
+}
+
+/// What a crash, or a save that could not clean up, left behind.
+fn remove_stale_parts(dir: &Path) {
+    let now = now_us();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "part")
+            && let Some((saved_us, ..)) = parse_name(&path.with_extension(""))
+            && u128::from(now.saturating_sub(saved_us)) > STALE_PART.as_micros()
+        {
+            remove(std::iter::once(&path));
+        }
+    }
+}
+
+/// One file per match and track: the longest (of equals, the first saved),
+/// under the time the track was first saved.
+fn keep_longest(dir: &Path) {
+    let mut tracks: BTreeMap<(u64, bool), Vec<StoredFile>> = BTreeMap::new();
+    for file in files(dir) {
+        let track = (file.match_id, file.kind == Kind::Truth);
+        tracks.entry(track).or_default().push(file);
+    }
+    for mut copies in tracks.into_values().filter(|copies| copies.len() > 1) {
+        copies.sort_by_key(|file| file.saved_us);
+        let first_saved = copies[0].saved_us;
+        // An unreadable file ranks below every readable one.
+        let ticks = |file: &StoredFile| summary_of(&file.path).ok().map(|s| s.ticks);
+        let mut longest = (ticks(&copies[0]), 0);
+        for (i, file) in copies.iter().enumerate().skip(1) {
+            let length = ticks(file);
+            if length > longest.0 {
+                longest = (length, i);
+            }
+        }
+        let kept = copies.swap_remove(longest.1);
+        remove(copies.iter().map(|file| &file.path));
+        if kept.saved_us != first_saved {
+            let name = file_name(kept.match_id, kept.kind, first_saved);
+            if let Err(error) = fs::rename(&kept.path, dir.join(name)) {
+                warn!(%error, file = %kept.path.display(), "Replay not renamed");
+            }
+        }
+    }
 }
 
 fn remove<'a>(files: impl Iterator<Item = &'a PathBuf>) {
@@ -291,9 +371,14 @@ impl ReplayStore {
         }
     }
 
-    /// Remove a replay: both its files. Never waits for a write.
+    /// Remove a replay: every file of its match, so no older copy takes its
+    /// place. Never waits for a write.
     pub fn delete(&self, entry: &ReplayEntry) {
-        remove(entry.truth.iter().chain(&entry.client));
+        let copies: Vec<_> = files(&self.dir)
+            .filter(|file| file.match_id == entry.match_id)
+            .map(|file| file.path)
+            .collect();
+        remove(copies.iter());
     }
 }
 
@@ -303,8 +388,14 @@ mod tests {
     use citronad_replay::{Frame, Writer};
 
     fn file(match_id: u64, date: u64, kind: Kind) -> Vec<u8> {
+        track(match_id, date, kind, 1)
+    }
+
+    fn track(match_id: u64, date: u64, kind: Kind, ticks: u32) -> Vec<u8> {
         let mut writer = Writer::new(60.0);
-        writer.push(0, 0, Frame::default(), Vec::new(), Vec::new());
+        for tick in 0..ticks {
+            writer.push(tick, 0, Frame::default(), Vec::new(), Vec::new());
+        }
         writer.finish(Summary {
             match_id,
             date,
@@ -344,6 +435,43 @@ mod tests {
 
         store.delete(&store.list()[0]);
         assert_eq!(store.list().len(), KEEP - 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_leaves_one_file_per_track_and_no_stale_part() {
+        let dir = std::env::temp_dir().join(format!("citronad-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // Copies and unfinished files left by earlier saves.
+        for (saved_us, ticks) in [(1_000_000, 2), (2_000_000, 5)] {
+            let name = file_name(7, Kind::Client, saved_us);
+            fs::write(dir.join(name), track(7, 0, Kind::Client, ticks)).unwrap();
+        }
+        let part = |saved_us| {
+            let name = file_name(8, Kind::Client, saved_us);
+            dir.join(format!("{name}.part"))
+        };
+        let (stale, fresh) = (part(1), part(now_us()));
+        fs::write(&stale, b"half").unwrap();
+        fs::write(&fresh, b"half").unwrap();
+
+        let store = ReplayStore::new(dir.clone());
+        // A shorter rejoin: the longest stays, dated by the first save.
+        store.save(track(7, 0, Kind::Client, 3));
+        store.flush();
+        assert_eq!(files(&dir).count(), 1);
+        let entry = store.list().remove(0);
+        assert_eq!(entry.saved, 1);
+        assert_eq!(entry.summary.as_ref().unwrap().ticks, 5);
+        assert!(!stale.exists());
+        assert!(fresh.exists(), "another app may be writing it");
+
+        // Deleting takes the copies no save has cleaned up yet.
+        let name = file_name(7, Kind::Client, 3_000_000);
+        fs::write(dir.join(name), file(7, 0, Kind::Client)).unwrap();
+        store.delete(&store.list()[0]);
+        assert!(store.list().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

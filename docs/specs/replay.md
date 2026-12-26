@@ -153,6 +153,9 @@ and browser hosting ([web.md](../to_handle/web.md)).
 - **REC-18** A recording too long to keep whole MUST keep its newest part.
 - **REC-19** An online client MUST NOT save a recording shorter than 10
   seconds of its own time, so that a server cannot fill the library.
+- **REC-20** The replay library MUST keep at most one file per track of a
+  match. Of several, such as after the player leaves a match and rejoins it, it
+  MUST keep the longest.
 
 ### Entering and leaving the replay viewer
 
