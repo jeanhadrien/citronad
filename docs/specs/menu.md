@@ -177,11 +177,12 @@ server browser and leaderboard screens.
   screen MUST show why.
 - **MAIN-4** If a connection fails or ends without the player asking for it,
   then the main screen MUST show why.
-- **MAIN-6** The main screen MUST offer an entry to play a ranked match in a
-  room picked for the player.
-- **MAIN-7** The main screen MUST offer one leave entry. It leaves the game on
-  screen if there is one, else it cancels the connection in progress, else it
-  leaves the queue.
+- **MAIN-6** While no game is on screen, the main screen MUST offer one ranked
+  entry. It cancels the connection in progress if there is one, else it leaves
+  the queue if the app is in it, else it plays a ranked match in a room picked
+  for the player. Its label MUST name what it does now.
+- **MAIN-7** While a game is on screen, the main screen MUST offer an entry
+  that leaves the game.
 - **MAIN-10** The main screen MUST offer an entry to open the server browser.
 - **MAIN-11** The main screen MUST offer an entry to open the leaderboard.
 - **MAIN-12** The main screen MUST offer an entry to start the tutorial.
@@ -196,15 +197,13 @@ server browser and leaderboard screens.
 - **MAIN-18** Where the app can quit, the main screen MUST offer an entry to
   quit.
 - **MAIN-19** While a game is on screen, a connection is in progress or the
-  app is in the queue, the entries that play a ranked match and join the hosted
-  server MUST be unavailable.
+  app is in the queue, the entry that joins the hosted server MUST be
+  unavailable.
 - **MAIN-26** While a game is on screen, a connection is in progress or the
   app is in the queue, the name entry on the player page MUST be unavailable.
 - **MAIN-20** While a game is on screen or a connection is in progress, the
   entries that start the tutorial and start a practice match MUST be
   unavailable. The queue leaves them available.
-- **MAIN-21** While no game is on screen, no connection is in progress and the
-  app is not in the queue, the leave entry MUST be unavailable.
 - **MAIN-22** While no hosted server runs, the entry that joins the hosted
   server MUST be unavailable.
 - **MAIN-24** Where the app keeps replays, the main screen MUST offer an entry
