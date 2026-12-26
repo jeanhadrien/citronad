@@ -4,6 +4,7 @@ config = "crates/server/config/official.toml" # the server's own tables
 roster = "crates/bots/rosters/default.toml"   # bots, cycled up to `bots`
 behaviour = "bot:Moth"                        # the humans, or "idle"
 rtt_ms = 20
+fps = 60                                      # the players' frame rate (a packet each)
 secs = 30                                     # measured while a round is played
 bot_valve = false                             # off: the bots never cheapen under load
 

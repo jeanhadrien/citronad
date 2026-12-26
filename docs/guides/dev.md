@@ -846,6 +846,10 @@ this machine hold?". A sweep file (`crates/perf/capacity/*.toml`) lists modes
 at once (one server process each). Every combination is measured for `secs`
 seconds of played rounds.
 
+The simulated players run at `fps` frames per second (60 by default), spread
+over the frame. A client sends a packet every frame, so the server's cost rises
+with its players' frame rate: size for the rate real players use.
+
 ```
 just capacity                      # the default sweep, all on this machine
 just capacity run my-sweep.toml
@@ -874,7 +878,7 @@ or `rooms/` here when local).
 - `late`: how long after its deadline a tick started.
 - `kept up`: no tick dropped, late p99 under one tick, the tick rate held.
 - `FAILED`: a player missing or gone, a wrong bot count, a client at another
-  rate, no turn sent, or a server that exited. No figures. Slow clients of a
+  rate or below its frame rate, no turn sent, or a server that exited. No figures. Slow clients of a
   server that did not keep up are not a failure: they follow its clock.
 
 The rooms run without a lobby or ranked reporting, so their cost is not

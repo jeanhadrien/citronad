@@ -8,13 +8,18 @@
 //! a physical key press through the real keyboard path, so the server gets
 //! ordinary turn commands. When dead it presses the respawn key.
 //!
+//! Frames are unpaced (every client, then 1 ms of sleep) or paced at a frame
+//! rate, the clients spread evenly over the frame: a client sends a packet
+//! every frame, so the rate is what it costs the server.
+//!
 //! What it measures, while the match status says a round is being played:
 //! each client's whole frame (`app.update()`: receive, prediction, rollback
 //! replays, send), the bot's decision left out; and the rollbacks and
 //! replayed ticks of every client, as counts.
 //!
 //! And what shows the run really happened: the humans still playing at the
-//! end, the slowest and fastest tick rate a client ran at, and the turns sent.
+//! end, the slowest and fastest tick rate a client ran at, the turns sent, and
+//! when paced the frame rates held and the packets sent.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -32,6 +37,7 @@ use bots::schedule::SchedulerConfig;
 use bots::world::{OwnDriveOnly, WorldSnapshotBuilder};
 use citronad_client_session::connection::ConnectionPhase;
 use lightyear::prelude::*;
+use lightyear_transport::plugin::TransportSystems;
 use serde_json::{Map, Value, json};
 use shared::{Life, MatchPhase, Rider};
 
@@ -42,6 +48,8 @@ use crate::client::{LEFT, RIGHT, TestClient};
 const FRAME_WAIT: Duration = Duration::from_millis(1);
 /// A client that is offline before it ever played dials again this often.
 const REDIAL_SECS: f64 = 2.0;
+/// Ticks a bot brain catches up on after a frame that ran several.
+const MAX_BOT_CATCH_UP: u32 = 8;
 /// A dead bot human presses the respawn key this often.
 const RESPAWN_EVERY_SECS: f64 = 1.0;
 /// The respawn key: the default brake key (`settings::TurnBindings`).
@@ -82,21 +90,61 @@ struct Human {
     respawned: f64,
     /// Where the tick rate is measured from: the time, the tick and the
     /// resyncs seen then; and the same at the newest frame.
-    first: Option<(Instant, u32, usize)>,
-    last: Option<(Instant, u32, usize)>,
+    first: Option<Sample>,
+    last: Option<Sample>,
+    frames: u64,
+    /// When the next paced frame is due.
+    due: Instant,
+}
+
+/// A client at one frame.
+#[derive(Clone, Copy)]
+struct Sample {
+    at: Instant,
+    tick: u32,
+    resyncs: usize,
+    frames: u64,
+    packets: u64,
+}
+
+/// Packets the client has handed to its link.
+#[derive(Resource, Default)]
+struct PacketsSent(u64);
+
+fn count_packets(links: Query<&Link, With<Client>>, mut sent: ResMut<PacketsSent>) {
+    for link in &links {
+        sent.0 += link.send.len() as u64;
+    }
 }
 
 impl Human {
-    /// Ticks per second this client ran at while connected, its timeline
-    /// resyncs left out.
-    fn tick_hz(&self) -> Option<f64> {
-        let ((from, first, seen), (to, last, _)) = (self.first?, self.last?);
-        let secs = (to - from).as_secs_f64();
-        let jumps: i64 = self.client.trace().resyncs[seen..]
+    fn sample(&self) -> Sample {
+        Sample {
+            at: Instant::now(),
+            tick: self.client.tick(),
+            resyncs: self.client.trace().resyncs.len(),
+            frames: self.frames,
+            packets: self.client.app.world().resource::<PacketsSent>().0,
+        }
+    }
+
+    /// Ticks, frames and packets per second while connected, the timeline
+    /// resyncs left out of the ticks.
+    fn rates(&self) -> Option<[f64; 3]> {
+        let (first, last) = (self.first?, self.last?);
+        let secs = (last.at - first.at).as_secs_f64();
+        let jumps: i64 = self.client.trace().resyncs[first.resyncs..]
             .iter()
             .map(|&d| i64::from(d))
             .sum();
-        (secs >= 1.0).then(|| (i64::from(last) - i64::from(first) - jumps) as f64 / secs)
+        let ticks = i64::from(last.tick) - i64::from(first.tick) - jumps;
+        (secs >= 1.0).then(|| {
+            [
+                ticks as f64 / secs,
+                (last.frames - first.frames) as f64 / secs,
+                (last.packets - first.packets) as f64 / secs,
+            ]
+        })
     }
 }
 
@@ -112,14 +160,20 @@ pub struct Record {
     /// Slowest and fastest client tick rate.
     pub tick_hz: Option<(f64, f64)>,
     pub turns: u64,
+    /// When paced: the slowest and fastest frame rate, and the packets sent
+    /// per second by the busiest client.
+    pub fps: Option<(f64, f64)>,
+    pub packets_per_sec: Option<f64>,
 }
 
 /// Play `specs` against the server at `server`, ticking at `hz`, until `stop`
 /// exists, every client has lost its server after playing, or `max` has passed.
+/// `fps` paces each client's frames; without it they are unpaced.
 pub fn run(
     specs: &[Spec],
     server: SocketAddr,
     hz: f64,
+    fps: Option<f64>,
     stop: Option<&Path>,
     max: Duration,
 ) -> Record {
@@ -138,6 +192,13 @@ pub fn run(
                 });
             }
             let name: &'static str = Box::leak(spec.name.clone().into_boxed_str());
+            client.app.init_resource::<PacketsSent>();
+            client.app.add_systems(
+                PostUpdate,
+                count_packets
+                    .after(TransportSystems::Send)
+                    .before(LinkSystems::Send),
+            );
             client.connect_to(server, name);
             Human {
                 client,
@@ -148,6 +209,8 @@ pub fn run(
                 respawned: 0.0,
                 first: None,
                 last: None,
+                frames: 0,
+                due: started,
             }
         })
         .collect();
@@ -155,47 +218,37 @@ pub fn run(
         clients: humans.len(),
         ..Record::default()
     };
+    // Paced clients start spread over one frame.
+    let interval = fps.map(|fps| Duration::from_secs_f64(1.0 / fps));
+    if let Some(interval) = interval {
+        let count = humans.len().max(1) as u32;
+        for (i, human) in humans.iter_mut().enumerate() {
+            human.due = started + interval * i as u32 / count;
+        }
+    }
     loop {
-        let now = started.elapsed().as_secs_f64();
         if stop.is_some_and(Path::exists) || started.elapsed() >= max {
             break;
         }
-        for human in &mut humans {
-            let begun = Instant::now();
-            human.client.update();
-            let spent = begun.elapsed();
-            let phase = human.client.phase();
-            if phase == ConnectionPhase::Playing {
-                human.played = true;
-            } else if phase == ConnectionPhase::Offline && !human.played {
-                if now - human.dialed >= REDIAL_SECS {
-                    human.dialed = now;
-                    human.client.connect_to(server, human.name);
+        match interval {
+            None => {
+                for human in &mut humans {
+                    frame(human, server, started, &mut record);
                 }
-                continue;
+                std::thread::sleep(FRAME_WAIT);
             }
-            let playing = human
-                .client
-                .match_status()
-                .is_some_and(|status| status.phase == MatchPhase::Playing);
-            if phase == ConnectionPhase::Playing {
-                let sample = (
-                    Instant::now(),
-                    human.client.tick(),
-                    human.client.trace().resyncs.len(),
-                );
-                if playing {
-                    human.first.get_or_insert(sample);
+            Some(interval) => {
+                let Some(human) = humans.iter_mut().min_by_key(|h| h.due) else {
+                    break;
+                };
+                std::thread::sleep(human.due.saturating_duration_since(Instant::now()));
+                frame(human, server, started, &mut record);
+                human.due += interval;
+                // A frame more than one late is lost, not made up in a burst.
+                let now = Instant::now();
+                if now > human.due + interval {
+                    human.due = now;
                 }
-                human.last = Some(sample);
-            }
-            if playing && phase == ConnectionPhase::Playing {
-                record
-                    .frame_nanos
-                    .push(u64::try_from(spent.as_nanos()).unwrap_or(u64::MAX));
-            }
-            if human.bot && phase == ConnectionPhase::Playing {
-                play_bot(human, now);
             }
         }
         if humans
@@ -204,19 +257,62 @@ pub fn run(
         {
             break;
         }
-        std::thread::sleep(FRAME_WAIT);
     }
     for human in &humans {
         record.rollbacks += u64::from(human.client.rollbacks());
         record.replayed_ticks += u64::from(human.client.trace().replayed_ticks);
         record.turns += human.client.turns_sent();
         record.joined += usize::from(human.client.is_playing());
-        if let Some(hz) = human.tick_hz() {
-            let (low, high) = record.tick_hz.unwrap_or((hz, hz));
-            record.tick_hz = Some((low.min(hz), high.max(hz)));
+        if let Some([hz, frames, packets]) = human.rates() {
+            record.tick_hz = Some(widen(record.tick_hz, hz));
+            if interval.is_some() {
+                record.fps = Some(widen(record.fps, frames));
+                record.packets_per_sec = Some(record.packets_per_sec.unwrap_or(0.0).max(packets));
+            }
         }
     }
     record
+}
+
+fn widen(range: Option<(f64, f64)>, value: f64) -> (f64, f64) {
+    let (low, high) = range.unwrap_or((value, value));
+    (low.min(value), high.max(value))
+}
+
+/// One frame of one client.
+fn frame(human: &mut Human, server: SocketAddr, started: Instant, record: &mut Record) {
+    let now = started.elapsed().as_secs_f64();
+    let begun = Instant::now();
+    human.client.update();
+    let spent = begun.elapsed();
+    human.frames += 1;
+    let phase = human.client.phase();
+    if phase == ConnectionPhase::Playing {
+        human.played = true;
+    } else if phase == ConnectionPhase::Offline && !human.played {
+        if now - human.dialed >= REDIAL_SECS {
+            human.dialed = now;
+            human.client.connect_to(server, human.name);
+        }
+        return;
+    }
+    let playing = human
+        .client
+        .match_status()
+        .is_some_and(|status| status.phase == MatchPhase::Playing);
+    if phase == ConnectionPhase::Playing {
+        let sample = human.sample();
+        if playing {
+            human.first.get_or_insert(sample);
+            record
+                .frame_nanos
+                .push(u64::try_from(spent.as_nanos()).unwrap_or(u64::MAX));
+        }
+        human.last = Some(sample);
+        if human.bot {
+            play_bot(human, now);
+        }
+    }
 }
 
 /// Let the bot decide once per new client tick, and press what it chose.
@@ -260,32 +356,40 @@ fn decide(
     me: Query<(Entity, &Life), (With<Rider>, With<Predicted>, With<Controlled>)>,
 ) -> Option<Action> {
     let tick = timeline.tick().0;
-    if hands.last_tick == Some(tick) {
-        return None;
-    }
-    hands.last_tick = Some(tick);
+    let from = match hands.last_tick {
+        Some(last) if last == tick => return None,
+        // A frame that ran several ticks: the brain acts on exact ticks.
+        Some(last) if last < tick => (last + 1).max(tick.saturating_sub(MAX_BOT_CATCH_UP)),
+        _ => tick,
+    };
     let (entity, life) = me.iter().next()?;
-    let Hands {
-        brain,
-        memory,
-        scheduler,
-        ..
-    } = &mut *hands;
-    let mut seats = [Seat {
-        entity,
-        alive: life.alive,
-        brain,
-    }];
-    let actions = drive(
-        &mut seats,
-        memory,
-        &builder,
-        tick,
-        scheduler,
-        None,
-        |mut look| look.act(),
-    );
-    actions.first().copied()
+    for tick in from..=tick {
+        hands.last_tick = Some(tick);
+        let Hands {
+            brain,
+            memory,
+            scheduler,
+            ..
+        } = &mut *hands;
+        let mut seats = [Seat {
+            entity,
+            alive: life.alive,
+            brain,
+        }];
+        let actions = drive(
+            &mut seats,
+            memory,
+            &builder,
+            tick,
+            scheduler,
+            None,
+            |mut look| look.act(),
+        );
+        if let Some(&action @ (Action::Left | Action::Right)) = actions.first() {
+            return Some(action);
+        }
+    }
+    None
 }
 
 /// Nearest-rank quantile of an ascending slice.
@@ -328,6 +432,13 @@ impl Record {
         };
         count("joined", "count", self.joined as f64);
         count("turns", "count", self.turns as f64);
+        if let Some((low, high)) = self.fps {
+            count("fps/min", "hertz", low);
+            count("fps/max", "hertz", high);
+        }
+        if let Some(packets) = self.packets_per_sec {
+            count("packets_per_sec", "hertz", packets);
+        }
         if let Some((low, high)) = self.tick_hz {
             count("tick_hz/min", "hertz", low);
             count("tick_hz/max", "hertz", high);

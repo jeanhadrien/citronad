@@ -26,6 +26,10 @@ pub struct Plan {
     pub behaviour: String,
     #[serde(default)]
     pub rtt_ms: u64,
+    /// Frames per second of each simulated player: a client sends a packet
+    /// every frame.
+    #[serde(default = "sixty")]
+    pub fps: u32,
     /// Measured seconds of each combination.
     pub secs: u64,
     #[serde(default)]
@@ -46,6 +50,10 @@ pub struct Sweep {
     pub humans: Vec<usize>,
     pub bots: Vec<usize>,
     pub rooms: Vec<usize>,
+}
+
+fn sixty() -> u32 {
+    60
 }
 
 fn one() -> u64 {
@@ -88,8 +96,8 @@ impl Plan {
 
     pub fn parse(text: &str) -> Result<Self, String> {
         let plan: Self = toml::from_str(text).map_err(|e| e.to_string())?;
-        if plan.secs == 0 {
-            return Err("secs: at least 1".into());
+        if plan.secs == 0 || plan.fps == 0 {
+            return Err("secs and fps: at least 1".into());
         }
         for combo in plan.combos() {
             // Bots alone never play, and a room needs a tick and a process.

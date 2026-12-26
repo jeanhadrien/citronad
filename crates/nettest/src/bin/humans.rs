@@ -1,6 +1,6 @@
 //! Simulated humans for benchmarks (`citronad_nettest::humans`): `humans
 //! [--host H] --port P --count Z [--tick-hz HZ] [--roster R] [--rtt-ms MS]
-//! [--stop-when FILE] [--bmf PATH]`. With a roster, human i is driven by its build i (cycling); without,
+//! [--fps N] [--stop-when FILE] [--bmf PATH]`. With a roster, human i is driven by its build i (cycling); without,
 //! the humans idle. Runs until FILE exists, the server is gone, or --secs.
 
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -36,6 +36,9 @@ struct Cli {
     /// Simulated round-trip time of each human's link
     #[arg(long, value_name = "MS", default_value_t = 0)]
     rtt_ms: u64,
+    /// Frames per second of each client, spread over the frame (default: unpaced)
+    #[arg(long, value_name = "FPS", value_parser = clap::value_parser!(u32).range(1..=1000))]
+    fps: Option<u32>,
     /// Stop once this file exists
     #[arg(long, value_name = "FILE")]
     stop_when: Option<PathBuf>,
@@ -75,6 +78,7 @@ fn main() -> ExitCode {
         &specs,
         server,
         cli.tick_hz,
+        cli.fps.map(f64::from),
         cli.stop_when.as_deref(),
         Duration::from_secs(cli.secs),
     );

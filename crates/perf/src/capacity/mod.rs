@@ -153,6 +153,7 @@ fn run(root: &Path, args: &RunArgs, stamp: &str) -> Result<(), String> {
             Ok((measured, people)) => report::judge(
                 combo.clone(),
                 files.humans.is_none(),
+                plan.fps,
                 &measured.rooms,
                 &people,
             ),
@@ -170,7 +171,7 @@ fn run(root: &Path, args: &RunArgs, stamp: &str) -> Result<(), String> {
         // Written as the sweep goes: a long one can be read or cut short.
         write(&dir, &plan, &outcomes, cores)?;
     }
-    say(&format!("\n{}", report::table(&outcomes, cores)));
+    say(&format!("\n{}", report::table(&outcomes, cores, plan.fps)));
     say(&format!("written to {}", slashes(&dir)));
     match outcomes
         .iter()
@@ -187,6 +188,7 @@ fn write(dir: &Path, plan: &Plan, outcomes: &[Outcome], cores: usize) -> Result<
         "server_cores": cores,
         "secs": plan.secs,
         "rtt_ms": plan.rtt_ms,
+        "fps": plan.fps,
         "behaviour": plan.behaviour,
         "bot_valve": plan.bot_valve,
         "bot_threads": plan.bot_threads,
@@ -195,7 +197,7 @@ fn write(dir: &Path, plan: &Plan, outcomes: &[Outcome], cores: usize) -> Result<
     let text = serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?;
     for (name, text) in [
         ("results.json", text),
-        ("table.md", report::table(outcomes, cores)),
+        ("table.md", report::table(outcomes, cores, plan.fps)),
     ] {
         let path = dir.join(name);
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -274,6 +276,7 @@ impl Players<'_> {
                 .args(["--count", &self.combo.humans.to_string()])
                 .args(["--tick-hz", &self.combo.tick_hz.to_string()])
                 .args(["--rtt-ms", &plan.rtt_ms.to_string()])
+                .args(["--fps", &plan.fps.to_string()])
                 .args(["--secs", &limit.as_secs().to_string()])
                 .arg("--stop-when")
                 .arg(absolute(&stop))

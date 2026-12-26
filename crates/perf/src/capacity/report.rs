@@ -9,6 +9,9 @@ use super::serve::Room;
 /// A client or a server within this share of its tick rate runs at it.
 const RATE_TOLERANCE: f64 = 0.02;
 
+/// A client within this share of its frame rate holds it.
+const FPS_TOLERANCE: f64 = 0.05;
+
 /// One room's figures.
 #[derive(Debug, Serialize)]
 pub struct Figures {
@@ -95,8 +98,15 @@ fn behind(figures: &Figures, hz: f64) -> bool {
 
 /// The players' side of one room: what went wrong. The clients follow the
 /// server's clock, so on a server that is behind they may run slow.
-fn players(combo: &Combo, idle: bool, server_behind: bool, bmf: &Value) -> Vec<String> {
+fn players(combo: &Combo, idle: bool, fps: u32, server_behind: bool, bmf: &Value) -> Vec<String> {
     let mut problems = Vec::new();
+    // The frame rate follows the wall clock, whatever the server does.
+    let slowest = value(bmf, "fps/min");
+    if slowest.is_none_or(|low| low < f64::from(fps) * (1.0 - FPS_TOLERANCE)) {
+        problems.push(format!(
+            "players ran at {slowest:.1?} frames/s at the slowest, not {fps}"
+        ));
+    }
     let joined = value(bmf, "joined");
     if joined != Some(combo.humans as f64) {
         problems.push(format!(
@@ -120,7 +130,13 @@ fn players(combo: &Combo, idle: bool, server_behind: bool, bmf: &Value) -> Vec<S
 }
 
 /// Judge a combination from each room's server figures and its players'.
-pub fn judge(combo: Combo, idle: bool, rooms: &[Room], humans: &[Option<Value>]) -> Outcome {
+pub fn judge(
+    combo: Combo,
+    idle: bool,
+    fps: u32,
+    rooms: &[Room],
+    humans: &[Option<Value>],
+) -> Outcome {
     let mut problems = Vec::new();
     let mut figures = Vec::new();
     let hz = f64::from(combo.tick_hz);
@@ -143,7 +159,7 @@ pub fn judge(combo: Combo, idle: bool, rooms: &[Room], humans: &[Option<Value>])
             (None, error) => own.push(error.clone().unwrap_or_else(|| "no figures".into())),
         }
         match humans.get(i).and_then(Option::as_ref) {
-            Some(bmf) => own.extend(players(&combo, idle, server_behind, bmf)),
+            Some(bmf) => own.extend(players(&combo, idle, fps, server_behind, bmf)),
             None => own.push("the players' process wrote nothing".into()),
         }
         problems.extend(own.into_iter().map(|p| format!("room {i}: {p}")));
@@ -166,9 +182,9 @@ pub fn judge(combo: Combo, idle: bool, rooms: &[Room], humans: &[Option<Value>])
 
 /// The table a person reads: per room figures are the mean of the rooms
 /// (lateness and tick p99: the worst one).
-pub fn table(outcomes: &[Outcome], cores: usize) -> String {
+pub fn table(outcomes: &[Outcome], cores: usize, fps: u32) -> String {
     let mut out = format!(
-        "Server machine: {cores} logical cores.\n\n\
+        "Server machine: {cores} logical cores. Simulated players: {fps} frames/s, a packet each.\n\n\
          | mode | Hz | humans | bots | rooms | cores/room | cores total | tick mean ms | tick p99 ms | late p99 ms | late max ms | dropped | kept up |\n\
          |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|\n"
     );
@@ -259,6 +275,7 @@ mod tests {
     fn clients(joined: f64, hz: f64, turns: f64) -> Vec<Option<Value>> {
         vec![Some(bmf(&[
             ("joined", joined),
+            ("fps/min", 60.0),
             ("tick_hz/min", hz),
             ("tick_hz/max", hz),
             ("turns", turns),
@@ -270,6 +287,7 @@ mod tests {
         let ok = judge(
             combo(),
             false,
+            60,
             &[server(2.0, 3.0, 1.0)],
             &clients(2.0, 60.0, 9.0),
         );
@@ -277,6 +295,7 @@ mod tests {
         let late = judge(
             combo(),
             false,
+            60,
             &[server(2.0, 3.0, 40.0)],
             &clients(2.0, 60.0, 9.0),
         );
@@ -286,7 +305,7 @@ mod tests {
     #[test]
     fn slow_clients_are_excused_only_by_a_server_that_is_behind() {
         let late = || server(2.0, 3.0, 40.0);
-        let slow = judge(combo(), false, &[late()], &clients(2.0, 56.4, 9.0));
+        let slow = judge(combo(), false, 60, &[late()], &clients(2.0, 56.4, 9.0));
         assert_eq!(slow.status, Status::Behind, "{:?}", slow.problems);
         assert_eq!(slow.rooms.len(), 1);
         for (what, room, players) in [
@@ -299,7 +318,7 @@ mod tests {
                 clients(2.0, 56.4, 9.0),
             ),
         ] {
-            let outcome = judge(combo(), false, &[room], &players);
+            let outcome = judge(combo(), false, 60, &[room], &players);
             assert_eq!(outcome.status, Status::Failed, "{what}");
         }
     }
@@ -330,11 +349,18 @@ mod tests {
             ("no players", false, full(), vec![None]),
             ("no server", false, dead, clients(2.0, 60.0, 9.0)),
         ] {
-            let outcome = judge(combo(), idle, &[room], &players);
+            let outcome = judge(combo(), idle, 60, &[room], &players);
             assert_eq!(outcome.status, Status::Failed, "{what}");
             assert!(outcome.rooms.is_empty(), "{what}");
         }
-        let idle = judge(combo(), true, &[full()], &clients(2.0, 60.0, 0.0));
+        let idle = judge(combo(), true, 60, &[full()], &clients(2.0, 60.0, 0.0));
         assert_eq!(idle.status, Status::Ok);
+    }
+
+    #[test]
+    fn a_client_that_did_not_hold_its_frame_rate_fails() {
+        let late = server(2.0, 3.0, 40.0);
+        let outcome = judge(combo(), false, 144, &[late], &clients(2.0, 60.0, 9.0));
+        assert_eq!(outcome.status, Status::Failed);
     }
 }
