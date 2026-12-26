@@ -428,10 +428,12 @@
   color: var(--ink-muted);
 }
 
-/* Waiting for a key: cannot be pressed, but is what the player acts on. */
+/* Waiting for a key: cannot be pressed, but is the prompt to read. */
 .btn.waiting:disabled,
 .btn.waiting:disabled:hover {
   border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .icon-btn:disabled,

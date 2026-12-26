@@ -429,13 +429,18 @@ fn spawn_config_editor(
                     spawn_config_list(combo, store, offset, fonts);
                 }
             });
+            let load = if ui.picking_file {
+                ControlState::Busy("CHOOSING FILE...".into())
+            } else {
+                ControlState::Ready
+            };
             action_btn(
                 bar,
                 Icon::FolderOpen,
                 "LOAD",
                 "btn",
                 UiAction::LoadHostFile,
-                ControlState::Ready,
+                load,
                 fonts,
             );
             bar.spawn((

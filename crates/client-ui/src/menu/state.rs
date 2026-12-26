@@ -161,6 +161,8 @@ pub struct MenuUiState {
     /// come and go.
     pub(super) selected_room: Option<String>,
     pub(super) host_mode: HostMode,
+    /// `Load`'s file picker is open.
+    pub(super) picking_file: bool,
     /// The HOST tab's preset / saved config list is open.
     pub(super) host_dropdown: bool,
     pub(super) online: OnlineDraft,
@@ -373,6 +375,7 @@ pub(super) fn state_hash(
     ui.selected_room.hash(&mut h);
     ui.host_mode.hash(&mut h);
     ui.host_dropdown.hash(&mut h);
+    ui.picking_file.hash(&mut h);
     ui.online.private.hash(&mut h);
     ui.online.show_password.hash(&mut h);
     ui.active_slider

@@ -303,13 +303,44 @@ pub fn add_look_preview(app: &mut App) {
     app.init_resource::<PreviewParams>();
     // The camera follows the slot in `PostUpdate`, once the menu has measured
     // it after this frame's UI layout: it never sits where the slot was.
-    app.add_systems(PostUpdate, look_preview_scene.in_set(LookPreviewSet));
-    app.add_systems(Update, dress_look_preview);
+    app.add_systems(
+        PostUpdate,
+        look_preview_scene
+            .in_set(LookPreviewSet)
+            .run_if(preview_wanted),
+    );
+    app.add_systems(
+        Update,
+        dress_look_preview.run_if(any_with_component::<LookPreview>),
+    );
+}
+
+/// The preview has a window to fill, or something left to despawn.
+fn preview_wanted(
+    viewport: Res<LookPreviewViewport>,
+    preview: Query<(), With<LookPreview>>,
+) -> bool {
+    viewport.0.is_some() || !preview.is_empty()
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+
+    #[test]
+    fn the_preview_runs_only_with_a_window_or_something_to_despawn() {
+        let mut world = World::new();
+        world.init_resource::<LookPreviewViewport>();
+        let wanted = |world: &mut World| world.run_system_once(preview_wanted).expect("runs");
+        assert!(!wanted(&mut world));
+        world.resource_mut::<LookPreviewViewport>().0 = Some((UVec2::ZERO, UVec2::ONE));
+        assert!(wanted(&mut world));
+        world.resource_mut::<LookPreviewViewport>().0 = None;
+        world.spawn(LookPreview);
+        assert!(wanted(&mut world), "the leftovers are despawned");
+    }
 
     #[test]
     fn the_bike_is_in_frame_in_any_slot_and_is_its_main_subject() {

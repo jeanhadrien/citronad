@@ -190,12 +190,14 @@ fn close_menu(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rebuild_menu_ui(
     mut commands: Commands,
     menu: Res<MenuState>,
     mut ui: ResMut<MenuUiState>,
     mut ctx: Ctx,
     fields: FieldFocus,
+    import: Res<host_import::HostImport>,
     fonts: Option<Res<UiFonts>>,
     layers: Query<Entity, With<MenuLayer>>,
 ) {
@@ -219,6 +221,7 @@ fn rebuild_menu_ui(
     if ctx.replay_downloads.take_list_refresh() && menu.screen == MenuScreen::History {
         replays::refresh(&mut ui, ctx.replays.as_deref());
     }
+    ui.picking_file = import.busy();
     let hash = state_hash(&menu, &ui, &ctx, &rooms);
     if !ui.dirty && ui.last_hash == Some(hash) {
         return;
@@ -436,12 +439,10 @@ mod tests {
         })
         .init_resource::<MenuUiState>()
         .init_resource::<host_import::HostImport>()
+        .init_resource::<HostConfigStore>()
         .add_message::<AlertResolved>()
-        .add_message::<HostCommand>()
-        .add_systems(
-            Update,
-            host::resolve_host_stop.run_if(on_message::<AlertResolved>),
-        );
+        .add_message::<HostCommand>();
+        add_menu_systems(&mut app);
         let mut stops = |choice: Option<usize>| {
             app.world_mut().write_message(AlertResolved {
                 tag: Some(actions::STOP_ALERT),
