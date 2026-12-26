@@ -21,6 +21,11 @@ use super::state::{Ctx, HostMode, MenuUiState, Scroll, SettingsTab, UiAction, ca
 use crate::notice::{Alert, AlertButton, NoticeLevel, Notices};
 use crate::overlay::tutorial::TutorialState;
 
+/// Tag of the alert that asks before the hosted server stops.
+pub(super) const STOP_ALERT: &str = "host-stop";
+/// `STOP_ALERT`'s button that stops it.
+pub(super) const STOP_CHOICE: usize = 0;
+
 /// Tag of the alert that asks before unsaved host TOML is replaced.
 pub(super) const DISCARD_ALERT: &str = "host-discard";
 /// `DISCARD_ALERT`'s button that discards the changes.
@@ -189,9 +194,7 @@ pub(super) fn apply_action(
                 Err(err) => ctx.host_store.validation_error = Some(err),
             }
         }
-        UiAction::HostStop => {
-            ctx.host_cmd.write(HostCommand::Stop);
-        }
+        UiAction::AskHostStop => ask_host_stop(ctx.notices.as_deref_mut()),
         UiAction::JoinMine(port) => {
             if idle {
                 menu.screen = MenuScreen::Main;
@@ -305,6 +308,23 @@ pub(super) fn request_replace(
         NoticeLevel::Warning,
         "Discard unsaved changes?",
         "The room config has unsaved changes. They will be lost.",
+        buttons,
+    ));
+}
+
+/// Stopping the hosted server is always confirmed (the answer comes back as
+/// an `AlertResolved`).
+fn ask_host_stop(notices: Option<&mut Notices>) {
+    let Some(notices) = notices else {
+        return;
+    };
+    let mut buttons = vec![AlertButton::secondary("Cancel")];
+    buttons.insert(STOP_CHOICE, AlertButton::danger("Stop server"));
+    notices.push_alert(Alert::choice(
+        STOP_ALERT,
+        NoticeLevel::Warning,
+        "Stop the server?",
+        "Everyone connected to it will be disconnected.",
         buttons,
     ));
 }

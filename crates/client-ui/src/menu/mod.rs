@@ -89,8 +89,7 @@ fn add_menu_systems(app: &mut App) {
                 input::reset_editing_on_transitions,
                 input::blur_fields_under_alert,
                 input::menu_keyboard_and_clicks,
-                (host::resolve_host_discard, host_import::poll_import_dialog),
-                replays::resolve_delete,
+                host_import::poll_import_dialog,
                 input::drag_sliders,
                 input::scroll_menu,
                 fields::push_fields,
@@ -102,6 +101,19 @@ fn add_menu_systems(app: &mut App) {
             close_menu.run_if(menu_left_open),
         )
             .chain(),
+    );
+    // An alert outlives the menu (a game can close it under one): its answer
+    // is taken whenever it comes.
+    app.add_systems(
+        Update,
+        (
+            host::resolve_host_discard,
+            host::resolve_host_stop,
+            replays::resolve_delete,
+        )
+            .after(input::menu_keyboard_and_clicks)
+            .before(rebuild_menu_ui)
+            .run_if(on_message::<AlertResolved>),
     );
     app.add_systems(
         Update,
@@ -389,6 +401,7 @@ mod tests {
         .init_resource::<RebindState>()
         .init_resource::<bevy::input_focus::InputFocus>()
         .insert_resource(LookPreviewViewport(Some((UVec2::ZERO, UVec2::ONE))));
+        app.add_message::<AlertResolved>();
         add_menu_systems(&mut app);
         let layer = app
             .world_mut()
@@ -405,5 +418,37 @@ mod tests {
         app.world_mut().resource_mut::<LookPreviewViewport>().0 = rect;
         app.update();
         assert_eq!(app.world().resource::<LookPreviewViewport>().0, rect);
+    }
+
+    #[test]
+    fn the_server_stops_only_once_confirmed_even_with_the_menu_closed() {
+        let mut app = App::new();
+        app.insert_resource(MenuState {
+            open: false,
+            ..default()
+        })
+        .init_resource::<MenuUiState>()
+        .init_resource::<host_import::HostImport>()
+        .add_message::<AlertResolved>()
+        .add_message::<HostCommand>()
+        .add_systems(
+            Update,
+            host::resolve_host_stop.run_if(on_message::<AlertResolved>),
+        );
+        let mut stops = |choice: Option<usize>| {
+            app.world_mut().write_message(AlertResolved {
+                tag: Some(actions::STOP_ALERT),
+                choice,
+            });
+            app.update();
+            app.world_mut()
+                .resource_mut::<Messages<HostCommand>>()
+                .drain()
+                .count()
+        };
+        // Cancel is the button that is not the stop one, `None` is Escape.
+        assert_eq!(stops(None), 0);
+        assert_eq!(stops(Some(actions::STOP_CHOICE + 1)), 0);
+        assert_eq!(stops(Some(actions::STOP_CHOICE)), 1);
     }
 }

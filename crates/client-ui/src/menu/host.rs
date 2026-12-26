@@ -6,11 +6,11 @@ use bevy::ecs::message::MessageReader;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
-use client_core::play::{HostAction, HostView};
+use client_core::play::{HostAction, HostCommand, HostView};
 use game::practice::PRESETS as MODES;
 
 use super::action_btn;
-use super::actions::{DISCARD_ALERT, DISCARD_CHOICE};
+use super::actions::{DISCARD_ALERT, DISCARD_CHOICE, STOP_ALERT, STOP_CHOICE};
 use super::fields::{TextField, spawn_text_field};
 use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection, sanitize_slug};
 use super::state::{
@@ -55,6 +55,18 @@ pub(super) fn resolve_host_discard(
         if answer.tag == Some(DISCARD_ALERT) {
             store.resolve_pending(answer.choice == Some(DISCARD_CHOICE));
             ui.dirty = true;
+        }
+    }
+}
+
+/// The player's answer to the "stop the server?" alert.
+pub(super) fn resolve_host_stop(
+    mut resolved: MessageReader<AlertResolved>,
+    mut host: MessageWriter<HostCommand>,
+) {
+    for answer in resolved.read() {
+        if answer.tag == Some(STOP_ALERT) && answer.choice == Some(STOP_CHOICE) {
+            host.write(HostCommand::Stop);
         }
     }
 }
@@ -244,7 +256,7 @@ fn spawn_self_host(
                     Icon::Square,
                     "STOP SERVER",
                     "btn btn-danger",
-                    UiAction::HostStop,
+                    UiAction::AskHostStop,
                     ControlState::Ready,
                 ),
                 None => (

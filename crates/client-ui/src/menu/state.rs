@@ -223,7 +223,7 @@ pub(super) enum UiAction {
     SelectHostEntry(HostSelection),
     LoadHostFile,
     HostStart,
-    HostStop,
+    AskHostStop,
     JoinMine(u16),
     SaveHostCopy,
     DeleteHostSaved(String),
