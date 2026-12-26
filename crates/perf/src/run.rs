@@ -471,6 +471,10 @@ pub fn session(ctx: &Ctx<'_>, n: u32, frame: bool) -> Result<Repeat, String> {
             .arg(arg(&server_bmf))
             .arg("--bmf")
             .arg(arg(&humans_bmf));
+        // Their bot brains are built for this rate.
+        if let Some(hz) = ctx.inputs.tick_hz {
+            cmd.args(["--tick-hz", &hz.to_string()]);
+        }
         if let Some(roster) = &ctx.inputs.humans {
             cmd.arg("--roster").arg(arg(roster));
         }

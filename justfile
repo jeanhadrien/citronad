@@ -215,6 +215,11 @@ lab *args:
 perf bench *args:
     cargo run -q -p citronad-perf -- run {{ bench }} {{ args }}
 
+# CPU of full rooms: `just capacity [run [PLAN] [--server HOST:PORT]]`, or `serve --server-bin PATH` on the server machine
+[group('tools')]
+capacity *args="run":
+    cargo run -q -p citronad-perf -- capacity {{ args }}
+
 # One profiled run, captures in target/perf/<run>/: `just profile ffa --only server --with samply|tracy`
 [group('tools')]
 profile bench *args:

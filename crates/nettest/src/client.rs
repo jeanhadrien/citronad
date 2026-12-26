@@ -178,7 +178,11 @@ impl TestClient {
 
     /// Start the production connect flow, asking for `name`.
     pub fn connect_as(&mut self, port: u16, name: &'static str) {
-        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        self.connect_to(std::net::SocketAddr::from(([127, 0, 0, 1], port)), name);
+    }
+
+    /// [`TestClient::connect_as`] towards a server anywhere.
+    pub fn connect_to(&mut self, address: std::net::SocketAddr, name: &'static str) {
         self.app
             .world_mut()
             .run_system_once(

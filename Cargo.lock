@@ -3262,6 +3262,7 @@ dependencies = [
  "citronad-scene",
  "citronad-shared",
  "citronad-telemetry",
+ "cpu-time",
  "ctrlc",
  "ed25519-dalek",
  "lightyear",
@@ -3278,6 +3279,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3669,6 +3671,16 @@ dependencies = [
  "web-sys",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "cpu-time"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9e393a7668fe1fad3075085b86c781883000b4ede868f43627b34a87c8b7ded"
+dependencies = [
+ "libc",
+ "winapi",
 ]
 
 [[package]]

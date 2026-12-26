@@ -791,8 +791,8 @@ simulated humans (`[humans]`: `count`, `behaviour = "idle"` or
 | Target | What runs | Numbers (BMF) |
 |---|---|---|
 | `lab` | `lab match`: the match offline, the humans played by stand-ins of their build, the bots on the server's path, one thread | `bots/tick/*` (the whole `drive_with` of a tick), `sim/tick/*` (`simulate_riders`); the decision hash goes to the manifest |
-| `server` | the release server in bench mode (`BENCH_MATCHES`, `BENCH_BMF`, `BOT_VALVE=off`, `BOT_THREADS`) and the `humans` process (`crates/nettest`) | `update/*` (a main-loop iteration that ran a tick: receive, ticks, bots, replication, send), `tick/*`, `bots/tick/*`, `busy` (% of the wall time spent in iterations), `rounds` |
-| `client-net` | the same session's headless humans | `frame/*` (each client's `app.update()`), `rollbacks`, `replayed_ticks` |
+| `server` | the release server in bench mode (`BENCH_MATCHES`, `BENCH_BMF`, `BOT_VALVE=off`, `BOT_THREADS`) and the `humans` process (`crates/nettest`) | `update/*` (a main-loop iteration that ran a tick: receive, ticks, bots, replication, send), `tick/*`, `bots/tick/*`, `busy` (% of the wall time spent in iterations), `cpu` (cores used by the whole process), `late/*` (how late iterations start), `late/dropped`, `ticks/rate`, `humans`, `bots`, `window`, `rounds` |
+| `client-net` | the same session's headless humans | `frame/*` (each client's `app.update()`), `rollbacks`, `replayed_ticks`, `joined`, `turns`, `tick_hz/*` |
 | `client-frame` | the real client as one of the humans, windowed, vsync off, with its sounds | `frame/<view>/*` and `hitches/<view>`: every frame from launch to exit (the whole match, joining included), for `all` and per view (`menu`, `connecting`, `match_over`, `between`, `riding`, `spectating`; a view with no frames is absent). A hitch is a frame over the overlay's threshold (25 ms) |
 
 Latencies are nanoseconds (`*/mean`, `/p99`, `/p999`, `/max`), measured
@@ -836,6 +836,56 @@ match in real time) is how many times each target plays.
   and the clients run on the wall clock over real UDP (a wider spread, fewer
   repeats). Server, humans and client share the machine: keep z and the
   machine fixed.
+
+## Capacity
+
+`perf capacity` answers "how much CPU does a full room cost, and how many does
+this machine hold?". A sweep file (`crates/perf/capacity/*.toml`) lists modes
+(room presets of `crates/scene/rooms/`), tick rates, humans, bots and rooms run
+at once (one server process each). Every combination is measured for `secs`
+seconds of played rounds.
+
+The simulated players run at `fps` frames per second (60 by default), spread
+over the frame. A client sends a packet every frame, so the server's cost rises
+with its players' frame rate: size for the rate real players use.
+
+```
+just capacity                      # the default sweep, all on this machine
+just capacity run my-sweep.toml
+```
+
+On two machines, build `perf` and `citronad-server` for the server's OS from
+the same commit as the players' side and copy both over; nothing else is
+needed there.
+
+```
+# server machine
+./perf capacity serve --server-bin ./citronad-server
+# players' machine (repo)
+just capacity run default --server SERVER_IP:7100
+```
+
+Open to the players' machine only: TCP 7100 (control, unauthenticated: it
+starts the server with the config it is sent) and UDP from 5600, two ports per
+room.
+
+`target/perf/<date>-capacity/` gets `table.md`, `results.json` and the
+players' logs; the rooms' logs stay on the server machine (`capacity-rooms/`,
+or `rooms/` here when local).
+
+- `cores/room`: CPU time of the server process over wall time, all threads.
+- `late`: how long after its deadline a tick started.
+- `kept up`: no tick dropped, late p99 under one tick, the tick rate held.
+- `FAILED`: a player missing or gone, a wrong bot count, a client at another
+  rate or below its frame rate, no turn sent, or a server that exited. No figures. Slow clients of a
+  server that did not keep up are not a failure: they follow its clock.
+
+The rooms run without a lobby or ranked reporting, so their cost is not
+counted, and replays are recorded but uploaded nowhere. On one machine the
+simulated players share the CPU with the server: only two machines size a VM.
+
+Shared-core VMs (such as e2-small) burst above their sustained CPU, so a short
+sweep overstates their capacity. Size them with a long run (a large `secs`).
 
 ## Profiling
 

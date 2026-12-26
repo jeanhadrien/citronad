@@ -5,7 +5,8 @@ Root rules: `../../AGENTS.md`. Usage: `docs/guides/dev.md` § Benchmarks and § 
 ## Purpose
 
 Answer "did it get slower?" (fixed workloads, the same way every time, results
-on Bencher per commit) and "why is it slow?" (one run under samply or Tracy).
+on Bencher per commit), "why is it slow?" (one run under samply or Tracy) and
+"how many full rooms does a machine hold?" (`capacity`).
 The `cargo xtask` pattern: a binary `perf` that builds the programs, runs them
 as child processes on a bench file's workload, collects their numbers and
 uploads them. `just perf <bench>` and `just profile <bench>` only call it.
@@ -21,6 +22,10 @@ uploads them. `just perf <bench>` and `just profile <bench>` only call it.
   for a fixed length and write its numbers as BMF (`lab match --bmf`, the
   server's `BENCH_MATCHES` / `BENCH_BMF`, `nettest`'s `humans --bmf`).
 - A run never fails on performance; it fails when a program does.
+- `capacity`: a combination that did not happen as asked (players, bots, tick
+  rate) is failed and shows no figures; a slow one is "behind", not failed.
+  `serve` must work without the repo or a toolchain: everything it needs comes
+  over the control connection, except the server binary.
 - Builds are one package at a time (`cargo build -p X --bin Y`): building the
   server with `nettest` or `client` would turn on the client's Bevy features.
   `perf run` builds `release` without `bots/profiling`; `perf profile` adds
@@ -59,10 +64,14 @@ uploads them. `just perf <bench>` and `just profile <bench>` only call it.
 - `bencher.rs` — the fold (median, min and max as bounds), name prefixes,
   `bencher run --adapter json --file` with a t-test threshold on `latency`.
 - `benches/` — bench files (`ffa.toml`).
+- `capacity/` — `perf capacity run|serve`: `plan.rs` (sweep files in
+  `../capacity/`, the files of a combination), `serve.rs` (the server
+  machine's half and the control protocol), `report.rs` (verdicts, table),
+  `mod.rs` (the players' half).
 
 ## Tests
 
 - `cargo nextest run -p citronad-perf` — bench parsing, `--set`, labels,
-  build lookup, the fold, dates.
+  build lookup, the fold, dates, sweep plans, capacity verdicts.
 - End to end: `just perf ffa --only lab --no-upload` (seconds), `--only
   server,client-net --set server.repeat=1` (one match in real time).

@@ -46,7 +46,7 @@ one for the area you work in.
 - `crates/lab/` — headless deterministic runner: scenarios, goldens, bot measurement. How an agent "plays" the game.
 - `crates/nettest/` — real server and clients over loopback UDP: the end-to-end netcode tests.
 - `crates/telemetry/` — OTLP export and privacy scrub. A leaf crate.
-- `crates/perf/` — benchmark and profiling driver; runs the programs as child processes.
+- `crates/perf/` — benchmark, profiling and server capacity driver; runs the programs as child processes.
 - `server-manager/` — lobby service: rooms, accounts, tickets, Elo.
 
 ## Architecture rules
