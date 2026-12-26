@@ -453,6 +453,12 @@
   border-color: var(--accent);
 }
 
+/* The player's own leaderboard row. */
+.row-item.mine {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .row-item.focused {
   background-color: var(--accent);
   border-color: var(--accent);

@@ -8,7 +8,7 @@ use super::action_btn;
 use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{ControlState, UiButton, spawn_box, spawn_card_header};
+use crate::widgets::{ControlState, UiButton, spawn_box, spawn_card_header, spawn_list_state};
 
 pub(super) fn spawn_rooms_tab(
     parent: &mut ChildSpawnerCommands,
@@ -18,7 +18,7 @@ pub(super) fn spawn_rooms_tab(
     rooms: &[BrowserRow],
     fonts: &UiFonts,
 ) {
-    let selected_idx = ui.selected_room.min(rooms.len().saturating_sub(1));
+    let selected = selected_row(ui.selected_room.as_deref(), rooms);
 
     spawn_box(parent, "stage-container", |row| {
         // Left: Room table
@@ -44,14 +44,15 @@ pub(super) fn spawn_rooms_tab(
                     refresh,
                     fonts,
                 );
-                if rooms.is_empty() {
-                    card.spawn((
-                        Text::new("No rooms found. Start a hosted server or refresh."),
-                        ClassList::new("muted"),
-                    ));
-                }
-                for (idx, r) in rooms.iter().enumerate() {
-                    let is_sel = idx == selected_idx;
+                spawn_list_state(
+                    card,
+                    !rooms.is_empty(),
+                    ctx.browser.status == FetchStatus::Loading,
+                    ctx.browser.error.as_deref(),
+                    "No rooms found. Start a hosted server or refresh.",
+                );
+                for r in rooms {
+                    let is_sel = selected.is_some_and(|s| s.room.id == r.room.id);
                     // The row stays clickable: it shows why (NAV-4).
                     let unjoinable = join_state(r, activity).0 != ControlState::Ready;
                     let cls = match (is_sel, unjoinable) {
@@ -64,7 +65,7 @@ pub(super) fn spawn_rooms_tab(
                         UiButton,
                         Node::default(),
                         ClassList::new(cls),
-                        MenuButtonAction(UiAction::SelectRoom(idx)),
+                        MenuButtonAction(UiAction::SelectRoom(r.room.id.clone())),
                     ))
                     .with_children(|item| {
                         let tag = if r.is_local {
@@ -91,7 +92,7 @@ pub(super) fn spawn_rooms_tab(
         spawn_box(row, "stage-column col-master", |col| {
             spawn_box(col, "card card-accent-top", |card| {
                 spawn_card_header(card, Icon::Search, "ROOM INSPECTOR", "", fonts);
-                let Some(r) = rooms.get(selected_idx) else {
+                let Some(r) = selected else {
                     card.spawn((
                         Text::new("Select a room to inspect details."),
                         ClassList::new("muted"),
@@ -146,6 +147,18 @@ pub(super) fn spawn_rooms_tab(
     });
 }
 
+fn selected_row<'a>(selected: Option<&str>, rooms: &'a [BrowserRow]) -> Option<&'a BrowserRow> {
+    rooms.iter().find(|r| Some(r.room.id.as_str()) == selected)
+}
+
+/// A room that left the list is no longer selected, so that the join button
+/// never points at another one.
+pub(super) fn drop_lost_selection(selected: &mut Option<String>, rooms: &[BrowserRow]) {
+    if selected_row(selected.as_deref(), rooms).is_none() {
+        *selected = None;
+    }
+}
+
 /// Whether the room can be joined now, and whether the reason it cannot is a
 /// fault of the room (being busy is not).
 fn join_state(r: &BrowserRow, activity: Activity) -> (ControlState, bool) {
@@ -161,5 +174,38 @@ fn join_state(r: &BrowserRow, activity: Activity) -> (ControlState, bool) {
             ControlState::ready_if(activity.idle(), "Not available while in a match or queue."),
             false,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use client_lobby::browser::RoomInfo;
+
+    use super::*;
+
+    fn row(id: &str) -> BrowserRow {
+        let room = serde_json::from_value::<RoomInfo>(serde_json::json!({
+            "id": id, "host": "127.0.0.1", "port": 5000,
+            "displayName": id, "playerCount": 0, "maxPlayers": 8,
+        }))
+        .expect("a room");
+        BrowserRow {
+            room,
+            endpoint: None,
+            problem: None,
+            is_local: false,
+        }
+    }
+
+    #[test]
+    fn the_selection_follows_its_room_and_is_dropped_with_it() {
+        let mut selected = Some("b".to_owned());
+        let reordered = [row("b"), row("a")];
+        drop_lost_selection(&mut selected, &reordered);
+        let picked = selected_row(selected.as_deref(), &reordered);
+        assert_eq!(picked.map(|r| r.room.id.as_str()), Some("b"));
+
+        drop_lost_selection(&mut selected, &[row("a")]);
+        assert_eq!(selected, None);
     }
 }

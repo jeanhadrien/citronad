@@ -118,7 +118,7 @@ pub(super) fn apply_action(
         }
         UiAction::SelectPracticeMode(idx) => ui.practice_mode = idx % MODES.len(),
         UiAction::RefreshRooms => ctx.browser.request_refresh(&ctx.config),
-        UiAction::SelectRoom(idx) => ui.selected_room = idx,
+        UiAction::SelectRoom(id) => ui.selected_room = Some(id),
         UiAction::ConnectRoom(endpoint) => {
             if idle {
                 menu.screen = MenuScreen::Main;

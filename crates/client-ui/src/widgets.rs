@@ -173,6 +173,28 @@ pub fn spawn_card_header(
     });
 }
 
+/// Say what a fetched list cannot show by its rows: it is loading, its last
+/// fetch failed (the rows of the one before stay), or it is empty. Never
+/// "empty" while loading or after a failure.
+pub fn spawn_list_state(
+    parent: &mut ChildSpawnerCommands,
+    has_rows: bool,
+    loading: bool,
+    error: Option<&str>,
+    empty: &str,
+) {
+    let (text, class) = match error {
+        _ if loading => match has_rows {
+            true => return,
+            false => ("Loading...", "muted"),
+        },
+        Some(error) => (error, "banner-error"),
+        None if has_rows => return,
+        None => (empty, "muted"),
+    };
+    parent.spawn((Text::new(text), ClassList::new(class)));
+}
+
 /// Spawn a selectable list row with a trailing check icon when active.
 pub fn spawn_selectable_row<A: Bundle>(
     parent: &mut ChildSpawnerCommands,

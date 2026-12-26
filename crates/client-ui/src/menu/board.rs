@@ -7,7 +7,7 @@ use super::action_btn;
 use super::state::{Ctx, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
-use crate::widgets::{ControlState, spawn_box, spawn_card_header};
+use crate::widgets::{ControlState, spawn_box, spawn_card_header, spawn_list_state};
 
 pub(super) fn spawn_board_tab(parent: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
     spawn_box(parent, "stage-container", |row| {
@@ -33,12 +33,21 @@ pub(super) fn spawn_board_tab(parent: &mut ChildSpawnerCommands, ctx: &Ctx, font
                     refresh,
                     fonts,
                 );
-                if let Some(err) = &ctx.standing.error {
-                    card.spawn((Text::new(err.clone()), ClassList::new("banner-error")));
-                }
-                for entry in ctx.standing.board.iter().take(15) {
+                let board = &ctx.standing.board;
+                spawn_list_state(
+                    card,
+                    !board.is_empty(),
+                    ctx.standing.loading(),
+                    ctx.standing.error.as_deref(),
+                    "No ranked riders yet.",
+                );
+                let own = ctx.standing.me.as_ref().map(|me| me.id.as_str());
+                for entry in board {
                     let bot = if entry.kind == "bot" { " (bot)" } else { "" };
-                    spawn_box(card, "row-item", |r| {
+                    // Ids, not names: names are not unique.
+                    let mine = own.is_some_and(|id| !id.is_empty() && id == entry.id);
+                    let class = if mine { "row-item mine" } else { "row-item" };
+                    spawn_box(card, class, |r| {
                         r.spawn(Text::new(format!(
                             "#{:<3} {}{bot}",
                             entry.rank, entry.display_name

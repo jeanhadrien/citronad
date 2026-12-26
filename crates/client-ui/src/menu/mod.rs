@@ -196,6 +196,9 @@ fn rebuild_menu_ui(
     } else {
         Vec::new()
     };
+    if menu.screen == MenuScreen::Rooms {
+        rooms::drop_lost_selection(&mut ui.selected_room, &rooms);
+    }
     if ctx.replay_downloads.take_list_refresh() && menu.screen == MenuScreen::History {
         replays::refresh(&mut ui, ctx.replays.as_deref());
     }

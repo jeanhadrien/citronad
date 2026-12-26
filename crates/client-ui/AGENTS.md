@@ -8,7 +8,7 @@ Native `bevy_ui` + `bevy_flair` client UI (desktop + `wasm32`) and egui dev over
   1. `OverlayLayer` — in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`, `replay`).
   2. `MenuLayer` — Arena Command menu (`menu/`: `mod`, `state`, `actions`, `input`, `fields`, `play`, `rooms`, `host`, `host_configs`, `host_import`, `board`, `player`, `settings`, `replays`).
   3. `NoticeLayer` — global blocking `Alert` modals and corner `Toast` stack (`notice.rs`).
-- Shared UI primitives live in `widgets.rs` (`spawn_box`, `spawn_icon`, `spawn_button`, `spawn_icon_button`, `spawn_text_button`, `spawn_card_header`, `spawn_selectable_row`, `spawn_toggle_row`, `spawn_slider_row`, `spawn_stepper_row`, `set_visible`, `ControlState`) alongside `icons.rs`.
+- Shared UI primitives live in `widgets.rs` (`spawn_box`, `spawn_icon`, `spawn_button`, `spawn_icon_button`, `spawn_text_button`, `spawn_card_header`, `spawn_selectable_row`, `spawn_toggle_row`, `spawn_slider_row`, `spawn_stepper_row`, `set_visible`, `ControlState`, `spawn_list_state`) alongside `icons.rs`.
 - Developer egui overlays live in `dev/` (`perf`, `debug_panel`, `netdebug`).
 - Overlay cameras above `order: 0` (`LookPreview` at `order: 2`, egui at `order: 3`) use `Msaa::Off` and `ClearColorConfig::Custom(Color::NONE)` so they render to a clean transparent offscreen target and alpha-blend over the swapchain without resolving MSAA over `bevy_ui`.
 

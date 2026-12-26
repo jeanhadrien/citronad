@@ -157,7 +157,9 @@ pub(super) struct OnlineDraft {
 pub struct MenuUiState {
     pub(super) settings_tab: SettingsTab,
     pub(super) practice_mode: usize,
-    pub(super) selected_room: usize,
+    /// The room picked on the SERVERS tab, by id: the list reorders and rows
+    /// come and go.
+    pub(super) selected_room: Option<String>,
     pub(super) host_mode: HostMode,
     /// The HOST tab's preset / saved config list is open.
     pub(super) host_dropdown: bool,
@@ -206,7 +208,7 @@ pub(super) enum UiAction {
     Practice,
     SelectPracticeMode(usize),
     RefreshRooms,
-    SelectRoom(usize),
+    SelectRoom(String),
     ConnectRoom(Endpoint),
     ConnectRanked(Endpoint, String),
     RefreshBoard,
@@ -439,6 +441,7 @@ pub(super) fn state_hash(
     }
     ctx.host_store.selected.hash(&mut h);
     (ctx.browser.status as u8).hash(&mut h);
+    ctx.browser.error.hash(&mut h);
     rooms.len().hash(&mut h);
     for r in rooms {
         let room = &r.room;
@@ -450,13 +453,13 @@ pub(super) fn state_hash(
     ctx.standing
         .me
         .as_ref()
-        .map(|me| (me.rating.to_bits(), me.rank, me.rated_events))
+        .map(|me| (&me.id, me.rating.to_bits(), me.rank, me.rated_events))
         .hash(&mut h);
     // Only where it shows: a fetch must not rebuild a screen under a name
     // being typed.
     if menu.screen == MenuScreen::Leaderboard {
         for entry in &ctx.standing.board {
-            (entry.rank, &entry.display_name, &entry.kind).hash(&mut h);
+            (entry.rank, &entry.id, &entry.display_name, &entry.kind).hash(&mut h);
             entry.rating.to_bits().hash(&mut h);
         }
         ctx.standing.loading().hash(&mut h);

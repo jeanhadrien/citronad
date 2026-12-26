@@ -364,6 +364,9 @@ pub fn poll_ranked_join(
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Me {
+    /// The rating id, as the leaderboard's rows carry it.
+    #[serde(default)]
+    pub id: String,
     pub rating: f64,
     pub rated_events: u32,
     /// Absent until the account is ranked (placement not finished).
@@ -384,6 +387,8 @@ impl Me {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardRow {
+    #[serde(default)]
+    pub id: String,
     pub rank: u32,
     pub display_name: String,
     pub rating: f64,
