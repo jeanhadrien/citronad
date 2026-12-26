@@ -71,11 +71,14 @@ pub(super) fn spawn_play_tab(
                     ),
                     ClassList::new("muted"),
                 ));
-                // Both entries always show; the one that cannot act
-                // now is dimmed (NAV-1, NAV-2, MAIN-21).
-                spawn_box(card, "btn-row", |actions| {
+                // One toggle (MAIN-6, MAIN-7): it plays, or cancels what is under way.
+                // A direct child of the card, so its width does not follow
+                // the label.
+                if activity.leave().is_some() {
+                    spawn_leave_btn(card, activity, fonts);
+                } else {
                     action_btn(
-                        actions,
+                        card,
                         Icon::Play,
                         "PLAY RANKED",
                         if idle {
@@ -87,8 +90,7 @@ pub(super) fn spawn_play_tab(
                         idle,
                         fonts,
                     );
-                    spawn_leave_btn(actions, activity, fonts);
-                });
+                }
                 if !ctx.session.status.is_empty() && ctx.session.status != IDLE_STATUS {
                     card.spawn((
                         Text::new(ctx.session.status.clone()),
@@ -147,29 +149,26 @@ pub(super) fn spawn_play_tab(
     });
 }
 
-/// The one leave entry (MAIN-7): always shown, dimmed while there is nothing
-/// to leave (MAIN-21), named for what it leaves.
+/// The button that leaves the game on screen, or cancels the
+/// connection or the queue (MAIN-7), named for what it leaves. Nothing shows
+/// while there is nothing to leave.
 fn spawn_leave_btn(parent: &mut ChildSpawnerCommands, activity: Activity, fonts: &UiFonts) {
-    let action = activity.leave();
-    let label = match action {
-        Some(UiAction::LeaveQueue) => "LEAVE QUEUE",
-        Some(UiAction::CancelConnect) => "CANCEL CONNECTION",
-        Some(UiAction::LeaveLocal) if activity.replay => "CLOSE REPLAY",
-        Some(UiAction::LeaveLocal | UiAction::Disconnect) => "LEAVE MATCH",
-        _ => "LEAVE",
+    let Some(action) = activity.leave() else {
+        return;
     };
-    let enabled = action.is_some();
+    let label = match action {
+        UiAction::LeaveQueue => "CANCEL QUEUE",
+        UiAction::CancelConnect => "CANCEL CONNECTION",
+        UiAction::LeaveLocal if activity.replay => "CLOSE REPLAY",
+        _ => "LEAVE MATCH",
+    };
     action_btn(
         parent,
         Icon::X,
         label,
-        if enabled {
-            "btn btn-danger"
-        } else {
-            "btn disabled"
-        },
-        action.unwrap_or(UiAction::None),
-        enabled,
+        "btn btn-danger",
+        action,
+        true,
         fonts,
     );
 }
