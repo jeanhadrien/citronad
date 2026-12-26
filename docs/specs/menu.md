@@ -182,7 +182,8 @@ server browser and leaderboard screens.
   the queue if the app is in it, else it plays a ranked match in a room picked
   for the player. Its label MUST name what it does now.
 - **MAIN-7** While a game is on screen, the main screen MUST offer an entry
-  that leaves the game.
+  that leaves the game. While a local game is on screen and the app is in the
+  queue, it MUST also offer an entry that leaves the queue.
 - **MAIN-10** The main screen MUST offer an entry to open the server browser.
 - **MAIN-11** The main screen MUST offer an entry to open the leaderboard.
 - **MAIN-12** The main screen MUST offer an entry to start the tutorial.
