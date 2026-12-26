@@ -87,16 +87,21 @@ pub(super) fn reset_editing_on_transitions(
         fields.blur();
         ui.host_dropdown = false;
         ui.active_slider = None;
-        if rebind.capturing.is_some() {
-            rebind.capturing = None;
-            rebind.error = None;
-        }
+        end_capture(&mut rebind);
         if ui.seen.is_some_and(|(_, screen, _)| screen != now.1) {
             ui.scroll = [0.0; Scroll::COUNT];
         }
         ui.dirty = true;
     }
     ui.seen = Some(now);
+}
+
+/// Stop waiting for a key to bind, if it was.
+pub(super) fn end_capture(rebind: &mut ResMut<RebindState>) {
+    if rebind.capturing.is_some() {
+        rebind.capturing = None;
+        rebind.error = None;
+    }
 }
 
 /// Button actions queued by [`on_menu_button_press`] and drained in
@@ -147,10 +152,10 @@ pub(super) fn menu_keyboard_and_clicks(
     mut sounds: MessageWriter<UiSound>,
     time: Res<Time>,
 ) {
-    // Taken every frame, so a press ignored below (closed menu, alert, rebind
-    // capture, egui) never fires on a later frame.
+    // Taken every frame, so a press ignored below (alert, rebind capture,
+    // egui) never fires on a later frame.
     let click = pending_clicks.0.drain(..).next();
-    if !menu.open || ctx.notices.as_deref().is_some_and(Notices::has_alert) {
+    if ui.reopened || ctx.notices.as_deref().is_some_and(Notices::has_alert) {
         key_events.clear();
         return;
     }
@@ -253,7 +258,6 @@ pub(super) fn menu_keyboard_and_clicks(
 /// drag uninterrupted even as the menu tree rebuilds beneath the cursor.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drag_sliders(
-    menu: Res<MenuState>,
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     egui: Option<Res<EguiWantsInput>>,
@@ -264,8 +268,7 @@ pub(super) fn drag_sliders(
     mut sounds: MessageWriter<UiSound>,
     sliders: Query<(&MenuSlider, &ComputedNode, &UiGlobalTransform)>,
 ) {
-    if !menu.open
-        || egui.is_some_and(|e| e.wants_pointer_input())
+    if egui.is_some_and(|e| e.wants_pointer_input())
         || notices.as_deref().is_some_and(Notices::has_alert)
         || !mouse.pressed(MouseButton::Left)
     {
@@ -329,7 +332,6 @@ pub(super) fn drag_sliders(
 /// innermost [`Scroll`] area under it, within its content.
 #[allow(clippy::type_complexity)]
 pub(super) fn scroll_menu(
-    menu: Res<MenuState>,
     mut wheel: MessageReader<MouseWheel>,
     windows: Query<&Window, With<PrimaryWindow>>,
     egui: Option<Res<EguiWantsInput>>,
@@ -354,7 +356,7 @@ pub(super) fn scroll_menu(
             MouseScrollUnit::Pixel => ev.y,
         })
         .sum();
-    if lines == 0.0 || !menu.open || egui.is_some_and(|e| e.wants_pointer_input()) {
+    if lines == 0.0 || ui.reopened || egui.is_some_and(|e| e.wants_pointer_input()) {
         return;
     }
     let Some(cursor) = windows
@@ -400,13 +402,12 @@ pub(super) fn scroll_menu(
 /// [`LookPreviewViewport`] so `client-render::preview` renders the 3D rider
 /// cleanly inside the transparent UI slot.
 pub(super) fn sync_look_preview_viewport(
-    menu: Res<MenuState>,
     slots: Query<(&ComputedNode, &UiGlobalTransform), With<LookPreviewSlot>>,
     areas: Query<(&Scroll, &ComputedNode, &UiGlobalTransform)>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut viewport: ResMut<LookPreviewViewport>,
 ) {
-    let Some((computed, transform)) = menu.open.then(|| slots.iter().next()).flatten() else {
+    let Some((computed, transform)) = slots.iter().next() else {
         if viewport.0.is_some() {
             viewport.0 = None;
         }

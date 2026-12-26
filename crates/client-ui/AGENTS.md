@@ -18,7 +18,11 @@ Native `bevy_ui` + `bevy_flair` client UI (desktop + `wasm32`) and egui dev over
 - Typed values stay out of `state_hash`: a rebuild would drop focus, caret and scroll. `fields::pull_fields` copies edits into state right after Bevy applies them; `fields::push_fields` shows state changed by code. Anything those values drive is updated in place (`host::update_host_indicators`, `player::update_tab_label`), not by a rebuild.
 - "Editing" means a `TextField` has `InputFocus` (`fields::FieldFocus`). Q/E tab switching and other menu keys skip while one has it; Escape and Enter (one line) end the edit; menu/screen transitions and alerts blur it. Escape ending an edit never navigates (`fields::on_field_escape` covers either system order).
 - Bevy has no password masking: `RoomPassword` shows `•` and maps edits back (`fields::unmask_edit`).
-- Gameplay cost: the field systems run only while the menu is open; there are no fields while it is closed.
+- There are no fields while the menu is closed.
+
+## A closed menu costs nothing
+
+Every per-frame menu system is gated on the menu being open (`menu::add_menu_systems`); only Escape (`menu_controls`) and cheap run conditions look at a closed menu. Whatever a system leaves behind (entities, viewport, edit, capture, drag, queued input) is undone once in `menu::close_menu`.
 
 ## Design system & UX rules
 

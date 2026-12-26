@@ -176,6 +176,9 @@ pub struct MenuUiState {
     pub(super) active_slider: Option<SliderTarget>,
     pub(super) last_hash: Option<u64>,
     pub(super) dirty: bool,
+    /// The menu closed since it was last built: the input still queued is
+    /// the game's, not the menu's.
+    pub(super) reopened: bool,
     /// Scroll offsets (UI units) of the [`Scroll`] areas, kept across rebuilds.
     pub(super) scroll: [f32; Scroll::COUNT],
     /// What the editing flags were last reset for: menu open, screen, game on

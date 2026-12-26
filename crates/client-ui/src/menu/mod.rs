@@ -31,8 +31,9 @@ use bevy::text::EditableTextSystems;
 use bevy::ui::UiSystems;
 use bevy::ui_widgets::TextInputPlugin;
 use bevy_flair::prelude::ClassList;
-use client_core::play::HostCommand;
+use client_core::play::{HostCommand, LookPreviewViewport};
 pub use client_core::play::{MenuScreen, MenuState, UiSound, add_menu_follow, begin_input_frame};
+use client_core::settings::RebindState;
 use client_lobby::browser;
 
 use crate::icons::Icon;
@@ -75,19 +76,30 @@ pub fn add_menu(app: &mut App) {
     add_menu_follow(app);
     app.add_systems(First, begin_input_frame);
     app.add_systems(Startup, host::load_saved_host_configs);
+    add_menu_systems(app);
+}
+
+/// The menu's per-frame systems. While the menu is closed none of them runs:
+/// only Escape ([`menu_controls`]) and the run conditions below look at it.
+fn add_menu_systems(app: &mut App) {
     app.add_systems(
         Update,
         (
-            input::reset_editing_on_transitions,
-            input::blur_fields_under_alert,
-            input::menu_keyboard_and_clicks,
-            (host::resolve_host_discard, host_import::poll_import_dialog).run_if(menu_open),
-            replays::resolve_delete.run_if(menu_open),
-            input::drag_sliders,
-            input::scroll_menu,
-            fields::push_fields.run_if(menu_open),
-            rebuild_menu_ui,
-            replays::reveal_selected.run_if(menu_open),
+            (
+                input::reset_editing_on_transitions,
+                input::blur_fields_under_alert,
+                input::menu_keyboard_and_clicks,
+                (host::resolve_host_discard, host_import::poll_import_dialog),
+                replays::resolve_delete,
+                input::drag_sliders,
+                input::scroll_menu,
+                fields::push_fields,
+                rebuild_menu_ui,
+                replays::reveal_selected,
+            )
+                .chain()
+                .run_if(menu_open),
+            close_menu.run_if(menu_left_open),
         )
             .chain(),
     );
@@ -95,6 +107,7 @@ pub fn add_menu(app: &mut App) {
         Update,
         host_import::open_import_dialog
             .after(input::menu_keyboard_and_clicks)
+            .run_if(menu_open)
             .run_if(|import: Res<host_import::HostImport>| import.busy()),
     );
     // Right after Bevy applies the fields' edits, before they are laid out.
@@ -116,12 +129,48 @@ pub fn add_menu(app: &mut App) {
         PostUpdate,
         input::sync_look_preview_viewport
             .after(bevy::ui::UiSystems::Layout)
-            .before(client_core::ui::LookPreviewSet),
+            .before(client_core::ui::LookPreviewSet)
+            .run_if(menu_open),
     );
 }
 
 fn menu_open(menu: Res<MenuState>) -> bool {
     menu.open
+}
+
+/// The menu closed and something of it is still there.
+fn menu_left_open(menu: Res<MenuState>, ui: Res<MenuUiState>) -> bool {
+    !menu.open && (ui.last_hash.is_some() || ui.seen.is_some_and(|(open, ..)| open))
+}
+
+/// Leave nothing behind: no UI, no preview viewport, no edit, capture, open
+/// list or drag in progress, no click waiting.
+fn close_menu(
+    mut commands: Commands,
+    mut ui: ResMut<MenuUiState>,
+    mut clicks: ResMut<input::PendingMenuClicks>,
+    mut rebind: ResMut<RebindState>,
+    mut fields: FieldFocus,
+    mut viewport: ResMut<LookPreviewViewport>,
+    layers: Query<Entity, With<MenuLayer>>,
+) {
+    for layer in &layers {
+        commands.entity(layer).despawn_children();
+    }
+    viewport.0 = None;
+    fields.blur();
+    input::end_capture(&mut rebind);
+    *clicks = default();
+    ui.host_dropdown = false;
+    ui.active_slider = None;
+    ui.replay_reveal = false;
+    ui.last_hash = None;
+    ui.dirty = false;
+    // Keys and wheel notches of the game are still queued when it reopens.
+    ui.reopened = true;
+    if let Some(seen) = &mut ui.seen {
+        seen.0 = false;
+    }
 }
 
 fn rebuild_menu_ui(
@@ -133,20 +182,13 @@ fn rebuild_menu_ui(
     fonts: Option<Res<UiFonts>>,
     layers: Query<Entity, With<MenuLayer>>,
 ) {
+    ui.reopened = false;
     let Ok(layer) = layers.single() else {
         return;
     };
     let Some(fonts) = fonts else {
         return;
     };
-
-    if !menu.open {
-        if ui.last_hash.take().is_some() || ui.dirty {
-            commands.entity(layer).despawn_children();
-            ui.dirty = false;
-        }
-        return;
-    }
 
     // Only merge room rows while the Servers tab is actually active.
     let rooms = if menu.screen == MenuScreen::Rooms {
@@ -326,4 +368,45 @@ fn action_btn(
         MenuButtonAction::new(action, enabled),
         fonts,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_menu_leaves_no_ui_and_runs_nothing() {
+        let mut app = App::new();
+        app.insert_resource(MenuState {
+            open: false,
+            ..default()
+        })
+        .insert_resource(MenuUiState {
+            // As the frame it closes leaves it: a tree built while open.
+            last_hash: Some(1),
+            seen: Some((true, MenuScreen::Main, true)),
+            ..default()
+        })
+        .init_resource::<input::PendingMenuClicks>()
+        .init_resource::<host_import::HostImport>()
+        .init_resource::<RebindState>()
+        .init_resource::<bevy::input_focus::InputFocus>()
+        .insert_resource(LookPreviewViewport(Some((UVec2::ZERO, UVec2::ONE))));
+        add_menu_systems(&mut app);
+        let layer = app
+            .world_mut()
+            .spawn((MenuLayer, children![Node::default()]))
+            .id();
+
+        app.update();
+        assert!(app.world().get::<Children>(layer).is_none());
+        assert_eq!(app.world().resource::<LookPreviewViewport>().0, None);
+
+        // None of the gated systems has what it needs here: one that ran would
+        // panic, and the viewport sync would clear the rect set below.
+        let rect = Some((UVec2::ZERO, UVec2::ONE));
+        app.world_mut().resource_mut::<LookPreviewViewport>().0 = rect;
+        app.update();
+        assert_eq!(app.world().resource::<LookPreviewViewport>().0, rect);
+    }
 }
