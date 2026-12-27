@@ -10,7 +10,7 @@ points are `just` tasks (`justfile` at the root; `just` lists them).
 |-------|-------|------------|
 | Game server | `cargo run -p citronad-server` (UDP 5000 desktop, UDP 5001 browser) | GCE VM `citronad-eu` (`deploy/gce/README.md`); a release leaves it running |
 | Lobby (server-manager) | `just lobby` (:3001) | `https://server-manager.citron.ad` (Cloud Run) |
-| Desktop client | `cargo run -p citronad-client` | Windows zip on each `client-v*` GitHub Release |
+| Desktop client | `just client` | Windows zip on each `client-v*` GitHub Release |
 | Web client | `just web`, then any static server on `web/dist` | `https://play.citron.ad` (GitHub Pages) |
 
 Two rules explain most surprises:
@@ -68,8 +68,8 @@ python -m http.server 8080 --directory web/dist
 Open in Chrome/Edge:
 `http://localhost:8080/?CITRONAD_AUTOCONNECT=127.0.0.1:5001&CITRONAD_CERT_DIGEST=<cert_hash>`
 
-The hash changes on every server restart. Desktop clients (scenario 1's
-`cargo run -p citronad-client`) can join the same server at the same time.
+The hash changes on every server restart. Desktop clients (`just client`)
+can join the same server at the same time.
 Build options and URL parameters: `web/README.md`.
 
 ### 3. Full local stack, lobby included
@@ -77,7 +77,7 @@ Build options and URL parameters: `web/README.md`.
 ```
 cd server-manager && bun run dev             # terminal 1
 cargo run -p citronad-server                # terminal 2, announces to localhost:3001 by default
-cargo run -p citronad-client                # terminal 3, Server browser lists the room
+just client                                 # terminal 3, Server browser lists the room
 ```
 
 For the web client, serve `web/dist` as in scenario 2 and open

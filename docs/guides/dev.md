@@ -15,9 +15,9 @@ Day-to-day development on Windows. Which commands to start for which setup
 
 - Run cargo from Windows, not from WSL on the same checkout: WSL's bridge
   writes inconsistent mtimes and cargo rebuilds everything.
-- The client's `dev` feature links Bevy as a DLL. Use it through `cargo run`
-  (which puts the DLLs on `PATH`), never with `--release` or for the web
-  build. Building with and without it keeps two builds of Bevy.
+- The client's `dev` feature links Bevy as a DLL. Use it through `just client`
+  or `just play`, which set the flags it needs to link on Windows and build in
+  `target/dyn`; never with `--release` or for the web build.
 - If a running game locks `target\debug\*.exe` ("Access is denied"),
   `cargo check`, `clippy` and library tests still work.
 - sccache (your own `~/.cargo/config.toml`; the repo sets none): use 0.20 or
