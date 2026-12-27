@@ -960,12 +960,26 @@
   gap: 12px;
 }
 
-.settings-footer {
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
+.btn-ghost {
   display: flex;
   flex-direction: row;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  font-family: "JetBrains Mono Bold";
+  font-size: 12px;
+  transition: background-color 0.1s, border-color 0.1s, color 0.1s;
+
+  &:hover {
+    color: var(--accent);
+    background-color: var(--surface-elevated);
+    border-color: var(--border-subtle);
+  }
 }
 
 .scroll-pane {

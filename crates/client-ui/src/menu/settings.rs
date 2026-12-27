@@ -19,9 +19,11 @@ use super::state::{
 };
 use crate::icons::Icon;
 use crate::shell::UiFonts;
+use crate::tooltip::Tooltip;
 use crate::widgets::{
-    ControlState, UiButton, spawn_box, spawn_card_header, spawn_icon_button, spawn_scroll_pane,
-    spawn_slider_row, spawn_stepper_row, spawn_text_button, spawn_toggle_row,
+    ControlState, UiButton, spawn_box, spawn_button, spawn_card_header, spawn_icon,
+    spawn_icon_button, spawn_scroll_pane, spawn_slider_row, spawn_stepper_row, spawn_text_button,
+    spawn_toggle_row,
 };
 
 /// Controls sections in display order: group, sidebar sub-link label, header
@@ -59,13 +61,7 @@ pub(super) fn spawn_settings_tab(
             spawn_nav_rail(card, ui, fonts);
 
             spawn_box(card, "settings-pane", |pane| {
-                spawn_card_header(
-                    pane,
-                    tab_icon(ui.settings_tab),
-                    ui.settings_tab.label(),
-                    "",
-                    fonts,
-                );
+                spawn_pane_header(pane, ui.settings_tab, fonts);
                 if ui.settings_tab == SettingsTab::Controls {
                     spawn_key_error(pane, ctx);
                 }
@@ -82,21 +78,40 @@ pub(super) fn spawn_settings_tab(
                         SettingsTab::Telemetry => spawn_telemetry_tab(body, ctx, fonts),
                     },
                 );
-
-                spawn_box(pane, "settings-footer", |foot| {
-                    action_btn(
-                        foot,
-                        Icon::RotateCcw,
-                        "RESET TAB TO DEFAULTS",
-                        "btn",
-                        UiAction::ResetSettingsTab,
-                        ControlState::Ready,
-                        fonts,
-                    );
-                });
             });
         });
     });
+}
+
+fn spawn_pane_header(parent: &mut ChildSpawnerCommands, tab: SettingsTab, fonts: &UiFonts) {
+    spawn_box(parent, "card-header", |hdr| {
+        spawn_box(hdr, "card-title", |title| {
+            spawn_icon(title, tab_icon(tab), "icon-sm text-accent", fonts);
+            title.spawn(Text::new(tab.label()));
+        });
+        spawn_button(
+            hdr,
+            Icon::RotateCcw,
+            "RESET",
+            "btn-ghost",
+            (
+                Tooltip(format!("Reset {} to defaults", tab_title(tab))),
+                MenuButtonAction(UiAction::ResetSettingsTab),
+                ControlState::Ready,
+            ),
+            fonts,
+        );
+    });
+}
+
+fn tab_title(tab: SettingsTab) -> &'static str {
+    match tab {
+        SettingsTab::General => "General",
+        SettingsTab::Controls => "Controls",
+        SettingsTab::Graphics => "Graphics",
+        SettingsTab::Audio => "Audio",
+        SettingsTab::Telemetry => "Telemetry",
+    }
 }
 
 fn spawn_nav_rail(card: &mut ChildSpawnerCommands, ui: &MenuUiState, fonts: &UiFonts) {
