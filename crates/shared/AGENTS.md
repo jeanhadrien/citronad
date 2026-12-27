@@ -6,9 +6,8 @@ what goes on the wire. Root rules: `../../AGENTS.md`. Normative specs:
 
 ## Boundaries
 
-- Depends on nobody in this workspace. It must not mention a runner (server,
-  client, lab), even in comments. Network-role words of the wire format
-  (`SimulationRole::Server`) are fine.
+- Depends on nobody in this workspace; keep it runner-agnostic (no coupling to
+  `server`, `client-*` or `lab`).
 - No rendering, no HTTP, no `rand`, no wall clock, no file or env access.
 - `match_rules.rs` is outside the sim and `PROTOCOL_ID`. `visibility.rs` (fog)
   is render-only and outside `PROTOCOL_ID`.
