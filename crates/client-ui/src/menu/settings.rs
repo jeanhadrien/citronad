@@ -1,7 +1,9 @@
-//! SETTINGS tab: General, Controls, On foot, Graphics (desktop), Audio and
-//! Telemetry sub-tabs + Reset.
+//! SETTINGS screen: single split card with a left navigation rail (General,
+//! Controls with collapsible section links, Graphics on desktop, Audio,
+//! Telemetry) and a scrollable right panel + Reset.
 
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use bevy_flair::prelude::ClassList;
 use client_core::settings::{
     FPS_CAPS, Fader, KeyAction, KeyGroup, MAX_KEYS_PER_ACTION, MAX_SENSITIVITY, MIN_SENSITIVITY,
@@ -13,14 +15,38 @@ use client_core::ui::InterfaceScale;
 use super::action_btn;
 use super::actions::{monitor_choice, monitor_choices};
 use super::state::{
-    Ctx, MenuButtonAction, MenuSlider, MenuUiState, SettingsTab, SliderTarget, UiAction,
+    Ctx, MenuButtonAction, MenuSlider, MenuUiState, Scroll, SettingsTab, SliderTarget, UiAction,
 };
 use crate::icons::Icon;
 use crate::shell::UiFonts;
 use crate::widgets::{
-    ControlState, spawn_box, spawn_card_header, spawn_icon_button, spawn_slider_row,
-    spawn_stepper_row, spawn_text_button, spawn_toggle_row,
+    ControlState, UiButton, spawn_box, spawn_card_header, spawn_icon_button, spawn_scroll_pane,
+    spawn_slider_row, spawn_stepper_row, spawn_text_button, spawn_toggle_row,
 };
+
+/// Controls sections in display order: group, sidebar sub-link label, header
+/// title, and optional muted hint.
+const CONTROLS_SECTIONS: [(KeyGroup, &str, &str, Option<&str>); 3] = [
+    (KeyGroup::Riding, "Riding", "RIDING", None),
+    (
+        KeyGroup::OnFoot,
+        "On foot",
+        "ON FOOT",
+        Some("May share keys with Riding · Mouse buttons allowed"),
+    ),
+    (KeyGroup::General, "General", "GENERAL", None),
+];
+
+/// Scroll-spy threshold (UI px below the viewport top edge).
+const SCROLL_SPY_MARGIN: f32 = 24.0;
+
+/// Marker on each section header inside the Controls scroll pane.
+#[derive(Component, Clone, Copy)]
+pub(super) struct ControlsSection(pub KeyGroup);
+
+/// Marker on each indented sub-link under Controls in the left sidebar.
+#[derive(Component, Clone, Copy)]
+pub(super) struct ControlsNavItem(pub KeyGroup);
 
 pub(super) fn spawn_settings_tab(
     parent: &mut ChildSpawnerCommands,
@@ -28,65 +54,242 @@ pub(super) fn spawn_settings_tab(
     ctx: &Ctx,
     fonts: &UiFonts,
 ) {
-    spawn_box(parent, "stage-container", |row| {
-        spawn_box(row, "stage-column col-detail", |col| {
-            spawn_box(col, "card card-accent-top", |card| {
-                spawn_card_header(card, Icon::Settings, "SETTINGS", "", fonts);
-                spawn_box(card, "nav-tabs", |tabs| {
-                    for tab in SettingsTab::shown() {
-                        let active = ui.settings_tab == tab;
-                        spawn_text_button(
-                            tabs,
-                            tab.label(),
-                            if active { "nav-tab active" } else { "nav-tab" },
-                            MenuButtonAction(UiAction::SwitchSettingsTab(tab)),
-                        );
-                    }
-                });
+    spawn_box(parent, "settings-container", |wrap| {
+        spawn_box(wrap, "card card-accent-top settings-card", |card| {
+            spawn_nav_rail(card, ui, fonts);
 
-                match ui.settings_tab {
-                    SettingsTab::General => spawn_general_tab(card, ctx, fonts),
-                    SettingsTab::Controls => spawn_controls_tab(card, ctx, fonts),
-                    SettingsTab::OnFoot => spawn_on_foot_tab(card, ui, ctx, fonts),
-                    SettingsTab::Graphics => spawn_graphics_tab(card, ctx, fonts),
-                    SettingsTab::Audio => spawn_audio_tab(card, ui, ctx),
-                    SettingsTab::Telemetry => spawn_telemetry_tab(card, ctx, fonts),
-                }
-
-                action_btn(
-                    card,
-                    Icon::RotateCcw,
-                    "RESET TAB TO DEFAULTS",
-                    "btn",
-                    UiAction::ResetSettingsTab,
-                    ControlState::Ready,
+            spawn_box(card, "settings-pane", |pane| {
+                spawn_card_header(
+                    pane,
+                    tab_icon(ui.settings_tab),
+                    ui.settings_tab.label(),
+                    "",
                     fonts,
                 );
+                if ui.settings_tab == SettingsTab::Controls {
+                    spawn_key_error(pane, ctx);
+                }
+
+                spawn_scroll_pane(
+                    pane,
+                    ui.scroll[Scroll::SettingsBody as usize],
+                    Scroll::SettingsBody,
+                    |body| match ui.settings_tab {
+                        SettingsTab::General => spawn_general_tab(body, ctx, fonts),
+                        SettingsTab::Controls => spawn_controls_tab(body, ui, ctx, fonts),
+                        SettingsTab::Graphics => spawn_graphics_tab(body, ctx, fonts),
+                        SettingsTab::Audio => spawn_audio_tab(body, ui, ctx),
+                        SettingsTab::Telemetry => spawn_telemetry_tab(body, ctx, fonts),
+                    },
+                );
+
+                spawn_box(pane, "settings-footer", |foot| {
+                    action_btn(
+                        foot,
+                        Icon::RotateCcw,
+                        "RESET TAB TO DEFAULTS",
+                        "btn",
+                        UiAction::ResetSettingsTab,
+                        ControlState::Ready,
+                        fonts,
+                    );
+                });
             });
         });
     });
 }
 
-fn spawn_general_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
+fn spawn_nav_rail(card: &mut ChildSpawnerCommands, ui: &MenuUiState, fonts: &UiFonts) {
+    spawn_box(card, "settings-nav", |nav| {
+        spawn_card_header(nav, Icon::Settings, "SETTINGS", "", fonts);
+        spawn_box(nav, "settings-nav-list", |list| {
+            for tab in SettingsTab::shown() {
+                let active = ui.settings_tab == tab;
+                spawn_text_button(
+                    list,
+                    tab.label(),
+                    if active {
+                        "settings-nav-item active"
+                    } else {
+                        "settings-nav-item"
+                    },
+                    MenuButtonAction(UiAction::SwitchSettingsTab(tab)),
+                );
+                if tab == SettingsTab::Controls && active {
+                    spawn_controls_sub_nav(list);
+                }
+            }
+        });
+    });
+}
+
+fn spawn_controls_sub_nav(parent: &mut ChildSpawnerCommands) {
+    spawn_box(parent, "settings-sub-nav", |sub| {
+        for (idx, (group, label, _, _)) in CONTROLS_SECTIONS.iter().enumerate() {
+            let cls = if idx == 0 {
+                "settings-sub-item active"
+            } else {
+                "settings-sub-item"
+            };
+            sub.spawn((
+                UiButton,
+                Node::default(),
+                ClassList::new(cls),
+                ControlsNavItem(*group),
+                MenuButtonAction(UiAction::JumpControlsSection(*group)),
+            ))
+            .with_children(|item| {
+                item.spawn(Text::new(*label));
+            });
+        }
+    });
+}
+
+fn tab_icon(tab: SettingsTab) -> Icon {
+    match tab {
+        SettingsTab::General => Icon::Sliders,
+        SettingsTab::Controls => Icon::Keyboard,
+        SettingsTab::Graphics => Icon::Eye,
+        SettingsTab::Audio => Icon::VolumeOn,
+        SettingsTab::Telemetry => Icon::Radio,
+    }
+}
+
+/// Align the requested Controls section header to the top of the settings body.
+pub(super) fn jump_controls_section(
+    mut ui: ResMut<MenuUiState>,
+    sections: Query<(&ControlsSection, &ComputedNode, &UiGlobalTransform)>,
+    mut areas: Query<(
+        &Scroll,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &mut ScrollPosition,
+    )>,
+) {
+    let Some(target) = ui.controls_jump else {
+        return;
+    };
+    let Some((_, sec_node, sec_at)) = sections
+        .iter()
+        .find(|(sec, node, _)| sec.0 == target && node.size().y > 0.0)
+    else {
+        return;
+    };
+    for (area, area_node, area_at, mut pos) in &mut areas {
+        if *area != Scroll::SettingsBody || area_node.size().y <= 0.0 {
+            continue;
+        }
+        let scale = area_node.inverse_scale_factor();
+        let area_top = area_at.translation.y - area_node.size().y * 0.5;
+        let sec_top = sec_at.translation.y - sec_node.size().y * 0.5;
+        let max = ((area_node.content_size().y - area_node.size().y) * scale).max(0.0);
+        let next = (pos.y + (sec_top - area_top) * scale).clamp(0.0, max);
+        if pos.y != next {
+            pos.y = next;
+        }
+        ui.scroll[Scroll::SettingsBody as usize] = next;
+    }
+    ui.controls_jump = None;
+}
+
+/// Highlight the Controls sidebar sub-link matching the current scroll position
+/// in place (no menu rebuild while scrolling).
+pub(super) fn sync_controls_nav_highlight(
+    areas: Query<(&Scroll, &ComputedNode, &UiGlobalTransform, &ScrollPosition)>,
+    sections: Query<(&ControlsSection, &ComputedNode, &UiGlobalTransform)>,
+    mut nav_items: Query<(&ControlsNavItem, &mut ClassList)>,
+) {
+    if nav_items.is_empty() {
+        return;
+    }
+    let Some((_, area_node, area_at, pos)) = areas
+        .iter()
+        .find(|(area, node, ..)| **area == Scroll::SettingsBody && node.size().y > 0.0)
+    else {
+        return;
+    };
+    let scale = area_node.inverse_scale_factor();
+    let area_top = area_at.translation.y - area_node.size().y * 0.5;
+    let max = ((area_node.content_size().y - area_node.size().y) * scale).max(0.0);
+
+    let mut offsets = [None; 3];
+    for (sec, node, at) in &sections {
+        if node.size().y <= 0.0 {
+            return;
+        }
+        let sec_top = at.translation.y - node.size().y * 0.5;
+        if let Some(idx) = CONTROLS_SECTIONS.iter().position(|(g, ..)| *g == sec.0) {
+            offsets[idx] = Some((sec_top - area_top) * scale);
+        }
+    }
+    let Some([riding, on_foot, general]) = offsets
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .and_then(|v| <[f32; 3]>::try_from(v).ok())
+    else {
+        return;
+    };
+
+    let active = active_controls_section(
+        [
+            (KeyGroup::Riding, riding),
+            (KeyGroup::OnFoot, on_foot),
+            (KeyGroup::General, general),
+        ],
+        pos.y,
+        max,
+    );
+
+    for (item, mut classes) in &mut nav_items {
+        let want = item.0 == active;
+        if classes.contains("active") != want {
+            if want {
+                classes.add("active");
+            } else {
+                classes.remove("active");
+            }
+        }
+    }
+}
+
+/// Which Controls section is active given each header's top offset relative to
+/// the scroll viewport top (in UI units), current scroll position, and max
+/// scroll range.
+fn active_controls_section(
+    offsets: [(KeyGroup, f32); 3],
+    scroll_y: f32,
+    max_scroll: f32,
+) -> KeyGroup {
+    if max_scroll > 1.0 && scroll_y >= max_scroll - 2.0 {
+        return offsets[2].0;
+    }
+    offsets
+        .into_iter()
+        .rev()
+        .find(|(_, top)| *top <= SCROLL_SPY_MARGIN)
+        .map_or(offsets[0].0, |(group, _)| group)
+}
+
+fn spawn_general_tab(body: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
     let next_theme = if ctx.theme.id == ThemeId::Grid82 {
         ThemeId::Arcade
     } else {
         ThemeId::Grid82
     };
     spawn_menu_toggle(
-        card,
+        body,
         "Theme",
         ctx.theme.id.label(),
         UiAction::SetTheme(next_theme),
     );
     spawn_menu_toggle(
-        card,
+        body,
         "Camera Rotation",
         if ctx.camera.rotate { "ON" } else { "OFF" },
         UiAction::SetCameraRotation(!ctx.camera.rotate),
     );
     spawn_stepper_row(
-        card,
+        body,
         "Interface Scale",
         &ctx.interface.label(),
         step_button(
@@ -104,7 +307,7 @@ fn spawn_general_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts
         |key| format!("Perf Overlay ({key})"),
     );
     spawn_stepper_row(
-        card,
+        body,
         &overlay_label,
         ctx.overlay.label(),
         step_button(
@@ -129,21 +332,47 @@ fn step_button(action: UiAction, ready: bool) -> (MenuButtonAction, ControlState
     (MenuButtonAction(action), state)
 }
 
-fn spawn_controls_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
-    spawn_key_error(card, ctx);
-    spawn_key_rows(card, ctx, fonts, KeyGroup::Riding);
-    spawn_key_rows(card, ctx, fonts, KeyGroup::General);
-}
-
-fn spawn_on_foot_tab(
-    card: &mut ChildSpawnerCommands,
+fn spawn_controls_tab(
+    body: &mut ChildSpawnerCommands,
     ui: &MenuUiState,
     ctx: &Ctx,
     fonts: &UiFonts,
 ) {
+    for (idx, (group, _, title, hint)) in CONTROLS_SECTIONS.iter().enumerate() {
+        spawn_section_header(body, *group, title, *hint, idx == 0);
+        if *group == KeyGroup::OnFoot {
+            spawn_aim_rows(body, ui, ctx);
+        }
+        spawn_key_rows(body, ctx, fonts, *group);
+    }
+}
+
+fn spawn_section_header(
+    parent: &mut ChildSpawnerCommands,
+    group: KeyGroup,
+    title: &str,
+    hint: Option<&str>,
+    first: bool,
+) {
+    let cls = if first {
+        "section-header first"
+    } else {
+        "section-header"
+    };
+    parent
+        .spawn((Node::default(), ClassList::new(cls), ControlsSection(group)))
+        .with_children(|hdr| {
+            hdr.spawn((Text::new(title), ClassList::new("section-title")));
+            if let Some(hint) = hint {
+                hdr.spawn((Text::new(hint), ClassList::new("muted hint")));
+            }
+        });
+}
+
+fn spawn_aim_rows(body: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx) {
     let sensitivity = ctx.aim.sensitivity;
     spawn_slider_row(
-        card,
+        body,
         "Mouse Sensitivity",
         &format!("{sensitivity:.2}x"),
         (sensitivity - MIN_SENSITIVITY) / (MAX_SENSITIVITY - MIN_SENSITIVITY),
@@ -151,19 +380,17 @@ fn spawn_on_foot_tab(
         MenuSlider(SliderTarget::Sensitivity),
     );
     spawn_menu_toggle(
-        card,
+        body,
         "Invert Y",
         on_off(ctx.aim.invert_y),
         UiAction::SetInvertY(!ctx.aim.invert_y),
     );
-    spawn_key_error(card, ctx);
-    spawn_key_rows(card, ctx, fonts, KeyGroup::OnFoot);
 }
 
-fn spawn_graphics_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
+fn spawn_graphics_tab(body: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
     let display = &*ctx.display;
     spawn_menu_toggle(
-        card,
+        body,
         "Window Mode",
         if display.fullscreen {
             "BORDERLESS FULLSCREEN"
@@ -180,7 +407,7 @@ fn spawn_graphics_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFont
         None => "Auto".to_owned(),
     };
     spawn_stepper(
-        card,
+        body,
         "Monitor",
         &label,
         &monitor_choices(monitors),
@@ -189,7 +416,7 @@ fn spawn_graphics_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFont
         fonts,
     );
     spawn_menu_toggle(
-        card,
+        body,
         "VSync",
         on_off(display.vsync),
         UiAction::SetVsync(!display.vsync),
@@ -198,7 +425,7 @@ fn spawn_graphics_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFont
         .fps_cap
         .map_or_else(|| "Off".to_owned(), |fps| format!("{fps} FPS"));
     spawn_stepper(
-        card,
+        body,
         "FPS Cap",
         &cap,
         &FPS_CAPS,
@@ -214,7 +441,7 @@ fn on_off(on: bool) -> &'static str {
 
 /// A stepper over a list of values, each arrow disabled at its end.
 fn spawn_stepper<T: PartialEq>(
-    card: &mut ChildSpawnerCommands,
+    body: &mut ChildSpawnerCommands,
     label: &str,
     value: &str,
     all: &[T],
@@ -223,7 +450,7 @@ fn spawn_stepper<T: PartialEq>(
     fonts: &UiFonts,
 ) {
     spawn_stepper_row(
-        card,
+        body,
         label,
         value,
         step_button(step(-1), all.first() != Some(current)),
@@ -232,16 +459,16 @@ fn spawn_stepper<T: PartialEq>(
     );
 }
 
-fn spawn_key_error(card: &mut ChildSpawnerCommands, ctx: &Ctx) {
+fn spawn_key_error(pane: &mut ChildSpawnerCommands, ctx: &Ctx) {
     if let Some(err) = &ctx.rebind.error {
-        card.spawn((Text::new(err.clone()), ClassList::new("banner-error")));
+        pane.spawn((Text::new(err.clone()), ClassList::new("banner-error")));
     }
 }
 
 /// One row per action of a group: its keys and the button that adds one.
-fn spawn_key_rows(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts, group: KeyGroup) {
+fn spawn_key_rows(body: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts, group: KeyGroup) {
     for action in KeyAction::ALL.into_iter().filter(|a| a.group() == group) {
-        spawn_box(card, "row-item", |r| {
+        spawn_box(body, "row-item", |r| {
             r.spawn(Text::new(action.label()));
             spawn_box(r, "brand-group", |chips| {
                 let bound = ctx.bindings.keys(action);
@@ -312,9 +539,9 @@ fn spawn_capture_button(
     );
 }
 
-fn spawn_audio_tab(card: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx) {
+fn spawn_audio_tab(body: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx) {
     spawn_menu_toggle(
-        card,
+        body,
         "Mute All",
         if ctx.audio.muted { "MUTED" } else { "ACTIVE" },
         UiAction::SetMute(!ctx.audio.muted),
@@ -324,7 +551,7 @@ fn spawn_audio_tab(card: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx)
         let pct = (level * 100.0).round() as u32;
         let target = SliderTarget::Fader(fader);
         spawn_slider_row(
-            card,
+            body,
             fader.label(),
             &format!("{pct}%"),
             level,
@@ -334,7 +561,7 @@ fn spawn_audio_tab(card: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx)
     }
 }
 
-fn spawn_telemetry_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
+fn spawn_telemetry_tab(body: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
     let locked = ctx.telemetry_export.off_reason();
     let state = match locked {
         Some(reason) => reason.note(),
@@ -351,13 +578,13 @@ fn spawn_telemetry_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFon
         (UiAction::None, ControlState::Disabled(None))
     };
     spawn_toggle_row(
-        card,
+        body,
         "Anonymous Telemetry",
         state,
         (MenuButtonAction(action), control),
     );
     action_btn(
-        card,
+        body,
         Icon::Globe,
         "WHAT IS SENT (PRIVACY.MD)",
         "btn",
@@ -367,6 +594,67 @@ fn spawn_telemetry_tab(card: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFon
     );
 }
 
-fn spawn_menu_toggle(card: &mut ChildSpawnerCommands, label: &str, value: &str, action: UiAction) {
-    spawn_toggle_row(card, label, value, MenuButtonAction(action));
+fn spawn_menu_toggle(body: &mut ChildSpawnerCommands, label: &str, value: &str, action: UiAction) {
+    spawn_toggle_row(body, label, value, MenuButtonAction(action));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_tabs_follow_set_7_and_set_8() {
+        let shown: Vec<_> = SettingsTab::shown().collect();
+        let expected: Vec<_> = if cfg!(target_family = "wasm") {
+            vec![
+                SettingsTab::General,
+                SettingsTab::Controls,
+                SettingsTab::Audio,
+                SettingsTab::Telemetry,
+            ]
+        } else {
+            vec![
+                SettingsTab::General,
+                SettingsTab::Controls,
+                SettingsTab::Graphics,
+                SettingsTab::Audio,
+                SettingsTab::Telemetry,
+            ]
+        };
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn scroll_spy_tracks_topmost_passed_section_and_bottom_clamp() {
+        let at_top = [
+            (KeyGroup::Riding, 0.0),
+            (KeyGroup::OnFoot, 200.0),
+            (KeyGroup::General, 600.0),
+        ];
+        assert_eq!(
+            active_controls_section(at_top, 0.0, 400.0),
+            KeyGroup::Riding
+        );
+
+        let mid = [
+            (KeyGroup::Riding, -220.0),
+            (KeyGroup::OnFoot, -20.0),
+            (KeyGroup::General, 380.0),
+        ];
+        assert_eq!(active_controls_section(mid, 220.0, 400.0), KeyGroup::OnFoot);
+
+        // At max scroll, General is active even if its header hasn't reached the top.
+        let at_bottom = [
+            (KeyGroup::Riding, -400.0),
+            (KeyGroup::OnFoot, -200.0),
+            (KeyGroup::General, 200.0),
+        ];
+        assert_eq!(
+            active_controls_section(at_bottom, 400.0, 400.0),
+            KeyGroup::General
+        );
+
+        // When content fits without scrolling, do not force the last section.
+        assert_eq!(active_controls_section(at_top, 0.0, 0.0), KeyGroup::Riding);
+    }
 }

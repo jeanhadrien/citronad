@@ -8,6 +8,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
 use bevy::ui::{InteractionDisabled, UiGlobalTransform};
+use bevy::ui_widgets::Scrollbar;
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
 use client_core::look::Look;
@@ -28,6 +29,7 @@ use super::state::{
     UiAction, top_tabs,
 };
 use crate::notice::Notices;
+use crate::widgets::set_visible;
 
 /// Pixels scrolled per mouse-wheel line.
 const SCROLL_LINE_PX: f32 = 40.0;
@@ -89,6 +91,7 @@ pub(super) fn reset_editing_on_transitions(
         fields.blur();
         ui.host_dropdown = false;
         ui.active_slider = None;
+        ui.controls_jump = None;
         end_capture(&mut rebind);
         if ui.seen.is_some_and(|(_, screen, _)| screen != now.1) {
             ui.scroll = [0.0; Scroll::COUNT];
@@ -456,6 +459,25 @@ pub(super) fn scroll_menu(
         position.y = next;
     }
     ui.scroll[*area as usize] = next;
+}
+
+/// Persist scroll offsets changed by `Scrollbar` drags/clicks across rebuilds,
+/// and hide scrollbar tracks whose viewport does not overflow vertically.
+pub(super) fn sync_scrollbars(
+    mut ui: ResMut<MenuUiState>,
+    scrolled: Query<(&Scroll, &ScrollPosition), Changed<ScrollPosition>>,
+    targets: Query<&ComputedNode>,
+    mut bars: Query<(&Scrollbar, &mut Visibility)>,
+) {
+    for (area, pos) in &scrolled {
+        ui.scroll[*area as usize] = pos.y;
+    }
+    for (bar, mut vis) in &mut bars {
+        let overflows = targets
+            .get(bar.target)
+            .is_ok_and(|node| node.size().y > 0.0 && node.content_size().y > node.size().y + 1.0);
+        set_visible(&mut vis, overflows);
+    }
 }
 
 /// Sync the physical pixel rect of [`LookPreviewSlot`] into

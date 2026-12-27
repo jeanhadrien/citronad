@@ -77,7 +77,23 @@ pub(super) fn apply_action(
                 ctx.standing.refresh(&ctx.config, &ctx.accounts);
             }
         }
-        UiAction::SwitchSettingsTab(tab) => ui.settings_tab = tab,
+        UiAction::SwitchSettingsTab(tab) => {
+            if ui.settings_tab != tab {
+                ui.settings_tab = tab;
+                ui.scroll[Scroll::SettingsBody as usize] = 0.0;
+                ui.controls_jump = None;
+            }
+        }
+        UiAction::JumpControlsSection(group) => {
+            ui.controls_jump = Some(group);
+            if ui.settings_tab != SettingsTab::Controls {
+                ui.settings_tab = SettingsTab::Controls;
+                ui.scroll[Scroll::SettingsBody as usize] = 0.0;
+            } else {
+                // Already on Controls: jump-scrolling needs no tree rebuild.
+                return;
+            }
+        }
         UiAction::PlayRanked => {
             if idle {
                 menu.block_this_frame = true;
@@ -301,10 +317,12 @@ pub(super) fn apply_action(
                 *ctx.interface = InterfaceScale::default();
                 *ctx.overlay = OverlayLevel::default();
             }
-            SettingsTab::Controls => reset_keys(ctx, &[KeyGroup::Riding, KeyGroup::General]),
-            SettingsTab::OnFoot => {
+            SettingsTab::Controls => {
                 *ctx.aim = AimSettings::default();
-                reset_keys(ctx, &[KeyGroup::OnFoot]);
+                ctx.rebind.capturing = None;
+                ctx.rebind.error = None;
+                ctx.bindings
+                    .reset(&[KeyGroup::Riding, KeyGroup::OnFoot, KeyGroup::General]);
             }
             SettingsTab::Graphics => *ctx.display = DisplaySettings::default(),
             SettingsTab::Audio => *ctx.audio = AudioSettings::default(),
@@ -312,13 +330,6 @@ pub(super) fn apply_action(
         },
     }
     ui.dirty = true;
-}
-
-/// Default keys for the groups a tab shows; another tab's keys stay.
-fn reset_keys(ctx: &mut Ctx, groups: &[KeyGroup]) {
-    ctx.rebind.capturing = None;
-    let all = ctx.bindings.reset(groups);
-    ctx.rebind.error = (!all).then(|| "Keys used on another tab were left there".to_owned());
 }
 
 /// The monitor entry's values: the system's choice, then each monitor.

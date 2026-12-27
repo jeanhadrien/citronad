@@ -9,7 +9,8 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{FocusPolicy, InteractionDisabled};
-use bevy_flair::prelude::ClassList;
+use bevy::ui_widgets::{ControlOrientation, Scrollbar, ScrollbarThumb};
+use bevy_flair::prelude::{ClassList, Styled};
 
 use crate::icons::Icon;
 use crate::shell::UiFonts;
@@ -80,6 +81,44 @@ pub fn set_visible(vis: &mut Mut<Visibility>, visible: bool) {
         Visibility::Inherited
     } else {
         Visibility::Hidden
+    });
+}
+
+/// Spawn a vertically scrollable viewport beside a draggable
+/// [`bevy::ui_widgets::Scrollbar`]. `viewport_marker` attaches caller-defined
+/// scroll identity (for example `Scroll`).
+pub fn spawn_scroll_pane<M: Bundle>(
+    parent: &mut ChildSpawnerCommands,
+    scroll_y: f32,
+    viewport_marker: M,
+    children: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    spawn_box(parent, "scroll-pane", |pane| {
+        let viewport = pane
+            .spawn((
+                Node::default(),
+                ClassList::new("scroll-viewport"),
+                ScrollPosition(Vec2::new(0.0, scroll_y)),
+                viewport_marker,
+            ))
+            .with_children(children)
+            .id();
+        pane.spawn((
+            Node::default(),
+            FocusPolicy::Block,
+            ClassList::new("scrollbar-track"),
+            Scrollbar::new(viewport, ControlOrientation::Vertical, 28.0),
+        ))
+        .with_children(|track| {
+            // `ScrollbarThumb` has no `Node`, so Flair does not attach `Styled`
+            // automatically; opt in so `app.css` themes the thumb.
+            track.spawn((
+                ScrollbarThumb::default(),
+                Hovered::default(),
+                Styled::Inherited,
+                ClassList::new("scrollbar-thumb"),
+            ));
+        });
     });
 }
 

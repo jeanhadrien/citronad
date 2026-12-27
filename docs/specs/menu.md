@@ -251,13 +251,12 @@ server browser and leaderboard screens.
 - **SET-6** The default rider look MUST be a random color: its reset entry
   draws a new one.
 - **SET-7** The settings screen MUST have these tabs, in this order: General,
-  Controls, On foot, Graphics, Audio, Telemetry.
+  Controls, Graphics, Audio, Telemetry.
 - **SET-8** Where the app runs in the browser, there MUST be no Graphics tab.
 - **SET-9** A tab's reset entry MUST reset what that tab shows and nothing
-  else. A default key that another tab's action holds MUST stay there.
-- **SET-10** The Controls tab MUST show the riding and general key lists. The
-  On foot tab MUST show the on-foot key lists, the mouse sensitivity and the
-  vertical inversion of the mouse.
+  else.
+- **SET-10** The Controls tab MUST show the riding, on-foot and general key
+  lists, the mouse sensitivity and the vertical inversion of the mouse.
 - **SET-11** The Graphics tab MUST offer the window mode (windowed by default,
   or borderless fullscreen), the monitor, vertical sync (on by default) and a
   frame rate cap (off by default).

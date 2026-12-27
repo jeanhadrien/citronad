@@ -288,6 +288,12 @@
   overflow-y: scroll;
 }
 
+/* Screens that manage their own inner scroll pane lock the outer stage so
+ * their card caps cleanly to the viewport height. */
+.stage-fixed {
+  overflow-y: clip;
+}
+
 .stage-banner {
   max-width: 1320px;
 }
@@ -842,6 +848,184 @@
 
 .slider-value {
   min-width: 44px;
+}
+
+/* ── Settings Split Card & Reusable Scroll Pane ─────────────────────────── */
+
+.settings-container {
+  width: 100%;
+  max-width: 1120px;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  max-height: 700px;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-card {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  padding: 0;
+  gap: 0;
+  flex-direction: row;
+}
+
+.settings-nav {
+  width: 210px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 14px;
+  background-color: var(--surface-bar);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.settings-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-nav-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  font-family: "JetBrains Mono Bold";
+  font-size: 13px;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+
+  &:hover {
+    color: var(--ink-primary);
+    background-color: var(--surface-elevated);
+    border-color: var(--border-subtle);
+  }
+}
+
+.settings-nav-item.active {
+  color: var(--accent-ink);
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.settings-sub-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.settings-sub-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-left: 2px solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  transition: background-color 0.1s, border-color 0.1s, color 0.1s;
+
+  &:hover {
+    color: var(--ink-primary);
+    background-color: var(--surface-elevated);
+  }
+}
+
+.settings-sub-item.active {
+  color: var(--accent);
+  background-color: var(--surface-elevated);
+  border-left: 2px solid var(--accent);
+}
+
+.settings-pane {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+  min-height: 0px;
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  gap: 12px;
+}
+
+.settings-footer {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+}
+
+.scroll-pane {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+}
+
+.scroll-viewport {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+  min-height: 0px;
+  overflow-y: scroll;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.scrollbar-track {
+  width: 8px;
+  flex-shrink: 0;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+}
+
+/* `ScrollbarThumb` has no `Node`: only color properties apply here. */
+.scrollbar-thumb {
+  background-color: var(--border-strong);
+  transition: background-color 0.1s;
+
+  &:hover {
+    background-color: var(--accent);
+  }
+}
+
+.section-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 4px 6px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.section-header.first {
+  padding-top: 2px;
+}
+
+.section-title {
+  font-family: "JetBrains Mono Bold";
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: var(--accent);
 }
 
 .footer-hints {
@@ -1404,6 +1588,37 @@
   }
 
   .card {
+    padding: 12px;
+  }
+
+  .settings-card {
+    padding: 0;
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    width: 100%;
+    padding: 10px 12px;
+    gap: 6px;
+    border-right: 0px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .settings-nav-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings-sub-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin: 0;
+    padding-left: 0;
+    border-left: 0px;
+    gap: 4px;
+  }
+
+  .settings-pane {
     padding: 12px;
   }
 

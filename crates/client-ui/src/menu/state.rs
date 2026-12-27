@@ -13,7 +13,7 @@ use client_core::play::{
 use client_core::replays::{ReplayEntry, ReplayStore};
 use client_core::settings::{
     AimSettings, AudioSettings, CameraSettings, DisplaySettings, Fader, KeyAction, KeyBindings,
-    Monitors, OverlayLevel, PlayerName, RebindState, key_label,
+    KeyGroup, Monitors, OverlayLevel, PlayerName, RebindState, key_label,
 };
 use client_core::theme::{Theme, ThemeId};
 use client_core::ui::InterfaceScale;
@@ -73,7 +73,6 @@ pub(super) enum SettingsTab {
     #[default]
     General,
     Controls,
-    OnFoot,
     /// Desktop only.
     Graphics,
     Audio,
@@ -86,7 +85,6 @@ impl SettingsTab {
         [
             Self::General,
             Self::Controls,
-            Self::OnFoot,
             Self::Graphics,
             Self::Audio,
             Self::Telemetry,
@@ -99,7 +97,6 @@ impl SettingsTab {
         match self {
             Self::General => "GENERAL",
             Self::Controls => "CONTROLS",
-            Self::OnFoot => "ON FOOT",
             Self::Graphics => "GRAPHICS",
             Self::Audio => "AUDIO",
             Self::Telemetry => "TELEMETRY",
@@ -137,10 +134,12 @@ pub(super) enum Scroll {
     Stage,
     /// The HOST tab's open preset / saved config list.
     HostList,
+    /// The SETTINGS panel's scrollable right body.
+    SettingsBody,
 }
 
 impl Scroll {
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 3;
 }
 
 /// How the HOST tab hosts a room.
@@ -175,6 +174,8 @@ pub(super) struct OnlineDraft {
 #[derive(Resource, Default)]
 pub struct MenuUiState {
     pub(super) settings_tab: SettingsTab,
+    /// One-shot section jump requested from the Controls sidebar sub-nav.
+    pub(super) controls_jump: Option<KeyGroup>,
     pub(super) practice_mode: usize,
     /// The room picked on the SERVERS tab, by id: the list reorders and rows
     /// come and go.
@@ -219,6 +220,7 @@ pub(super) enum UiAction {
     None,
     SwitchScreen(MenuScreen),
     SwitchSettingsTab(SettingsTab),
+    JumpControlsSection(KeyGroup),
     PlayRanked,
     LeaveQueue,
     LeaveLocal,
@@ -278,6 +280,7 @@ impl UiAction {
             Self::SwitchScreen(_)
             | Self::AskDeleteReplay(_)
             | Self::SwitchSettingsTab(_)
+            | Self::JumpControlsSection(_)
             | Self::SelectPracticeMode(_)
             | Self::SelectRoom(_)
             | Self::SetHostMode(_)

@@ -29,8 +29,8 @@ use bevy::input_focus::{InputDispatchPlugin, InputFocusPlugin};
 use bevy::prelude::*;
 use bevy::text::EditableTextSystems;
 use bevy::ui::UiSystems;
-use bevy::ui_widgets::TextInputPlugin;
 use bevy::ui_widgets::popover::PopoverPlugin;
+use bevy::ui_widgets::{ScrollbarPlugin, TextInputPlugin};
 use bevy_flair::prelude::ClassList;
 use client_core::play::{HostCommand, LookPreviewViewport};
 pub use client_core::play::{MenuScreen, MenuState, UiSound, add_menu_follow, begin_input_frame};
@@ -67,6 +67,9 @@ pub fn add_menu(app: &mut App) {
     if !app.is_plugin_added::<PopoverPlugin>() {
         app.add_plugins(PopoverPlugin);
     }
+    if !app.is_plugin_added::<ScrollbarPlugin>() {
+        app.add_plugins(ScrollbarPlugin);
+    }
     app.add_message::<UiSound>();
     app.add_message::<HostCommand>();
     app.add_message::<AlertResolved>();
@@ -101,6 +104,9 @@ fn add_menu_systems(app: &mut App) {
                 fields::push_fields,
                 rebuild_menu_ui,
                 replays::reveal_selected,
+                settings::jump_controls_section,
+                input::sync_scrollbars,
+                settings::sync_controls_nav_highlight,
                 crate::tooltip::show_tooltips,
             )
                 .chain()
@@ -183,6 +189,7 @@ fn close_menu(
     *clicks = default();
     ui.host_dropdown = false;
     ui.active_slider = None;
+    ui.controls_jump = None;
     ui.replay_reveal = false;
     ui.last_hash = None;
     ui.dirty = false;
@@ -244,10 +251,15 @@ fn rebuild_menu_ui(
         spawn_box(root, "menu-scrim", |scrim| {
             spawn_top_bar(scrim, &menu, &ctx, &fonts);
 
+            let stage_class = if matches!(menu.screen, MenuScreen::Settings | MenuScreen::Audio) {
+                "menu-stage stage-fixed"
+            } else {
+                "menu-stage"
+            };
             scrim
                 .spawn((
                     Node::default(),
-                    ClassList::new("menu-stage"),
+                    ClassList::new(stage_class),
                     Scroll::Stage,
                     ScrollPosition(Vec2::new(0.0, ui.scroll[Scroll::Stage as usize])),
                 ))
