@@ -2,15 +2,18 @@
 //! Controls with collapsible section links, Graphics on desktop, Audio,
 //! Telemetry) and a scrollable right panel + Reset.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy_flair::prelude::ClassList;
 use client_core::settings::{
-    FPS_CAPS, Fader, KeyAction, KeyGroup, MAX_KEYS_PER_ACTION, MAX_SENSITIVITY, MIN_SENSITIVITY,
-    Monitors, OverlayLevel, key_label,
+    AimSettings, AudioSettings, CameraSettings, DisplaySettings, FPS_CAPS, Fader, KeyAction,
+    KeyBindings, KeyGroup, MAX_KEYS_PER_ACTION, MAX_SENSITIVITY, MIN_SENSITIVITY, Monitors,
+    OverlayLevel, RebindState, key_label,
 };
-use client_core::theme::ThemeId;
+use client_core::theme::{Theme, ThemeId};
 use client_core::ui::InterfaceScale;
+use client_lobby::telemetry::TelemetryChoice;
 
 use super::action_btn;
 use super::actions::{monitor_choice, monitor_choices};
@@ -18,6 +21,7 @@ use super::state::{
     Ctx, MenuButtonAction, MenuSlider, MenuUiState, Scroll, SettingsTab, SliderTarget, UiAction,
 };
 use crate::icons::Icon;
+use crate::notice::{Alert, AlertButton, AlertResolved, NoticeLevel, Notices};
 use crate::shell::UiFonts;
 use crate::tooltip::Tooltip;
 use crate::widgets::{
@@ -39,8 +43,102 @@ const CONTROLS_SECTIONS: [(KeyGroup, &str, &str, Option<&str>); 3] = [
     (KeyGroup::General, "General", "GENERAL", None),
 ];
 
+/// Tag of the confirmation alert before resetting a settings tab.
+const RESET_ALERT: &str = "settings-reset";
+/// `RESET_ALERT`'s button that performs the reset.
+const RESET_CHOICE: usize = 0;
+
 /// Scroll-spy threshold (UI px below the viewport top edge).
 const SCROLL_SPY_MARGIN: f32 = 24.0;
+
+/// Resources mutated when confirming a settings-tab reset.
+#[derive(SystemParam)]
+pub(super) struct ResetTargets<'w> {
+    theme: Option<ResMut<'w, Theme>>,
+    camera: Option<ResMut<'w, CameraSettings>>,
+    interface: Option<ResMut<'w, InterfaceScale>>,
+    overlay: Option<ResMut<'w, OverlayLevel>>,
+    aim: Option<ResMut<'w, AimSettings>>,
+    bindings: Option<ResMut<'w, KeyBindings>>,
+    rebind: Option<ResMut<'w, RebindState>>,
+    display: Option<ResMut<'w, DisplaySettings>>,
+    audio: Option<ResMut<'w, AudioSettings>>,
+    telemetry: Option<ResMut<'w, TelemetryChoice>>,
+}
+
+/// Ask before resetting the active settings tab (SET-9).
+pub(super) fn ask_reset(tab: SettingsTab, notices: Option<&mut Notices>) {
+    let Some(notices) = notices else {
+        return;
+    };
+    let name = tab_title(tab);
+    let mut buttons = vec![AlertButton::secondary("Cancel")];
+    buttons.insert(RESET_CHOICE, AlertButton::danger("Reset"));
+    notices.push_alert(Alert::choice(
+        RESET_ALERT,
+        NoticeLevel::Warning,
+        format!("Reset {name}?"),
+        format!("Reset all {name} settings to their defaults?"),
+        buttons,
+    ));
+}
+
+/// Apply the pending settings-tab reset once the confirmation alert is accepted.
+pub(super) fn resolve_reset(
+    mut resolved: MessageReader<AlertResolved>,
+    mut ui: ResMut<MenuUiState>,
+    mut targets: ResetTargets,
+) {
+    for answer in resolved.read() {
+        if answer.tag != Some(RESET_ALERT) || answer.choice != Some(RESET_CHOICE) {
+            continue;
+        }
+        match ui.settings_tab {
+            SettingsTab::General => {
+                if let Some(theme) = targets.theme.as_deref_mut() {
+                    *theme = Theme::default();
+                }
+                if let Some(camera) = targets.camera.as_deref_mut() {
+                    *camera = CameraSettings::default();
+                }
+                if let Some(interface) = targets.interface.as_deref_mut() {
+                    *interface = InterfaceScale::default();
+                }
+                if let Some(overlay) = targets.overlay.as_deref_mut() {
+                    *overlay = OverlayLevel::default();
+                }
+            }
+            SettingsTab::Controls => {
+                if let Some(aim) = targets.aim.as_deref_mut() {
+                    *aim = AimSettings::default();
+                }
+                if let Some(rebind) = targets.rebind.as_deref_mut() {
+                    rebind.capturing = None;
+                    rebind.error = None;
+                }
+                if let Some(bindings) = targets.bindings.as_deref_mut() {
+                    bindings.reset(&[KeyGroup::Riding, KeyGroup::OnFoot, KeyGroup::General]);
+                }
+            }
+            SettingsTab::Graphics => {
+                if let Some(display) = targets.display.as_deref_mut() {
+                    *display = DisplaySettings::default();
+                }
+            }
+            SettingsTab::Audio => {
+                if let Some(audio) = targets.audio.as_deref_mut() {
+                    *audio = AudioSettings::default();
+                }
+            }
+            SettingsTab::Telemetry => {
+                if let Some(telemetry) = targets.telemetry.as_deref_mut() {
+                    *telemetry = TelemetryChoice::default();
+                }
+            }
+        }
+        ui.dirty = true;
+    }
+}
 
 /// Marker on each section header inside the Controls scroll pane.
 #[derive(Component, Clone, Copy)]
@@ -671,5 +769,43 @@ mod tests {
 
         // When content fits without scrolling, do not force the last section.
         assert_eq!(active_controls_section(at_top, 0.0, 0.0), KeyGroup::Riding);
+    }
+
+    #[test]
+    fn controls_reset_runs_only_once_confirmed() {
+        let mut app = App::new();
+        app.add_message::<AlertResolved>()
+            .insert_resource(MenuUiState {
+                settings_tab: SettingsTab::Controls,
+                ..default()
+            })
+            .insert_resource(AimSettings {
+                sensitivity: 2.5,
+                invert_y: true,
+            })
+            .init_resource::<KeyBindings>()
+            .init_resource::<RebindState>()
+            .add_systems(Update, resolve_reset);
+
+        // Cancel and Escape leave settings untouched.
+        for choice in [None, Some(RESET_CHOICE + 1)] {
+            app.world_mut().write_message(AlertResolved {
+                tag: Some(RESET_ALERT),
+                choice,
+            });
+            app.update();
+            assert!(app.world().resource::<AimSettings>().invert_y);
+        }
+
+        // Confirming resets AimSettings and bindings for Controls.
+        app.world_mut().write_message(AlertResolved {
+            tag: Some(RESET_ALERT),
+            choice: Some(RESET_CHOICE),
+        });
+        app.update();
+        assert_eq!(
+            *app.world().resource::<AimSettings>(),
+            AimSettings::default()
+        );
     }
 }

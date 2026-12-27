@@ -281,6 +281,7 @@ impl UiAction {
             | Self::AskDeleteReplay(_)
             | Self::SwitchSettingsTab(_)
             | Self::JumpControlsSection(_)
+            | Self::ResetSettingsTab
             | Self::SelectPracticeMode(_)
             | Self::SelectRoom(_)
             | Self::SetHostMode(_)

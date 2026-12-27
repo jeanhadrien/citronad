@@ -123,6 +123,7 @@ fn add_menu_systems(app: &mut App) {
             host::resolve_host_discard,
             host::resolve_host_stop,
             replays::resolve_delete,
+            settings::resolve_reset,
         )
             .after(input::menu_keyboard_and_clicks)
             .before(rebuild_menu_ui)

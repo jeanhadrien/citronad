@@ -253,8 +253,8 @@ server browser and leaderboard screens.
 - **SET-7** The settings screen MUST have these tabs, in this order: General,
   Controls, Graphics, Audio, Telemetry.
 - **SET-8** Where the app runs in the browser, there MUST be no Graphics tab.
-- **SET-9** A tab's reset entry MUST reset what that tab shows and nothing
-  else.
+- **SET-9** A tab's reset entry MUST ask for a confirmation, and MUST reset
+  what that tab shows and nothing else.
 - **SET-10** The Controls tab MUST show the riding, on-foot and general key
   lists, the mouse sensitivity and the vertical inversion of the mouse.
 - **SET-11** The Graphics tab MUST offer the window mode (windowed by default,
@@ -295,8 +295,8 @@ server browser and leaderboard screens.
 - At the first or last selectable entry, does Up or Down stop or wrap around?
   (NAV-6)
 - Is a setting that cannot take effect in the current launch shown
-  unavailable, with the reason? Does a reset ask for a confirmation, and does
-  it reset unavailable settings? (SET-4, SET-5)
+  unavailable, with the reason? Does a reset also reset unavailable settings?
+  (SET-4, SET-5)
 - What does a click, tap or drag do on a choice entry or a slider entry?
   (NAV-20, NAV-21)
 - Do lists longer than the window scroll, and how? (SIZE-3)

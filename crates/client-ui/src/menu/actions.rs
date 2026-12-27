@@ -3,13 +3,10 @@
 use bevy::prelude::*;
 use client_core::look::{Look, random_look};
 use client_core::play::{HostCommand, MenuScreen, MenuState, StopLocalGame, UiSound};
-use client_core::settings::{
-    AimSettings, AudioSettings, CameraSettings, DisplaySettings, FPS_CAPS, KeyGroup, MonitorId,
-    Monitors, OverlayLevel, PlayerName,
-};
+use client_core::settings::{FPS_CAPS, MonitorId, Monitors, OverlayLevel, PlayerName};
 use client_core::theme::Theme;
 use client_core::ui::InterfaceScale;
-use client_lobby::telemetry::{PRIVACY_URL, TelemetryChoice};
+use client_lobby::telemetry::PRIVACY_URL;
 use client_session::connection::{AutoConnect, IDLE_STATUS};
 use game::practice::PRESETS as MODES;
 use shared::protocol::sanitize_name;
@@ -18,6 +15,7 @@ use tracing::warn;
 use super::host_configs::{HostConfigStore, PendingReplace};
 use super::host_import::HostImport;
 use super::replays;
+use super::settings;
 use super::state::{Ctx, HostMode, MenuUiState, Scroll, SettingsTab, UiAction, can_host};
 use crate::notice::{Alert, AlertButton, NoticeLevel, Notices};
 use crate::overlay::tutorial::TutorialState;
@@ -310,24 +308,9 @@ pub(super) fn apply_action(
                 warn!("Could not open {PRIVACY_URL}: {err}");
             }
         }
-        UiAction::ResetSettingsTab => match ui.settings_tab {
-            SettingsTab::General => {
-                *ctx.theme = Theme::default();
-                *ctx.camera = CameraSettings::default();
-                *ctx.interface = InterfaceScale::default();
-                *ctx.overlay = OverlayLevel::default();
-            }
-            SettingsTab::Controls => {
-                *ctx.aim = AimSettings::default();
-                ctx.rebind.capturing = None;
-                ctx.rebind.error = None;
-                ctx.bindings
-                    .reset(&[KeyGroup::Riding, KeyGroup::OnFoot, KeyGroup::General]);
-            }
-            SettingsTab::Graphics => *ctx.display = DisplaySettings::default(),
-            SettingsTab::Audio => *ctx.audio = AudioSettings::default(),
-            SettingsTab::Telemetry => *ctx.telemetry = TelemetryChoice::default(),
-        },
+        UiAction::ResetSettingsTab => {
+            settings::ask_reset(ui.settings_tab, ctx.notices.as_deref_mut());
+        }
     }
     ui.dirty = true;
 }
