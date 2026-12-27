@@ -61,7 +61,8 @@ stopped and started; the server re-registers with the new one.
 The `server` job in `.github/workflows/deploy.yml` runs on every release (with the client
 builds): it builds `Dockerfile.server` on the runner (layers cached in the Actions cache),
 pushes `citronad-server:<sha of the client-v* tag>`, sets the VM's `citronad-image` metadata,
-stops and starts the VM (live games are dropped, the ephemeral IP changes), then waits for
+stops and starts the VM (live games are dropped, the ephemeral IP changes, and a VM that was
+stopped is left running), then waits for
 every room (`citronad-rooms`) to reappear as `ranked` and `official` in the manager, failing
 the job otherwise. A VM created before rooms existed needs one `create-vm.sh` run first.
 Auth is keyless: GitHub's OIDC token is exchanged through the `github` Workload Identity
@@ -118,6 +119,7 @@ Logs: `gcloud compute ssh citronad-eu --zone europe-west1-b --project citronad-g
 
 ## Notes
 
+- Room `i` serves `/debug/stats` and `/healthz` on the VM's `127.0.0.1:9100+i`.
 - COS drops inbound traffic at the host firewall by default; the unit opens
   UDP 5000-5019 with `iptables` before starting a container.
 - Each container is capped at 512 MB; three of them fit the 2 GB of an

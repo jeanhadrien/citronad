@@ -14,7 +14,7 @@ capture them after the fact. It covers recording, storage, playback, timeline
 navigation, cameras, inspection overlays, takeover practice, and sharing on
 desktop and browser platforms. Out of scope: the simulation rules
 ([mechanics.md](gameplay/mechanics.md), [brake.md](gameplay/brake.md)), round
-and match rules ([match-rules.md](../to_handle/match-rules.md)), how live
+and match rules ([match.md](gameplay/match.md)), how live
 matches are networked ([netcode.md](netcode.md)), fog rules themselves
 ([fog.md](../to_handle/fog.md)), menu navigation and entry types
 ([menu.md](menu.md)), audio mixing details ([audio.md](../to_handle/audio.md)),
@@ -40,7 +40,7 @@ and browser hosting ([web.md](../to_handle/web.md)).
   [brake.md](gameplay/brake.md).
 - **Tick, platform, build identity, room settings, retired:** as defined in
   [netcode.md](netcode.md).
-- **Round:** one round of a match ([match-rules.md](../to_handle/match-rules.md)).
+- **Round:** one round of a match ([match.md](gameplay/match.md)).
 - **App:** the Citronad client on either platform.
 - **Recorded match:** an online match or a local practice match (excluding
   tutorials).

@@ -8,7 +8,7 @@ points are `just` tasks (`justfile` at the root; `just` lists them).
 
 | Piece | Local | Production |
 |-------|-------|------------|
-| Game server | `cargo run -p citronad-server` (UDP 5000 desktop, UDP 5001 browser) | GCE VM `citronad-eu`, stopped by default (`deploy/gce/README.md`) |
+| Game server | `cargo run -p citronad-server` (UDP 5000 desktop, UDP 5001 browser) | GCE VM `citronad-eu` (`deploy/gce/README.md`); a release leaves it running |
 | Lobby (server-manager) | `just lobby` (:3001) | `https://server-manager.citron.ad` (Cloud Run) |
 | Desktop client | `cargo run -p citronad-client` | Windows zip on each `client-v*` GitHub Release |
 | Web client | `just web`, then any static server on `web/dist` | `https://play.citron.ad` (GitHub Pages) |
@@ -32,64 +32,31 @@ Two rules explain most surprises:
 just play            # or: just play release
 ```
 
-Server with bots + a client that joins by itself with a simulated 20 ms ping.
-The server plays **5 last-standing rounds** from
-`crates/server/config/local.toml` (see `docs/to_handle/match-rules.md`). Set
-`SERVER_CONFIG` to another config file before running it, e.g. a
-copy with `rounds = 1`, `respawn = "anytime"` and `last_standing = false` for
-one long round with respawns. The bots are
-the built-in roster (four hard bots of different personalities,
-`Moth (Medium)` and the artist `Escher (Artist)`; the old difficulty ladder is
-`crates/bots/rosters/ladder.toml`); `bots.roster` in a config file seats the
-builds of another roster file instead (`docs/guides/dev.md` § Ladder). A bare
-`cargo run -p citronad-server` runs the official config. If a last-standing round is already running when you join, you wait for the
-next one. Hold Tab for the scoreboard. No lobby involved. `just` reads
-`CITRONAD_SIM_LATENCY_MS` when it starts (`0` removes the simulated ping): set
-`$env:CITRONAD_SIM_LATENCY_MS = 0` in PowerShell, or `CITRONAD_SIM_LATENCY_MS=0` in
-bash, before `just play`. Restart on save instead: `bacon server` and
-`bacon client` (see `docs/guides/dev.md`).
+Server with bots + a client that joins by itself with a simulated 20 ms ping,
+no lobby involved. Rules: `crates/server/config/local.toml`
+(`docs/specs/gameplay/match.md`); set `SERVER_CONFIG` to play another file.
+A bare `cargo run -p citronad-server` runs the official config. If you join
+during a last-standing round, you wait for the next one. `just` reads
+`CITRONAD_SIM_LATENCY_MS` when it starts (`0` removes the simulated ping).
+Restart on save instead: `bacon server` and `bacon client`.
 
 ### 1b. Host a server from the client (desktop)
 
-Menu, **HOST** tab, **SELF-HOST**, **Start server**: the client runs a server
-with the built-in bots on its own thread, with the room config in the tab's
-editor (default: the local-play rules, `crates/server/config/local.toml`; pick
-a preset, **Load** a `.toml` file, or edit and **Save** it to your config
-folder's `rooms/`). It listens on
-all interfaces, on the first free UDP port of 5000-5003, so friends on the LAN
-can join (Windows asks for a firewall permission the first time). **Join my
-server** dials it; **Stop server** or quitting the client stops it. It does not
-announce to a lobby. Use `just play` instead for separate logs or the latency
+Menu, **HOST** tab, **SELF-HOST**, **START SERVER**, then **JOIN MY SERVER**.
+It listens on all interfaces, on the first free UDP port of 5000-5003, so
+friends on the LAN can join (Windows asks for a firewall permission the first
+time). It does not announce to a lobby. Saved room configs go to `rooms/` in
+your config folder. Use `just play` instead for separate logs or the latency
 simulator.
 
-### 1c. Tutorial (desktop and browser)
+### 1c. Tutorial and Practice (desktop and browser)
 
-Menu, **Tutorial**: the client plays the tutorial itself, with no server (the
-`game` crate runs in the client's own world), on desktop and in the browser. It
-judges each step and restarts it on a failure. Escape opens the menu and
-pauses the game; **Resume** (or Escape again) goes on, **Leave tutorial** ends
-it. The next start begins at step 1. It runs at the compiled tick rate (120 Hz)
-and switches a client a server left at another rate back to it.
-
-Steps come from `crates/scene/tutorials/basics.toml` (format in
-`crates/scene/src/step.rs`, times in seconds). To try another file without a
-rebuild, set `CITRONAD_TUTORIAL=path` before starting the desktop client (the
-browser always plays the shipped steps); a bad file shows
-"Tutorial failed: ..." in the menu. Check that every step's `solution` passes
-and its `must_fail` scripts do not:
-`cargo nextest run -p citronad-lab --test tutorial`.
-
-### 1d. Practice (desktop and browser)
-
-Menu, **Practice**: a match against the default roster's bots, with no server
-(the same local game as the tutorial, `game::practice`). The rules are
-`crates/scene/rooms/practice.toml` (game tables only: five last-standing rounds
-of 90 seconds, `[bots] roster = "builtin"`); spots and bot brains are random
-each time. The round bar, scoreboard (Tab), death panel (the brake key, Space by default, places you again
-when the rules allow it) and the kill feed work as online; Enter (chat) does
-nothing. Escape pauses; **Resume** goes on, **Leave practice** ends it. It runs
-at the client's tick rate. The bots run on the client's main thread under the
-bot valve (it lowers their detail level when a tick runs long).
+Both run inside the client, with no server. To try another tutorial file
+without a rebuild, set `CITRONAD_TUTORIAL=path` before starting the desktop
+client (the browser always plays `crates/scene/tutorials/basics.toml`). Check
+that every step's `solution` passes and its `must_fail` scripts do not:
+`cargo nextest run -p citronad-lab --test tutorial`. The Practice room is
+`crates/scene/rooms/practice.toml`.
 
 ### 2. Web client against a local server
 
@@ -149,10 +116,9 @@ update): `deploy/gce/README.md`.
 
 ### 6. Shipping a release
 
-Push `main`; release-please opens or updates its release PR.
-Merging it tags `client-v*` and runs `.github/workflows/deploy.yml`: Windows
-zip on the Release, web build to Pages. Rebuild without a new version:
-`gh workflow run deploy.yml --ref main`. Details: `docs/guides/release.md`.
+Merge the release-please PR on `main`. Rebuild and redeploy without a new
+version: `gh workflow run deploy.yml --ref main`. Details:
+`docs/guides/release.md`.
 
 ### 7. Without any window
 

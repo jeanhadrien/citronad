@@ -53,7 +53,7 @@ Free-to-edit list of things to do or keep in mind. Agents may write here.
 
 ## Hosted server (sidecar), from the code review
 
-Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
+Code: `crates/server/src/embedded.rs`, `crates/client-host/src/host.rs`.
 
 - AGENT: Error handler. `embedded.rs` sets `set_error_handler(warn)`, so ECS errors in the hosted server only log and the match runs on in a broken state (the server binary keeps the default). Fix: keep the default handler, detect the bind failure by the port pre-check or `catch_unwind` → `Failed`. Alternative: keep `warn` and show "server degraded" in the menu.
 - AGENT: Executor. `SingleThreadedExecutor` is set only on schedules that exist at build time; later ones may keep the multi-threaded executor and compete with the client's task pool. Unverified. Fix: list the schedules' executors after the first `update()` and set the rest. Alternative: build without the `multi_threaded` bevy feature for the server.
@@ -66,27 +66,16 @@ Code: `crates/server/src/embedded.rs`, `crates/client/src/host.rs`.
 - AGENT: Server lifetime independent of the client session (it keeps running when the client leaves its game). Today it stops when the client exits.
 - AGENT: Tag the hosted server's row "yours" in the local server list.
 - AGENT: `CITRONAD_HOST=1` autostart in `just play`, to replace the server window.
-- AGENT: Web: sidecar on the client's own thread (feature split `net`, in-memory IO, one `update()` per frame). Measure bot cost first. Web Worker only if frame time suffers.
-- AGENT: Game mode presets in the host menu.
-- AGENT: Tutorial / play-vs-bots on top of the hosted server (scripted scenarios may reuse the lab's `Scenario`).
 - AGENT: Notice to remote players when the host stops (needs a protocol bump). Today they time out after `SESSION_TIMEOUT_SECS`.
 
 ## Settings
 
 - AGREED: Consider moving `client.json` persistence to Bevy's official `bevy-settings` crate (TOML file, browser localStorage). The migration must keep the ranked account credentials.
 
-## Audio (not implemented)
-
-- AGENT: Design proposal (generative, synthesized from sim state): `docs/to_handle/audio.md`.
-- AGENT: Engine hum scaled with the rider's speed multiplier; explosion on death.
-- AGENT: Spatial listener on the local rider, so opponents' sounds pan and fade with distance.
-- AGENT: Client-only: no sim or protocol change. Keep it out of `shared/` and the server.
-- AGENT: The `bevy` feature set is trimmed (no audio compiled in, see `docs/guides/building.md`). Enabling it grows the wasm size, so measure first.
-
 ## Tests
 
 - AGENT: `sim_preserves_gameplay_invariants` (`crates/shared/tests/properties.rs`) fails on its saved regression seed at HEAD; suspected geometry slack too tight. Fix it, or skip it in nextest until then.
-- AGENT: These tests failed before the bot intent work, likely from `BASE_SPEED` 200 -> 150 (inferred): `space a_trail_blocks_until_its_tail_passes` (bots); lab scenarios `turning_away_escapes`, `the_rim_grinds`, `full_speed_rubber`; tutorial `every_shipped_step`; gates `a_bot_builds_speed_to_run_a_rider_down`, `strong_bots_solve_the_puzzles`; `citronad-scene step::tests::files_are_checked_where_a_runner_would_fail_late` (speed cap assert).
+- AGENT: These tests fail (checked 2026-12-27), likely from `BASE_SPEED` 200 -> 150 (inferred): `space a_trail_blocks_until_its_tail_passes` (bots); lab scenarios `turning_away_escapes`, `the_rim_grinds`, `full_speed_rubber`; tutorial `every_shipped_step`; gates `a_bot_builds_speed_to_run_a_rider_down`, `strong_bots_solve_the_puzzles`; `citronad-scene step::tests::files_are_checked_where_a_runner_would_fail_late` (speed cap assert).
 
 ## Brake: follow-ups
 

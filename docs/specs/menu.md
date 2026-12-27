@@ -12,10 +12,10 @@
 The menu is the player's way in and out of games, and where they change their
 settings. It is drawn in a crisp terminal-styled interface, the same on desktop
 and in the browser. Out of scope: the in-game overlays themselves (see
-[match-rules.md](match-rules.md)), the menu's sounds and the meaning of audio
-settings ([audio.md](audio.md)), connecting and the room list's data
-([netcode.md](netcode.md), [web.md](web.md)), ranked rules and
-the leaderboard's data ([matchmaking-elo.md](matchmaking-elo.md)), the content
+[match.md](gameplay/match.md)), the menu's sounds and the meaning of audio
+settings ([audio.md](../to_handle/audio.md)), connecting and the room list's data
+([netcode.md](netcode.md), [web.md](../to_handle/web.md)), ranked rules and
+the leaderboard's data ([matchmaking-elo.md](../to_handle/matchmaking-elo.md)), the content
 of the tutorial and of practice, and the content of the rider look, audio,
 server browser and leaderboard screens.
 

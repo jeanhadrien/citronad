@@ -1,16 +1,15 @@
 # `crates/client-ui`
 
-Native `bevy_ui` + `bevy_flair` client UI (desktop + `wasm32`) and egui dev overlays. No 3D rendering (`client-render`), no audio (`client-audio`), and no embedded server (`client-host`).
+No 3D rendering (`client-render`), no audio (`client-audio`), no embedded server
+(`client-host`). egui is only for `dev/` (and for asking whether egui has the
+pointer). The client-wide rules (text colors, cameras, menu opening and rebuild,
+buttons, input) are in `../client/AGENTS.md`: read them too.
 
-## Layering & rendering invariants
+## Layering
 
-- `UiRoot` (`shell.rs`) mounts on the main 3D world camera (`order: 0`, `IsDefaultUiCamera`, `Msaa::Sample4`) with three stacked full-screen layers in paint order:
-  1. `OverlayLayer` — in-game overlays (`overlay/`: `hud`, `round`, `scoreboard`, `death`, `chat`, `nametags`, `sight`, `tutorial`, `replay`).
-  2. `MenuLayer` — Arena Command menu (`menu/`: `mod`, `state`, `actions`, `input`, `fields`, `play`, `rooms`, `host`, `host_configs`, `host_import`, `board`, `player`, `settings`, `replays`).
-  3. `NoticeLayer` — global blocking `Alert` modals and corner `Toast` stack (`notice.rs`).
-- Shared UI primitives live in `widgets.rs` (`spawn_box`, `spawn_icon`, `spawn_button`, `spawn_icon_button`, `spawn_text_button`, `spawn_card_header`, `spawn_selectable_row`, `spawn_toggle_row`, `spawn_slider_row`, `spawn_stepper_row`, `set_visible`, `ControlState`, `spawn_list_state`) alongside `icons.rs` and `tooltip.rs`.
-- Developer egui overlays live in `dev/` (`perf`, `debug_panel`, `netdebug`).
-- Overlay cameras above `order: 0` (`LookPreview` at `order: 2`, egui at `order: 3`) use `Msaa::Off` and `ClearColorConfig::Custom(Color::NONE)` so they render to a clean transparent offscreen target and alpha-blend over the swapchain without resolving MSAA over `bevy_ui`.
+`UiRoot` (`shell.rs`) holds three full-screen layers, in paint order:
+`OverlayLayer` (in-game), `MenuLayer`, `NoticeLayer` (alerts and toasts). Spawn
+into the right one. Build with the primitives in `widgets.rs`.
 
 ## Text fields
 
@@ -22,33 +21,18 @@ Native `bevy_ui` + `bevy_flair` client UI (desktop + `wasm32`) and egui dev over
 
 ## A closed menu costs nothing
 
-Every per-frame menu system is gated on the menu being open (`menu::add_menu_systems`); only Escape (`menu_controls`) and cheap run conditions look at a closed menu. Whatever a system leaves behind (entities, viewport, edit, capture, drag, queued input) is undone once in `menu::close_menu`.
+Every per-frame menu system is gated on the menu being open (`menu::add_menu_systems`); only Escape (`menu_controls`) and cheap run conditions look at a closed menu. Whatever a system leaves behind (entities, viewport, edit, capture, drag, queued input) is undone once in `menu::close_menu`. Alert answers are the exception: an alert can outlive the menu.
 
 ## Design system & UX rules
 
 Stylesheet: `crates/client/assets/ui/app.css` (hot-reloads under `--features workbench`).
 Themes: `.theme-grid82` and `.theme-arcade` on `UiRoot`; always style via semantic CSS custom properties (`--surface-*`, `--border-*`, `--accent`, `--ink-*`, `--intent-*`).
-Fonts: `JetBrains Mono` / `JetBrains Mono Bold` + `Lucide` icon font (`icons.rs`).
 
-### Controls that cannot act
-
-A button or clickable row says so with `widgets::ControlState` (ready, busy, disabled with a reason), never with a class or a flag of its own: it drives `InteractionDisabled`, which the stylesheet reads as `:disabled` and the press observer refuses. Activation stays on pointer press (not `bevy_ui_widgets::Button`: a rebuild between press and release would lose the click).
-
-An icon-only button takes a label (`spawn_icon_button`), shown as its tooltip; a disabled control's reason shows the same way unless it is written next to it (`tooltip::ReasonWritten`).
-
-### Choosing the right component
-
-- **Alert modal (`notice::Notices::push_alert` / `alert_ok`):** use when something breaks the user's flow (connection failure, unexpected disconnect) or requires an explicit choice (confirmations). Supports single `OK` or multiple `AlertButton`s with `AlertResolved`. Traps `Escape` and menu input while open.
-- **Toast (`Notices::toast_info` / `toast_warn` / `toast_error`):** use for non-blocking, auto-dismissing feedback (`Info`, `Warning`, `Error`) in the bottom-right corner.
-- **No idle status chrome:** do not display persistent "Offline" / "Not connected" pills or footer status lines when idle. Surface connection problems via an `Alert` when an attempt actually fails.
-- **Continuous vs. discrete controls:** use click-and-drag sliders (`widgets::spawn_slider_row` / `menu::input::drag_sliders`) for continuous ranges (Audio mixer faders, player color HSV), and `-` / `+` steppers (`widgets::spawn_stepper_row`) only for small discrete lists (Interface Scale, Perf Overlay).
-- **Dynamic text colors:** `bevy_flair` treats `TextColor` as inherited CSS and overwrites hand-set `TextColor`. Always use `shell::ink(rgb, alpha)` (`InlineStyle`) for code-chosen text colors.
-- **Flexbox layout gotcha (Taffy):** never combine `justify-content: space-between` on a flex row with `margin-left: auto` on a child (double-offsets the child off-screen when wide).
-
-The look preview is a second camera over a transparent slot (`menu::input::sync_look_preview_viewport`), not a UI node: it ignores UI clipping, so its rect is cut to the menu stage.
-
-## Testing
-
-```bash
-cargo nextest run -p citronad-client-ui
-```
+- A button or clickable row that cannot act says so with `widgets::ControlState` (ready, busy, disabled with a reason), never with a class or a flag of its own: it drives `InteractionDisabled`, which the stylesheet reads as `:disabled` and the press observer refuses. Activation stays on pointer press (not `bevy_ui_widgets::Button`: a rebuild between press and release would lose the click).
+- An icon-only button takes a label (`spawn_icon_button`), shown as its tooltip; a disabled control's reason shows the same way unless it is written next to it (`tooltip::ReasonWritten`).
+- **Alert** (`notice::Notices::push_alert` / `alert_ok`): something breaks the user's flow (connection failure, unexpected disconnect) or needs a choice. It traps Escape and menu input while open.
+- **Toast** (`Notices::toast_info` / `toast_warn` / `toast_error`): non-blocking feedback.
+- **No idle status chrome:** no persistent "Offline" / "Not connected" pills or footer status lines. Raise an alert when an attempt actually fails.
+- Sliders (`widgets::spawn_slider_row`) for continuous ranges; `-` / `+` steppers (`widgets::spawn_stepper_row`) only for small discrete lists.
+- **Taffy gotcha:** never combine `justify-content: space-between` on a flex row with `margin-left: auto` on a child (double-offsets the child off-screen when wide).
+- The look preview is a second camera over a transparent slot (`menu::input::sync_look_preview_viewport`), not a UI node: it ignores UI clipping, so its rect is cut to the menu stage.

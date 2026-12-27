@@ -1,11 +1,11 @@
 # Matchmaking and Elo — core design
 
-Status: implemented in `server-manager/src/rating/` (rules, constants in
-`config.ts`), `results.ts` (result intake and trust checks) and `placement.ts`;
-the game server reports eliminations from `crates/server/src/ranked.rs`. Still
-open: the community-server question, attribution beyond trail owner, and the
-validation run. This spec describes the **algorithm and the rules**: what is
-rated, how ratings move, who may report results, where players are placed.
+This spec describes the **algorithm and the rules**: what is rated, how ratings
+move, who may report results, where players are placed. Tuned numbers live in
+`server-manager/src/rating/config.ts` and `server-manager/src/placement.ts`.
+
+Not built yet: the report plausibility limits (*Trust*), choosing bots by
+rating (*Bots*) and the validation run (*Validation*).
 
 ## Goals
 
@@ -82,10 +82,8 @@ question). The rules above do not change if it is added.
 
 ### Bots
 
-- A bot is a build from a roster file: a name, a personality (objective
-  weights), a set of named budget knobs (reaction, horizon, variety, noise) and
-  the planner tuning the file's builds share. The name is its display name in
-  game and on the leaderboard.
+- A bot is a build from a roster file. Its name is shown in game and on the
+  leaderboard.
 - Its rating identity is `bot:<name>:<fingerprint of personality, weights,
   knobs and tuning>`: **one shared rating per identity**, however many
   instances run. Renaming or retuning a build, or changing the roster's
@@ -171,18 +169,18 @@ Rules around it:
 
 ## Validation
 
-Simulate the bot roster against each other in the lab with the same rating
-rules (`crates/lab/validation/ratings.toml`, replayed by
-`server-manager/src/rating/replay.ts`) and check that (1) the measured order
-matches the order the builds were authored in and (2) ratings converge at the
-chosen `K`. Use it to tune `K`, the leaderboard threshold and the suicide
-factor, and to see how large a share suicides take in the rating moves.
+Simulate the bot roster in the lab (`crates/lab/validation/ratings.toml`), rate
+the result with `server-manager/src/rating/replay.ts`, and check that (1) the
+measured order matches the order the builds were authored in and (2) ratings
+converge at the chosen `K`. Use it to tune `K`, the leaderboard threshold and
+the suicide factor, and to see how large a share suicides take in the rating
+moves.
 
 ## Out of scope (v1)
 
-- **Teams** (2v2, 3v3): the game has no team concept yet (no allied trails, no
-  friendly fire). The per-elimination model carries over; only lobby balancing
-  needs a team strength.
+- **Teams** (2v2, 3v3): the game has team rooms, but rating ignores teams. The
+  per-elimination model carries over; only lobby balancing needs a team
+  strength.
 - Event history, replays, and replay-based verification of results.
 - Attribution beyond trail owner; smurf and cheat protection; real login;
   rating decay and seasons.

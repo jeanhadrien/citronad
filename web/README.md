@@ -19,9 +19,7 @@ Then (the scripts do the same thing; both refuse a mismatched CLI version):
 ./web/build.sh      # Linux / macOS / Git Bash; this is what CI runs
 ```
 
-Output is `web/dist` (`index.html`, `citronad-client.js`,
-`citronad-client_bg.wasm`, `assets/audio/`, `assets/fonts/`, `assets/ui/`, `assets/models/`). The page resumes the browser's
-audio context on the first click or key press (the script in `index.html`). Set `CITRONAD_MANAGER_URL` to bake the lobby URL
+Output is `web/dist`. Set `CITRONAD_MANAGER_URL` to bake the lobby URL
 into the build; without it the page falls back to `http://localhost:3001`
 (override with `?MANAGER_URL=...` on a local dev host only).
 
@@ -29,8 +27,9 @@ Fat LTO makes the `wasm-release` profile slow (tens of minutes, lots of RAM).
 For iteration: `CARGO_PROFILE=release ./web/build.sh` (or
 `-CargoProfile release` with the PowerShell script).
 
-`wasm-opt` is off by default (see `docs/guides/building.md` for the measurement); opt in
-with `WASM_OPT=1` / `-WasmOpt` (needs binaryen).
+`wasm-opt` is off by default: in a measurement it saved 10% of the raw size but
+nothing compressed, for 5 more minutes. Opt in with `WASM_OPT=1` / `-WasmOpt`
+(needs binaryen).
 
 ## Serve locally
 

@@ -9,7 +9,7 @@ and the code ever disagree, the code is wrong.
 
 ## Turning it on and off
 
-- **Settings > "Send helpful stats to devs"**: off by default. Off, nothing
+- **Settings > Telemetry > "Anonymous Telemetry"**: off by default. Off, nothing
   is recorded or sent from that moment on, and anything waiting to be sent is
   dropped. The choice is saved with your other settings. If you turn it on
   again in the same launch, three running totals (hitches, rollbacks, turn
@@ -84,7 +84,7 @@ Each data point also carries its start and end times. The meter is named
 
 - **Warnings and errors of the game itself** (not of the libraries it uses,
   not of a server you host): time, severity (`WARN`/`ERROR`), the module it
-  comes from (e.g. `citronad_client::connection`) and the message. The
+  comes from (e.g. `citronad_client_session::connection`) and the message. The
   message is **scrubbed** first: IP addresses, e-mail addresses, the user-name
   part of home folders (`C:\Users\<user>`), this computer's user and host
   names, your player name and the lobby's host name are replaced by

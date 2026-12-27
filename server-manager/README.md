@@ -45,7 +45,7 @@ Firestore needs the two composite indexes and the `replays` TTL policy in `fires
 ## API
 
 All bodies are JSON. CORS is read-only (`GET`) except on `/api/accounts`,
-`/api/tickets`, `/api/me` and `/api/play`, which allow the origins in
+`/api/tickets`, `/api/me`, `/api/play` and `/api/replays`, which allow the origins in
 `WEB_ORIGINS`: browsers can list rooms but not register or mutate them.
 
 ### Authentication
@@ -57,8 +57,8 @@ Heartbeat and DELETE require `Authorization: Bearer <token>`.
 | --- | --- | --- |
 | `GET /health` | | `{ ok, uptime }` (seconds) |
 | `GET /api/rooms` | | `RoomEntry[]` (public fields only, never a token) |
-| `POST /api/rooms` | `{ host, port, displayName, maxPlayers, secure?, webPort?, certHash? }` | `RoomEntry` plus `token`; `400` bad payload; `409` host:port already registered and no/wrong token; `429` rate limited; `503` if 200 rooms are registered |
-| `POST /api/rooms/:id/heartbeat` | `{ playerCount, botCount? }` + bearer token | `{ ok: true }`; `404` unknown/evicted; `401` missing/wrong token; `400` if a count is not a number |
+| `POST /api/rooms` | `{ host, port, displayName, maxPlayers, secure?, webPort?, certHash?, rankedKey? \| identityToken? }` | `RoomEntry` plus `token` (ranked rooms also get `keyId`, `publicKeys`); `400` bad payload; `403` bad ranked credential; `409` host:port already registered and no/wrong token; `429` rate limited; `503` if 200 rooms are registered or the credential could not be checked |
+| `POST /api/rooms/:id/heartbeat` | `{ playerCount, botCount?, roster? }` + bearer token (`roster`: `{ humans, tickets }`, ranked rooms) | `{ ok: true }`; `404` unknown/evicted; `401` missing/wrong token; `400` if a count is not a number |
 | `DELETE /api/rooms/:id` | bearer token | `{ ok: true, existed }`; `401` missing/wrong token for a live room (an unknown id is still `200`, `existed: false`) |
 
 Accounts, tickets and ratings (see `docs/to_handle/matchmaking-elo.md`). Account endpoints use `Authorization: Bearer <account credential>`:
@@ -76,7 +76,7 @@ Accounts, tickets and ratings (see `docs/to_handle/matchmaking-elo.md`). Account
 | `POST /api/rooms/:id/replays/:matchId/complete` | `{}` + room bearer token | `{ ok: true, expiresAt }`; `400` if blob missing, wrong size, or lacks `CTRP` magic |
 | `GET /api/replays/:matchId` | account bearer token (30/min/IP) | `{ downloadUrl, bytes, ticks, date, room, complete, expiresAt }`; `401` unauthenticated, `409` still uploading, `404` missing/expired |
 
-`RoomEntry` = `{ id, host, port, secure?, webPort?, certHash?, displayName, playerCount, botCount?, maxPlayers, lastHeartbeat }`
+`RoomEntry` = `{ id, host, port, secure?, webPort?, certHash?, displayName, playerCount, botCount?, maxPlayers, lastHeartbeat, ranked?, official? }`
 (`lastHeartbeat` is epoch ms). `playerCount` is **humans only** and is capped by `maxPlayers`;
 `botCount` is optional, informational and never counts toward capacity.
 

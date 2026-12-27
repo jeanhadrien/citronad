@@ -10,12 +10,15 @@ Releases are cut by release-please (already wired: push to `main` →
 created → `deploy.yml` attaches the Windows exe, publishes the web client to
 GitHub Pages and rolls the game server image out to the GCE VM).
 
+The rollout stops and starts the VM: live games drop, and a VM that was
+stopped is left running (and billed). Stop it if nobody plays.
+
 1. Commit with a conventional message (`feat:`, `fix:`) and merge to `main`.
 2. Merge the `release-please` PR it opens. The repo has one version, tagged
    `client-vX.Y.Z`; the PR writes it into the shared, server and client
    crates (`extra-files` in `release-please-config.json`; add a crate there if
-   it must carry the version). Commits that only touch `exclude-paths` (docs,
-   lab, perf, nettest, server-manager, CI) never cut a release.
+   it must carry the version). Commits that only touch `exclude-paths` (docs/,
+   lab, perf, nettest, server-manager, .github/) never cut a release.
 3. Wait for the `deploy` workflow on that merge (~10–20 min, Bevy release
    build). It attaches `citronad-client-vX.Y.Z-windows-x86_64.zip` (the exe and
    its `assets/` folder, which must stay next to it) to the `client-vX.Y.Z` Release.
@@ -39,10 +42,10 @@ machine, so it must be reachable from the internet:
 2. Router: forward external UDP 5000 and 5001 → your PC's LAN IP (DHCP reservation
    recommended so the target doesn't drift).
 3. Run the server with your **public** IP advertised (not loopback):
-   ```
-   set MANAGER_URL=https://server-manager.citron.ad
-   set ADVERTISED_HOST=<your-public-ip>
-   set SERVER_CONFIG=crates\server\config\dev-cloud.toml
+   ```powershell
+   $env:MANAGER_URL = "https://server-manager.citron.ad"
+   $env:ADVERTISED_HOST = "<your-public-ip>"
+   $env:SERVER_CONFIG = "crates/server/config/dev-cloud.toml"
    cargo run --release -p citronad-server
    ```
    The room name and capacity are in the config file (copy one to rename the

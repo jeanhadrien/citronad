@@ -16,12 +16,12 @@ to every online room, desktop and browser. Out of scope: the simulation's own
 rules, collisions and what a respawn resets
 ([mechanics.md](gameplay/mechanics.md)), whether a respawn
 is accepted, rounds, retirement and the scoreboard's content
-([match-rules.md](match-rules.md)), the brake as a mechanic and its held state
+([match.md](gameplay/match.md)), the brake as a mechanic and its held state
 on the server ([brake.md](gameplay/brake.md)), which riders a player sees
-([fog.md](fog.md)), the screens and how they show the connection
+([fog.md](../to_handle/fog.md)), the screens and how they show the connection
 ([menu.md](menu.md)), join tickets, accounts and the lobby's room list
-([matchmaking-elo.md](matchmaking-elo.md)), the browser build and its hosting
-([web.md](web.md)), and local games, which have no network.
+([matchmaking-elo.md](../to_handle/matchmaking-elo.md)), the browser build and its hosting
+([web.md](../to_handle/web.md)), and local games, which have no network.
 
 ## Terms
 
@@ -31,7 +31,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 - **Server:** the program that runs a room's simulation and decides its state.
 - **Room:** one running server, as players find it and join it.
 - **Ranked room:** a room that admits only players with a join ticket
-  ([matchmaking-elo.md](matchmaking-elo.md)).
+  ([matchmaking-elo.md](../to_handle/matchmaking-elo.md)).
 - **Lobby:** the service that lists rooms and that servers announce themselves
   to.
 - **Client:** a player's app while it plays an online match.
@@ -64,7 +64,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 - **Room settings:** the room's gameplay numbers, arena size and turn timing,
   as the server runs them.
 - **Retired:** a rider the match took out of play, between rounds or during a
-  break ([match-rules.md](match-rules.md)). A retirement is not a death.
+  break ([match.md](gameplay/match.md)). A retirement is not a death.
 - **Life:** the time a rider spends in the arena from one placement to its
   death or retirement.
 - **Life mark:** the value that names one life of one rider.
@@ -272,7 +272,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
   outcome: accepted, not eligible, no safe space, or wait for the next round.
 - **LIFE-13** The server MUST accept a respawn request only for the dead human
   rider of the sending link, in the life the request names, and only when the
-  match rules allow it ([match-rules.md](match-rules.md)).
+  match rules allow it ([match.md](gameplay/match.md)).
 - **LIFE-14** When a link disconnects, the server MUST drop its respawn
   requests that are not yet handled.
 - **LIFE-15** The client MUST NOT predict a respawn.
@@ -286,7 +286,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 ### Replication
 
 - **REP-2** The server MUST send every rider to every admitted client, whether
-  or not fog hides that rider from the client's player ([fog.md](fog.md)).
+  or not fog hides that rider from the client's player ([fog.md](../to_handle/fog.md)).
 - **REP-3** The server MUST send a piece of state to a client only when it
   changed since the value that client confirmed it received.
 - **REP-4** If a client does not confirm a change, then the server MUST send
@@ -310,7 +310,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 - **REP-14** When a rider's look changes, the change MUST reach every client,
   the rider's own client included.
 - **REP-15** The match's status, the scores and the round-trip times MUST be
-  sent without prediction ([match-rules.md](match-rules.md)).
+  sent without prediction ([match.md](gameplay/match.md)).
 - **REP-16** A lost packet MUST NOT delay the rider state changes sent after
   it.
 
@@ -367,7 +367,7 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 - **JOIN-14** On a ranked room, the server MUST refuse a hello with no ticket,
   with a ticket it does not accept, or for an account that already plays in
   that room, each with its own reason
-  ([matchmaking-elo.md](matchmaking-elo.md)).
+  ([matchmaking-elo.md](../to_handle/matchmaking-elo.md)).
 - **JOIN-15** A client of any build MUST be able to read the refusal of a
   server of any other build.
 - **JOIN-16** If a refusal is lost, then the server MUST send the refusal again
@@ -563,53 +563,8 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
   corrected. Should the prediction extrapolate opponents? Touches AUTH-13.
 - REP-2 sends hidden riders to every client, so a modified client can see
   through fog. Is that accepted while fog is an experiment?
-- [matchmaking-elo.md](matchmaking-elo.md) says display names are not unique.
+- [matchmaking-elo.md](../to_handle/matchmaking-elo.md) says display names are not unique.
   JOIN-18 and JOIN-19 make an account's name unique in a room by adding a
   suffix. Which one holds?
 - Does a late joiner get the chat said before it joined? Today it gets none.
   Touches MSG-2.
-
-## Notes (non-normative)
-
-Defaults today (the values live in `crates/shared`, `crates/server`,
-`crates/client` and the room config; the rules hold whatever the values):
-
-| Setting | Default |
-|---------|---------|
-| Tick rate | 120 Hz (official config: 60 Hz) |
-| Late window | 12 ticks (100 ms at 120 Hz) |
-| Repeat time | 48 ticks (400 ms at 120 Hz) |
-| Lead limit | 64 ticks (Lightyear's own input lookahead) |
-| Turn packet size / turn queue size | 16 / 32 commands |
-| Sign of life / silence timeout / connection deadline | 1 s / 5 s / 10 s |
-| Refusal linger | the client's leave, or 1 s |
-| Links waiting for a hello | 32 |
-| Allowances per second | turn packets 5 x tick rate; rejected turns 60; session, respawn, hello, figures 10; chat, look 20 |
-| Chat soft limit | burst 4, refill 1 per second; 160 characters |
-| Trail changes kept per client | 128 (about one second at 120 Hz) |
-| Rollback limit | 100 ticks (Lightyear); settings hold at least 60 ticks |
-| Own certificate | valid 14 days; soft age 288 h; hard age 332 h at most |
-
-How the rules are met today, for orientation:
-
-- Lightyear 0.31 over bevy_replicon 0.45. Turns are sequenced commands
-  repeated in unreliable per-tick batches with a cumulative ack (`TurnBatch`,
-  `TurnAck`; `crates/server/src/turns.rs`, `crates/client-session/src/input/`). The
-  brake rides Lightyear's native input. The server overwrites humans' native
-  turns every tick (TURN-3, TURN-4).
-- `Trail` is diff-replicated (`replicate_diff`/`predict_diff`, `TrailDiff`): a
-  snapshot goes out on spawn, death and a gap longer than the kept changes.
-  Diffs depend on the vendored `lightyear_prediction` patch (`vendor/README.md`).
-  Every sim component is written with `set_if_neq` (REP-3).
-- Build identity is `PROTOCOL_ID` mixed with the tick rate. `PROTOCOL_ID` is
-  the hand-bumped `PROTOCOL_VERSION` (25) mixed with every sim and turn timing
-  constant. A logic change with unchanged constants needs a manual bump
-  (DET-4). The hello pair is registered first so every build reads it
-  (JOIN-15).
-- Desktop uses raw UDP (`PORT`), browsers WebTransport (`WEB_PORT`), both as
-  links of one Lightyear server entity (`crates/server/src/web.rs`). Packets
-  are capped at 1024 bytes for Firefox (vendored `lightyear_transport`).
-  Session, respawn and chat ride ordered-reliable channels; turns, acks and
-  figures ride unreliable ones.
-- End-to-end checks: `crates/nettest`. Measurements and open work:
-  `NETWORK.md`.
