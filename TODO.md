@@ -102,3 +102,15 @@ Spec: `docs/specs/gameplay/brake.md`.
 - AGENT: Side-wall lean clamping: cap roll away from nearby walls while grinding so the bike never leans into a wall.
 - AGENT: Polish ideas for later: custom rider shader (`Material`), flat blob shadow under the bike (yaw-only, not lean), orientation-based wall brightness contrast (~30% X vs Y), and camera coupling to smoothed visual yaw/roll.
 - AGENT: Asset hygiene: trim `lightcycle.glb` vertex count (~11k verts currently) via Blender's `Skin Roundness` / `Wheel Segments` sliders once the silhouette is finalized.
+
+## Spec compliance & follow-ups
+
+- AGREED: Menu keyboard navigation (`docs/specs/menu.md` `NAV-3`..`NAV-19`, `INPUT-1`, `INPUT-2`): menu-wide keyboard focus/selection (currently only `HISTORY` handles Up/Down/Enter/Delete; elsewhere only Q/E tabs + pointer).
+- AGREED: Menu text-edit key guard bug (`docs/specs/menu.md` `KEYS-6`): mute (`crates/client-audio/src/lib.rs`) and performance overlay (`crates/client-ui/src/dev/perf.rs`) still act while typing in a menu text field.
+- AGREED: Minimum window size (`docs/specs/menu.md` `SIZE-4`): enforce a usable minimum window size on desktop.
+- AGREED: Investigate crossing death cause (`docs/specs/gameplay/mechanics.md` `DEATH-6`/`DEATH-7`): a rider stopped at a crossing on another's new trail takes its death cause from start-of-tick contact, which can misattribute as a wall death or credit the wrong rider (`crates/shared/src/physics.rs`, `crates/shared/src/systems/rider.rs`).
+- AGREED: Investigate grind source selection (`docs/specs/gameplay/mechanics.md` `GRIND-2`): spec picks nearest obstacle beside the rider while code picks strongest grind source in range (`crates/shared/src/physics.rs`; diverges when wall grind share != 1).
+- AGREED: Late turn window baseline (`docs/specs/netcode.md` `TURN-18`/`TURN-22`): late window is measured from the scheduled tick instead of the intended tick (`crates/server/src/turns.rs`).
+- AGREED: Turn report delivery (`docs/specs/netcode.md` `TURN-29`/`TURN-32`): turn reports only carry the newest outcome unreliably, so individual turns aren't all reported one-by-one (`crates/server/src/turns.rs`).
+- AGREED: Replay auto-recording setting (`docs/specs/replay.md` `REC-1`/`REC-2`): add a player toggle for automatic replay recording (currently always on).
+- AGREED: History row metadata (`docs/specs/replay.md` `REC-9`): show replay title and explicit format-compatibility status in History rows (`crates/client-ui/src/menu/replays.rs`).

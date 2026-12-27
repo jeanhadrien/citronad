@@ -1,9 +1,10 @@
 # `crates/client-ui`
 
 No 3D rendering (`client-render`), no audio (`client-audio`), no embedded server
-(`client-host`). egui is only for `dev/` (and for asking whether egui has the
-pointer). The client-wide rules (text colors, cameras, menu opening and rebuild,
-buttons, input) are in `../client/AGENTS.md`: read them too.
+(`client-host`). New UI builds on `bevy_ui` + `bevy_flair`, never egui (egui is
+only for `dev/` — debug panel, F3 and netcode overlays — plus `client-workbench`
+and checking whether egui wants input). Read `../client-core/AGENTS.md` for
+`MenuState.open`, key bindings, and `RiderPlayers`.
 
 ## Layering
 
@@ -26,8 +27,15 @@ Every per-frame menu system is gated on the menu being open (`menu::add_menu_sys
 ## Design system & UX rules
 
 Stylesheet: `crates/client/assets/ui/app.css` (hot-reloads under `--features workbench`).
-Themes: `.theme-grid82` and `.theme-arcade` on `UiRoot`; always style via semantic CSS custom properties (`--surface-*`, `--border-*`, `--accent`, `--ink-*`, `--intent-*`).
+Themes: `.theme-grid82` and `.theme-arcade` on `UiRoot`; always style via semantic CSS custom properties (`--surface-*`, `--border-*`, `--accent`, `--ink-*`, `--intent-*`). Sizes, places and theme colors live in the stylesheet; layouts must hold at every interface size (media widths are in UI units, after `UiScale`).
 
+- **Text colors from code:** `bevy_flair` owns `TextColor` (an inherited CSS property) and overwrites one inserted by hand. A color chosen in code (a rider's, a team's, a fade) is an inline style: `shell::ink`.
+- **Menu rebuild:** the menu tree rebuilds only when `menu::state_hash` changes or an action marks it dirty: anything a screen shows goes into the hash, except what the player types into a text field (§ Text fields). In-game overlays that change every frame (HUD, name tags) spawn once and mutate in place.
+- **Menu input:** the key that ends a rebind capture belongs to the capture. A text edit or capture ends when the menu closes, changes screen or a game comes or goes.
+- **egui input:** egui absorbs the clicks and keys it takes. A system reading keys or mouse buttons in `PreUpdate` runs `.after(EguiPreUpdateSet::ProcessInput)`; menu hover checks `EguiWantsInput` (the absorb leaves the cursor).
+- **Buttons:** clickable nodes are `widgets::UiButton` (CSS `:hover` comes from `Hovered`). Presses arrive through `PointerPress` observers; menu ones are queued and applied by `menu_keyboard_and_clicks`, behind its alert, egui and rebind guards.
+- **UI over the world:** name tags run after `client_render::follow_player` and read the drawn `Rendered` head, never the sim `Pose`. The look preview viewport is measured after UI layout (`client_core::ui::LookPreviewSet`).
+- **Display only:** UI text states what the server said; never re-derive game state. Frame and network figures are read from `client_session`'s `stats`, never recomputed.
 - A button or clickable row that cannot act says so with `widgets::ControlState` (ready, busy, disabled with a reason), never with a class or a flag of its own: it drives `InteractionDisabled`, which the stylesheet reads as `:disabled` and the press observer refuses. Activation stays on pointer press (not `bevy_ui_widgets::Button`: a rebuild between press and release would lose the click).
 - An icon-only button takes a label (`spawn_icon_button`), shown as its tooltip; a disabled control's reason shows the same way unless it is written next to it (`tooltip::ReasonWritten`).
 - **Alert** (`notice::Notices::push_alert` / `alert_ok`): something breaks the user's flow (connection failure, unexpected disconnect) or needs a choice. It traps Escape and menu input while open.

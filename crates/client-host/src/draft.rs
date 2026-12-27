@@ -704,7 +704,7 @@ pub fn save_edits(now: &MatchDraft, base: &MatchDraft) -> SaveEdits {
 const HOLD_SECS: f64 = 0.5;
 /// Arena side from which the bots' grids are heavy (the server warns too).
 const BIG_ARENA_SIDE: f32 = 10_000.0;
-/// Lightyear 0.28's `MAX_INPUT_LOOKAHEAD_TICKS` (private, in
+/// Lightyear's `MAX_INPUT_LOOKAHEAD_TICKS` (private, in
 /// `lightyear_inputs::server`): its server drops an input message whose end
 /// tick is more than this far ahead. `TURN_MAX_LEAD_TICKS` mirrors it.
 const LIGHTYEAR_INPUT_LOOKAHEAD_TICKS: i32 = 64;

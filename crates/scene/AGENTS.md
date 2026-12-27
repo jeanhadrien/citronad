@@ -17,7 +17,7 @@ Root rules: `../../AGENTS.md`.
 - Times: the reader picks the unit. Lab scenarios use ticks (goldens need exact
   turns), step files use seconds.
 - `Scene::check_limits` checks authored files against `SimParams::DEFAULT`,
-  never tuned values. No runner calls it today.
+  never tuned values (called by `step::parse` when loading tutorial steps).
 - `room::GameConfig` owns the game tables of a room config (`room::TABLES`) and
   refuses unknown keys in them; the runner checks what is left. Never add a
   runner's table here.

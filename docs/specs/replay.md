@@ -206,9 +206,6 @@ and browser hosting ([web.md](../to_handle/web.md)).
   begin playback.
 - **PLAY-11** While the replay is paused or being scrubbed, the app MUST
   silence all gameplay sound effects.
-- **PLAY-12** While playing at a playback speed other than normal speed, the
-  app MUST either time-scale gameplay audio or mute gameplay audio according to
-  the viewer's replay audio setting.
 
 ### Timeline, events, and bookmarks
 
@@ -231,9 +228,6 @@ and browser hosting ([web.md](../to_handle/web.md)).
 - **TL-7** While the replay viewer is open and at least one visible event
   marker exists ahead of the playhead, when the viewer triggers next event, the
   playhead MUST jump to the next visible event marker.
-- **TL-8** While the replay viewer is open and at least one visible event
-  marker exists before the playhead, when the viewer triggers previous event,
-  the playhead MUST jump to the previous visible event marker.
 - **TL-9** While the replay viewer is open and at least one round exists, the
   viewer MUST be able to jump the playhead directly to the start tick of any
   round.
@@ -414,9 +408,8 @@ rider as a client timeline had it, drawn in the world.
 - **In-engine video export:** Should offline video rendering (`SHARE-7`) be
   built into the desktop client, or left out in favour of clean-feed playback
   captured with external recorders? Touches `SHARE-7`.
-- **Replay settings in the menu:** Which replay settings (automatic recording,
-  replay audio) does [menu.md](menu.md) offer (`SET-*`)? Touches `REC-1` and
-  `PLAY-12`.
+- **Replay settings in the menu:** Which replay settings (automatic recording)
+  does [menu.md](menu.md) offer (`SET-*`)? Touches `REC-1`.
 - **Camera bookmark persistence:** Should camera bookmarks (`CAM-9`, `CAM-10`)
   persist with the replay across sessions like timeline bookmarks (`TL-14`), or
   remain session-only? Touches `CAM-9` and `CAM-10`.

@@ -20,7 +20,7 @@
 //! ```
 //!
 //! Death and timeout always fail. [`Judge`] decides an attempt from rider
-//! states each tick; every runner (server, lab) feeds the same one.
+//! states each tick; every runner (`game`, `lab`) feeds the same one.
 
 use std::collections::BTreeMap;
 
@@ -34,7 +34,7 @@ use crate::{Action, Scene, Time, parse_script};
 /// The scene rider the human plays.
 pub const PLAYER: &str = "player";
 /// Every runner places a step's scene with this seed (`Scene::place`): the
-/// same spawns at every attempt, on the server as in the lab.
+/// same spawns at every attempt, in `game` as in `lab`.
 pub const SEED: u64 = 0;
 /// How long the player must stay alive after a wall contact ends.
 pub const SURVIVE_SECS: f64 = 1.5;

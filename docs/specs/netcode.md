@@ -429,9 +429,6 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
   color of the sender's rider.
 - **MSG-5** A client MUST NOT be able to choose the name or the color its chat
   lines carry.
-- **MSG-6** When a rider dies, the server MUST send every admitted client a
-  kill line with the victim, the cause, and the killer when another rider's
-  trail killed the victim, each with its color.
 - **MSG-7** The client MUST send its player's look after its hello and after
   every change.
 - **MSG-8** The server MUST place a human rider with the newest look its link
@@ -539,9 +536,6 @@ on the server ([brake.md](gameplay/brake.md)), which riders a player sees
 - No bandwidth budget is set: no target for the data each client receives per
   second, and no player cap derived from it. TRL-10 bounds the growth, not the
   amount. Touches REP and TRL.
-- Should the client add a small input delay, or repair its own history from
-  the turn report of a late turn, so that a late turn shows no correction?
-  Touches TURN-34.
 - A network outage longer than the repeat time loses turns (rejected, or never
   seen). Is that accepted, or must the client keep presses longer? Touches
   TURN-10 and TURN-22.

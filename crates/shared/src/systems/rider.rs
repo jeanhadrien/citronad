@@ -159,7 +159,7 @@ pub(crate) fn living_trails(
 
 /// Turns, sensing, rubber, speed and trails are one tick transaction.
 /// On clients only Predicted riders advance; interpolated opponents remain
-/// obstacles. Lightyear 0.28 keeps confirmed histories on the same entity,
+/// obstacles. Lightyear keeps confirmed histories on the same entity,
 /// not separate confirmed/predicted copies.
 pub fn simulate_riders(
     role: Res<SimulationRole>,

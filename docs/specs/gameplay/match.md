@@ -120,8 +120,6 @@ strategy.
 - **MATCH-23** While in **Playing** with mid-round respawns enabled, a dead
   human MUST respawn on request without delay, a newly joined human MUST be
   placed on join, and a dead bot MUST respawn after the respawn delay.
-- **MATCH-24** If a room configuration disables mid-round respawns and defines
-  no round-ending condition, then the room MUST refuse that configuration.
 
 ### Arena walls and spawn layouts
 
@@ -133,10 +131,6 @@ strategy.
   safe placement anywhere in the arena ([mechanics.md](mechanics.md) SPAWN-7),
   safe placement within each team's assigned region, or fixed team formations
   facing across the arena.
-- **LAYOUT-4** Where a formation layout is configured, teammates MUST be
-  placed at their team's starting offsets and cardinal heading
-  ([mechanics.md](mechanics.md) SPAWN-5); any rider beyond the configured
-  formation slots MUST fall back to safe placement in its team's region.
 
 ### Teams
 

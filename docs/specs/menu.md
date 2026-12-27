@@ -38,8 +38,9 @@ server browser and leaderboard screens.
 - **In-game overlay:** anything a game draws over the world: HUD, chat, kill
   feed, scoreboard, name tags.
 - **Menu:** the screens described here.
-- **Screen:** one page of the menu. The **main screen** is the first page.
-  Every other screen is reached through an entry of its **parent screen**.
+- **Screen:** one page of the menu, selected from a persistent top navigation
+  bar (`PLAY`, `SERVERS`, `HOST`, `BOARD`, `HISTORY`, player page, `Settings`,
+  `Quit`). The **main screen** (`PLAY`) is the default page.
 - **Settings screen:** a screen whose entries change settings.
 - **Entry:** one line of a screen that offers something to the player.
 - **Available entry:** an entry the player can use now. Other entries are
@@ -74,7 +75,7 @@ server browser and leaderboard screens.
 - **OPEN-7** If a connection or a local game fails to start, then the menu
   MUST show the main screen.
 - **OPEN-8** While the menu shows a screen other than the main screen, when the
-  player presses Escape, the menu MUST show that screen's parent screen.
+  player presses Escape, the menu MUST return to the main screen.
 - **OPEN-9** While a game is on screen and the menu shows the main screen, when
   the player presses Escape, the menu MUST close. Escape is the only way back
   to the game.
@@ -104,7 +105,9 @@ server browser and leaderboard screens.
 
 ### Entries and selection
 
-- **NAV-1** A screen MUST show all of its entries, available or not.
+- **NAV-1** A screen MUST show all of its entries for the current context,
+  available or not (over a game, the main screen collapses to a pause dock and
+  omits entries that start a new game).
 - **NAV-2** An unavailable entry MUST look dimmed.
 - **NAV-3** The selection MUST NOT land on an entry that is not selectable.
 - **NAV-4** While the selection is on a room the player cannot join, the screen
@@ -141,8 +144,6 @@ server browser and leaderboard screens.
   MUST move to that entry.
 - **NAV-21** When the player clicks or taps an available action entry, the
   entry MUST do its action.
-- **NAV-22** When the screen changes, the new screen MUST appear with a
-  transition effect.
 
 ### Text and key input
 
@@ -157,8 +158,6 @@ server browser and leaderboard screens.
   move the selection.
 - **INPUT-5** While a text entry is being edited, the entry MUST show a
   blinking caret.
-- **INPUT-6** While a text entry is being edited, when the player presses Enter
-  or Escape, the edit MUST end.
 - **INPUT-7** When an edit ends, the text entry MUST keep the text as typed.
 - **INPUT-8** A text entry MUST drop the characters typed beyond its length
   limit.
@@ -192,31 +191,33 @@ server browser and leaderboard screens.
 - **MAIN-7** While a game is on screen, the main screen MUST offer an entry
   that leaves the game. While a local game is on screen and the app is in the
   queue, it MUST also offer an entry that leaves the queue.
-- **MAIN-10** The main screen MUST offer an entry to open the server browser.
-- **MAIN-11** The main screen MUST offer an entry to open the leaderboard.
+- **MAIN-10** The top navigation bar MUST offer an entry to open the server
+  browser.
+- **MAIN-11** The top navigation bar MUST offer an entry to open the
+  leaderboard.
 - **MAIN-12** The main screen MUST offer an entry to start the tutorial.
 - **MAIN-13** The main screen MUST offer an entry to start a practice match.
-- **MAIN-14** The main screen MUST offer an entry to open the settings.
-- **MAIN-15** Where the app can host a server, the main screen MUST offer an
+- **MAIN-14** The top navigation bar MUST offer an entry to open the settings.
+- **MAIN-15** Where the app can host a server, the Host screen MUST offer an
   entry that starts the hosted server, or stops it while it runs.
-- **MAIN-16** Where the app can host a server, the main screen MUST offer an
-  entry to join the hosted server.
-- **MAIN-17** Where the app can host a server, the main screen MUST show the
+- **MAIN-16** Where the app can host a server and a hosted server is running,
+  the Host screen MUST offer an entry to join the hosted server.
+- **MAIN-17** Where the app can host a server, the Host screen MUST show the
   hosted server's state.
-- **MAIN-18** Where the app can quit, the main screen MUST offer an entry to
-  quit.
+- **MAIN-18** Where the app can quit, the top navigation bar MUST offer an
+  entry to quit.
 - **MAIN-19** While a game is on screen, a connection is in progress or the
   app is in the queue, the entry that joins the hosted server MUST be
   unavailable.
 - **MAIN-26** While a game is on screen, a connection is in progress or the
   app is in the queue, the name entry on the player page MUST be unavailable.
-- **MAIN-20** While a game is on screen or a connection is in progress, the
+- **MAIN-20** While no game is on screen and a connection is in progress, the
   entries that start the tutorial and start a practice match MUST be
   unavailable. The queue leaves them available.
-- **MAIN-22** While no hosted server runs, the entry that joins the hosted
-  server MUST be unavailable.
-- **MAIN-24** Where the app keeps replays, the main screen MUST offer an entry
-  to open the History screen.
+- **MAIN-22** While no hosted server runs, the Host screen MAY omit the entry
+  that joins the hosted server.
+- **MAIN-24** Where the app keeps replays, the top navigation bar MUST offer an
+  entry to open the History screen.
 - **MAIN-25** While a game is on screen, a connection is in progress or the app
   is in the queue, the History screen MUST stay available and the entries that
   start a replay MUST be unavailable.
