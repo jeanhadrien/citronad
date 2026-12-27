@@ -9,7 +9,7 @@ Day-to-day development on Windows. Which commands to start for which setup
   tools.
 - PowerShell 7 (`pwsh`): the `just` recipes run in it.
 - `winget install Casey.Just`
-- `cargo install --locked bacon cargo-nextest`
+- `cargo install --locked cargo-nextest`
 
 ## Pitfalls
 
@@ -23,9 +23,8 @@ Day-to-day development on Windows. Which commands to start for which setup
 - sccache (your own `~/.cargo/config.toml`; the repo sets none): use 0.20 or
   newer. Older ones fail on crates with many dependencies with `The filename
   or extension is too long. (os error 206)`.
-- Every cargo command shares `target/`, so keep a single `bacon` running
-  ("Blocking waiting for file lock"). `bacon client` restarts the game window
-  on every save.
+- Cargo builds that share a target directory wait for each other ("Blocking
+  waiting for file lock").
 - nextest skips doctests: `cargo test --workspace --doc`.
 
 ### Worktrees
@@ -40,7 +39,7 @@ git worktree remove C:\dev\citronad-foo             # drops only its links
 ```
 
 The script hardlinks `target/dyn`, `debug` and `release`, and refuses while a
-build runs in the base (stop bacon).
+build runs in the base.
 
 - Never hardlink or junction a `target/` by hand: a build in one tree would
   rewrite the other's fingerprints.

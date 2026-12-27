@@ -27,7 +27,7 @@ Add a `justfile` recipe rather than a one-off script (`just` lists tasks; root `
 - Measure bots with `just lab tournament <suite> --quick` on at most half the cores.
 - Don't launch the windowed client unless asked; observe the game through `crates/lab/` (headless runner) and `crates/nettest/`.
 - Run long builds in the background with full output; don't pipe cargo into `grep`/`tail`.
-- "Blocking waiting for file lock" usually means another cargo (often `bacon`) sharing `target/`. On Windows, create worktrees with `just worktree <path> <branch>` to hardlink-seed `target/` instead of rebuilding from scratch.
+- "Blocking waiting for file lock" usually means another cargo sharing `target/`. On Windows, create worktrees with `just worktree <path> <branch>` to hardlink-seed `target/` instead of rebuilding from scratch.
 - Line endings are LF except `*.bat`.
 
 ## Docs & generated files

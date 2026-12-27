@@ -38,7 +38,6 @@ no lobby involved. Rules: `crates/server/config/local.toml`
 A bare `cargo run -p citronad-server` runs the official config. If you join
 during a last-standing round, you wait for the next one. `just` reads
 `CITRONAD_SIM_LATENCY_MS` when it starts (`0` removes the simulated ping).
-Restart on save instead: `bacon server` and `bacon client`.
 
 ### 1b. Host a server from the client (desktop)
 

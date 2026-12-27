@@ -66,7 +66,7 @@ function Assert-Idle([string] $dir) {
             $fs = [IO.File]::Open($lock.FullName, 'Open', 'ReadWrite', 'ReadWrite')
             try { $fs.Lock(0, 1); $fs.Unlock(0, 1) } finally { $fs.Dispose() }
         } catch {
-            throw "A cargo build (bacon, rust-analyzer...) holds $($lock.FullName). Seed between builds."
+            throw "A cargo build (rust-analyzer, another terminal...) holds $($lock.FullName). Seed between builds."
         }
     }
 }
