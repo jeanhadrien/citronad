@@ -12,6 +12,12 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version <wasm-bindgen version in Cargo.lock> --locked
 ```
 
+Luau is C++, so the build also needs a [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases)
+(34 or newer): unpack it anywhere and set `WASI_SDK_PATH` to that folder (the
+root `.env` works for `just` recipes). A plain `cargo` command for wasm32 fails
+without the compiler variables these scripts set: use `just check-web` to
+type-check.
+
 Then (the scripts do the same thing; both refuse a mismatched CLI version):
 
 ```
@@ -30,6 +36,15 @@ For iteration: `CARGO_PROFILE=release ./web/build.sh` (or
 `wasm-opt` is off by default: in a measurement it saved 10% of the raw size but
 nothing compressed, for 5 more minutes. Opt in with `WASM_OPT=1` / `-WasmOpt`
 (needs binaryen).
+
+## Smoke test
+
+Loads `web/dist` in headless Chrome and waits for the Luau smoke log:
+
+```
+npm i --prefix web --no-save playwright-core@1
+node web/smoke-test.mjs
+```
 
 ## Serve locally
 

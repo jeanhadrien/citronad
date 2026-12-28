@@ -42,6 +42,5 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
 
 ## Test
 
-Browser check:
-`cargo check -p citronad-game -p citronad-client --target wasm32-unknown-unknown`
-(not alone: `getrandom` needs the client's `wasm_js` feature).
+Browser check: `just check-web` (checks through the client; `game` alone misses
+the `wasm_js` feature `getrandom` needs).

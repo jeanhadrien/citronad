@@ -71,6 +71,8 @@ bevy = { workspace = true, features = ["web", "webgl2"] }
 # `--cfg getrandom_backend="wasm_js"` in .cargo/config.toml.
 getrandom = { version = "0.4", features = ["wasm_js"] }
 getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+# The startup Luau smoke test (`main.rs`).
+script = { path = "../script", package = "citronad-script" }
 
 [lints]
 workspace = true

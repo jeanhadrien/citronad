@@ -7,6 +7,7 @@ Day-to-day development on Windows. Which commands to start for which setup
 
 - Rust (MSVC host) from <https://rustup.rs>, and the Visual Studio C++ build
   tools.
+- For the browser build only: a WASI SDK (`web/README.md`).
 - PowerShell 7 (`pwsh`): the `just` recipes run in it.
 - `winget install Casey.Just`
 - `cargo install --locked cargo-nextest`
