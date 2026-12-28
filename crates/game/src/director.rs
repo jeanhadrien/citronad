@@ -31,16 +31,6 @@ pub enum DirectorAction {
     Effect(Effect),
     /// At most one per tick.
     EndRound(RoundCall),
-    /// The cruise speed of a player's rider, held to the arena's range.
-    SetSpeedMult {
-        entity: Entity,
-        mult: f32,
-    },
-    /// The rubber of a player's rider, held to the arena's range.
-    SetRubber {
-        entity: Entity,
-        rubber: f32,
-    },
     SetHud(Box<ModeHud>),
     PlayCue(ModeCue),
 }

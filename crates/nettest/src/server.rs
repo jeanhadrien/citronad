@@ -80,11 +80,21 @@ impl TestServer {
     pub fn in_room(port: u16, config: &str, impairment: Impairment) -> Self {
         let config = ts::config::ServerConfig::parse(config, std::path::Path::new(""))
             .expect("a server config");
+        Self::configured(port, &config, impairment)
+    }
+
+    /// [`Server::in_room`] of the config file at `path`, loaded from disk.
+    pub fn in_room_file(port: u16, path: &std::path::Path, impairment: Impairment) -> Self {
+        let config = ts::config::ServerConfig::load(path).expect("a server config file");
+        Self::configured(port, &config, impairment)
+    }
+
+    fn configured(port: u16, config: &ts::config::ServerConfig, impairment: Impairment) -> Self {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         let cell = ts::add_game(
             &mut app,
-            &config,
+            config,
             ([0, 0, 0, 0], port).into(),
             Vec::new(),
             game::bot::BotDebugConfig::default(),

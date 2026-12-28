@@ -21,9 +21,9 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
   addresses. `tostring` hides addresses, but `string.format`, interpolation and
   `pairs` order over userdata or table keys do not: never iterate a table keyed
   by riders with `pairs`, iterate `riders.all()`.
-- `math` functions differ in the last bits between targets, so script results
-  are server-authoritative: `set_speed_mult` and `set_rubber` reach predicted
-  state only through replication. Never run a script in prediction.
+- `math` functions differ in the last bits between targets: a script never
+  mutates predicted physics state (`Drive`, `Pose`, `Trail`) of a riding rider,
+  and never runs in prediction.
 - `unsafe` stays in `slot.rs` (the lent `EngineApi`) and the wasm constructors.
   Callbacks reach the API through `bindings::with_api`, and never call back into
   the VM from inside it.
@@ -45,9 +45,7 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
 Globals: `arena`, `riders`, `input`, `events`, `hud`, `audio`, `mode`, `rng`
 (`bindings.rs`, rider handles in `rider.rs`), `task` and `geom` (`prelude/`).
 
-- `modes/` holds the shipped scripts; a new match mode also goes in
-  `builtin_mode` and `scene::room::SHIPPED_MODES`.
-  `modes/tutorial.luau`: a step's `physics`
+- `modes/` holds the shipped scripts. `modes/tutorial.luau`: a step's `physics`
   forgives a mistake or leaves out what is not taught yet, never changes how the
   bike rides. Its step solutions are in `crates/lab/tests/tutorial.rs` and
   `crates/client-session/tests/local_tutorial.rs`: retune them with it. The

@@ -72,16 +72,6 @@ impl ScriptMatchDirector {
                 .and_then(|fact| fact.team)
         };
         match command {
-            EngineCommand::SetSpeedMult { handle, mult } => {
-                actions.extend(
-                    player(handle).map(|entity| DirectorAction::SetSpeedMult { entity, mult }),
-                );
-            }
-            EngineCommand::SetRubber { handle, rubber } => {
-                actions.extend(
-                    player(handle).map(|entity| DirectorAction::SetRubber { entity, rubber }),
-                );
-            }
             EngineCommand::AddScore { handle, delta } => {
                 actions.extend(player(handle).map(|entity| {
                     DirectorAction::Effect(Effect::Points {

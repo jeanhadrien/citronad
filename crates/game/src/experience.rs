@@ -35,7 +35,7 @@ use crate::api::{
 use crate::bot::{BotBrain, BotDrive, BotMemory, DriveTick};
 use crate::draws::{Draw, Draws, JoinOrder, RiderIndex};
 use crate::player::{Human, InitialSpawn, Respawns, is_alive};
-use crate::rider::{deaths_by_player, player_of, rider_of, set_rubber, set_speed_mult};
+use crate::rider::{deaths_by_player, player_of, rider_of};
 use crate::round::drain_deaths;
 use crate::script::Script;
 use crate::zone::ZoneIndex;
@@ -483,18 +483,6 @@ fn spawn_status(world: &mut World, state: &mut ExperienceState) {
     state.status = Some(world.spawn(shown).id());
 }
 
-/// The pawn of the seated rider `handle`.
-fn pawn(world: &World, state: &ExperienceState, handle: RiderHandle) -> Option<Entity> {
-    let pawn = state
-        .riders
-        .get(&handle)
-        .and_then(|&player| rider_of(world, player));
-    if pawn.is_none() {
-        warn!(?handle, "Experience: no such rider");
-    }
-    pawn
-}
-
 /// Apply the commands in order. Consecutive spawns are placed together, so a
 /// safe spawn stays clear of the fixed starts that come with it.
 fn apply(world: &mut World, state: &mut ExperienceState, commands: Vec<EngineCommand>) {
@@ -530,16 +518,6 @@ fn apply_one(world: &mut World, state: &mut ExperienceState, command: EngineComm
             clear_riders(world, state);
             world.insert_resource(DriveTick::default());
             world.insert_resource(BotMemory::default());
-        }
-        EngineCommand::SetSpeedMult { handle, mult } => {
-            if let Some(pawn) = pawn(world, state, handle) {
-                set_speed_mult(world, pawn, mult);
-            }
-        }
-        EngineCommand::SetRubber { handle, rubber } => {
-            if let Some(pawn) = pawn(world, state, handle) {
-                set_rubber(world, pawn, rubber);
-            }
         }
         EngineCommand::AddScore { handle, delta } => {
             if let Some(mut standing) = state

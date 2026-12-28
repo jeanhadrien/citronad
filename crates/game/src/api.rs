@@ -95,7 +95,7 @@ pub struct RiderView {
     pub heading: Vec2,
     /// Realized speed, world units per second (walls slow it).
     pub speed: f32,
-    /// Cruise multiplier, what [`EngineApi::set_speed_mult`] sets.
+    /// Cruise multiplier.
     pub speed_mult: f32,
     pub rubber: f32,
     pub rubber_ratio: f32,
@@ -195,14 +195,6 @@ pub enum EngineCommand {
     },
     RetireRider(RiderHandle),
     RetireAll,
-    SetSpeedMult {
-        handle: RiderHandle,
-        mult: f32,
-    },
-    SetRubber {
-        handle: RiderHandle,
-        rubber: f32,
-    },
     AddScore {
         handle: RiderHandle,
         delta: i32,
@@ -303,14 +295,6 @@ impl<'a> EngineApi<'a> {
 
     pub fn retire_all(&mut self) {
         self.push(EngineCommand::RetireAll);
-    }
-
-    pub fn set_speed_mult(&mut self, handle: RiderHandle, mult: f32) {
-        self.push(EngineCommand::SetSpeedMult { handle, mult });
-    }
-
-    pub fn set_rubber(&mut self, handle: RiderHandle, rubber: f32) {
-        self.push(EngineCommand::SetRubber { handle, rubber });
     }
 
     pub fn add_score(&mut self, handle: RiderHandle, delta: i32) {

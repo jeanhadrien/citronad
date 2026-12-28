@@ -429,7 +429,6 @@ fn a_script_plays_in_a_world() {
             local x = guide:pos()
             task.wait_secs(0.5)
             assert(guide:pos() > x, "the guide rides")
-            guide:set_rubber(0)
             arena.spawn({ name = "wall", at = { 0, -100 }, heading = "+x" })
             task.wait_tick()
             guide:retire()

@@ -34,7 +34,7 @@ use crate::director::{DirectorAction, MatchView, RoomMode, TickSnapshot};
 use crate::draws::{Draw, Draws, RiderIndex};
 use crate::experience::{arena_params, death_views, rider_view, zone_views};
 use crate::player::{Human, InitialSpawn, Players, Respawns, is_alive, player_index, retire};
-use crate::rider::{LeftPawns, PawnOwners, deaths_by_player, rider_of, set_rubber, set_speed_mult};
+use crate::rider::{LeftPawns, PawnOwners, deaths_by_player, rider_of};
 use crate::team::{self, team_of};
 use crate::zone::{self, ZoneLog};
 use crate::{GameSet, configure_sets};
@@ -624,16 +624,6 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
                         text,
                         color,
                     };
-                }
-            }
-            DirectorAction::SetSpeedMult { entity, mult } => {
-                if let Some(rider) = rider_of(world, entity) {
-                    set_speed_mult(world, rider, mult);
-                }
-            }
-            DirectorAction::SetRubber { entity, rubber } => {
-                if let Some(rider) = rider_of(world, entity) {
-                    set_rubber(world, rider, rubber);
                 }
             }
             DirectorAction::SetHud(hud) => {

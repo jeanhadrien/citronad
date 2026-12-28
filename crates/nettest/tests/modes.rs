@@ -79,6 +79,24 @@ do = [
 ]
 "#;
 
+/// Shows the last killer's streak.
+const STREAKS: &str = r#"
+local streak = 0
+local function show(text)
+    hud.set({ counters = { { label = "Streak", value = text } } })
+end
+return {
+    on_round_start = function()
+        streak = 0
+        show("-")
+    end,
+    on_death = function(death)
+        streak += 1
+        show(`{death.killer_name} x{streak}`)
+    end,
+}
+"#;
+
 fn phase(net: &mut Net, client: usize) -> Option<MatchPhase> {
     net.clients[client].match_status().map(|s| s.phase)
 }
@@ -166,13 +184,17 @@ fn a_scripted_room_replicates_its_hud_and_sounds() {
     let _guard = serial();
     let preset = game::practice::PRESETS
         .iter()
-        .find(|preset| preset.id == "speed_kill")
+        .find(|preset| preset.id == "ffa")
         .unwrap();
-    let room = format!(
-        "{}\n[server]\nname = \"nettest\"\nmax_players = 4\n",
-        preset.text
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(dir.join("streaks.luau"), STREAKS).unwrap();
+    let room = dir.join("streaks.toml");
+    let text = format!(
+        "script = \"streaks.luau\"\n{}\n[server]\nname = \"nettest\"\nmax_players = 4\n",
+        preset.text.trim_start_matches('\u{feff}')
     );
-    let mut net = Net::in_room(&room);
+    std::fs::write(&room, text).unwrap();
+    let mut net = Net::in_room_file(&room);
     let clients = [
         net.add_client_with("Ann", |_| {}),
         net.add_client_with("Bob", |_| {}),

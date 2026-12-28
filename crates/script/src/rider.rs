@@ -87,12 +87,6 @@ impl UserData for Rider {
         methods.add_method("score", |lua, this, ()| this.read(lua, |r| r.score));
         methods.add_method("kills", |lua, this, ()| this.read(lua, |r| r.kills));
         methods.add_method("deaths", |lua, this, ()| this.read(lua, |r| r.deaths));
-        methods.add_method("set_speed_mult", |lua, this, mult: f32| {
-            with_api(lua, |api| api.set_speed_mult(this.0, mult))
-        });
-        methods.add_method("set_rubber", |lua, this, rubber: f32| {
-            with_api(lua, |api| api.set_rubber(this.0, rubber))
-        });
         methods.add_method("add_score", |lua, this, delta: i32| {
             with_api(lua, |api| api.add_score(this.0, delta))
         });

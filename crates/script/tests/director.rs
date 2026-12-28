@@ -1,16 +1,44 @@
-//! A scripted match mode on the director seam, and the shipped Speed Kill.
+//! A scripted match mode on the director seam.
 
 #![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 
 use bevy_ecs::entity::Entity;
-use game::api::{DeathView, EngineView, RiderHandle, RiderView};
+use game::api::{DeathView, EngineView, RiderHandle};
 use game::{DirectorAction, GameConfig, MatchView, ModeDirector, TickSnapshot};
-use script::{SPEED_KILL, ScriptMatchDirector, room_mode};
-use shared::{Effect, ModeRules};
+use script::{ScriptMatchDirector, room_mode};
+use shared::{Effect, ModeRules, RoundCall, Side};
 
 const KILLER: RiderHandle = RiderHandle(0);
+
+/// A point per trail kill; three in a round win it.
+const KILL_STREAK: &str = r#"
+local streaks = {}
+local function show(streak)
+    hud.set({ counters = { { label = "Streak", value = streak } } })
+end
+return {
+    on_round_start = function()
+        streaks = {}
+        show(0)
+    end,
+    on_death = function(death)
+        local killer = death.killer
+        if not killer then
+            return
+        end
+        local streak = (streaks[killer] or 0) + 1
+        streaks[killer] = streak
+        killer:add_score(1)
+        hud.announce(`{death.killer_name} x{streak}`)
+        show(streak)
+        if streak == 3 then
+            mode.end_round(killer, "Streak")
+        end
+    end,
+}
+"#;
 
 fn entity(index: u32) -> Entity {
     Entity::from_raw_u32(index + 1).unwrap()
@@ -18,14 +46,6 @@ fn entity(index: u32) -> Entity {
 
 /// One tick in which [`KILLER`] kills another rider, or nobody dies.
 fn tick(director: &mut ScriptMatchDirector, kill: bool) -> Vec<DirectorAction> {
-    tick_seeing(director, kill, Vec::new())
-}
-
-fn tick_seeing(
-    director: &mut ScriptMatchDirector,
-    kill: bool,
-    riders: Vec<RiderView>,
-) -> Vec<DirectorAction> {
     let death = DeathView {
         victim: RiderHandle(1),
         victim_name: "b".into(),
@@ -37,7 +57,6 @@ fn tick_seeing(
     let view = MatchView {
         engine: EngineView {
             deaths: if kill { vec![death] } else { Vec::new() },
-            riders,
             ..EngineView::default()
         },
         players: BTreeMap::from([(KILLER, entity(0)), (RiderHandle(1), entity(1))]),
@@ -53,16 +72,10 @@ fn tick_seeing(
     director.on_tick(&snapshot, Some(&view))
 }
 
-fn speed_of_killer(actions: &[DirectorAction]) -> Option<f32> {
-    actions.iter().find_map(|action| match action {
-        DirectorAction::SetSpeedMult { entity: e, mult } if *e == entity(0) => Some(*mult),
-        _ => None,
-    })
-}
-
 fn counters(actions: &[DirectorAction]) -> Vec<String> {
     actions
         .iter()
+        .rev()
         .find_map(|action| match action {
             DirectorAction::SetHud(hud) => Some(&hud.counters),
             _ => None,
@@ -74,27 +87,33 @@ fn counters(actions: &[DirectorAction]) -> Vec<String> {
 }
 
 #[test]
-fn speed_kill_boosts_each_kill_up_to_a_cap_until_the_next_round() {
+fn a_mode_scores_shows_announces_and_ends_the_round() {
     let mut director =
-        ScriptMatchDirector::new("speed_kill", SPEED_KILL, ModeRules::default(), 0).unwrap();
+        ScriptMatchDirector::new("streak", KILL_STREAK, ModeRules::default(), 0).unwrap();
     director.on_round_start();
-    assert_eq!(counters(&tick(&mut director, false)), ["-", "x1.00"]);
+    assert_eq!(counters(&tick(&mut director, false)), ["0"]);
 
     let first = tick(&mut director, true);
-    assert_eq!(speed_of_killer(&first), Some(1.25));
-    assert_eq!(counters(&first), ["a x1", "x1.25"]);
+    assert_eq!(counters(&first), ["1"]);
     assert!(first.contains(&DirectorAction::Effect(Effect::Points {
         rider: Some(entity(0)),
         team: None,
         points: 1,
     })));
-    assert_eq!(speed_of_killer(&tick(&mut director, true)), Some(1.5));
+    assert!(first.iter().any(|action| matches!(
+        action,
+        DirectorAction::Effect(Effect::Announce { text, .. }) if text == "a x1"
+    )));
     tick(&mut director, true);
-    tick(&mut director, true);
-    assert_eq!(speed_of_killer(&tick(&mut director, true)), Some(2.0));
+    let third = tick(&mut director, true);
+    assert!(third.contains(&DirectorAction::EndRound(RoundCall {
+        winners: [Side::Rider(entity(0))].into_iter().collect(),
+        reason: "Streak".into(),
+        end_match: false,
+    })));
 
     director.on_round_start();
-    assert_eq!(speed_of_killer(&tick(&mut director, true)), Some(1.25));
+    assert_eq!(counters(&tick(&mut director, true)), ["1"], "a new round");
     assert_eq!(director.last_error(), None);
 }
 
@@ -133,32 +152,17 @@ fn a_failed_script_starts_afresh_next_round_until_it_keeps_failing() {
 }
 
 #[test]
-fn speed_kill_never_slows_a_grinding_killer() {
-    let mut director =
-        ScriptMatchDirector::new("speed_kill", SPEED_KILL, ModeRules::default(), 0).unwrap();
-    let grinding = RiderView {
-        handle: KILLER,
-        alive: true,
-        speed_mult: 1.6,
-        ..RiderView::default()
-    };
-    assert_eq!(
-        speed_of_killer(&tick_seeing(&mut director, true, vec![grinding])),
-        Some(1.6)
-    );
-}
-
-#[test]
-fn a_room_names_a_shipped_mode_or_a_file_that_must_exist() {
+fn a_room_names_a_script_file_that_must_exist() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(dir.join("streak.luau"), KILL_STREAK).unwrap();
     let room = |script: &str| {
         let text = format!(
             "script = \"{script}\"\n{}",
             game::practice::PRACTICE.trim_start_matches('\u{feff}')
         );
-        let (config, _) = GameConfig::parse(&text, std::path::Path::new("rooms")).unwrap();
+        let (config, _) = GameConfig::parse(&text, dir).unwrap();
         room_mode(&config, 0).map(|mode| mode.director.needs_view())
     };
-    assert_eq!(room("speed_kill"), Ok(true));
-    assert!(room("nope").unwrap_err().contains("nope"));
+    assert_eq!(room("streak.luau"), Ok(true));
     assert!(room("nope.luau").unwrap_err().contains("nope.luau"));
 }

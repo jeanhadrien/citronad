@@ -214,31 +214,13 @@ fn a_director_sets_up_a_scene_pauses_it_and_rides_on_the_players_turn() {
 }
 
 #[test]
-fn a_director_tunes_riders_and_sees_their_deaths() {
+fn a_director_shows_and_sounds_and_sees_deaths() {
     let mut run = Run::new();
     run.begin();
     run.spawn_both(BTreeMap::new());
-    let physics = SimParams::DEFAULT;
     run.send(
         vec![
             EngineCommand::SetPaused(true),
-            EngineCommand::SetSpeedMult {
-                handle: RIVAL,
-                mult: 1e9,
-            },
-            EngineCommand::SetRubber {
-                handle: RIVAL,
-                rubber: 1e9,
-            },
-            // Ignored: not a number, and nobody.
-            EngineCommand::SetSpeedMult {
-                handle: RiderHandle::PLAYER,
-                mult: f32::NAN,
-            },
-            EngineCommand::SetRubber {
-                handle: RiderHandle(99),
-                rubber: 0.0,
-            },
             EngineCommand::SetHud(Box::new(ModeHud {
                 bars: vec![HudBar {
                     label: "x".into(),
@@ -251,11 +233,6 @@ fn a_director_tunes_riders_and_sees_their_deaths() {
         Vec::new(),
     );
     run.tick();
-    let view = run.seen();
-    let rival = view.rider(RIVAL).unwrap();
-    assert_eq!(rival.speed_mult, physics.max_speed_mult);
-    assert_eq!(rival.rubber, physics.base_rubber);
-    assert_eq!(view.player().unwrap().speed_mult, 1.0);
     assert_eq!(shown_hud(run.app.world()).unwrap().bars[0].fraction, 1.0);
     let cues = run
         .app

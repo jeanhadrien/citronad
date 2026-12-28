@@ -4,8 +4,8 @@
 //! tables left over, see [`GameConfig::take`]).
 //!
 //! ```toml
-//! script = "speed_kill"       # optional: a Luau mode, a shipped one by name or
-//!                             # a `.luau` file relative to this one
+//! script = "my_mode.luau"     # optional: a Luau match mode, a file in this
+//!                             # one's folder or below
 //!
 //! [match]
 //! rounds = 5
@@ -82,7 +82,6 @@ pub const FFA: &str = include_str!("../rooms/ffa.toml");
 pub const ROUNDS: &str = include_str!("../rooms/rounds.toml");
 pub const FORTRESS: &str = include_str!("../rooms/fortress.toml");
 pub const SUMO: &str = include_str!("../rooms/sumo.toml");
-pub const SPEED_KILL: &str = include_str!("../rooms/speed_kill.toml");
 
 /// A shipped room, as a menu offers it.
 #[derive(Clone, Copy, Debug)]
@@ -94,7 +93,7 @@ pub struct Preset {
 }
 
 /// Every shipped room, in menu order.
-pub const PRESETS: [Preset; 6] = [
+pub const PRESETS: [Preset; 5] = [
     Preset {
         id: "practice",
         label: "Practice",
@@ -119,11 +118,6 @@ pub const PRESETS: [Preset; 6] = [
         id: "sumo",
         label: "Sumo",
         text: SUMO,
-    },
-    Preset {
-        id: "speed_kill",
-        label: "Speed Kill",
-        text: SPEED_KILL,
     },
 ];
 /// The `roster` value that names the roster embedded in the bots crate.
@@ -167,24 +161,11 @@ pub struct GameConfig {
     dir: PathBuf,
 }
 
-/// The modes shipped with the game, as `script` names them. `script/` holds
-/// their sources.
-pub const SHIPPED_MODES: &[&str] = &["speed_kill"];
-
 /// The folder of the room file at `path`, `.` for a bare file name.
 pub fn dir_of(path: &Path) -> &Path {
     path.parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
-}
-
-/// Where a room's Luau mode comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ModeScript<'a> {
-    /// One shipped with the game, by name.
-    Builtin(&'a str),
-    /// A `.luau` file.
-    File(PathBuf),
 }
 
 /// The arena's size in world units and its inner walls.
@@ -316,22 +297,17 @@ impl GameConfig {
         Self::parse(&text, dir_of(path)).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// The room's Luau mode: a value ending in `.luau` is a file relative to
-    /// the room file, any other the name of a shipped mode.
+    /// The file of the room's Luau mode (`script`), in the room's folder.
     ///
-    /// A room file may come from anyone, so a file stays inside the room's
-    /// folder: an absolute path, a network share or a `..` is refused, and so
-    /// is any file for text that has no folder.
-    pub fn mode_script(&self) -> Result<Option<ModeScript<'_>>, String> {
+    /// A room file may come from anyone, so the file stays inside that folder:
+    /// an absolute path, a network share or a `..` is refused, and so is any
+    /// script for text that has no folder.
+    pub fn mode_script(&self) -> Result<Option<PathBuf>, String> {
         let Some(script) = self.script.as_deref() else {
             return Ok(None);
         };
         if !script.ends_with(".luau") {
-            return if SHIPPED_MODES.contains(&script) {
-                Ok(Some(ModeScript::Builtin(script)))
-            } else {
-                Err(format!("script: no shipped mode named {script:?}"))
-            };
+            return Err(format!("script: {script:?} is not a `.luau` file"));
         }
         // `\\` and `:` are only a separator and a drive on Windows: refused on
         // every system, so a room means the same everywhere.
@@ -345,11 +321,9 @@ impl GameConfig {
             ));
         }
         if self.dir.as_os_str().is_empty() {
-            return Err(format!(
-                "script: {script:?} needs a room file on disk; only shipped modes work here"
-            ));
+            return Err(format!("script: {script:?} needs a room file on disk"));
         }
-        Ok(Some(ModeScript::File(self.dir.join(script))))
+        Ok(Some(self.dir.join(script)))
     }
 
     /// The match rules at `hz` ticks per second. `needs_human` is the
@@ -783,8 +757,7 @@ depth = 1.0",
         }
         assert_eq!(script("modes/mine.luau", "rooms"), Ok(true));
         assert!(script("mine.luau", "").is_err(), "no folder");
-        assert_eq!(script(SHIPPED_MODES[0], ""), Ok(true));
-        assert!(script("nope", "rooms").is_err());
+        assert!(script("mine", "rooms").is_err(), "not a `.luau` file");
         assert_eq!(dir_of(Path::new("room.toml")), Path::new("."));
     }
 }

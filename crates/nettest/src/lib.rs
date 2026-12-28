@@ -193,11 +193,27 @@ impl Net {
         Self::in_room_over(config, Impairment::NONE)
     }
 
+    /// Like [`Net::in_room`], with the room's config file on disk, beside which
+    /// its script is looked up.
+    pub fn in_room_file(path: &std::path::Path) -> Self {
+        let port = free_port();
+        let server = TestServer::in_room_file(port, path, Impairment::NONE);
+        Self::around(server, port, Impairment::NONE)
+    }
+
     /// [`Net::in_room`] over an impaired network.
     pub fn in_room_over(config: &str, impairment: Impairment) -> Self {
         let port = free_port();
+        Self::around(
+            TestServer::in_room(port, config, impairment),
+            port,
+            impairment,
+        )
+    }
+
+    fn around(server: TestServer, port: u16, impairment: Impairment) -> Self {
         Self {
-            server: TestServer::in_room(port, config, impairment),
+            server,
             clients: Vec::new(),
             port,
             web: None,
