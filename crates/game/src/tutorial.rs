@@ -7,7 +7,7 @@
 //! other players and apply the scene (every rider placed where the scene says,
 //! the player in a new life so stale turns die, the bot and script clock back to
 //! 0), all in one tick. The sim then stands still under the step's message until
-//! the player goes on ([`Tutorial::proceed`]), and every tick is judged after
+//! the player goes on ([`resume`]), and every tick is judged after
 //! its deaths are resolved: pass or fail, show the result for a moment, then the
 //! next step or the same step again. The status is the [`TutorialStatus`]
 //! resource, rewritten each tick.
@@ -26,8 +26,9 @@ use bevy_math::{Rect, Vec2};
 use scene::step::{Area, Death, Judge, PLAYER, RiderState};
 use shared::spawn::{SpawnField, placed_at};
 use shared::{
-    Arena, ArenaSize, DeathLog, DeathRecord, IsColliding, Life, LifeGeneration, MatchPhase,
-    MatchStatus, Pawn, Pose, Rider, SimParams, TICK_HZ, WallSegments,
+    ActionState, Arena, ArenaSize, DeathLog, DeathRecord, IsColliding, Life, LifeGeneration,
+    MatchPhase, MatchStatus, Pawn, PlayerInput, Pose, Rider, SimParams, TICK_HZ, Turn,
+    WallSegments,
 };
 use tracing::{info, warn};
 
@@ -43,7 +44,7 @@ use crate::rider::{deaths_by_player, player_of, rider_of};
 use crate::round::drain_deaths;
 use crate::script::Script;
 
-/// How long a message ignores the keys: a player about to crash is already
+/// How long a message ignores the input: a player about to crash is already
 /// pressing them.
 pub const READ_TICKS: u32 = TICK_HZ as u32 / 2;
 /// How long a pass or a fail is shown before the next attempt.
@@ -112,6 +113,10 @@ pub fn add_tutorial_systems(app: &mut App) {
     app.add_systems(
         FixedUpdate,
         (
+            resume
+                .in_set(GameSet::Input)
+                .before(BotDrive)
+                .run_if(running),
             // The sim fills the log (`Simulate` comes before `Observe`); the
             // log is drained at the end of the tick (`Publish`).
             copy_deaths.in_set(GameSet::Observe).run_if(running),
@@ -145,7 +150,33 @@ pub fn end_tutorial(world: &mut World) {
 
 /// Whether the sim runs: not under a message.
 fn riding(tutorial: Option<Res<Tutorial>>) -> bool {
-    tutorial.is_none_or(|tutorial| tutorial.wait().is_none())
+    tutorial.is_none_or(|tutorial| !matches!(tutorial.phase, Phase::Message | Phase::Paused))
+}
+
+/// Ride on when the player's input is what the message waits for: a fresh brake
+/// press (it also respawns in a match), or a turn, ridden this same tick. In
+/// `Input`, after the runner's human input and before the bots, so the first
+/// tick is whole.
+pub fn resume(
+    mut tutorial: ResMut<Tutorial>,
+    humans: Query<&Pawn, With<Human>>,
+    inputs: Query<&ActionState<PlayerInput>>,
+    mut braking: Local<bool>,
+) {
+    let Some(input) = humans.iter().next().and_then(|p| inputs.get(p.get()).ok()) else {
+        return;
+    };
+    let pressed = input.0.brake && !*braking;
+    *braking = input.0.brake;
+    let answered = match tutorial.phase {
+        Phase::Message => pressed,
+        Phase::Paused => input.0.turn != Turn::None,
+        _ => false,
+    };
+    if answered && tutorial.ticks >= READ_TICKS {
+        tutorial.fail = None;
+        tutorial.enter(Phase::Playing);
+    }
 }
 
 fn copy_deaths(log: Res<DeathLog>, mut out: ResMut<TickDeaths>) {
@@ -166,13 +197,6 @@ pub enum Phase {
     Failed,
     /// Every step passed.
     Done,
-}
-
-/// What a message waits for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wait {
-    Space,
-    Turn,
 }
 
 /// What the client shows of the tutorial: a resource, rewritten each tick by
@@ -242,26 +266,6 @@ impl Tutorial {
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
         self.ticks = 0;
-    }
-
-    /// What the message on screen waits for, `None` without one.
-    pub fn wait(&self) -> Option<Wait> {
-        match self.phase {
-            Phase::Message => Some(Wait::Space),
-            Phase::Paused => Some(Wait::Turn),
-            _ => None,
-        }
-    }
-
-    /// The player did what the message waits for: ride on from the next tick.
-    /// `false` while the message is too fresh to have been read.
-    pub fn proceed(&mut self) -> bool {
-        let ready = self.wait().is_some() && self.ticks >= READ_TICKS;
-        if ready {
-            self.fail = None;
-            self.enter(Phase::Playing);
-        }
-        ready
     }
 
     /// Keep the score of a decided attempt: which ride comes next.
@@ -536,6 +540,10 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
         colliding: player.get::<IsColliding>().is_some_and(|c| c.0),
         rubber: player.get::<shared::Drive>().map_or(0.0, |d| d.rubber),
     };
+    // Not while a turn has to wait: the turn that ends the freeze never could.
+    let may_turn = player
+        .get::<shared::Drive>()
+        .is_some_and(|d| d.cooldown == 0);
     let outcome = world.resource_scope(|world, mut tutorial: Mut<Tutorial>| {
         let tutorial = &mut *tutorial;
         let step = &tutorial.steps[tutorial.step];
@@ -562,7 +570,7 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
             .pause
             .as_ref()
             .is_some_and(|pause| pause.due(&state, &step.physics));
-        if freeze && !tutorial.solo && !tutorial.paused {
+        if freeze && may_turn && !tutorial.solo && !tutorial.paused {
             tutorial.paused = true;
             tutorial.enter(Phase::Paused);
         }
@@ -599,6 +607,7 @@ mod tests {
     use super::*;
     use crate::testing;
     use bevy_ecs::schedule::Schedule;
+    use bevy_ecs::system::RunSystemOnce;
 
     const RIDERS: &str = include_str!("../../scene/fixtures/riders.toml");
 
@@ -646,7 +655,43 @@ mod tests {
     /// Read the message on screen and go on.
     fn go(world: &mut World) {
         run(world, READ_TICKS);
-        assert!(world.resource_mut::<Tutorial>().proceed());
+        brake(world, true);
+        world.run_system_once(resume).unwrap();
+        brake(world, false);
+        assert_eq!(world.resource::<Tutorial>().phase, Phase::Playing);
+    }
+
+    fn brake(world: &mut World, held: bool) {
+        let human = world
+            .query_filtered::<&Pawn, With<Human>>()
+            .single(world)
+            .unwrap()
+            .get();
+        world.entity_mut(human).insert(ActionState(PlayerInput {
+            brake: held,
+            ..PlayerInput::default()
+        }));
+    }
+
+    #[test]
+    fn a_message_waits_for_a_fresh_brake_press() {
+        let (mut world, _) = setup();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((resume, advance_tutorial).chain());
+        // Held from before the message, and pressed before it can be read.
+        for held in [true, false, true] {
+            brake(&mut world, held);
+            schedule.run(&mut world);
+        }
+        for _ in 0..2 * READ_TICKS {
+            schedule.run(&mut world);
+        }
+        assert_eq!(status(&world).phase, Phase::Message);
+        brake(&mut world, false);
+        schedule.run(&mut world);
+        brake(&mut world, true);
+        schedule.run(&mut world);
+        assert_eq!(status(&world).phase, Phase::Playing);
     }
 
     #[test]
@@ -667,8 +712,7 @@ mod tests {
         assert_eq!(world.get::<Pose>(rider).unwrap().pos_f32(), start.position);
         let on_arena = *world.query::<&SimParams>().single(&world).unwrap();
         assert_eq!(on_arena, physics, "the step's physics");
-        // A key pressed too early does not skip the message, and time does not.
-        assert!(!world.resource_mut::<Tutorial>().proceed());
+        // Time does not skip the message.
         run(&mut world, 10 * READ_TICKS);
         assert_eq!(status(&world).phase, Phase::Message);
         go(&mut world);

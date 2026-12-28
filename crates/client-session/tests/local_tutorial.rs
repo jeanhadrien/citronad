@@ -80,10 +80,14 @@ fn tick(app: &mut App) {
 }
 
 fn press(app: &mut App, key_code: KeyCode) {
+    key(app, key_code, ButtonState::Pressed);
+}
+
+fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
     app.world_mut().write_message(KeyboardInput {
         key_code,
         logical_key: Key::Unidentified(NativeKey::Unidentified),
-        state: ButtonState::Pressed,
+        state,
         text: None,
         repeat: false,
         window: Entity::PLACEHOLDER,
@@ -213,6 +217,11 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
                 escaped = false;
                 press(&mut app, KeyCode::Space);
             }
+            // Held keys would brake: let go once the ride has begun.
+            Phase::Playing if app.world().resource::<DriveTick>().0 == 1 => {
+                key(&mut app, KeyCode::Space, ButtonState::Released);
+            }
+            Phase::Passed => key(&mut app, KeyCode::Space, ButtonState::Released),
             Phase::Paused if now.ticks_left == 0 => {
                 escaped = true;
                 press(&mut app, KeyCode::ArrowLeft);

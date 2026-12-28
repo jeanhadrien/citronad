@@ -112,7 +112,10 @@ fn main() {
     app.add_systems(Last, config::persist_preferences);
     app.add_systems(
         PreUpdate,
-        layout::name_keys.run_if(resource_changed::<settings::KeyBindings>),
+        (
+            layout::learn,
+            layout::name_keys.run_if(resource_changed::<settings::KeyBindings>),
+        ),
     );
 
     // Opt-in dev helpers: simulated network conditions and auto-join.

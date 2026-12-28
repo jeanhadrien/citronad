@@ -76,8 +76,7 @@ struct BadgeText;
 /// One part of the gauge strip the HUD updates.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum Part {
-    /// The whole rubber gauge.
-    Rubber,
+    RubberLabel,
     RubberFill,
     RubberText,
     /// The whole brake gauge, hidden in a room without a brake.
@@ -147,12 +146,12 @@ fn spawn_hud(
                             });
                         strip.spawn((text, Text::new("")));
                     };
-                    strip
-                        .spawn((Part::Rubber, Node::default(), ClassList::new("hud-group")))
-                        .with_children(|rubber| {
-                            rubber.spawn((Text::new("RUB"), ClassList::new("muted bold")));
-                            gauge(rubber, Part::RubberFill, Part::RubberText, "gauge-bar");
-                        });
+                    strip.spawn((
+                        Part::RubberLabel,
+                        Text::new("RUB"),
+                        ClassList::new("muted bold"),
+                    ));
+                    gauge(strip, Part::RubberFill, Part::RubberText, "gauge-bar");
                     strip
                         .spawn((Part::Brake, Node::default(), ClassList::new("hud-group")))
                         .with_children(|brake| {
@@ -248,7 +247,7 @@ fn draw_hud(
 
     for (entity, part, mut node, text, background) in &mut parts {
         let (width, label) = match part {
-            Part::Rubber => (None, None),
+            Part::RubberLabel => (None, None),
             Part::RubberFill => (Some(rub_frac), None),
             Part::RubberText => (None, Some(format!("{}%", rubber_percent(rub_frac)))),
             Part::Brake => {
@@ -285,19 +284,16 @@ fn draw_hud(
     }
 }
 
-/// Point at the rubber gauge while the tutorial freezes the ride to explain it.
-fn point_at_rubber(
-    tutorial: Option<Res<TutorialStatus>>,
-    mut parts: Query<(&Part, &mut ClassList)>,
-) {
-    const POINTED: &str = "hud-pointed";
-    let pointed = tutorial.is_some_and(|t| t.phase == Phase::Paused);
+/// Pulse the rubber label while the tutorial freezes the ride to explain it.
+fn pulse_rubber(tutorial: Option<Res<TutorialStatus>>, mut parts: Query<(&Part, &mut ClassList)>) {
+    const PULSING: &str = "pulsing";
+    let paused = tutorial.is_some_and(|t| t.phase == Phase::Paused);
     for (part, mut classes) in &mut parts {
-        if *part == Part::Rubber && pointed != classes.contains(POINTED) {
-            if pointed {
-                classes.add(POINTED);
+        if *part == Part::RubberLabel && paused != classes.contains(PULSING) {
+            if paused {
+                classes.add(PULSING);
             } else {
-                classes.remove(POINTED);
+                classes.remove(PULSING);
             }
         }
     }
@@ -308,7 +304,7 @@ pub fn add_hud(app: &mut App) {
     app.init_resource::<PlayThresholds>();
     app.add_systems(
         Update,
-        (spawn_hud, (draw_status_badge, draw_hud, point_at_rubber)).chain(),
+        (spawn_hud, (draw_status_badge, draw_hud, pulse_rubber)).chain(),
     );
 }
 

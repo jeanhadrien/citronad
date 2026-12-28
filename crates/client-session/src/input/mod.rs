@@ -5,8 +5,8 @@ pub mod soldier;
 pub use client_core::play::{RespawnRefused, TurnPlayed};
 pub use keyboard::{
     BrakeHold, InputLifecycle, PendingInput, PendingPress, RespawnIntent, RespawnUi, SpectateSteps,
-    TurnAckState, TurnSeq, TurnTally, buffer_keyboard_input, learn_key_names, next_press,
-    read_keyboard, receive_respawn_replies, receive_turn_acks, send_respawn_request,
+    TurnAckState, TurnSeq, TurnTally, buffer_keyboard_input, next_press, read_keyboard,
+    receive_respawn_replies, receive_turn_acks, send_respawn_request,
 };
 pub use outbox::{TurnOutbox, follow_room_net, follow_timeline_resync, send_turn_batch};
 pub use soldier::{

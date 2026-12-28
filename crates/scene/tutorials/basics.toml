@@ -86,16 +86,16 @@ at = [-440, -534]
 heading = "+x"
 trail = [[-745, -534]]
 
-# Brake: a corridor between two laid trails, six corners 70 units apart. In the
-# lab, turning 0.2 to 0.4 s after the middle of each corner dies without the
-# brake and passes with it held; the tank lasts longer than in a match so that
-# it covers the corridor. The guides ride loops clear of it until the timeout.
+# Brake: a corridor between two laid trails, six corners 70 units apart and
+# 30 wide. In the lab, turning 0.2 to 0.3 s after the middle of each corner dies
+# without the brake and passes with it held; the tank lasts longer than in a
+# match so that it covers the corridor, held from the start or not. The guides ride loops clear of it until the timeout.
 [[step]]
 message = "You are too fast for these corners. Hold {brake} to brake, and steer through!"
 objective = "Hold {brake} and get out"
 timeout = 16
-solution = ["1.0 brake", "1.81 left", "3.06 right", "4.07 right", "5.49 left", "6.47 left", "7.9 right"]
-must_fail = [["1.53 left", "2.18 right", "2.68 right", "3.34 left", "3.81 left"]]
+solution = ["1.0 brake", "1.81 left", "3.05 right", "4.08 right", "5.48 left", "6.52 left", "7.92 right"]
+must_fail = [["1.53 left", "2.17 right", "2.70 right"]]
 goal = { kind = "reach", areas = [[-200, -48, -50, 102]] }
 
 [step.hint]
@@ -105,7 +105,7 @@ timeout = "Let go of {brake} on the way out."
 
 [step.physics]
 trail_max_length = 10000
-brake_drain_per_sec = 0.15
+brake_drain_per_sec = 0.12
 
 [step.scene]
 [[step.scene.rider]]
@@ -115,14 +115,14 @@ heading = "+x"
 
 [[step.scene.rider]]
 name = "guide"
-at = [-240, 0]
+at = [-240, -5]
 heading = "+y"
-trail = [[-670, -80], [-470, -80], [-470, -10], [-360, -10], [-360, -80], [-330, -80], [-330, -10], [-240, -10]]
+trail = [[-670, -85], [-465, -85], [-465, -15], [-365, -15], [-365, -85], [-325, -85], [-325, -15], [-240, -15]]
 script = ["3.33 right", "9.60 right", "12.93 right"]
 
 [[step.scene.rider]]
 name = "rival"
-at = [-240, -50]
+at = [-240, -45]
 heading = "+x"
-trail = [[-670, -120], [-430, -120], [-430, -50], [-400, -50], [-400, -120], [-290, -120], [-290, -50]]
+trail = [[-670, -115], [-435, -115], [-435, -45], [-395, -45], [-395, -115], [-295, -115], [-295, -45]]
 script = ["5.93 right", "8.93 right"]

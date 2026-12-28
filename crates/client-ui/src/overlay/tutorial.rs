@@ -108,7 +108,7 @@ struct Card {
     fail: Option<String>,
     text: String,
     /// What to press, if the text does not say it.
-    go_on: Option<&'static str>,
+    go_on: Option<String>,
 }
 
 fn shown(status: &TutorialStatus, bindings: &KeyBindings) -> Shown {
@@ -122,7 +122,7 @@ fn shown(status: &TutorialStatus, bindings: &KeyBindings) -> Shown {
                 title,
                 fail: status.fail.as_ref().map(|fail| fail.label()),
                 text: message,
-                go_on: Some("Press SPACE to continue"),
+                go_on: Some(name_keys("Press {brake} to continue", bindings)),
             });
         }
         Phase::Paused => {
@@ -228,68 +228,73 @@ fn draw(
         commands.entity(e).despawn();
     }
     commands.entity(layer).with_children(|root| {
-        let mut place = |class: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
-            root.spawn((
-                TutorialRoot,
-                Node::default(),
-                ClassList::new(class),
-                Pickable::IGNORE,
-            ))
-            .with_children(|node| fill(node));
-        };
-        if let Some(line) = &next.line {
-            place("tutorial-top", &mut |top| {
-                top.spawn((Text::new(line), ClassList::new("tutorial-line bold")));
-            });
-        }
-        if let Some(card) = &next.card {
-            place("tutorial-center", &mut |center| {
-                center
-                    .spawn((Node::default(), ClassList::new("tutorial-card")))
-                    .with_children(|node| spawn_card(node, card));
+        if next.line.is_some() || next.card.is_some() {
+            // Where a match announces its rounds.
+            spawn_root(root, "round-banner").with_children(|banner| {
+                if let Some(line) = &next.line {
+                    banner
+                        .spawn((Node::default(), ClassList::new("hud-strip")))
+                        .with_child((Text::new(line), ClassList::new("bold")));
+                }
+                if let Some(card) = &next.card {
+                    spawn_card(banner, card);
+                }
             });
         }
         if let Some([left, right]) = &next.keys {
-            for (side, label, keys) in [
-                ("tutorial-keys tutorial-keys-left", "Left", left),
-                ("tutorial-keys tutorial-keys-right", "Right", right),
-            ] {
-                place(side, &mut |node| spawn_keys(node, label, keys));
-            }
+            spawn_root(root, "layer-full hud-sides").with_children(|sides| {
+                spawn_keys(sides, "Left", left);
+                spawn_keys(sides, "Right", right);
+            });
         }
     });
     *last = next;
 }
 
-fn spawn_card(node: &mut ChildSpawnerCommands, card: &Card) {
-    node.spawn((Text::new(&card.title), ClassList::new("text-accent bold")));
-    if let Some(fail) = &card.fail {
-        node.spawn((Text::new(fail), ClassList::new("text-warn bold")));
-    }
-    node.spawn((Text::new(&card.text), ClassList::new("tutorial-text")));
-    if let Some(go_on) = card.go_on {
-        node.spawn((Text::new(go_on), ClassList::new("muted bold")));
-    }
+fn spawn_root<'a>(root: &'a mut ChildSpawnerCommands, class: &str) -> EntityCommands<'a> {
+    root.spawn((
+        TutorialRoot,
+        Node::default(),
+        ClassList::new(class),
+        Pickable::IGNORE,
+    ))
 }
 
-fn spawn_keys(node: &mut ChildSpawnerCommands, label: &str, keys: &[(KeyCode, String)]) {
-    node.spawn((Text::new(label), ClassList::new("tutorial-text bold")));
-    node.spawn((Node::default(), ClassList::new("key-row")))
-        .with_children(|row| {
-            for (i, (code, label)) in keys.iter().enumerate() {
-                if i > 0 && is_arrow(*code) {
-                    row.spawn((Text::new("or"), ClassList::new("muted")));
-                }
-                row.spawn((Cap(*code), Node::default(), ClassList::new("key-cap")))
-                    .with_children(|cap| {
-                        cap.spawn(Text::new(label));
-                    });
+fn spawn_card(banner: &mut ChildSpawnerCommands, card: &Card) {
+    banner
+        .spawn((Node::default(), ClassList::new("card card-accent-top")))
+        .with_children(|node| {
+            node.spawn((Text::new(&card.title), ClassList::new("text-accent bold")));
+            if let Some(fail) = &card.fail {
+                node.spawn((Text::new(fail), ClassList::new("text-warn")));
+            }
+            node.spawn(Text::new(&card.text));
+            if let Some(go_on) = &card.go_on {
+                node.spawn((Text::new(go_on), ClassList::new("muted")));
             }
         });
 }
 
+fn spawn_keys(sides: &mut ChildSpawnerCommands, label: &str, keys: &[(KeyCode, String)]) {
+    sides
+        .spawn((Node::default(), ClassList::new("card")))
+        .with_children(|node| {
+            node.spawn((Text::new(label), ClassList::new("bold")));
+            node.spawn((Node::default(), ClassList::new("btn-row")))
+                .with_children(|row| {
+                    for (i, (code, label)) in keys.iter().enumerate() {
+                        if i > 0 && is_arrow(*code) {
+                            row.spawn((Text::new("or"), ClassList::new("muted")));
+                        }
+                        row.spawn((Cap(*code), Node::default(), ClassList::new("btn")))
+                            .with_child(Text::new(label));
+                    }
+                });
+        });
+}
+
 fn light_caps(keys: Res<ButtonInput<KeyCode>>, mut caps: Query<(&Cap, &mut ClassList)>) {
-    const LIT: &str = "key-lit";
+    const LIT: &str = "focused";
     for (cap, mut classes) in &mut caps {
         let lit = keys.pressed(cap.0);
         if lit != classes.contains(LIT) {

@@ -72,7 +72,8 @@ pub fn add_local(app: &mut App) {
     app.add_systems(
         FixedUpdate,
         (
-            (write_turns, write_soldier).in_set(GameSet::Input),
+            // A tutorial message reads the player's input of this very tick.
+            (write_turns.before(game::tutorial::resume), write_soldier).in_set(GameSet::Input),
             // Humans are placed before the bots, as the server does.
             spawn_humans
                 .in_set(GameSet::Spawn)
