@@ -17,7 +17,9 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
 - Determinism: the discriminants of `Draw` and the hash inputs of `draw` are the
   seeded replay contract (guarded by `server::seed::replay`). Never change them.
 - A round is judged through the `ModeDirector` seam (`director.rs`);
-  `DeclarativeDirector` runs the room file's rules.
+  `DeclarativeDirector` runs the room file's rules, `script/` wraps it.
+- `ModeHud` is a component on the match status entity, never a resource (a
+  resource is a component and could not sit there too).
 - A scripted experience is an `ExperienceDirector` (`experience.rs`) speaking
   the vocabulary of `api.rs`. No scripting VM here: it lives in `script/`.
 - `api.rs` names riders and zones by handles, never by `Entity`. A new power for

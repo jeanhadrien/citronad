@@ -17,9 +17,7 @@ use game::bot::{
     respawn_bots,
 };
 use game::script::Script;
-use game::{
-    Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, RoomMode, Seated, ZoneIndex, round,
-};
+use game::{Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, Seated, ZoneIndex, round};
 use glam::Vec2;
 use scene::room::GameConfig;
 use serde::Serialize;
@@ -459,7 +457,8 @@ impl Lab {
                 ..rules
             };
             let state = match room {
-                Some(room) => MatchState::new(rules).with_mode(RoomMode::of(room)),
+                Some(room) => MatchState::new(rules)
+                    .with_mode(script::room_mode(room, seed).expect("the room's script loads")),
                 None => MatchState::in_round(rules),
             };
             round::begin_match(world, state);

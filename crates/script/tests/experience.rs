@@ -4,8 +4,8 @@
 
 use bevy_math::{Vec2, vec2};
 use game::api::{
-    BannerKind, DeathView, EngineApi, EngineCommand, EngineView, ModeCue, ModeHud, RiderHandle,
-    RiderView, SpawnKind,
+    BannerKind, DeathView, EngineApi, EngineCommand, EngineView, ModeCue, RiderHandle, RiderView,
+    SpawnKind,
 };
 use game::experience::ExperienceDirector;
 use script::ScriptExperience;
@@ -444,7 +444,7 @@ fn a_script_plays_in_a_world() {
     for _ in 0..TICK_HZ as usize {
         app.world_mut().run_schedule(FixedUpdate);
     }
-    let hud = app.world().resource::<ModeHud>();
+    let hud = game::experience::shown_hud(app.world()).unwrap();
     assert_eq!(hud.error, None);
     assert_eq!(hud.message.as_deref(), Some("done"));
 }

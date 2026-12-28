@@ -116,6 +116,7 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.add_message::<play::RespawnRefused>();
     app.add_message::<chat::KillNotice>();
     app.add_message::<chat::ChatReceived>();
+    app.add_message::<shared::ModeCue>();
     app.init_resource::<chat::ChatState>();
     app.init_resource::<chat::ChatLog>();
     // receive_chat reads it; `add_chat` inits it too.
@@ -132,6 +133,7 @@ pub fn add_input_and_prediction(app: &mut App) {
         (
             input::follow_room_net,
             chat::receive_chat,
+            chat::receive_cues,
             input::receive_shots,
             input::receive_respawn_replies,
             input::receive_turn_acks,

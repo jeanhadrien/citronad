@@ -250,7 +250,8 @@ pub fn start_practice_with(world: &mut World, room: &str, hz: f64) -> Result<(),
     world.insert_resource(DeathLog::default());
     insert_shots(world);
     world.insert_resource(game::Draws::Entropy(rand::random));
-    if let Err(error) = game::practice::begin_practice(world, room, hz) {
+    let mode = |config: &game::GameConfig| script::room_mode(config, rand::random());
+    if let Err(error) = game::practice::begin_practice_with(world, room, hz, mode) {
         stop(world);
         return Err(error);
     }

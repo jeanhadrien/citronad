@@ -33,10 +33,13 @@ use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 
 pub use arena::spawn_arena;
-pub use director::{DeclarativeDirector, DirectorAction, ModeDirector, RoomMode, TickSnapshot};
+pub use director::{
+    DeclarativeDirector, DirectorAction, MatchView, ModeDirector, RoomMode, TickSnapshot,
+};
 pub use draws::{Draw, Draws, JoinOrder, RiderIndex, draw};
 pub use player::{Human, InitialSpawn, Players, Respawns, Seated, retire};
 pub use round::{MatchEvent, MatchState, SessionTick, sim_running};
+pub use scene::room::{GameConfig, ModeScript};
 pub use zone::{ZoneIndex, ZoneLog};
 
 /// The phases of one fixed tick, in this order (`configure_sets` chains them).

@@ -96,7 +96,9 @@ fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
 }
 
 fn hud(app: &App) -> ModeHud {
-    app.world().resource::<ModeHud>().clone()
+    game::experience::shown_hud(app.world())
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn start(app: &mut App) -> Result<(), String> {

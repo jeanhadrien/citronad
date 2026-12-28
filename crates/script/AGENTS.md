@@ -23,12 +23,22 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
   (`WASI_SDK_PATH`, `web/README.md`). The `#[global_allocator]` it needs lives
   in the client binary, never in a library.
 
+## Two kinds of script
+
+- An experience (`ScriptExperience`) places riders itself; a match mode
+  (`ScriptMatchDirector`) sits on the room's declarative rules and cannot spawn,
+  pause, or change walls or physics. Its hooks run on `Playing` ticks only,
+  `input` reads nothing, and a task outlives the round.
+- Room files name a match mode; every runner builds it with `room_mode`, never
+  `RoomMode::of`.
+
 ## Script API
 
 Globals: `arena`, `riders`, `input`, `events`, `hud`, `audio`, `mode`, `rng`
 (`bindings.rs`, rider handles in `rider.rs`), `task` and `geom` (`prelude/`).
 
-- `modes/` holds the shipped scripts. `modes/tutorial.luau`: a step's `physics`
+- `modes/` holds the shipped scripts; a new match mode also goes in `builtin_mode`.
+  `modes/tutorial.luau`: a step's `physics`
   forgives a mistake or leaves out what is not taught yet, never changes how the
   bike rides. Its step solutions are in `crates/lab/tests/tutorial.rs` and
   `crates/client-session/tests/local_tutorial.rs`: retune them with it. The
@@ -39,8 +49,8 @@ Globals: `arena`, `riders`, `input`, `events`, `hud`, `audio`, `mode`, `rng`
 - Reads show the tick's view; writes apply after the tick. A rider spawned this
   tick reads as `nil` (and not `alive`) until the next.
 - Tables the host takes reject unknown keys.
-- A failed script stays stopped: its tick's commands are dropped, and the
-  experience pauses with the error in `ModeHud`.
+- A failed script stays stopped: its tick's commands are dropped and the error
+  shows in `ModeHud`; an experience pauses, a match goes on.
 - Script times are seconds (`task`, `arena.spawn`'s `script`), converted with
   `arena.hz()`.
 

@@ -7,6 +7,8 @@ Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative)
 - Never depends on `lab/` or `client/`.
 - Game rules do not live here. Logic another runner would need goes to
   `shared/`, `bots/` or `game/`, and the server calls it.
+- A scripted mode (`script = ...`) is operator code, compiled at start; a failure
+  to load refuses to start.
 - The only place with server secrets, admission and ranked reporting.
 - `add_game` is the one way to build a server, for `main.rs` and `embedded`.
 - `embedded` is the server a desktop client hosts on its own thread: keep it

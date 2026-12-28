@@ -42,13 +42,18 @@ impl ExperienceDirector for ScriptExperience {
         // drop the report.
         api.discard_commands();
         api.set_paused(true);
-        api.set_hud(ModeHud {
-            banner: Some(HudBanner {
-                text: "Script error".to_owned(),
-                kind: BannerKind::Error,
-            }),
-            error: Some(error),
-            ..ModeHud::default()
-        });
+        api.set_hud(error_hud(error));
+    }
+}
+
+/// What a failed script shows.
+pub(crate) fn error_hud(error: String) -> ModeHud {
+    ModeHud {
+        banner: Some(HudBanner {
+            text: "Script error".to_owned(),
+            kind: BannerKind::Error,
+        }),
+        error: Some(error),
+        ..ModeHud::default()
     }
 }

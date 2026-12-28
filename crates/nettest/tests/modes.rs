@@ -160,3 +160,43 @@ fn a_countdown_unfreezes_on_one_tick_and_a_conquest_reaches_the_clients() {
         net.clients[0].zones()
     );
 }
+
+#[test]
+fn a_scripted_room_replicates_its_hud_and_sounds() {
+    let _guard = serial();
+    let preset = game::practice::PRESETS
+        .iter()
+        .find(|preset| preset.id == "speed_kill")
+        .unwrap();
+    let room = format!(
+        "{}\n[server]\nname = \"nettest\"\nmax_players = 4\n",
+        preset.text
+    );
+    let mut net = Net::in_room(&room);
+    let clients = [
+        net.add_client_with("Ann", |_| {}),
+        net.add_client_with("Bob", |_| {}),
+    ];
+    let shown = |net: &mut Net, client: usize, streak: &str| {
+        net.clients[client]
+            .mode_hud()
+            .and_then(|hud| hud.counters.first().cloned())
+            .is_some_and(|counter| counter.value == streak)
+    };
+    let riding = net.run_until(WAIT, |net| {
+        clients
+            .iter()
+            .all(|&i| phase(net, i) == Some(MatchPhase::Playing) && shown(net, i, "-"))
+    });
+    assert!(riding, "{:?}", net.clients[0].mode_hud());
+
+    let ann = net.clients[0].player_id().unwrap();
+    let bob = net.clients[1].player_id().unwrap();
+    net.server.log_death(&bob, Some(&ann));
+    let boosted = net.run_until(WAIT, |net| {
+        clients
+            .iter()
+            .all(|&i| shown(net, i, "Ann x1") && net.clients[i].cues() == [shared::ModeCue::Chime])
+    });
+    assert!(boosted, "{:?}", net.clients[1].mode_hud());
+}

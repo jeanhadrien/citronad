@@ -3309,6 +3309,7 @@ dependencies = [
  "citronad-game",
  "citronad-replay",
  "citronad-scene",
+ "citronad-script",
  "citronad-shared",
  "citronad-telemetry",
  "cpu-time",
@@ -3337,6 +3338,7 @@ version = "1.5.0"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
+ "bevy_math",
  "bevy_reflect",
  "bevy_replicon",
  "glam 0.33.12",

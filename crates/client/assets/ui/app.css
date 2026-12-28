@@ -1301,6 +1301,17 @@
   gap: 6px;
 }
 
+/* A match mode's HUD, clear of the round banner. */
+.mode-banner {
+  position: absolute;
+  top: 72px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
 .death-banner {
   position: absolute;
   bottom: 84px;

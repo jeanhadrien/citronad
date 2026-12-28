@@ -82,7 +82,8 @@ impl Tutorial {
     }
 
     pub fn hud(&self) -> &ModeHud {
-        self.app.world().resource::<ModeHud>()
+        static EMPTY: std::sync::LazyLock<ModeHud> = std::sync::LazyLock::new(ModeHud::default);
+        game::experience::shown_hud(self.app.world()).unwrap_or(&EMPTY)
     }
 
     /// Ticks ridden since the placement: the clock the scripts run on.

@@ -14,23 +14,25 @@
 //! Counting is the runner's: every step of the flow is a [`MatchEvent`] it can
 //! read (the server's metrics).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
 use shared::spawn::SpawnField;
 use shared::{
-    Announcement, Arena, ArenaSize, DeathLog, Effect, FogRules, Life, LifeGeneration, MatchFlow,
-    MatchPhase, MatchRules, MatchStatus, MatchStep, Player, Profile, Respawn, RiderFact, Roster,
-    RoundCall, RoundEnd, Score, ShotLog, Side, Standing, TeamId, Teams, WallSegments, arena_walls,
-    match_winner, round_winner,
+    Announcement, Arena, ArenaSize, DeathLog, DeathRecord, Effect, FogRules, Life, LifeGeneration,
+    MatchFlow, MatchPhase, MatchRules, MatchStatus, MatchStep, Player, Profile, Respawn, RiderFact,
+    Roster, RoundCall, RoundEnd, Score, ShotLog, Side, Standing, TeamId, Teams, WallSegments,
+    arena_walls, clip_text, match_winner, round_winner,
 };
 use tracing::{info, warn};
 
-use crate::api::{ModeCue, ModeHud};
+use crate::api::{EngineView, HumanInputView, ModeCue, ModeHud, RiderHandle};
 use crate::bot::BotBrain;
-use crate::director::{DirectorAction, RoomMode, TickSnapshot};
+use crate::director::{DirectorAction, MatchView, RoomMode, TickSnapshot};
 use crate::draws::{Draw, Draws, RiderIndex};
-use crate::experience::set_hud;
+use crate::experience::{arena_params, death_views, rider_view, zone_views};
 use crate::player::{Human, InitialSpawn, Players, Respawns, is_alive, player_index, retire};
 use crate::rider::{LeftPawns, PawnOwners, deaths_by_player, rider_of, set_rubber, set_speed_mult};
 use crate::team::{self, team_of};
@@ -88,6 +90,13 @@ pub struct MatchState {
     /// whether a human may respawn. The step changes who is alive, not who is
     /// here.
     players: Players,
+    /// The mode's HUD; `None` until a director shows one.
+    hud: Option<ModeHud>,
+    /// The handle a scripted mode knows each player by.
+    handles: BTreeMap<Entity, RiderHandle>,
+    next_handle: u32,
+    /// `Playing` ticks a director has seen.
+    view_ticks: u64,
 }
 
 impl MatchState {
@@ -106,6 +115,10 @@ impl MatchState {
             fog: None,
             hz: shared::TICK_HZ,
             players: Players::default(),
+            hud: None,
+            handles: BTreeMap::new(),
+            next_handle: 0,
+            view_ticks: 0,
         }
     }
 
@@ -325,7 +338,6 @@ pub fn end_match(world: &mut World) {
     world.remove_resource::<MatchState>();
     world.remove_resource::<ZoneLog>();
     world.remove_resource::<LeftPawns>();
-    world.remove_resource::<ModeHud>();
     world.remove_resource::<Respawns>();
 }
 
@@ -449,6 +461,7 @@ pub fn advance_match(world: &mut World) {
         state.winner = None;
         state.reason = None;
         state.unfreeze_tick = None;
+        state.hud = state.hud.as_ref().map(|_| ModeHud::default());
         let bots: Vec<Entity> = riders
             .all
             .iter()
@@ -523,6 +536,12 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
     let zones = world
         .get_resource::<ZoneLog>()
         .map_or_else(Vec::new, |log| log.0.clone());
+    let view = world
+        .resource::<MatchState>()
+        .mode
+        .director
+        .needs_view()
+        .then(|| match_view(world, riders, &facts, &deaths));
     let actions = {
         let mut state = world.resource_mut::<MatchState>();
         let teams: Vec<(TeamId, Score)> = state.teams.0.iter().map(|t| (t.id, t.score)).collect();
@@ -535,8 +554,16 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
             no_humans: riders.roster().humans_alive == 0
                 && state.flow.rules().respawn == Respawn::Never,
         };
-        state.mode.director.on_tick(&snapshot)
+        let view = view.map(|mut view| {
+            view.engine.time_up = snapshot.time_up;
+            view.engine.no_humans = snapshot.no_humans;
+            view
+        });
+        state.mode.director.on_tick(&snapshot, view.as_ref())
     };
+    // Each sound once a tick, however often the script asks: every one is sent
+    // to every client.
+    let mut cued = Vec::new();
     let mut call = None;
     for action in actions {
         match action {
@@ -547,7 +574,8 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
                 points,
             }) => add_points(world, rider, team, points),
             DirectorAction::Effect(Effect::Retire(rider)) => retire(world, &[rider]),
-            DirectorAction::Effect(Effect::Announce { text, color }) => {
+            DirectorAction::Effect(Effect::Announce { mut text, color }) => {
+                clip_text(&mut text, shared::MAX_HUD_TEXT);
                 let mut state = world.resource_mut::<MatchState>();
                 state.announcement = Announcement {
                     seq: state.announcement.seq.wrapping_add(1),
@@ -565,15 +593,84 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
                     set_rubber(world, rider, rubber);
                 }
             }
-            DirectorAction::SetHud(hud) => set_hud(world, *hud),
+            DirectorAction::SetHud(hud) => {
+                world.resource_mut::<MatchState>().hud = Some(hud.sanitized());
+            }
             DirectorAction::PlayCue(cue) => {
-                if let Some(mut cues) = world.get_resource_mut::<Messages<ModeCue>>() {
+                if !cued.contains(&cue)
+                    && let Some(mut cues) = world.get_resource_mut::<Messages<ModeCue>>()
+                {
+                    cued.push(cue);
                     cues.write(cue);
                 }
             }
         }
     }
     call
+}
+
+/// The tick as a scripted mode reads it. Handles are given in the order of
+/// `facts`, which no entity's bits decide.
+fn match_view(
+    world: &mut World,
+    players: &Players,
+    facts: &[RiderFact],
+    deaths: &[DeathRecord],
+) -> MatchView {
+    let (arena_size, physics) = arena_params(world);
+    let zones = zone_views(world);
+    let present: BTreeSet<Entity> = facts.iter().map(|fact| fact.entity).collect();
+    let (handles, tick, hz) = {
+        let mut state = world.resource_mut::<MatchState>();
+        state.view_ticks += 1;
+        let state = &mut *state;
+        // A player that left may still be named by this tick's deaths.
+        state.handles.retain(|player, _| {
+            present.contains(player)
+                || deaths
+                    .iter()
+                    .any(|d| d.victim == *player || d.cause.killer() == Some(*player))
+        });
+        for fact in facts {
+            state.handles.entry(fact.entity).or_insert_with(|| {
+                let handle = RiderHandle(state.next_handle);
+                state.next_handle = state.next_handle.saturating_add(1);
+                handle
+            });
+        }
+        (state.handles.clone(), state.view_ticks, state.hz)
+    };
+    let riders = facts
+        .iter()
+        .filter_map(|fact| {
+            let human = players
+                .all
+                .iter()
+                .any(|&(entity, _, human)| entity == fact.entity && human);
+            rider_view(world, handles[&fact.entity], fact.entity, human, &physics)
+        })
+        .collect();
+    let deaths = death_views(world, deaths, |player| handles.get(&player).copied());
+    MatchView {
+        engine: EngineView {
+            tick,
+            hz,
+            dt: (1.0 / hz) as f32,
+            arena_size,
+            physics,
+            paused: false,
+            riders,
+            human_input: HumanInputView::default(),
+            deaths,
+            zones,
+            time_up: false,
+            no_humans: false,
+        },
+        players: handles
+            .into_iter()
+            .map(|(player, handle)| (handle, player))
+            .collect(),
+    }
 }
 
 fn add_points(world: &mut World, rider: Option<Entity>, team: Option<TeamId>, points: i32) {
@@ -698,6 +795,7 @@ fn begin_round(world: &mut World, riders: &Players, new_match: bool) {
         let countdown = state.flow.rules().intermission.max(1);
         state.unfreeze_tick = tick.map(|t| t.0.wrapping_add(countdown).wrapping_add(1));
         state.mode.director.on_round_start();
+        state.hud = state.hud.as_ref().map(|_| ModeHud::default());
         (
             state.flow.round(),
             state.begun,
@@ -791,6 +889,7 @@ pub fn publish_status(world: &mut World) {
     let announcement = state.announcement.clone();
     let teams = (!state.teams.0.is_empty()).then(|| state.teams.clone());
     let fog = state.fog;
+    let hud = state.hud.clone();
     let existing = state
         .status
         .filter(|&entity| world.get::<MatchStatus>(entity).is_some());
@@ -801,6 +900,9 @@ pub fn publish_status(world: &mut World) {
         }
         if let Some(fog) = fog {
             entity.insert(fog);
+        }
+        if let Some(hud) = hud {
+            entity.insert(hud);
         }
         let entity = entity.id();
         world.resource_mut::<MatchState>().status = Some(entity);
@@ -817,6 +919,16 @@ pub fn publish_status(world: &mut World) {
         && let Some(mut current) = entity.get_mut::<Teams>()
     {
         current.set_if_neq(teams);
+    }
+    if let Some(hud) = hud {
+        match entity.get_mut::<ModeHud>() {
+            Some(mut current) => {
+                current.set_if_neq(hud);
+            }
+            None => {
+                entity.insert(hud);
+            }
+        }
     }
 }
 

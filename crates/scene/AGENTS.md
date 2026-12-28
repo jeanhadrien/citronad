@@ -19,6 +19,9 @@ Root rules: `../../AGENTS.md`.
 - The file formats become a public contract once community servers load them:
   keep keys stable, add rather than rename.
 
+- A room's `script` is only resolved here (`GameConfig::mode_script`); the
+  runner compiles it through `script/`.
+
 ## Known facts
 
 - Inner walls stop riders from both sides in both windings

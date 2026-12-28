@@ -99,6 +99,14 @@ struct ScriptedPress {
     key: KeyCode,
 }
 
+/// The mode sounds this client was asked to play.
+#[derive(Resource, Default)]
+pub struct CuesSeen(pub Vec<shared::ModeCue>);
+
+fn record_cues(mut cues: MessageReader<shared::ModeCue>, mut seen: ResMut<CuesSeen>) {
+    seen.0.extend(cues.read());
+}
+
 pub struct TestClient {
     pub app: App,
     script: VecDeque<ScriptedPress>,
@@ -143,6 +151,8 @@ impl TestClient {
         app.init_resource::<ClientTrace>();
         app.init_resource::<ArenaSeen>();
         app.init_resource::<ShotsSeen>();
+        app.init_resource::<CuesSeen>();
+        app.add_systems(Update, record_cues);
         app.add_systems(Update, record_shots);
         // After the sim, before Lightyear puts the newest delayed input back.
         app.add_systems(
@@ -489,6 +499,17 @@ impl TestClient {
         let world = self.app.world_mut();
         let mut query = world.query::<&shared::MatchStatus>();
         query.iter(world).next().cloned()
+    }
+
+    /// The scripted mode's HUD this client has received.
+    pub fn mode_hud(&mut self) -> Option<shared::ModeHud> {
+        let world = self.app.world_mut();
+        let mut query = world.query::<&shared::ModeHud>();
+        query.iter(world).next().cloned()
+    }
+
+    pub fn cues(&self) -> &[shared::ModeCue] {
+        &self.app.world().resource::<CuesSeen>().0
     }
 
     /// The zones this client has received with their conquest levels, from

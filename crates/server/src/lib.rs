@@ -32,7 +32,7 @@ pub mod tuning;
 pub mod turns;
 pub mod web;
 
-use ::game::{GameSet, MatchState, RoomMode, SessionTick};
+use ::game::{GameSet, MatchState, SessionTick};
 use bevy::app::PluginsState;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
@@ -158,6 +158,8 @@ pub fn add_game(
             ),
         };
     tracing::info!(?rules, "Match rules");
+    // First: a script that is missing or does not compile stops the start.
+    let mode = script::room_mode(&config.game, config.session.seed.unwrap_or(0))?;
     // A seeded session replays what the server decides alone (`seed`).
     if let Some(seed) = config.session.seed {
         tracing::info!(seed, "Session seed: bot brains and spawn spots are seeded");
@@ -176,7 +178,7 @@ pub fn add_game(
     // The room's mode (teams, zones, walls, rules) lasts as long as the server.
     if let Some(mut state) = app.world_mut().remove_resource::<MatchState>() {
         state.fog = fog;
-        app.insert_resource(state.with_mode(RoomMode::of(&config.game)));
+        app.insert_resource(state.with_mode(mode));
     }
     tracing::info!(roster = %config.game.bots.roster, bots = roster.len(), "Bot roster");
     // The roster's text, for the workbench's Bots tab; none in a room without bots.
@@ -324,6 +326,8 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
                 .chain()
                 .in_set(GameSet::Observe)
                 .after(::game::round::count_scores),
+            // What the director asked to sound, this tick.
+            chat::broadcast_cues.in_set(GameSet::Publish),
             // Only ranked servers report results (see `ranked`); after the
             // director.
             ranked::forward_eliminations

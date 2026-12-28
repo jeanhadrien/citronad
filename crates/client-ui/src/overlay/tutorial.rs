@@ -3,20 +3,24 @@
 //! there is no server to start or poll; this module starts it, draws what the
 //! script shows (the [`ModeHud`] resource: message, objective, result), the
 //! turn keys and the goal area. Any scripted experience is drawn the same way.
-//! Leaving is `local::stop`.
+//! Leaving is `local::stop`. A scripted match mode, online or in practice,
+//! shows its HUD the same way, out of the round banner's way.
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
 use client_core::settings::{InputCode, KeyAction, KeyBindings};
 use game::api::{BannerKind, ModeHud};
 
 pub use client_core::play::TutorialView;
-use client_core::play::{MenuState, StopLocalGame, TutorialGoal};
+use client_core::play::{LocalKind, MenuState, StopLocalGame, TutorialGoal};
 
 use crate::widgets::spawn_text_button;
 
 /// A `.luau` script to play instead of the shipped tutorial (authoring and
 /// tests; desktop only, the browser always plays the shipped one).
 pub const TUTORIAL_FILE_ENV: &str = "CITRONAD_TUTORIAL";
+
+/// A `.luau` experience to start with the client (desktop only).
+pub const MODE_FILE_ENV: &str = "CITRONAD_MODE";
 
 /// What the menu shows of the last start: why it failed, if it did.
 #[derive(Resource, Default)]
@@ -68,16 +72,36 @@ fn source() -> Result<String, String> {
     Ok(script::TUTORIAL.to_owned())
 }
 
+/// Start the script [`MODE_FILE_ENV`] names, once.
+#[cfg(not(target_family = "wasm"))]
+fn start_mode_file(mut done: Local<bool>, mut commands: Commands) {
+    if std::mem::replace(&mut *done, true) {
+        return;
+    }
+    let Some(path) = std::env::var_os(MODE_FILE_ENV).filter(|p| !p.is_empty()) else {
+        return;
+    };
+    commands.queue(move |world: &mut World| {
+        let name = std::path::Path::new(&path).display().to_string();
+        let result = std::fs::read_to_string(&path)
+            .map_err(|e| format!("{name}: {e}"))
+            .and_then(|source| client_session::local::start_script(world, &name, &source));
+        finish_start(world, "Mode", result);
+    });
+}
+
 /// Registers the state and the systems that draw the tutorial.
 pub fn add_tutorial(app: &mut App) {
     app.init_resource::<TutorialState>();
     app.init_resource::<TutorialGoal>();
     app.add_observer(on_leave_press);
     app.add_systems(Update, (sync_goal, (draw, light_caps).chain()));
+    #[cfg(not(target_family = "wasm"))]
+    app.add_systems(Update, start_mode_file);
 }
 
 /// Publish the active goal rectangle for `render` to outline.
-fn sync_goal(hud: Option<Res<ModeHud>>, mut goal: ResMut<TutorialGoal>) {
+fn sync_goal(hud: Option<Single<&ModeHud>>, mut goal: ResMut<TutorialGoal>) {
     let next = hud.and_then(|hud| hud.goal_area).map(|area| area.to_rect());
     if goal.0 != next {
         goal.0 = next;
@@ -232,7 +256,8 @@ fn on_leave_press(
 /// Spawn what the tutorial shows, hidden under the menu.
 fn draw(
     mut commands: Commands,
-    hud: Option<Res<ModeHud>>,
+    hud: Option<Single<&ModeHud>>,
+    kind: Option<Res<LocalKind>>,
     menu: Res<MenuState>,
     bindings: Res<KeyBindings>,
     layers: Query<Entity, With<crate::shell::OverlayLayer>>,
@@ -242,10 +267,16 @@ fn draw(
     let Ok(layer) = layers.single() else {
         return;
     };
-    let next = hud
+    // An experience has the screen to itself; a match has its round banner.
+    let experience = kind.is_some_and(|kind| *kind == LocalKind::Tutorial);
+    let mut next = hud
         .filter(|_| !menu.open)
         .map(|hud| shown(&hud, &bindings))
         .unwrap_or_default();
+    // A match is left from its menu, not from a mode's card.
+    if let Some(card) = &mut next.card {
+        card.leave &= experience;
+    }
     if *last == next {
         return;
     }
@@ -255,8 +286,13 @@ fn draw(
     commands.entity(layer).with_children(|root| {
         let strips = next.line.iter().chain(&next.counters);
         if strips.clone().next().is_some() || !next.bars.is_empty() || next.card.is_some() {
-            // Where a match announces its rounds.
-            spawn_root(root, "round-banner").with_children(|banner| {
+            let class = if experience {
+                // Where a match announces its rounds.
+                "round-banner"
+            } else {
+                "mode-banner"
+            };
+            spawn_root(root, class).with_children(|banner| {
                 for text in strips {
                     banner
                         .spawn((Node::default(), ClassList::new("hud-strip")))

@@ -23,7 +23,7 @@ use shared::{
     ActionState, Announcement, Arena, ArenaSize, Braking, DeathCause, DeathLog, DeathRecord, Drive,
     IsColliding, Life, LifeGeneration, MatchPhase, MatchStatus, Pawn, Player, PlayerInput, Pose,
     Profile, Rider, Score, SimParams, SpeedMult, Standing, Turn, WallSegments, Zone, ZoneMeter,
-    ZoneOwner, ZoneShape, ZoneState, arena_walls,
+    ZoneOwner, ZoneShape, ZoneState, arena_walls, clip_text,
 };
 use tracing::{info, warn};
 
@@ -109,6 +109,11 @@ impl ExperienceState {
     }
 }
 
+/// The HUD the running experience shows, once it has ticked.
+pub fn shown_hud(world: &World) -> Option<&ModeHud> {
+    world.get(world.get_resource::<ExperienceState>()?.status?)
+}
+
 /// This tick's deaths, copied before the log is drained.
 #[derive(Resource, Default)]
 struct ExperienceDeaths(Vec<DeathRecord>);
@@ -159,7 +164,6 @@ pub fn begin_experience(world: &mut World, director: Box<dyn ExperienceDirector>
     world.insert_resource(Respawns::Never);
     world.insert_resource(ExperienceState::new(director, hz));
     world.insert_resource(ExperienceDeaths::default());
-    world.insert_resource(ModeHud::default());
     world.insert_resource(DriveTick::default());
     world.insert_resource(BotMemory::default());
 }
@@ -170,9 +174,11 @@ pub fn begin_experience(world: &mut World, director: Box<dyn ExperienceDirector>
 pub fn end_experience(world: &mut World) {
     if let Some(mut state) = world.remove_resource::<ExperienceState>() {
         clear_riders(world, &mut state);
+        if let Some(mut status) = state.status.and_then(|e| world.get_entity_mut(e).ok()) {
+            status.remove::<ModeHud>();
+        }
     }
     world.remove_resource::<ExperienceDeaths>();
-    world.remove_resource::<ModeHud>();
     world.remove_resource::<Respawns>();
     world.insert_resource(DriveTick::default());
     world.insert_resource(BotMemory::default());
@@ -312,7 +318,7 @@ fn count_scores(world: &mut World, deaths: &[DeathRecord]) {
     }
 }
 
-fn arena_params(world: &mut World) -> (ArenaSize, SimParams) {
+pub(crate) fn arena_params(world: &mut World) -> (ArenaSize, SimParams) {
     world
         .query_filtered::<(&ArenaSize, &SimParams), With<Arena>>()
         .iter(world)
@@ -345,33 +351,12 @@ fn view(
             })
             .collect()
     };
-    let name = |player: Entity| {
-        world
-            .get::<Profile>(player)
-            .map_or_else(String::new, |profile| profile.name.clone())
-    };
-    let handle = |player: Entity| {
+    let deaths = death_views(world, deaths, |player| {
         state
             .riders
             .iter()
             .find_map(|(&handle, &seated)| (seated == player).then_some(handle))
-    };
-    let deaths = deaths
-        .iter()
-        .filter_map(|death| {
-            let victim = handle(death.victim)?;
-            let owner = death.cause.killer();
-            let killer = owner.and_then(handle);
-            Some(DeathView {
-                victim,
-                victim_name: name(death.victim),
-                killer,
-                killer_name: killer.and(owner).map(name),
-                is_wall: death.cause == DeathCause::Wall,
-                is_self: death.cause == DeathCause::OwnTrail,
-            })
-        })
-        .collect();
+    });
     EngineView {
         tick: state.tick,
         hz: state.hz,
@@ -388,7 +373,36 @@ fn view(
     }
 }
 
-fn rider_view(
+/// The tick's deaths of the players `handle` knows.
+pub(crate) fn death_views(
+    world: &World,
+    deaths: &[DeathRecord],
+    handle: impl Fn(Entity) -> Option<RiderHandle>,
+) -> Vec<DeathView> {
+    let name = |player: Entity| {
+        world
+            .get::<Profile>(player)
+            .map_or_else(String::new, |profile| profile.name.clone())
+    };
+    deaths
+        .iter()
+        .filter_map(|death| {
+            let victim = handle(death.victim)?;
+            let owner = death.cause.killer();
+            let killer = owner.and_then(&handle);
+            Some(DeathView {
+                victim,
+                victim_name: name(death.victim),
+                killer,
+                killer_name: killer.and(owner).map(name),
+                is_wall: death.cause == DeathCause::Wall,
+                is_self: death.cause == DeathCause::OwnTrail,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn rider_view(
     world: &World,
     handle: RiderHandle,
     player: Entity,
@@ -427,7 +441,7 @@ fn rider_view(
     })
 }
 
-fn zone_views(world: &mut World) -> Vec<ZoneView> {
+pub(crate) fn zone_views(world: &mut World) -> Vec<ZoneView> {
     let mut zones: Vec<ZoneView> = world
         .query::<(&ZoneIndex, &Zone, &ZoneMeter)>()
         .iter(world)
@@ -465,7 +479,8 @@ fn spawn_status(world: &mut World, state: &mut ExperienceState) {
         respawn_now: false,
         ..MatchStatus::default()
     };
-    state.status = Some(world.spawn((status, Announcement::default())).id());
+    let shown = (status, Announcement::default(), ModeHud::default());
+    state.status = Some(world.spawn(shown).id());
 }
 
 /// The pawn of the seated rider `handle`.
@@ -527,7 +542,8 @@ fn apply_one(world: &mut World, state: &mut ExperienceState, command: EngineComm
                 standing.score.points = standing.score.points.saturating_add(delta);
             }
         }
-        EngineCommand::Announce { text, color } => {
+        EngineCommand::Announce { mut text, color } => {
+            clip_text(&mut text, shared::MAX_HUD_TEXT);
             if let Some(mut announcement) = state
                 .status
                 .and_then(|status| world.get_mut::<Announcement>(status))
@@ -539,7 +555,14 @@ fn apply_one(world: &mut World, state: &mut ExperienceState, command: EngineComm
                 };
             }
         }
-        EngineCommand::SetHud(hud) => set_hud(world, *hud),
+        EngineCommand::SetHud(hud) => {
+            if let Some(mut shown) = state
+                .status
+                .and_then(|status| world.get_mut::<ModeHud>(status))
+            {
+                shown.set_if_neq(hud.sanitized());
+            }
+        }
         EngineCommand::PlayCue(cue) => {
             if let Some(mut cues) = world.get_resource_mut::<Messages<ModeCue>>() {
                 cues.write(cue);
@@ -552,20 +575,6 @@ fn apply_one(world: &mut World, state: &mut ExperienceState, command: EngineComm
             state.paused = false;
             state.done = true;
         }
-    }
-}
-
-/// Show `hud`, its bars kept in range.
-pub(crate) fn set_hud(world: &mut World, mut hud: ModeHud) {
-    for bar in &mut hud.bars {
-        bar.fraction = if bar.fraction.is_finite() {
-            bar.fraction.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-    }
-    if world.get_resource::<ModeHud>() != Some(&hud) {
-        world.insert_resource(hud);
     }
 }
 

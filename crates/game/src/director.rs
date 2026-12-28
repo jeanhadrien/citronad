@@ -3,17 +3,27 @@
 //! runs the rules written in a room file (`shared::mode`).
 
 use core::fmt::Debug;
+use std::collections::BTreeMap;
 
 use bevy_ecs::entity::Entity;
 use scene::room::{GameConfig, ZoneSetup};
 use shared::spawn::SpawnLayout;
 use shared::{Effect, ModeRules, ModeState, RoundCall, Teams};
 
-use crate::api::{ModeCue, ModeHud};
+use crate::api::{EngineView, ModeCue, ModeHud, RiderHandle};
 
 /// One `Playing` tick as a director sees it: plain data in a stable order, so
 /// a seeded match replays.
 pub type TickSnapshot<'a> = shared::TickFacts<'a>;
+
+/// The tick as the script API reads it, for a director that asks for it
+/// ([`ModeDirector::needs_view`]).
+#[derive(Clone, Debug, Default)]
+pub struct MatchView {
+    pub engine: EngineView,
+    /// The player each handle of the view names. A player keeps its handle.
+    pub players: BTreeMap<RiderHandle, Entity>,
+}
 
 /// What a director wants done to the world.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,8 +51,15 @@ pub trait ModeDirector: Debug + Send + Sync {
     /// A countdown begins: forget the last round.
     fn on_round_start(&mut self);
 
-    /// One `Playing` tick; the actions run in order.
-    fn on_tick(&mut self, snapshot: &TickSnapshot) -> Vec<DirectorAction>;
+    /// Whether [`ModeDirector::on_tick`] reads a [`MatchView`].
+    fn needs_view(&self) -> bool {
+        false
+    }
+
+    /// One `Playing` tick; the actions run in order. `view` is there when
+    /// [`ModeDirector::needs_view`].
+    fn on_tick(&mut self, snapshot: &TickSnapshot, view: Option<&MatchView>)
+    -> Vec<DirectorAction>;
 
     /// The declarative rules the rounds follow, if the director has any: what
     /// the zones' meanings are read from.
@@ -92,7 +109,11 @@ impl ModeDirector for DeclarativeDirector {
         self.state = ModeState::default();
     }
 
-    fn on_tick(&mut self, snapshot: &TickSnapshot) -> Vec<DirectorAction> {
+    fn on_tick(
+        &mut self,
+        snapshot: &TickSnapshot,
+        _view: Option<&MatchView>,
+    ) -> Vec<DirectorAction> {
         let outcome = shared::evaluate(&self.rules, &mut self.state, snapshot);
         let effects = outcome.effects.into_iter().map(DirectorAction::Effect);
         let call = outcome.call.map(DirectorAction::EndRound);
@@ -199,7 +220,7 @@ mod tests {
             time_up: true,
             no_humans: false,
         };
-        let actions = director.on_tick(&up);
+        let actions = director.on_tick(&up, None);
         assert!(matches!(
             actions[..],
             [
@@ -207,8 +228,8 @@ mod tests {
                 DirectorAction::EndRound(_)
             ]
         ));
-        assert!(director.on_tick(&up).is_empty());
+        assert!(director.on_tick(&up, None).is_empty());
         director.on_round_start();
-        assert_eq!(director.on_tick(&up), actions);
+        assert_eq!(director.on_tick(&up, None), actions);
     }
 }

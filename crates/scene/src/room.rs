@@ -4,6 +4,9 @@
 //! tables left over, see [`GameConfig::take`]).
 //!
 //! ```toml
+//! script = "speed_kill"       # optional: a Luau mode, a shipped one by name or
+//!                             # a `.luau` file relative to this one
+//!
 //! [match]
 //! rounds = 5
 //! intermission_secs = 3       # before round 1 and between rounds
@@ -67,9 +70,9 @@ use shared::{ArenaSize, EndRules, MatchRules, Respawn, SimParams, TurnInterval};
 use toml::{Table, Value};
 
 /// The top-level keys of a config file that are the game's.
-pub const TABLES: [&str; 11] = [
-    "match", "round", "bots", "physics", "arena", "mode", "teams", "spawns", "zone", "scoring",
-    "rule",
+pub const TABLES: [&str; 12] = [
+    "script", "match", "round", "bots", "physics", "arena", "mode", "teams", "spawns", "zone",
+    "scoring", "rule",
 ];
 /// The practice room: the game tables a client plays against the roster's
 /// bots with no server. Parse it with [`GameConfig::parse`] (the builtin
@@ -79,6 +82,7 @@ pub const FFA: &str = include_str!("../rooms/ffa.toml");
 pub const ROUNDS: &str = include_str!("../rooms/rounds.toml");
 pub const FORTRESS: &str = include_str!("../rooms/fortress.toml");
 pub const SUMO: &str = include_str!("../rooms/sumo.toml");
+pub const SPEED_KILL: &str = include_str!("../rooms/speed_kill.toml");
 
 /// A shipped room, as a menu offers it.
 #[derive(Clone, Copy, Debug)]
@@ -90,7 +94,7 @@ pub struct Preset {
 }
 
 /// Every shipped room, in menu order.
-pub const PRESETS: [Preset; 5] = [
+pub const PRESETS: [Preset; 6] = [
     Preset {
         id: "practice",
         label: "Practice",
@@ -116,6 +120,11 @@ pub const PRESETS: [Preset; 5] = [
         label: "Sumo",
         text: SUMO,
     },
+    Preset {
+        id: "speed_kill",
+        label: "Speed Kill",
+        text: SPEED_KILL,
+    },
 ];
 /// The `roster` value that names the roster embedded in the bots crate.
 pub const BUILTIN: &str = "builtin";
@@ -137,6 +146,9 @@ pub struct GameConfig {
     /// The arena; every key optional, the size not range checked.
     #[serde(default)]
     pub arena: Arena,
+    /// The Luau mode, as written ([`GameConfig::mode_script`]).
+    #[serde(default)]
+    pub script: Option<String>,
     /// The mode's display name.
     #[serde(default)]
     pub mode: Option<String>,
@@ -153,6 +165,15 @@ pub struct GameConfig {
     /// Directory relative paths resolve against: the file's.
     #[serde(skip)]
     dir: PathBuf,
+}
+
+/// Where a room's Luau mode comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModeScript<'a> {
+    /// One shipped with the game, by name.
+    Builtin(&'a str),
+    /// A `.luau` file.
+    File(PathBuf),
 }
 
 /// The arena's size in world units and its inner walls.
@@ -283,6 +304,17 @@ impl GameConfig {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let dir = path.parent().unwrap_or(Path::new(""));
         Self::parse(&text, dir).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The room's Luau mode: a value ending in `.luau` is a file relative to
+    /// the room file, any other the name of a shipped mode.
+    pub fn mode_script(&self) -> Option<ModeScript<'_>> {
+        let script = self.script.as_deref()?;
+        Some(if script.ends_with(".luau") {
+            ModeScript::File(self.dir.join(script))
+        } else {
+            ModeScript::Builtin(script)
+        })
     }
 
     /// The match rules at `hz` ticks per second. `needs_human` is the

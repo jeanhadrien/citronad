@@ -1,7 +1,9 @@
 //! Luau scripting on top of the game: [`ScriptExperience`] plays a script as an
-//! experience, on a VM from [`new_lua`].
+//! experience, [`ScriptMatchDirector`] judges a match with one, both on a VM
+//! from [`new_lua`].
 
 mod bindings;
+mod director;
 mod experience;
 mod hud;
 mod rider;
@@ -10,8 +12,10 @@ mod slot;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use game::{GameConfig, ModeScript, RoomMode};
 use mlua::{Lua, Table, Thread, Value, VmState};
 
+pub use director::ScriptMatchDirector;
 pub use experience::ScriptExperience;
 pub use runtime::{MEMORY_HEADROOM, ScriptRuntime, TICK_BUDGET};
 
@@ -21,6 +25,42 @@ pub const TUTORIAL: &str = include_str!("../modes/tutorial.luau");
 /// [`TUTORIAL`], ready to play.
 pub fn tutorial() -> Result<ScriptExperience, String> {
     ScriptExperience::from_source("tutorial", TUTORIAL)
+}
+
+/// The shipped free for all where kills make the killer faster.
+pub const SPEED_KILL: &str = include_str!("../modes/speed_kill.luau");
+
+/// The shipped match mode a room names.
+pub fn builtin_mode(name: &str) -> Option<&'static str> {
+    match name {
+        "speed_kill" => Some(SPEED_KILL),
+        _ => None,
+    }
+}
+
+/// The mode of a room as a match plays it, its script compiled when it has
+/// one. `seed` fixes the script's `rng`.
+pub fn room_mode(config: &GameConfig, seed: u64) -> Result<RoomMode, String> {
+    let mut mode = RoomMode::of(config);
+    let Some(script) = config.mode_script() else {
+        return Ok(mode);
+    };
+    let (name, source) = match script {
+        ModeScript::Builtin(name) => {
+            let source = builtin_mode(name)
+                .ok_or_else(|| format!("script: no shipped mode named {name:?}"))?;
+            (name.to_owned(), source.to_owned())
+        }
+        ModeScript::File(path) => {
+            let source = std::fs::read_to_string(&path)
+                .map_err(|e| format!("script: {}: {e}", path.display()))?;
+            (path.display().to_string(), source)
+        }
+    };
+    let director = ScriptMatchDirector::new(&name, &source, config.mode_rules(), seed)
+        .map_err(|e| format!("script: {e}"))?;
+    mode.director = Box::new(director);
+    Ok(mode)
 }
 
 /// Runs Luau's C++ static constructors. Nothing does it on

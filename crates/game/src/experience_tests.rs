@@ -256,7 +256,7 @@ fn a_director_tunes_riders_and_sees_their_deaths() {
     assert_eq!(rival.speed_mult, physics.max_speed_mult);
     assert_eq!(rival.rubber, physics.base_rubber);
     assert_eq!(view.player().unwrap().speed_mult, 1.0);
-    assert_eq!(run.app.world().resource::<ModeHud>().bars[0].fraction, 1.0);
+    assert_eq!(shown_hud(run.app.world()).unwrap().bars[0].fraction, 1.0);
     let cues = run
         .app
         .world_mut()

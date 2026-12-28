@@ -285,7 +285,7 @@ fn draw_hud(
 }
 
 /// Pulse the rubber label while a script draws the eye to it.
-fn pulse_rubber(hud: Option<Res<ModeHud>>, mut parts: Query<(&Part, &mut ClassList)>) {
+fn pulse_rubber(hud: Option<Single<&ModeHud>>, mut parts: Query<(&Part, &mut ClassList)>) {
     const PULSING: &str = "pulsing";
     let paused = hud.is_some_and(|hud| hud.pulse_rubber);
     for (part, mut classes) in &mut parts {

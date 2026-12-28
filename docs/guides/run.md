@@ -56,6 +56,17 @@ client (the browser always plays `crates/script/modes/tutorial.luau`). Check
 the shipped one's steps: `cargo nextest run -p citronad-lab --test tutorial`. The Practice room is
 `crates/scene/rooms/practice.toml`.
 
+### 1d. Scripted modes (Luau)
+
+A match mode: put `script = "speed_kill"` (a shipped mode) or
+`script = "my_mode.luau"` (a file beside the config) above the first table of a
+server config. It runs on top of the file's `[scoring]` and `[[rule]]`; a missing
+or unparsable script stops the server. **Speed Kill** is also a Practice and
+HOST preset.
+
+A solo experience (the tutorial's kind, not a match mode): start the desktop
+client with `CITRONAD_MODE=path.luau`.
+
 ### 2. Web client against a local server
 
 ```

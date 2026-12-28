@@ -40,15 +40,6 @@ pub fn validate_room_toml(text: &str, hz: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// [`begin_practice`] with the shipped room named `id` ([`PRESETS`]).
-pub fn begin_preset(world: &mut World, id: &str, hz: f64) -> Result<(), String> {
-    let preset = PRESETS
-        .iter()
-        .find(|preset| preset.id == id)
-        .ok_or_else(|| format!("no shipped room named {id:?}"))?;
-    begin_practice(world, preset.text, hz)
-}
-
 /// The practice systems, once at build: the bots' driving, the match and the
 /// roster's respawns. Each runs only while its resource exists
 /// ([`begin_practice`] inserts them, [`end_practice`] removes them).
@@ -64,16 +55,31 @@ pub fn add_practice_systems(app: &mut App) {
 /// from the room, the defaults where it says nothing) and the roster's seats. Nothing changes
 /// when the text is refused. The runner has inserted the `DeathLog` and the
 /// [`crate::Draws`]; it adds the human, which the match places at its first
-/// round.
+/// round. A scripted room needs [`begin_practice_with`].
 pub fn begin_practice(world: &mut World, text: &str, hz: f64) -> Result<(), String> {
+    begin_practice_with(world, text, hz, |config| {
+        if config.mode_script().is_some() {
+            return Err("this room is scripted: it needs a script runtime".to_owned());
+        }
+        Ok(RoomMode::of(config))
+    })
+}
+
+/// [`begin_practice`] with the room's mode built by `mode`, for a runner that
+/// plays scripts.
+pub fn begin_practice_with(
+    world: &mut World,
+    text: &str,
+    hz: f64,
+    mode: impl FnOnce(&GameConfig) -> Result<RoomMode, String>,
+) -> Result<(), String> {
     let (config, _rest) = GameConfig::parse(text, Path::new(""))?;
     let rules = config.rules(hz, true)?;
     let interval = config.turn_interval(hz)?;
     let roster = config.roster()?;
+    let mode = mode(&config)?;
 
-    let state = MatchState::new(rules)
-        .at_rate(hz)
-        .with_mode(RoomMode::of(&config));
+    let state = MatchState::new(rules).at_rate(hz).with_mode(mode);
     round::begin_match(world, state);
     let mut commands = world.commands();
     crate::arena::spawn_arena(

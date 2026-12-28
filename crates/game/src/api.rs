@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 
-use bevy_ecs::prelude::*;
 use bevy_math::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
 use shared::{ArenaSize, SimParams, Turn};
@@ -14,6 +13,8 @@ use tracing::warn;
 /// A scripted move and a start heading, as a [`SpawnRiderSpec`] takes them, and
 /// the reader of written scripts.
 pub use scene::{Action, Heading, Time, parse_script};
+
+pub use shared::{BannerKind, HudBanner, HudBar, HudCounter, HudRect, ModeCue, ModeHud};
 
 /// Most commands one tick may queue; the rest are dropped.
 pub const MAX_COMMANDS_PER_TICK: usize = 256;
@@ -135,85 +136,6 @@ pub struct ZoneView {
     pub team: Option<u8>,
     pub progress: f32,
     pub captured: bool,
-}
-
-/// What a mode shows the player. Plain data, so it can be replicated.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct ModeHud {
-    /// (step from 1, number of steps).
-    pub step: Option<(u32, u32)>,
-    /// A card over the scene; may hold `{left}`, `{right}`, `{brake}`.
-    pub message: Option<String>,
-    /// What to press to go on.
-    pub prompt: Option<String>,
-    /// Whether the message listens yet.
-    pub input_ready: bool,
-    /// A short line while riding.
-    pub objective: Option<String>,
-    pub banner: Option<HudBanner>,
-    pub show_keys: bool,
-    /// Draw the eye to the rubber gauge.
-    pub pulse_rubber: bool,
-    /// An area of the world to highlight.
-    pub goal_area: Option<HudRect>,
-    pub secs_left: Option<u32>,
-    pub counters: Vec<HudCounter>,
-    pub bars: Vec<HudBar>,
-    /// A script's syntax or runtime error.
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HudBanner {
-    pub text: String,
-    pub kind: BannerKind,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BannerKind {
-    #[default]
-    Info,
-    Pass,
-    Fail,
-    Done,
-    Error,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct HudRect {
-    pub min: [f32; 2],
-    pub max: [f32; 2],
-}
-
-impl HudRect {
-    pub fn to_rect(self) -> Rect {
-        Rect::from_corners(Vec2::from(self.min), Vec2::from(self.max))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HudCounter {
-    pub label: String,
-    pub value: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct HudBar {
-    pub label: String,
-    /// 0 empty to 1 full.
-    pub fraction: f32,
-}
-
-/// A sound a mode asks for, by name. The client decides what it sounds like.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModeCue {
-    Tick,
-    Pass,
-    Fail,
-    Done,
-    Chime,
-    Beep,
-    Go,
 }
 
 #[derive(Clone, Debug, PartialEq)]
