@@ -159,7 +159,12 @@ pub fn add_game(
         };
     tracing::info!(?rules, "Match rules");
     // First: a script that is missing or does not compile stops the start.
-    let mode = script::room_mode(&config.game, config.session.seed.unwrap_or(0))?;
+    let seed = config.session.seed.unwrap_or_else(|| {
+        let seed = rand::random();
+        info!(seed, "Scripted mode: unseeded server, random seed drawn");
+        seed
+    });
+    let mode = script::room_mode(&config.game, seed)?;
     // A seeded session replays what the server decides alone (`seed`).
     if let Some(seed) = config.session.seed {
         tracing::info!(seed, "Session seed: bot brains and spawn spots are seeded");

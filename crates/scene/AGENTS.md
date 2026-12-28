@@ -20,7 +20,8 @@ Root rules: `../../AGENTS.md`.
   keep keys stable, add rather than rename.
 
 - A room's `script` is only resolved here (`GameConfig::mode_script`); the
-  runner compiles it through `script/`.
+  runner compiles it through `script/`. Room files come from strangers: a path
+  they name never leaves their folder.
 
 ## Known facts
 

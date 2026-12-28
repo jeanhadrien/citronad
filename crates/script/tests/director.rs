@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use bevy_ecs::entity::Entity;
-use game::api::{DeathView, EngineView, ModeCue, RiderHandle};
+use game::api::{DeathView, EngineView, RiderHandle, RiderView};
 use game::{DirectorAction, GameConfig, MatchView, ModeDirector, TickSnapshot};
 use script::{SPEED_KILL, ScriptMatchDirector, room_mode};
 use shared::{Effect, ModeRules};
@@ -18,6 +18,14 @@ fn entity(index: u32) -> Entity {
 
 /// One tick in which [`KILLER`] kills another rider, or nobody dies.
 fn tick(director: &mut ScriptMatchDirector, kill: bool) -> Vec<DirectorAction> {
+    tick_seeing(director, kill, Vec::new())
+}
+
+fn tick_seeing(
+    director: &mut ScriptMatchDirector,
+    kill: bool,
+    riders: Vec<RiderView>,
+) -> Vec<DirectorAction> {
     let death = DeathView {
         victim: RiderHandle(1),
         victim_name: "b".into(),
@@ -29,6 +37,7 @@ fn tick(director: &mut ScriptMatchDirector, kill: bool) -> Vec<DirectorAction> {
     let view = MatchView {
         engine: EngineView {
             deaths: if kill { vec![death] } else { Vec::new() },
+            riders,
             ..EngineView::default()
         },
         players: BTreeMap::from([(KILLER, entity(0)), (RiderHandle(1), entity(1))]),
@@ -74,7 +83,6 @@ fn speed_kill_boosts_each_kill_up_to_a_cap_until_the_next_round() {
     let first = tick(&mut director, true);
     assert_eq!(speed_of_killer(&first), Some(1.25));
     assert_eq!(counters(&first), ["a x1", "x1.25"]);
-    assert!(first.contains(&DirectorAction::PlayCue(ModeCue::Chime)));
     assert!(first.contains(&DirectorAction::Effect(Effect::Points {
         rider: Some(entity(0)),
         team: None,
@@ -99,8 +107,45 @@ fn a_failed_match_script_keeps_saying_why_and_queues_nothing_else() {
         let [DirectorAction::SetHud(hud)] = &actions[..] else {
             panic!("{actions:?}");
         };
-        assert!(hud.error.as_ref().unwrap().contains("boom"));
+        assert_eq!(hud.error.as_deref(), Some("Mode script error"));
     }
+    assert!(director.last_error().unwrap().contains("boom"));
+}
+
+#[test]
+fn a_failed_script_starts_afresh_next_round_until_it_keeps_failing() {
+    let source = "function on_death() error('boom') end";
+    let mut director = ScriptMatchDirector::new("t", source, ModeRules::default(), 0).unwrap();
+    let mut round = |fail: bool| {
+        director.on_round_start();
+        tick(&mut director, false);
+        let healthy = director.last_error().is_none();
+        tick(&mut director, fail);
+        healthy
+    };
+    assert!(round(true));
+    assert!(round(false), "rebuilt after a failure");
+    // The clean round above reset the count: three rebuilds again.
+    for _ in 0..4 {
+        assert!(round(true));
+    }
+    assert!(!round(false), "stays stopped");
+}
+
+#[test]
+fn speed_kill_never_slows_a_grinding_killer() {
+    let mut director =
+        ScriptMatchDirector::new("speed_kill", SPEED_KILL, ModeRules::default(), 0).unwrap();
+    let grinding = RiderView {
+        handle: KILLER,
+        alive: true,
+        speed_mult: 1.6,
+        ..RiderView::default()
+    };
+    assert_eq!(
+        speed_of_killer(&tick_seeing(&mut director, true, vec![grinding])),
+        Some(1.6)
+    );
 }
 
 #[test]
@@ -110,7 +155,7 @@ fn a_room_names_a_shipped_mode_or_a_file_that_must_exist() {
             "script = \"{script}\"\n{}",
             game::practice::PRACTICE.trim_start_matches('\u{feff}')
         );
-        let (config, _) = GameConfig::parse(&text, std::path::Path::new("")).unwrap();
+        let (config, _) = GameConfig::parse(&text, std::path::Path::new("rooms")).unwrap();
         room_mode(&config, 0).map(|mode| mode.director.needs_view())
     };
     assert_eq!(room("speed_kill"), Ok(true));

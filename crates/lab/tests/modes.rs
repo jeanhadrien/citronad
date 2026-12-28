@@ -113,3 +113,45 @@ fn a_rider_the_sumo_ring_closes_past_is_retired_and_the_other_wins() {
             .all(|e| !matches!(e.kind, EventKind::Death { .. }))
     );
 }
+
+#[test]
+fn a_speed_kill_leaves_the_killer_bursting() {
+    let preset = scene::room::PRESETS
+        .iter()
+        .find(|preset| preset.id == "speed_kill")
+        .unwrap();
+    // A formation puts the two riders where Gold rides into Blue's trail.
+    let text = format!(
+        "{}
+[[teams.team]]
+name = \"Blue\"
+hue = 215.0
+[[teams.team]]
+name = \"Gold\"
+hue = 45.0
+[spawns]
+layout = \"formation\"
+[[spawns.team]]
+region = [-300.0, -100.0, -100.0, 100.0]
+heading = \"right\"
+slots = [[-200.0, 0.0]]
+[[spawns.team]]
+region = [-100.0, -465.0, 100.0, -300.0]
+heading = \"up\"
+slots = [[0.0, -400.0]]
+",
+        preset.text
+    );
+    let (mut lab, _) = room(&text);
+    // The first ticks place the round's riders.
+    step_until(&mut lab, |lab| {
+        lab.tick() > 10 && lab.riders().iter().all(|r| r.alive)
+    });
+    step_until(&mut lab, |lab| lab.riders().iter().any(|r| !r.alive));
+    for _ in 0..10 {
+        lab.step();
+    }
+    let riders = lab.riders();
+    let killer = riders.iter().find(|rider| rider.alive).unwrap();
+    assert!(killer.target > 1.1, "{}", killer.target);
+}

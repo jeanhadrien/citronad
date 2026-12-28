@@ -59,7 +59,7 @@
 
 pub mod mode;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use bots::config::BotBuild;
 pub use mode::ZoneSetup;
@@ -165,6 +165,17 @@ pub struct GameConfig {
     /// Directory relative paths resolve against: the file's.
     #[serde(skip)]
     dir: PathBuf,
+}
+
+/// The modes shipped with the game, as `script` names them. `script/` holds
+/// their sources.
+pub const SHIPPED_MODES: &[&str] = &["speed_kill"];
+
+/// The folder of the room file at `path`, `.` for a bare file name.
+pub fn dir_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 /// Where a room's Luau mode comes from.
@@ -302,19 +313,43 @@ impl GameConfig {
     /// [`GameConfig::parse`] of the file at `path`.
     pub fn load(path: &Path) -> Result<(Self, Table), String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let dir = path.parent().unwrap_or(Path::new(""));
-        Self::parse(&text, dir).map_err(|e| format!("{}: {e}", path.display()))
+        Self::parse(&text, dir_of(path)).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// The room's Luau mode: a value ending in `.luau` is a file relative to
     /// the room file, any other the name of a shipped mode.
-    pub fn mode_script(&self) -> Option<ModeScript<'_>> {
-        let script = self.script.as_deref()?;
-        Some(if script.ends_with(".luau") {
-            ModeScript::File(self.dir.join(script))
-        } else {
-            ModeScript::Builtin(script)
-        })
+    ///
+    /// A room file may come from anyone, so a file stays inside the room's
+    /// folder: an absolute path, a network share or a `..` is refused, and so
+    /// is any file for text that has no folder.
+    pub fn mode_script(&self) -> Result<Option<ModeScript<'_>>, String> {
+        let Some(script) = self.script.as_deref() else {
+            return Ok(None);
+        };
+        if !script.ends_with(".luau") {
+            return if SHIPPED_MODES.contains(&script) {
+                Ok(Some(ModeScript::Builtin(script)))
+            } else {
+                Err(format!("script: no shipped mode named {script:?}"))
+            };
+        }
+        // `\\` and `:` are only a separator and a drive on Windows: refused on
+        // every system, so a room means the same everywhere.
+        let inside = !script.contains(['\\', ':'])
+            && Path::new(script)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+        if !inside {
+            return Err(format!(
+                "script: {script:?} must be a path inside the room's folder, written with `/`"
+            ));
+        }
+        if self.dir.as_os_str().is_empty() {
+            return Err(format!(
+                "script: {script:?} needs a room file on disk; only shipped modes work here"
+            ));
+        }
+        Ok(Some(ModeScript::File(self.dir.join(script))))
     }
 
     /// The match rules at `hz` ticks per second. `needs_human` is the
@@ -726,5 +761,30 @@ depth = 1.0",
         };
         assert_eq!(delay(""), Respawn::After(RESPAWN_DELAY_TICKS));
         assert_eq!(delay("respawn_delay_secs = 3.5"), Respawn::After(420));
+    }
+
+    #[test]
+    fn a_script_file_stays_inside_the_rooms_folder() {
+        let script = |script: &str, dir: &str| {
+            let text = format!("script = '{script}'\n{MINIMAL}");
+            let (config, _) = GameConfig::parse(&text, Path::new(dir)).unwrap();
+            config.mode_script().map(|found| found.is_some())
+        };
+        for escape in [
+            r"\\attacker\share\x.luau",
+            "//attacker/share/x.luau",
+            "C:/Windows/Temp/x.luau",
+            "/etc/x.luau",
+            "../../x.luau",
+            "modes/../../x.luau",
+            "./x.luau",
+        ] {
+            assert!(script(escape, "rooms").is_err(), "{escape}");
+        }
+        assert_eq!(script("modes/mine.luau", "rooms"), Ok(true));
+        assert!(script("mine.luau", "").is_err(), "no folder");
+        assert_eq!(script(SHIPPED_MODES[0], ""), Ok(true));
+        assert!(script("nope", "rooms").is_err());
+        assert_eq!(dir_of(Path::new("room.toml")), Path::new("."));
     }
 }

@@ -4,15 +4,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use game::api::{DeathView, EngineApi};
+use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, Table, Value, VmState};
 
 use crate::slot::ApiSlot;
 use crate::{bindings, new_lua};
 
 /// Interrupt checks (loop turns and calls) a script gets in one tick.
-pub const TICK_BUDGET: u32 = 100_000;
+pub(crate) const TICK_BUDGET: u32 = 100_000;
 /// What a script may allocate on top of the VM and the preludes.
-pub const MEMORY_HEADROOM: usize = 16 << 20;
+pub(crate) const MEMORY_HEADROOM: usize = 4 << 20;
 /// Longest error kept, so a script cannot flood the HUD.
 const MAX_ERROR_CHARS: usize = 4096;
 
@@ -24,7 +25,7 @@ struct Hooks {
     on_death: Option<Function>,
 }
 
-pub struct ScriptRuntime {
+pub(crate) struct ScriptRuntime {
     lua: Lua,
     slot: ApiSlot,
     /// The script, until the first tick runs it.
@@ -55,11 +56,13 @@ impl ScriptRuntime {
         let scheduler: Table = lua
             .load(include_str!("prelude/task.luau"))
             .set_name("=task")
+            .set_mode(ChunkMode::Text)
             .call((arena, input))?;
         globals.set("task", scheduler.get::<Table>("task")?)?;
         let geom: Table = lua
             .load(include_str!("prelude/geom.luau"))
             .set_name("=geom")
+            .set_mode(ChunkMode::Text)
             .call(())?;
         globals.set("geom", geom)?;
 
@@ -68,6 +71,8 @@ impl ScriptRuntime {
         let chunk = lua
             .load(source)
             .set_name(format!("={name}"))
+            // Never bytecode: Luau does not verify it.
+            .set_mode(ChunkMode::Text)
             .into_function()?;
         Ok(Self {
             spawn: scheduler.get::<Table>("task")?.get("spawn")?,

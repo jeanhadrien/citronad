@@ -51,6 +51,9 @@ impl UserData for Rider {
         methods.add_meta_method(MetaMethod::Eq, |_, this, other: UserDataRef<Rider>| {
             Ok(this.0 == other.0)
         });
+        methods.add_meta_method(MetaMethod::ToString, |_, this, ()| {
+            Ok(format!("RiderHandle({})", this.0.0))
+        });
         methods.add_method("id", |_, this, ()| Ok(this.0.0));
         methods.add_method("name", |lua, this, ()| this.read(lua, |r| r.name.clone()));
         methods.add_method("is_human", |lua, this, ()| {

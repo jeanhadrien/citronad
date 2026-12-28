@@ -37,6 +37,7 @@ pub fn validate_room_toml(text: &str, hz: f64) -> Result<(), String> {
     config.rules(hz, true)?;
     config.turn_interval(hz)?;
     config.roster()?;
+    config.mode_script()?;
     Ok(())
 }
 
@@ -58,7 +59,7 @@ pub fn add_practice_systems(app: &mut App) {
 /// round. A scripted room needs [`begin_practice_with`].
 pub fn begin_practice(world: &mut World, text: &str, hz: f64) -> Result<(), String> {
     begin_practice_with(world, text, hz, |config| {
-        if config.mode_script().is_some() {
+        if config.mode_script()?.is_some() {
             return Err("this room is scripted: it needs a script runtime".to_owned());
         }
         Ok(RoomMode::of(config))

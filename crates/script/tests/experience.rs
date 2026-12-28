@@ -448,3 +448,59 @@ fn a_script_plays_in_a_world() {
     assert_eq!(hud.error, None);
     assert_eq!(hud.message.as_deref(), Some("done"));
 }
+
+#[test]
+fn a_script_file_is_never_read_as_bytecode() {
+    let bytecode = "\u{6}\u{3}\u{7f}\u{7f}\u{7f}\u{7f}";
+    assert!(ScriptExperience::from_source("poc", bytecode).is_err());
+}
+
+#[test]
+fn what_escapes_the_limits_is_gone_and_values_show_no_address() {
+    Run::new(
+        r#"
+        function on_tick()
+            assert(loadstring == nil and buffer == nil)
+            assert(tostring({}) == "<table>")
+            assert(tostring(print) == "<function>")
+            assert(tostring(coroutine.create(print)) == "<thread>")
+            assert(tostring(riders.player()) == "RiderHandle(0)")
+            assert(tostring(1.5) == "1.5" and tostring(nil) == "nil")
+            assert(tostring(setmetatable({}, { __tostring = function() return "own" end })) == "own")
+        end
+        "#,
+    )
+    .tick();
+}
+
+#[test]
+fn huge_texts_reach_the_host_clipped() {
+    let mut run = Run::new(
+        r#"
+        function on_tick()
+            local huge = string.rep("x", 100000)
+            for _ = 1, 100 do hud.announce(huge) end
+        end
+        "#,
+    );
+    let said = run.says();
+    assert_eq!(said.len(), 100);
+    assert!(said.iter().all(|text| text.len() == shared::MAX_HUD_TEXT));
+}
+
+#[test]
+fn an_oversized_list_stops_the_script() {
+    for source in [
+        "function on_tick() local t = {} for i = 1, 1000 do t[i] = {0, 0, 1, 1} end arena.set_walls(t) end",
+        "function on_tick() local t = {} for i = 1, 100 do t[i] = {label = 'a', value = 1} end hud.set({counters = t}) end",
+    ] {
+        let mut script = ScriptExperience::from_source("test", source).unwrap();
+        let view = EngineView::default();
+        let mut rng = || 0;
+        script.on_tick(&mut EngineApi::new(&view, 1, &mut rng));
+        assert!(
+            script.last_error().unwrap().contains("more than"),
+            "{source}"
+        );
+    }
+}

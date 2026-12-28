@@ -428,6 +428,9 @@ pub struct SetLook {
     pub color: u32,
 }
 
+/// Unreliable channel for [`ModeCueNotice`].
+pub struct ModeCueChannel;
+
 /// Ordered-reliable channel for [`ChatSend`], [`ChatLine`] and [`KillLine`].
 pub struct ChatChannel;
 
@@ -903,7 +906,13 @@ pub fn register_protocol(app: &mut App) {
     // ActionState is local per-tick state (written by input systems, read by
     // simulate_riders). Not replicated — the lightyear input system handles
     // transmitting the value. Both sides add it manually on their entity.
-    // A scripted mode's sounds, on `ChatChannel`.
+    // A scripted mode's sounds. Unreliable on their own channel: a late sound
+    // is worthless and must not hold up chat.
+    app.add_channel::<ModeCueChannel>(ChannelSettings {
+        mode: ChannelMode::UnorderedUnreliable,
+        ..Default::default()
+    })
+    .add_direction(NetworkDirection::ServerToClient);
     app.register_message::<ModeCueNotice>()
         .add_direction(NetworkDirection::ServerToClient);
 }

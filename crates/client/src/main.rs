@@ -32,7 +32,11 @@ mod allocator {
     unsafe extern "C" {
         fn posix_memalign(ptr: *mut *mut c_void, align: usize, size: usize) -> i32;
         fn free(ptr: *mut c_void);
+        fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     }
+
+    /// What libc `realloc` keeps: a larger alignment moves by hand.
+    const REALLOC_ALIGN: usize = 8;
 
     // SAFETY: `posix_memalign` returns memory of the asked size and alignment,
     // and `free` releases exactly those pointers.
@@ -48,6 +52,22 @@ mod allocator {
 
         unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
             unsafe { free(ptr.cast()) };
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            if layout.align() <= REALLOC_ALIGN {
+                return unsafe { realloc(ptr.cast(), new_size).cast() };
+            }
+            // SAFETY: the caller gives a `new_size` valid for this alignment.
+            let next = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
+            let moved = unsafe { self.alloc(next) };
+            if !moved.is_null() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(ptr, moved, layout.size().min(new_size));
+                    self.dealloc(ptr, layout);
+                }
+            }
+            moved
         }
     }
 

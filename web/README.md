@@ -3,6 +3,11 @@
 The browser build of the game: `wasm32-unknown-unknown` + `wasm-bindgen`,
 WebGL2 rendering, WebTransport to the server. Design: `docs/to_handle/web.md`.
 
+## Browsers
+
+The game needs standard WebAssembly exceptions: about Chrome/Edge 137, Firefox
+131 or Safari 18.4. An older browser cannot load it and is told so.
+
 ## Build
 
 One-time setup:

@@ -3,15 +3,17 @@
 
 use bevy_math::Vec2;
 use game::api::{
-    DeathView, EngineApi, Heading, ModeCue, SpawnKind, SpawnRiderSpec, Time, parse_script,
+    DeathView, EngineApi, Heading, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS, ModeCue,
+    SpawnKind, SpawnRiderSpec, Time, parse_script,
 };
 use mlua::{
-    FromLuaMulti, IntoLuaMulti, Lua, LuaSerdeExt, MaybeSend, MultiValue, Table, UserDataRef, Value,
+    FromLuaMulti, IntoLuaMulti, Lua, LuaSerdeExt, LuaString, MaybeSend, MultiValue, Table,
+    UserDataRef, Value,
 };
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
-use shared::{SimParams, Turn};
-use tracing::debug;
+use shared::{MAX_HUD_BARS, MAX_HUD_COUNTERS, MAX_HUD_TEXT, SimParams, Turn, clip_text};
+use tracing::{Level, debug};
 
 use crate::hud::HudSpec;
 use crate::rider::{Rider, handle_value, handle_values};
@@ -20,6 +22,64 @@ use crate::slot::ApiSlot;
 /// The integers a Lua number holds exactly.
 const MAX_EXACT: i64 = 1 << 53;
 const WHITE: u32 = 0xFF_FFFF;
+/// Longest line `print` logs, in bytes.
+const MAX_PRINT_BYTES: usize = 512;
+/// The longest list and the deepest nesting any table the host takes needs.
+const MAX_ENTRIES: usize = MAX_SCRIPT_ENTRIES;
+const MAX_DEPTH: u32 = 4;
+
+/// At most `max_chars` of a Lua string, without copying the rest: what the
+/// host allocates is outside the VM's memory limit.
+pub(crate) fn take_clipped_str(value: &LuaString, max_chars: usize) -> String {
+    let bytes = value.as_bytes();
+    // No character takes more than four bytes.
+    let head = &bytes[..bytes.len().min(max_chars.saturating_mul(4))];
+    let mut text = String::from_utf8_lossy(head).into_owned();
+    clip_text(&mut text, max_chars);
+    text
+}
+
+/// A copy of a table the script gave, safe to deserialize: strings clipped,
+/// entries and depth bounded.
+fn bounded(lua: &Lua, value: Value, depth: u32) -> mlua::Result<Value> {
+    match value {
+        Value::String(text) if text.as_bytes().len() > MAX_HUD_TEXT => lua
+            .create_string(take_clipped_str(&text, MAX_HUD_TEXT))
+            .map(Value::String),
+        Value::Table(table) => {
+            if depth >= MAX_DEPTH {
+                return Err(mlua::Error::runtime("tables nested too deep"));
+            }
+            let copy = lua.create_table()?;
+            let mut entries = 0;
+            for pair in table.pairs::<Value, Value>() {
+                let (key, value) = pair?;
+                entries += 1;
+                if entries > MAX_ENTRIES {
+                    return Err(mlua::Error::runtime(format!(
+                        "more than {MAX_ENTRIES} entries in a table"
+                    )));
+                }
+                copy.raw_set(
+                    bounded(lua, key, depth + 1)?,
+                    bounded(lua, value, depth + 1)?,
+                )?;
+            }
+            Ok(Value::Table(copy))
+        }
+        other => Ok(other),
+    }
+}
+
+/// Refuse a list longer than `max`, before any of it is read.
+fn cap_list(list: &Value, what: &str, max: usize) -> mlua::Result<()> {
+    match list {
+        Value::Table(table) if table.raw_len() > max => {
+            Err(mlua::Error::runtime(format!("more than {max} {what}")))
+        }
+        _ => Ok(()),
+    }
+}
 
 /// Use the tick's [`EngineApi`] from a callback.
 pub(crate) fn with_api<R>(
@@ -67,11 +127,23 @@ pub(crate) fn register(lua: &Lua) -> mlua::Result<()> {
 /// `print` goes to the log: a server has no console to write on.
 fn print(lua: &Lua) -> mlua::Result<()> {
     function(lua, &lua.globals(), "print", |_, values: MultiValue| {
-        let line = values
-            .iter()
-            .map(Value::to_string)
-            .collect::<mlua::Result<Vec<_>>>()?
-            .join("\t");
+        if !tracing::enabled!(Level::DEBUG) {
+            return Ok(());
+        }
+        let mut line = String::new();
+        for (index, value) in values.iter().enumerate() {
+            if line.len() >= MAX_PRINT_BYTES {
+                break;
+            }
+            if index > 0 {
+                line.push('\t');
+            }
+            match value {
+                Value::String(text) => line.push_str(&take_clipped_str(text, MAX_PRINT_BYTES)),
+                other => line.push_str(&other.to_string()?),
+            }
+        }
+        line.truncate(line.floor_char_boundary(MAX_PRINT_BYTES));
         debug!("Script: {line}");
         Ok(())
     })
@@ -102,12 +174,13 @@ fn arena(lua: &Lua) -> mlua::Result<()> {
         with_api(lua, |api| api.view().dt)
     })?;
     function(lua, &arena, "set_walls", |lua, walls: Value| {
-        let walls: Vec<[f32; 4]> = lua.from_value(walls)?;
+        cap_list(&walls, "walls", MAX_WALLS)?;
+        let walls: Vec<[f32; 4]> = lua.from_value(bounded(lua, walls, 0)?)?;
         with_api(lua, |api| api.set_walls(walls))
     })?;
     function(lua, &arena, "set_physics", |lua, overrides: Table| {
         // Missing fields come from `SimParams::DEFAULT`, unknown ones fail.
-        let physics: SimParams = lua.from_value(Value::Table(overrides))?;
+        let physics: SimParams = lua.from_value(bounded(lua, Value::Table(overrides), 0)?)?;
         with_api(lua, |api| api.set_physics(physics))
     })?;
     function(lua, &arena, "set_paused", |lua, paused: bool| {
@@ -120,7 +193,9 @@ fn arena(lua: &Lua) -> mlua::Result<()> {
         with_api(lua, |api| api.set_paused(false))
     })?;
     function(lua, &arena, "spawn", |lua, spec: Table| {
-        let spec: SpawnSpec = lua.from_value(Value::Table(spec))?;
+        cap_list(&spec.get("trail")?, "trail corners", MAX_TRAIL_CORNERS)?;
+        cap_list(&spec.get("script")?, "script entries", MAX_SCRIPT_ENTRIES)?;
+        let spec: SpawnSpec = lua.from_value(bounded(lua, Value::Table(spec), 0)?)?;
         let hz = with_api(lua, |api| api.view().hz)?;
         let spec = spec.into_spec(hz).map_err(mlua::Error::runtime)?;
         let handle = with_api(lua, |api| api.spawn_rider(spec))?;
@@ -182,8 +257,8 @@ impl SpawnSpec {
             "script" => SpawnKind::Scripted {
                 script: parse_script(
                     &self.name,
-                    &in_ticks(self.script.unwrap_or_default(), hz)?,
-                    Time::Ticks,
+                    &self.script.unwrap_or_default(),
+                    Time::Seconds(hz),
                 )?,
             },
             "bot" => SpawnKind::Bot {
@@ -212,27 +287,6 @@ impl SpawnSpec {
     }
 }
 
-/// Script entries are in seconds of this session, whose rate `scene` does not
-/// know: turn their times into ticks.
-fn in_ticks(entries: Vec<String>, hz: f64) -> Result<Vec<String>, String> {
-    entries
-        .into_iter()
-        .map(|entry| {
-            let (secs, action) = entry
-                .trim()
-                .split_once(char::is_whitespace)
-                .ok_or_else(|| format!("expected \"<seconds> <action>\", got {entry:?}"))?;
-            let ticks = secs
-                .parse::<f64>()
-                .ok()
-                .map(|secs| (secs * hz).round())
-                .filter(|ticks| (0.0..=f64::from(u32::MAX)).contains(ticks))
-                .ok_or_else(|| format!("bad time in {entry:?}"))?;
-            Ok(format!("{} {action}", ticks as u32))
-        })
-        .collect()
-}
-
 fn riders(lua: &Lua) -> mlua::Result<()> {
     let riders = library(lua, "riders")?;
     function(lua, &riders, "all", |lua, ()| {
@@ -245,7 +299,7 @@ fn riders(lua: &Lua) -> mlua::Result<()> {
         let handle = with_api(lua, |api| api.view().player().map(|r| r.handle))?;
         handle.map(|handle| handle_value(lua, handle)).transpose()
     })?;
-    function(lua, &riders, "by_name", |lua, name: mlua::LuaString| {
+    function(lua, &riders, "by_name", |lua, name: LuaString| {
         let name = name.to_str()?;
         let handle = with_api(lua, |api| api.view().rider_by_name(&name).map(|r| r.handle))?;
         handle.map(|handle| handle_value(lua, handle)).transpose()
@@ -323,7 +377,9 @@ fn events(lua: &Lua) -> mlua::Result<()> {
 fn hud(lua: &Lua) -> mlua::Result<()> {
     let hud = library(lua, "hud")?;
     function(lua, &hud, "set", |lua, spec: Table| {
-        let spec: HudSpec = lua.from_value(Value::Table(spec))?;
+        cap_list(&spec.get("counters")?, "counters", MAX_HUD_COUNTERS)?;
+        cap_list(&spec.get("bars")?, "bars", MAX_HUD_BARS)?;
+        let spec: HudSpec = lua.from_value(bounded(lua, Value::Table(spec), 0)?)?;
         let hud = spec.into_hud().map_err(mlua::Error::runtime)?;
         with_api(lua, |api| api.set_hud(hud))
     })?;
@@ -334,7 +390,8 @@ fn hud(lua: &Lua) -> mlua::Result<()> {
         lua,
         &hud,
         "announce",
-        |lua, (text, color): (String, Option<u32>)| {
+        |lua, (text, color): (LuaString, Option<u32>)| {
+            let text = take_clipped_str(&text, MAX_HUD_TEXT);
             with_api(lua, |api| api.announce(text, color.unwrap_or(WHITE)))
         },
     )
@@ -342,8 +399,8 @@ fn hud(lua: &Lua) -> mlua::Result<()> {
 
 fn audio(lua: &Lua) -> mlua::Result<()> {
     let audio = library(lua, "audio")?;
-    function(lua, &audio, "cue", |lua, name: mlua::LuaString| {
-        let cue = match &*name.to_str()? {
+    function(lua, &audio, "cue", |lua, name: LuaString| {
+        let cue = match take_clipped_str(&name, 32).as_str() {
             "tick" => ModeCue::Tick,
             "pass" => ModeCue::Pass,
             "fail" => ModeCue::Fail,
@@ -365,8 +422,9 @@ fn mode(lua: &Lua) -> mlua::Result<()> {
         lua,
         &mode,
         "end_round",
-        |lua, (winner, reason): (Option<UserDataRef<Rider>>, Option<String>)| {
+        |lua, (winner, reason): (Option<UserDataRef<Rider>>, Option<LuaString>)| {
             let winner = winner.map(|rider| rider.0);
+            let reason = reason.map(|reason| take_clipped_str(&reason, MAX_HUD_TEXT));
             with_api(lua, |api| api.end_round(winner, reason))
         },
     )?;

@@ -57,11 +57,12 @@ pub const MAX_RIDERS: usize = 8;
 pub const MAX_TRAIL_CORNERS: usize = 64;
 pub const MAX_SCRIPT_ENTRIES: usize = 256;
 
-/// The unit of times written in a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The unit of the times of a script.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Time {
     Ticks,
-    Seconds,
+    /// Seconds of a session running at that many ticks per second.
+    Seconds(f64),
 }
 
 impl Time {
@@ -70,7 +71,7 @@ impl Time {
     pub fn ticks(self, value: f64) -> Result<u32, String> {
         let ticks = match self {
             Self::Ticks => value,
-            Self::Seconds => value * shared::TICK_HZ,
+            Self::Seconds(hz) => value * hz,
         }
         .round();
         if !(ticks.is_finite() && ticks >= 0.0 && ticks <= f64::from(u32::MAX)) {
@@ -360,7 +361,7 @@ pub fn parse_script(
         let tick = match time {
             // Ticks stay whole numbers: "1.5" is a typo there, not a time.
             Time::Ticks => at.parse::<u32>().map_err(|_| bad())?,
-            Time::Seconds => time
+            Time::Seconds(_) => time
                 .ticks(at.parse().map_err(|_| bad())?)
                 .map_err(|_| bad())?,
         };
@@ -457,7 +458,7 @@ mod tests {
         let text = "[[rider]]
 name = \"a\"
 script = [\"0.5 left\", \"1 right\"]";
-        let scene = Scene::parse(text, Time::Seconds).unwrap();
+        let scene = Scene::parse(text, Time::Seconds(shared::TICK_HZ)).unwrap();
         let ticks: Vec<u32> = scene.riders[0].script.keys().copied().collect();
         assert_eq!(ticks, [60, 120]);
         assert!(parse(text).is_err(), "ticks are whole numbers");
@@ -465,7 +466,7 @@ script = [\"0.5 left\", \"1 right\"]";
 name = \"a\"
 script = [\"0.001 left\", \"0.004 right\"]";
         assert!(
-            Scene::parse(close, Time::Seconds).is_err(),
+            Scene::parse(close, Time::Seconds(shared::TICK_HZ)).is_err(),
             "same tick once rounded"
         );
     }

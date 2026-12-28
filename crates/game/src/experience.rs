@@ -499,7 +499,15 @@ fn pawn(world: &World, state: &ExperienceState, handle: RiderHandle) -> Option<E
 /// safe spawn stays clear of the fixed starts that come with it.
 fn apply(world: &mut World, state: &mut ExperienceState, commands: Vec<EngineCommand>) {
     let mut spawns = Vec::new();
+    // Each sound once a tick, however often the script asks.
+    let mut cued = Vec::new();
     for command in commands {
+        if let EngineCommand::PlayCue(cue) = command {
+            if cued.contains(&cue) {
+                continue;
+            }
+            cued.push(cue);
+        }
         if let EngineCommand::SpawnRider { handle, spec } = command {
             spawns.push((handle, spec));
             continue;
@@ -836,7 +844,7 @@ fn spawn_riders(
             continue;
         }
         if !human && taken >= MAX_RIDERS {
-            warn!(name = %spec.name, "Experience: no more than {MAX_RIDERS} riders");
+            warn!(?handle, "Experience: no more than {MAX_RIDERS} riders");
             continue;
         }
         match scene_rider(&spec, size, &physics) {
@@ -845,7 +853,7 @@ fn spawn_riders(
                 scene.riders.push(rider);
                 seats.push((handle, human));
             }
-            Err(e) => warn!(name = %spec.name, "Experience: spawn refused: {e}"),
+            Err(e) => warn!(?handle, "Experience: spawn refused: {e}"),
         }
     }
     // A human placed again leaves its old trail before the spots are chosen.

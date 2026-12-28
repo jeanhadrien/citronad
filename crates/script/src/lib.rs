@@ -13,11 +13,12 @@ mod slot;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use game::{GameConfig, ModeScript, RoomMode};
-use mlua::{Lua, Table, Thread, Value, VmState};
+use mlua::chunk::ChunkMode;
+use mlua::{Function, Lua, Table, Thread, Value, VmState};
 
 pub use director::ScriptMatchDirector;
 pub use experience::ScriptExperience;
-pub use runtime::{MEMORY_HEADROOM, ScriptRuntime, TICK_BUDGET};
+pub(crate) use runtime::ScriptRuntime;
 
 /// The tutorial the client ships.
 pub const TUTORIAL: &str = include_str!("../modes/tutorial.luau");
@@ -42,7 +43,7 @@ pub fn builtin_mode(name: &str) -> Option<&'static str> {
 /// one. `seed` fixes the script's `rng`.
 pub fn room_mode(config: &GameConfig, seed: u64) -> Result<RoomMode, String> {
     let mut mode = RoomMode::of(config);
-    let Some(script) = config.mode_script() else {
+    let Some(script) = config.mode_script()? else {
         return Ok(mode);
     };
     let (name, source) = match script {
@@ -54,7 +55,12 @@ pub fn room_mode(config: &GameConfig, seed: u64) -> Result<RoomMode, String> {
         ModeScript::File(path) => {
             let source = std::fs::read_to_string(&path)
                 .map_err(|e| format!("script: {}: {e}", path.display()))?;
-            (path.display().to_string(), source)
+            // Not the path: the name reaches players.
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("script");
+            (name.to_owned(), source)
         }
     };
     let director = ScriptMatchDirector::new(&name, &source, config.mode_rules(), seed)
@@ -84,8 +90,16 @@ fn init_runtime() {
 pub fn new_lua() -> mlua::Result<Lua> {
     init_runtime();
     let lua = Lua::new();
-    // `require` reads the disk; the collector's figures differ run to run.
-    for name in ["require", "collectgarbage", "gcinfo"] {
+    // `require` reads the disk and the collector's figures differ run to run.
+    // `loadstring` parses outside the memory limit, and one `buffer` call does
+    // megabytes of work for one unit of budget.
+    for name in [
+        "require",
+        "collectgarbage",
+        "gcinfo",
+        "loadstring",
+        "buffer",
+    ] {
         lua.globals().set(name, Value::Nil)?;
     }
     let os: Table = lua.globals().get("os")?;
@@ -96,7 +110,32 @@ pub fn new_lua() -> mlua::Result<Lua> {
     for name in ["random", "randomseed"] {
         math.set(name, Value::Nil)?;
     }
+    deterministic_tostring(&lua)?;
     Ok(lua)
+}
+
+/// Luau's `tostring` prints memory addresses, which differ run to run: values
+/// without a text of their own read as their type only.
+fn deterministic_tostring(lua: &Lua) -> mlua::Result<()> {
+    let original: Function = lua.globals().get("tostring")?;
+    let tostring = lua.create_function(move |lua, value: Value| {
+        let kind = match &value {
+            Value::Table(table)
+                if table
+                    .metatable()
+                    .is_none_or(|meta| !meta.contains_key("__tostring").unwrap_or(false)) =>
+            {
+                "<table>"
+            }
+            Value::Function(_) => "<function>",
+            Value::Thread(_) => "<thread>",
+            Value::LightUserData(_) => "<userdata>",
+            Value::UserData(data) if !data.is::<rider::Rider>() => "<userdata>",
+            _ => return original.call::<Value>(value),
+        };
+        lua.create_string(kind).map(Value::String)
+    })?;
+    lua.globals().set("tostring", tostring)
 }
 
 /// Exercises what a target can get wrong: Rust calls and errors, coroutines,
@@ -134,6 +173,7 @@ fn run() -> mlua::Result<String> {
             return c
             "#,
         )
+        .set_mode(ChunkMode::Text)
         .into_function()
         .and_then(|f| lua.create_thread(f))?;
 
@@ -154,7 +194,10 @@ fn check_limits(lua: &Lua) -> mlua::Result<()> {
             Err(_) => Err(mlua::Error::runtime(budget_spent)),
         }
     });
-    let looped = lua.load("while true do end").exec();
+    let looped = lua
+        .load("while true do end")
+        .set_mode(ChunkMode::Text)
+        .exec();
     lua.remove_interrupt();
     match looped {
         Err(e) if e.to_string().contains(budget_spent) => {}
@@ -169,6 +212,7 @@ fn check_limits(lua: &Lua) -> mlua::Result<()> {
     lua.set_memory_limit(lua.used_memory() + HEADROOM)?;
     let allocated = lua
         .load(format!("local s = string.rep('x', {})", 4 * HEADROOM))
+        .set_mode(ChunkMode::Text)
         .exec();
     lua.set_memory_limit(0)?;
     match allocated {

@@ -12,7 +12,9 @@ use tracing::warn;
 
 /// A scripted move and a start heading, as a [`SpawnRiderSpec`] takes them, and
 /// the reader of written scripts.
-pub use scene::{Action, Heading, Time, parse_script};
+pub use scene::{
+    Action, Heading, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS, Time, parse_script,
+};
 
 pub use shared::{BannerKind, HudBanner, HudBar, HudCounter, HudRect, ModeCue, ModeHud};
 
@@ -46,7 +48,8 @@ pub struct EngineView {
     pub arena_size: ArenaSize,
     pub physics: SimParams,
     pub paused: bool,
-    /// Humans by join order, then spawned riders by handle.
+    /// In an experience, humans by join order then spawned riders by handle;
+    /// in a match, the match's own order (bots by seat, then humans).
     pub riders: Vec<RiderView>,
     pub human_input: HumanInputView,
     /// This tick's deaths.
@@ -222,6 +225,8 @@ pub enum EngineCommand {
 pub struct EngineApi<'a> {
     view: &'a EngineView,
     commands: Vec<EngineCommand>,
+    /// Commands over the cap this tick.
+    dropped: u32,
     next_handle: u32,
     rng: &'a mut dyn FnMut() -> u64,
 }
@@ -232,6 +237,7 @@ impl<'a> EngineApi<'a> {
         Self {
             view,
             commands: Vec::new(),
+            dropped: 0,
             next_handle,
             rng,
         }
@@ -239,6 +245,12 @@ impl<'a> EngineApi<'a> {
 
     /// The queued commands and the next free rider handle.
     pub fn finish(self) -> (Vec<EngineCommand>, u32) {
+        if self.dropped > 0 {
+            warn!(
+                dropped = self.dropped,
+                "Mode: too many commands this tick, the rest dropped"
+            );
+        }
         (self.commands, self.next_handle)
     }
 
@@ -250,7 +262,7 @@ impl<'a> EngineApi<'a> {
         if self.commands.len() < MAX_COMMANDS_PER_TICK {
             self.commands.push(command);
         } else {
-            warn!(?command, "Mode: too many commands this tick, one dropped");
+            self.dropped = self.dropped.saturating_add(1);
         }
     }
 

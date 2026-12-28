@@ -193,6 +193,7 @@ fn a_scripted_room_replicates_its_hud_and_sounds() {
     let ann = net.clients[0].player_id().unwrap();
     let bob = net.clients[1].player_id().unwrap();
     net.server.log_death(&bob, Some(&ann));
+    net.server.play_cue(shared::ModeCue::Chime);
     let boosted = net.run_until(WAIT, |net| {
         clients
             .iter()

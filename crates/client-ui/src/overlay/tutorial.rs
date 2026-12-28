@@ -1,7 +1,7 @@
 //! The tutorial, started from the menu: a local game (`local`), on desktop and
 //! in the browser. It is a script (`script::TUTORIAL`) run in this world, so
 //! there is no server to start or poll; this module starts it, draws what the
-//! script shows (the [`ModeHud`] resource: message, objective, result), the
+//! script shows (the [`ModeHud`] component: message, objective, result), the
 //! turn keys and the goal area. Any scripted experience is drawn the same way.
 //! Leaving is `local::stop`. A scripted match mode, online or in practice,
 //! shows its HUD the same way, out of the round banner's way.

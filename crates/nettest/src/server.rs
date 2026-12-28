@@ -374,6 +374,11 @@ impl TestServer {
             });
     }
 
+    /// Ask every client for a sound, as a scripted mode would.
+    pub fn play_cue(&mut self, cue: shared::ModeCue) {
+        self.app.world_mut().write_message(cue);
+    }
+
     /// Crash a rider at `at`, riding along `heading`, as the sim would: dead,
     /// stopped, and its death in the log the match reads this tick (on foot,
     /// a human goes on as a soldier there).

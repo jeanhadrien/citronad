@@ -24,7 +24,8 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
   the vocabulary of `api.rs`. No scripting VM here: it lives in `script/`.
 - `api.rs` names riders and zones by handles, never by `Entity`. A new power for
   modes is an `EngineCommand`, validated where it is applied (finite numbers,
-  arena bounds, caps): scripts are untrusted.
+  arena bounds, caps): scripts are untrusted. What a match mode sends every
+  client is also rate limited (`round.rs`).
 - A runner orders its human input before `experience::replay_resume_turn`.
 
 ## Rules

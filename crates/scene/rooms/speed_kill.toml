@@ -1,5 +1,5 @@
-# Speed Kill: a scripted free for all. Every kill makes the killer faster
-# (`speed_kill.luau`), and kills plus their bonus decide the match.
+# Speed Kill: a scripted free for all. Every kill gives the killer a burst of
+# speed (`speed_kill.luau`), and kills plus their bonus decide the match.
 
 script = "speed_kill"
 mode = "Speed Kill"

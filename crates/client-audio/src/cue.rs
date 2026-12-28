@@ -788,7 +788,7 @@ fn mode_cues(mut asked: MessageReader<ModeCue>, mut cues: MessageWriter<Cue>) {
             ModeCue::Pass => Sfx::TutorialPass,
             ModeCue::Fail => Sfx::TutorialFail,
             ModeCue::Done => Sfx::TutorialDone,
-            ModeCue::Chime => Sfx::Kill,
+            ModeCue::Chime => Sfx::UiConfirm,
             ModeCue::Beep => Sfx::Countdown,
             ModeCue::Go => Sfx::Go,
         }));

@@ -4,7 +4,9 @@
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
-use shared::protocol::{ChatChannel, ChatLine, ChatSend, KillLine, ModeCueNotice, sanitize_chat};
+use shared::protocol::{
+    ChatChannel, ChatLine, ChatSend, KillLine, ModeCueChannel, ModeCueNotice, sanitize_chat,
+};
 use shared::{DeathLog, ModeCue, Profile};
 
 use crate::admission::AwaitingHello;
@@ -38,7 +40,7 @@ pub fn broadcast_cues(
 ) {
     for &cue in cues.read() {
         for mut sender in &mut outgoing {
-            sender.send::<ChatChannel>(ModeCueNotice(cue));
+            sender.send::<ModeCueChannel>(ModeCueNotice(cue));
         }
     }
 }

@@ -221,7 +221,7 @@ impl ServerConfig {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let dir = path.parent().unwrap_or(Path::new(""));
+        let dir = scene::room::dir_of(path);
         Self::parse(&text, dir).map_err(|e| format!("{}: {e}", path.display()))
     }
 

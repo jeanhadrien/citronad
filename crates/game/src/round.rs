@@ -97,6 +97,39 @@ pub struct MatchState {
     next_handle: u32,
     /// `Playing` ticks a director has seen.
     view_ticks: u64,
+    /// Ticks published, the clock of the limits below.
+    clock: u64,
+    /// The earliest tick a changed HUD goes out again.
+    hud_due: u64,
+    announces: Throttle,
+    cues: Throttle,
+}
+
+/// A mode writes what every client is sent: these are the most a second.
+const HUD_PER_SEC: f64 = 10.0;
+/// `(per second, at once)`.
+const ANNOUNCE_RATE: (f64, u64) = (2.0, 4);
+const CUE_RATE: (f64, u64) = (4.0, 6);
+
+/// Ticks between two of `per_sec` a second.
+fn ticks_between(per_sec: f64, hz: f64) -> u64 {
+    (hz / per_sec).round().max(1.0) as u64
+}
+
+/// A token bucket in ticks: the tick at which it is full again.
+#[derive(Clone, Copy, Debug, Default)]
+struct Throttle(u64);
+
+impl Throttle {
+    fn take(&mut self, now: u64, hz: f64, (per_sec, burst): (f64, u64)) -> bool {
+        let cost = ticks_between(per_sec, hz);
+        let full_at = self.0.max(now) + cost;
+        let allowed = full_at <= now + cost * burst;
+        if allowed {
+            self.0 = full_at;
+        }
+        allowed
+    }
 }
 
 impl MatchState {
@@ -117,8 +150,13 @@ impl MatchState {
             players: Players::default(),
             hud: None,
             handles: BTreeMap::new(),
-            next_handle: 0,
+            // 0 is `RiderHandle::PLAYER`, the human of an experience.
+            next_handle: 1,
             view_ticks: 0,
+            clock: 0,
+            hud_due: 0,
+            announces: Throttle::default(),
+            cues: Throttle::default(),
         }
     }
 
@@ -567,7 +605,9 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
     let mut call = None;
     for action in actions {
         match action {
-            DirectorAction::EndRound(ended) => call = Some(ended),
+            DirectorAction::EndRound(ended) => {
+                call.get_or_insert(ended);
+            }
             DirectorAction::Effect(Effect::Points {
                 rider,
                 team,
@@ -577,11 +617,14 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
             DirectorAction::Effect(Effect::Announce { mut text, color }) => {
                 clip_text(&mut text, shared::MAX_HUD_TEXT);
                 let mut state = world.resource_mut::<MatchState>();
-                state.announcement = Announcement {
-                    seq: state.announcement.seq.wrapping_add(1),
-                    text,
-                    color,
-                };
+                let (now, hz) = (state.clock, state.hz);
+                if state.announces.take(now, hz, ANNOUNCE_RATE) {
+                    state.announcement = Announcement {
+                        seq: state.announcement.seq.wrapping_add(1),
+                        text,
+                        color,
+                    };
+                }
             }
             DirectorAction::SetSpeedMult { entity, mult } => {
                 if let Some(rider) = rider_of(world, entity) {
@@ -597,10 +640,15 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
                 world.resource_mut::<MatchState>().hud = Some(hud.sanitized());
             }
             DirectorAction::PlayCue(cue) => {
-                if !cued.contains(&cue)
+                if cued.contains(&cue) {
+                    continue;
+                }
+                cued.push(cue);
+                let mut state = world.resource_mut::<MatchState>();
+                let (now, hz) = (state.clock, state.hz);
+                if state.cues.take(now, hz, CUE_RATE)
                     && let Some(mut cues) = world.get_resource_mut::<Messages<ModeCue>>()
                 {
-                    cued.push(cue);
                     cues.write(cue);
                 }
             }
@@ -882,8 +930,14 @@ fn begin_round(world: &mut World, riders: &Players, new_match: bool) {
 
 /// Mirror the match into the status entity: [`MatchStatus`], [`Announcement`],
 /// [`Teams`] in a room with teams, and the room's [`FogRules`] when there are
-/// some; the runner adds what the network needs to it.
+/// some; the runner adds what the network needs to it. A changing [`ModeHud`]
+/// goes out [`HUD_PER_SEC`] times a second at most, the latest one; at once
+/// with a new phase or an error.
 pub fn publish_status(world: &mut World) {
+    let mut state = world.resource_mut::<MatchState>();
+    state.clock += 1;
+    let (clock, mut hud_due) = (state.clock, state.hud_due);
+    let hud_gap = ticks_between(HUD_PER_SEC, state.hz);
     let state = world.resource::<MatchState>();
     let status = state.status();
     let announcement = state.announcement.clone();
@@ -909,6 +963,9 @@ pub fn publish_status(world: &mut World) {
         return;
     };
     let mut entity = world.entity_mut(existing);
+    let new_phase = entity
+        .get::<MatchStatus>()
+        .is_some_and(|shown| shown.phase != status.phase);
     if let Some(mut current) = entity.get_mut::<MatchStatus>() {
         current.set_if_neq(status);
     }
@@ -923,13 +980,17 @@ pub fn publish_status(world: &mut World) {
     if let Some(hud) = hud {
         match entity.get_mut::<ModeHud>() {
             Some(mut current) => {
-                current.set_if_neq(hud);
+                let urgent = new_phase || hud.error.is_some();
+                if (urgent || clock >= hud_due) && current.set_if_neq(hud) {
+                    hud_due = clock + hud_gap;
+                }
             }
             None => {
                 entity.insert(hud);
             }
         }
     }
+    world.resource_mut::<MatchState>().hud_due = hud_due;
 }
 
 #[cfg(test)]
@@ -939,6 +1000,21 @@ mod tests {
     use shared::{EndRules, Pose, Zone, ZoneMeter, ZoneState};
 
     const COUNTDOWN: u32 = 3;
+
+    #[test]
+    fn a_throttle_allows_a_burst_then_the_rate() {
+        let mut throttle = Throttle::default();
+        let rate = (2.0, 4);
+        let second = shared::TICK_HZ as u64;
+        let allowed = |throttle: &mut Throttle, now| {
+            (0..10)
+                .filter(|_| throttle.take(now, shared::TICK_HZ, rate))
+                .count()
+        };
+        assert_eq!(allowed(&mut throttle, 0), 4);
+        assert_eq!(allowed(&mut throttle, second), 2);
+        assert_eq!(allowed(&mut throttle, 100 * second), 4);
+    }
 
     fn rules(rounds: u32, limit: Option<u32>) -> MatchRules {
         MatchRules {

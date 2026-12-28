@@ -10,11 +10,22 @@ use tracing::warn;
 use crate::ScriptRuntime;
 use crate::experience::error_hud;
 
+/// Times in a row a failed script is rebuilt for a new round.
+const MAX_RECOVERIES: u32 = 3;
+/// What players are told: the error names the server's files and code.
+const PUBLIC_ERROR: &str = "Mode script error";
+
 /// A scripted match mode, on top of the room's declarative rules: they run and
-/// score as without a script. A script that fails stops and shows its error;
-/// the match goes on.
+/// score as without a script. A script that fails stops and says so; the match
+/// goes on, and the next round starts the script afresh, [`MAX_RECOVERIES`]
+/// times in a row at most.
 pub struct ScriptMatchDirector {
     name: String,
+    source: String,
+    /// Failed rounds since the last clean one.
+    failures: u32,
+    /// The script has run a tick since the round began.
+    ran: bool,
     runtime: ScriptRuntime,
     rules: DeclarativeDirector,
     seed: u64,
@@ -29,6 +40,9 @@ impl ScriptMatchDirector {
     pub fn new(name: &str, source: &str, rules: ModeRules, seed: u64) -> Result<Self, String> {
         Ok(Self {
             name: name.to_owned(),
+            source: source.to_owned(),
+            failures: 0,
+            ran: false,
             runtime: ScriptRuntime::new(name, source)?,
             rules: DeclarativeDirector::new(rules),
             seed,
@@ -125,6 +139,20 @@ impl fmt::Debug for ScriptMatchDirector {
 impl ModeDirector for ScriptMatchDirector {
     fn on_round_start(&mut self) {
         self.rules.on_round_start();
+        let ran = std::mem::take(&mut self.ran);
+        if self.runtime.error().is_none() {
+            if ran {
+                self.failures = 0;
+            }
+        } else if self.failures <= MAX_RECOVERIES {
+            match ScriptRuntime::new(&self.name, &self.source) {
+                Ok(runtime) => {
+                    self.runtime = runtime;
+                    self.reported = false;
+                }
+                Err(error) => warn!(script = %self.name, "Script not rebuilt: {error}"),
+            }
+        }
         self.runtime.round_start();
     }
 
@@ -150,6 +178,7 @@ impl ModeDirector for ScriptMatchDirector {
         let mut api = EngineApi::new(&view.engine, u32::MAX, &mut rng);
         let result = self.runtime.tick(&mut api);
         let (commands, _) = api.finish();
+        self.ran = true;
         self.draws = draws;
         match result {
             Ok(()) => {
@@ -161,9 +190,12 @@ impl ModeDirector for ScriptMatchDirector {
             // HUD is not sent again.
             Err(error) => {
                 if !std::mem::replace(&mut self.reported, true) {
-                    warn!(script = %self.name, "Script failed: {error}");
+                    self.failures += 1;
+                    warn!(script = %self.name, failures = self.failures, "Script failed: {error}");
                 }
-                actions.push(DirectorAction::SetHud(Box::new(error_hud(error))));
+                actions.push(DirectorAction::SetHud(Box::new(error_hud(
+                    PUBLIC_ERROR.to_owned(),
+                ))));
             }
         }
         actions

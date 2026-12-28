@@ -71,6 +71,8 @@ jobs:
   # re-registers by itself).
   server:
     name: Build the game server image and roll it out to GCE
+    # A protocol bump must not reach the server if the web client cannot ship it.
+    needs: client-web
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -220,12 +222,21 @@ jobs:
         run: |
           name="wasi-sdk-$WASI_SDK_VERSION.0-x86_64-linux"
           cd "$RUNNER_TEMP"
-          curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK_VERSION/$name.tar.gz" | tar -xz
+          curl -fsSLO "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK_VERSION/$name.tar.gz"
+          echo "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $name.tar.gz" | sha256sum --check
+          tar -xzf "$name.tar.gz"
           echo "WASI_SDK_PATH=$PWD/$name" >> "$GITHUB_ENV"
 
       - name: Build web client
         # Through bash: the checked-out tag may predate build.sh being executable.
         run: bash web/build.sh
+
+      # Loads web/dist in the runner's Chrome. A tag from before the test skips it.
+      - name: Smoke test the web client
+        run: |
+          [ -f web/smoke-test.mjs ] || exit 0
+          npm i --prefix web --no-save playwright-core@1
+          node web/smoke-test.mjs
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
