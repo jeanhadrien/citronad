@@ -11,7 +11,7 @@ fn main() {
     if arch != "wasm32" || os != "unknown" {
         return;
     }
-    // Without it, `check` still works; only the final link needs the libraries.
+    // `web/build.*` checks it first; this only explains a link error.
     let Ok(sdk) = env::var("WASI_SDK_PATH") else {
         println!("cargo:warning=WASI_SDK_PATH is not set: the wasm link will fail");
         return;
