@@ -12,6 +12,9 @@ permissions:
 
 env:
   WASI_SDK_VERSION: "34"
+  # Pinned: clippy 1.101 rejects existing code (`items_after_test_module` in
+  # `shared`). Overrides rust-toolchain.toml.
+  RUSTUP_TOOLCHAIN: "1.100.1"
 
 jobs:
   windows:
@@ -21,8 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
@@ -75,8 +79,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
