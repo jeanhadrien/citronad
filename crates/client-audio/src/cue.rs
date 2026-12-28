@@ -3,7 +3,7 @@
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use game::tutorial::{Phase, TutorialStatus};
+use game::api::ModeCue;
 use shared::protocol::KillCause;
 use shared::{Arena, Drive, Life, MatchPhase, MatchStatus, Player, Rider, SimParams, SpeedMult};
 
@@ -231,6 +231,7 @@ pub(crate) fn add_cues(app: &mut App) {
     #[cfg(feature = "diagnostics")]
     app.init_resource::<CueLog>()
         .add_systems(Update, log_cues.in_set(AudioSet::Play));
+    app.add_message::<ModeCue>();
     app.add_message::<Cue>().add_systems(
         Update,
         (
@@ -248,7 +249,7 @@ pub(crate) fn add_cues(app: &mut App) {
             session_cues,
             respawn_cues,
             spectate_cues,
-            tutorial_cues,
+            mode_cues,
         )
             .in_set(AudioSet::Cues),
     );
@@ -779,38 +780,18 @@ fn spectate_cues(
     }
 }
 
-/// The tutorial as last seen.
-#[derive(Default)]
-struct TutorialEdges(Option<(usize, u32, Phase)>);
-
-impl TutorialEdges {
-    fn step(&mut self, status: &TutorialStatus) -> Option<Sfx> {
-        let key = (status.step, status.attempt, status.phase);
-        let was = self.0.replace(key)?;
-        if was == key {
-            return None;
-        }
-        match status.phase {
-            Phase::Message | Phase::Paused => Some(Sfx::TutorialTick),
-            Phase::Passed => Some(Sfx::TutorialPass),
-            Phase::Failed => Some(Sfx::TutorialFail),
-            Phase::Done => Some(Sfx::TutorialDone),
-            Phase::Waiting | Phase::Playing => None,
-        }
-    }
-}
-
-fn tutorial_cues(
-    status: Option<Res<TutorialStatus>>,
-    mut edges: Local<TutorialEdges>,
-    mut cues: MessageWriter<Cue>,
-) {
-    let Some(status) = status else {
-        *edges = TutorialEdges::default();
-        return;
-    };
-    if let Some(sfx) = edges.step(&status) {
-        cues.write(Cue::play(sfx));
+/// The sounds a scripted experience asks for.
+fn mode_cues(mut asked: MessageReader<ModeCue>, mut cues: MessageWriter<Cue>) {
+    for cue in asked.read() {
+        cues.write(Cue::play(match cue {
+            ModeCue::Tick => Sfx::TutorialTick,
+            ModeCue::Pass => Sfx::TutorialPass,
+            ModeCue::Fail => Sfx::TutorialFail,
+            ModeCue::Done => Sfx::TutorialDone,
+            ModeCue::Chime => Sfx::Kill,
+            ModeCue::Beep => Sfx::Countdown,
+            ModeCue::Go => Sfx::Go,
+        }));
     }
 }
 
@@ -1243,46 +1224,6 @@ mod tests {
             want
         });
         assert_eq!(run(Countdown, &[5, 3]), [Sfx::RoundDraw, Sfx::Countdown]);
-    }
-
-    fn tutorial_status(phase: Phase, ticks_left: u32) -> TutorialStatus {
-        TutorialStatus {
-            attempt: 1,
-            phase,
-            ticks_left,
-            ..TutorialStatus::default()
-        }
-    }
-
-    #[test]
-    fn the_tutorial_ticks_at_each_message_and_sounds_each_result_once() {
-        let mut edges = TutorialEdges::default();
-        let mut sounds = Vec::new();
-        for (phase, ticks) in [
-            (Phase::Waiting, 0),
-            (Phase::Message, 60),
-            (Phase::Message, 59),
-            (Phase::Playing, 600),
-            (Phase::Paused, 60),
-            (Phase::Paused, 0),
-            (Phase::Playing, 500),
-            (Phase::Passed, 60),
-            (Phase::Passed, 59),
-            (Phase::Failed, 60),
-            (Phase::Done, 0),
-        ] {
-            sounds.extend(edges.step(&tutorial_status(phase, ticks)));
-        }
-        assert_eq!(
-            sounds,
-            [
-                Sfx::TutorialTick,
-                Sfx::TutorialTick,
-                Sfx::TutorialPass,
-                Sfx::TutorialFail,
-                Sfx::TutorialDone
-            ]
-        );
     }
 
     #[test]

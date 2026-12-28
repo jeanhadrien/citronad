@@ -1,5 +1,5 @@
 //! A scripted rider's moves: a scene rider's `script`, one action per tick,
-//! counted from its placement. The tutorial's scene riders play it, and so do
+//! counted from its placement. An experience's scripted riders play it, and so do
 //! the lab's scripted riders; a bot never needs one for its turns.
 //!
 //! The clock is [`DriveTick`], the tick the bots decide on: a runner (or a

@@ -28,6 +28,11 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
 Globals: `arena`, `riders`, `input`, `events`, `hud`, `audio`, `mode`, `rng`
 (`bindings.rs`, rider handles in `rider.rs`), `task` and `geom` (`prelude/`).
 
+- `modes/` holds the shipped scripts. `modes/tutorial.luau`: a step's `physics`
+  forgives a mistake or leaves out what is not taught yet, never changes how the
+  bike rides. Its step solutions are in `crates/lab/tests/tutorial.rs` and
+  `crates/client-session/tests/local_tutorial.rs`: retune them with it. The
+  brake corridor is tuned by hand and has none: don't add one.
 - Entry points, returned in a table or global: `on_start`, `on_round_start`,
   `on_death(death)`, `on_tick`, `run` (spawned as a task). They run in that
   order, then the tasks. `task.wait_*` works only in a task.

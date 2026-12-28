@@ -86,7 +86,7 @@ pub fn shot_tracers(
 
 /// Place the local humans, as the server's `handle_respawns` does: one
 /// evaluation of what the match allows per tick, then a human nobody has
-/// placed yet (practice only: the tutorial's director places its own; a
+/// placed yet (practice only: an experience places its own; a
 /// practice match with no bots has no round start to place it) and each
 /// `RespawnIntent` through the game's own placement rule, telling the death
 /// panel the outcome as the server's reply does online. In `GameSet::Spawn`,

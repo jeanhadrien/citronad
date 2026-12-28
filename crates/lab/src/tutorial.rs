@@ -1,58 +1,113 @@
-//! Play a tutorial step in the lab: the player rides `script`, the step's
-//! `scene::step::Judge` decides, as in the game. Checks that a step
-//! is solvable (its `solution` passes) and not trivial (idling does not).
+//! Play the shipped tutorial headlessly: the real script runner
+//! (`game::experience`) and sim, the test standing in for the human's keys.
 
-use std::collections::BTreeMap;
+use bevy_app::{App, FixedUpdate};
+use bevy_ecs::prelude::*;
+use game::api::{BannerKind, ModeHud};
+use game::bot::DriveTick;
+use game::experience::{add_experience_systems, begin_experience};
+use game::player::{Human, InitialSpawn};
+use game::{GameSet, spawn_arena};
+use shared::{
+    ActionState, ArenaSize, DeathLog, Life, LifeGeneration, NetParams, Pawn, Player, PlayerInput,
+    Pose, Profile, SimParams, SimulationRole, Standing, TICK_HZ, Turn, TurnInterval,
+};
 
-use scene::Action;
-use scene::step::{Death, Fail, Judge, PLAYER, RiderState, Step};
+/// The tutorial running for one human.
+pub struct Tutorial {
+    app: App,
+    human: Entity,
+}
 
-use crate::{EventKind, Lab, Scenario};
-
-/// The attempt's outcome with the player riding `script` (ticks from
-/// placement): `Ok` on a pass, the fail otherwise.
-pub fn play(step: &Step, script: &BTreeMap<u32, Action>) -> Result<(), Fail> {
-    let mut lab = Lab::new(&scenario(step, script));
-    let mut judge = Judge::new(step);
-    loop {
-        let seen = lab.events().len();
-        lab.step();
-        let player = lab.rider(PLAYER).expect("a parsed step has a player");
-        let state = RiderState {
-            alive: player.alive,
-            position: player.position,
-            colliding: player.colliding,
-            rubber: player.rubber,
-        };
-        let deaths: Vec<Death> = lab.events()[seen..]
-            .iter()
-            .filter_map(|event| match &event.kind {
-                EventKind::Death { cause, .. } => Some(Death {
-                    victim: &event.rider,
-                    killer: cause.strip_prefix("trail:"),
-                }),
-                _ => None,
-            })
-            .collect();
-        if let Some(outcome) = judge.observe(&state, &deaths) {
-            return outcome;
-        }
+impl Default for Tutorial {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-/// The lab run of `step` with the player riding `script`: the step seed
-/// (`scene::step::SEED`), no respawns, until the step's timeout.
-pub fn scenario(step: &Step, script: &BTreeMap<u32, Action>) -> Scenario {
-    let mut scene = step.scene.clone();
-    scene.riders[step.player].script = script.clone();
-    Scenario {
-        until: step.timeout,
-        arena: None,
-        physics: Some(step.physics),
-        seed: scene::step::SEED,
-        rules: None,
-        tier: None,
-        respawn_after: vec![None; scene.riders.len()],
-        scene,
+impl Tutorial {
+    pub fn new() -> Self {
+        let mut app = App::new();
+        app.insert_resource(SimulationRole::Server);
+        app.insert_resource(DeathLog::default());
+        add_experience_systems(&mut app);
+        app.add_systems(
+            FixedUpdate,
+            shared::simulate_riders.in_set(GameSet::Simulate),
+        );
+        let world = app.world_mut();
+        let mut commands = world.commands();
+        spawn_arena(
+            &mut commands,
+            ArenaSize::default(),
+            SimParams::DEFAULT,
+            NetParams::DEFAULT,
+            TurnInterval::default(),
+        );
+        world.flush();
+        let (human, _) = game::rider::spawn_player(
+            world,
+            (
+                Player,
+                Human,
+                InitialSpawn,
+                Profile {
+                    name: "you".into(),
+                    ..Profile::default()
+                },
+                Standing::default(),
+            ),
+            Some(LifeGeneration::for_session(0)),
+        );
+        let script = script::tutorial().expect("the shipped tutorial compiles");
+        begin_experience(world, Box::new(script), TICK_HZ);
+        Self { app, human }
+    }
+
+    /// One tick with `input` held by the human; a turn is of its current life,
+    /// as a pressed key's is.
+    pub fn tick(&mut self, mut input: PlayerInput) {
+        let world = self.app.world_mut();
+        let pawn = world.get::<Pawn>(self.human).expect("a rider").get();
+        let life = world.get::<Life>(pawn).and_then(|life| life.generation);
+        if let Some(LifeGeneration(life)) = life {
+            input.turn = match input.turn {
+                Turn::Left => Turn::LeftFor(life),
+                Turn::Right => Turn::RightFor(life),
+                turn => turn,
+            };
+        }
+        world.entity_mut(pawn).insert(ActionState(input));
+        world.run_schedule(FixedUpdate);
+    }
+
+    pub fn hud(&self) -> &ModeHud {
+        self.app.world().resource::<ModeHud>()
+    }
+
+    /// Ticks ridden since the placement: the clock the scripts run on.
+    pub fn ride_tick(&self) -> u32 {
+        self.app.world().resource::<DriveTick>().0
+    }
+
+    /// The result on screen, if one is.
+    pub fn result(&self) -> Option<BannerKind> {
+        let hud = self.hud();
+        hud.banner
+            .as_ref()
+            .filter(|_| hud.message.is_none())
+            .map(|banner| banner.kind)
+    }
+
+    /// Every rider's pose, in entity order.
+    pub fn poses(&mut self) -> Vec<Pose> {
+        let world = self.app.world_mut();
+        let mut poses: Vec<(Entity, Pose)> = world
+            .query::<(Entity, &Pose)>()
+            .iter(world)
+            .map(|(entity, pose)| (entity, *pose))
+            .collect();
+        poses.sort_by_key(|(entity, _)| *entity);
+        poses.into_iter().map(|(_, pose)| pose).collect()
     }
 }

@@ -1,23 +1,21 @@
 //! The tutorial, started from the menu: a local game (`local`), on desktop and
-//! in the browser. The `game` crate runs it in this world, so there is no
-//! server to start or poll; this module starts it, shows its status (the
-//! `TutorialStatus` resource: message, objective, result), the turn keys and
-//! the goal area, and hides the round bar and death panel while it runs.
+//! in the browser. It is a script (`script::TUTORIAL`) run in this world, so
+//! there is no server to start or poll; this module starts it, draws what the
+//! script shows (the [`ModeHud`] resource: message, objective, result), the
+//! turn keys and the goal area. Any scripted experience is drawn the same way.
 //! Leaving is `local::stop`.
-//!
-//! The player never has to read and ride at once: a message is a card over the
-//! frozen scene, a ride shows one short objective line.
-
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
 use client_core::settings::{InputCode, KeyAction, KeyBindings};
-use game::tutorial::{Phase, TutorialStatus};
+use game::api::{BannerKind, ModeHud};
 
 pub use client_core::play::TutorialView;
-use client_core::play::{MenuState, TutorialGoal};
+use client_core::play::{MenuState, StopLocalGame, TutorialGoal};
 
-/// A step file to play instead of the shipped one (authoring and tests;
-/// desktop only, the browser always plays the shipped steps).
+use crate::widgets::spawn_text_button;
+
+/// A `.luau` script to play instead of the shipped tutorial (authoring and
+/// tests; desktop only, the browser always plays the shipped one).
 pub const TUTORIAL_FILE_ENV: &str = "CITRONAD_TUTORIAL";
 
 /// What the menu shows of the last start: why it failed, if it did.
@@ -32,12 +30,12 @@ impl TutorialState {
     }
 
     /// Start the tutorial on this client. The start is queued; on success the
-    /// menu closes, on failure (a bad step file) [`TutorialState::error`] says
-    /// why.
+    /// menu closes, on failure (a bad script file) [`TutorialState::error`]
+    /// says why.
     pub fn start(commands: &mut Commands) {
         commands.queue(move |world: &mut World| {
-            let result =
-                steps().and_then(|steps| client_session::local::start_tutorial(world, steps));
+            let result = source()
+                .and_then(|source| client_session::local::start_script(world, "tutorial", &source));
             finish_start(world, "Tutorial", result);
         });
     }
@@ -59,37 +57,32 @@ fn finish_start(world: &mut World, what: &str, result: Result<(), String>) {
         result.err().map(|e| format!("{what} failed: {e}"));
 }
 
-/// The steps to play: `CITRONAD_TUTORIAL` if set (desktop), else the shipped ones.
-/// Either way `game::tutorial::load` parses and checks them.
-fn steps() -> Result<Vec<game::tutorial::Step>, String> {
+/// The script to play: `CITRONAD_TUTORIAL` if set (desktop), else the shipped
+/// tutorial.
+fn source() -> Result<String, String> {
     #[cfg(not(target_family = "wasm"))]
     if let Some(path) = std::env::var_os(TUTORIAL_FILE_ENV).filter(|p| !p.is_empty()) {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("{}: {e}", std::path::Path::new(&path).display()))?;
-        return game::tutorial::load(&text);
+        return std::fs::read_to_string(&path)
+            .map_err(|e| format!("{}: {e}", std::path::Path::new(&path).display()));
     }
-    game::tutorial::load(game::tutorial::TUTORIAL)
+    Ok(script::TUTORIAL.to_owned())
 }
 
 /// Registers the state and the systems that draw the tutorial.
 pub fn add_tutorial(app: &mut App) {
     app.init_resource::<TutorialState>();
     app.init_resource::<TutorialGoal>();
+    app.add_observer(on_leave_press);
     app.add_systems(Update, (sync_goal, (draw, light_caps).chain()));
 }
 
 /// Publish the active goal rectangle for `render` to outline.
-fn sync_goal(status: Option<Res<TutorialStatus>>, mut goal: ResMut<TutorialGoal>) {
-    let next = status
-        .filter(|s| matches!(s.phase, Phase::Message | Phase::Playing | Phase::Paused))
-        .and_then(|s| s.goal_area);
+fn sync_goal(hud: Option<Res<ModeHud>>, mut goal: ResMut<TutorialGoal>) {
+    let next = hud.and_then(|hud| hud.goal_area).map(|area| area.to_rect());
     if goal.0 != next {
         goal.0 = next;
     }
 }
-
-/// Seconds left from which the objective line counts them.
-const LAST_SECS: u32 = 10;
 
 /// Everything the overlay shows, rebuilt when it changes.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -97,66 +90,82 @@ struct Shown {
     card: Option<Card>,
     /// The objective while riding, or the result of a ride.
     line: Option<String>,
+    counters: Vec<String>,
+    /// Label and filled share.
+    bars: Vec<(String, f32)>,
     /// The left and right turn keys.
     keys: Option<[Vec<(KeyCode, String)>; 2]>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Card {
-    title: String,
+    title: Option<String>,
     /// Why the last ride failed.
     fail: Option<String>,
     text: String,
-    /// What to press, if the text does not say it.
-    go_on: Option<String>,
+    /// What to press, and whether the script listens yet.
+    go_on: Option<(String, bool)>,
+    /// A button back to the menu: nothing else will happen.
+    leave: bool,
 }
 
-fn shown(status: &TutorialStatus, bindings: &KeyBindings) -> Shown {
-    let title = format!("STEP {} / {}", status.step + 1, status.steps);
-    let message = name_keys(&status.message, bindings);
-    let mut shown = Shown::default();
-    match status.phase {
-        Phase::Waiting => {}
-        Phase::Message => {
-            shown.card = Some(Card {
-                title,
-                fail: status.fail.as_ref().map(|fail| fail.label()),
-                text: message,
-                go_on: Some(name_keys("Press {brake} to continue", bindings)),
-            });
-        }
-        Phase::Paused => {
-            shown.card = Some(Card {
-                title,
-                fail: None,
-                text: message,
-                go_on: None,
-            });
-        }
-        Phase::Playing => {
-            let objective = name_keys(&status.objective, bindings);
-            let secs = status.ticks_left.div_ceil(shared::TICK_HZ as u32);
-            shown.line = Some(if secs <= LAST_SECS {
-                format!("{objective}   {secs}s")
-            } else {
-                objective
-            });
-        }
-        Phase::Passed => shown.line = Some("Well done!".into()),
-        Phase::Failed => shown.line = status.fail.as_ref().map(|fail| fail.label()),
-        Phase::Done => {
-            shown.card = Some(Card {
-                title: "TUTORIAL COMPLETE".into(),
-                fail: None,
-                text: "You know all the moves. Open the menu (Escape) to leave.".into(),
-                go_on: None,
-            });
-        }
+fn shown(hud: &ModeHud, bindings: &KeyBindings) -> Shown {
+    let message = hud.message.as_deref().map(|text| name_keys(text, bindings));
+    let banner = hud.banner.as_ref();
+    let done = banner.is_some_and(|b| b.kind == BannerKind::Done);
+    let card = if let Some(error) = &hud.error {
+        Some(Card {
+            title: banner.map(|b| b.text.clone()),
+            text: error.clone(),
+            leave: true,
+            ..Card::default()
+        })
+    } else if done {
+        Some(Card {
+            title: banner.map(|b| b.text.clone()),
+            text: message.unwrap_or_default(),
+            leave: true,
+            ..Card::default()
+        })
+    } else {
+        message.map(|text| Card {
+            title: hud.step.map(|(n, of)| format!("STEP {n} / {of}")),
+            fail: banner.map(|b| b.text.clone()),
+            text,
+            go_on: hud
+                .prompt
+                .as_deref()
+                .map(|prompt| (name_keys(prompt, bindings), hud.input_ready)),
+            leave: false,
+        })
+    };
+    let line = if card.is_some() {
+        None
+    } else if let Some(banner) = banner {
+        Some(banner.text.clone())
+    } else {
+        let objective = hud.objective.as_deref().map(|t| name_keys(t, bindings));
+        let secs = hud.secs_left.map(|secs| format!("{secs}s"));
+        let parts: Vec<String> = objective.into_iter().chain(secs).collect();
+        (!parts.is_empty()).then(|| parts.join("   "))
+    };
+    Shown {
+        card,
+        line,
+        counters: hud
+            .counters
+            .iter()
+            .map(|c| format!("{}: {}", c.label, c.value))
+            .collect(),
+        bars: hud
+            .bars
+            .iter()
+            .map(|b| (b.label.clone(), b.fraction))
+            .collect(),
+        keys: hud
+            .show_keys
+            .then(|| [KeyAction::Left, KeyAction::Right].map(|a| caps(a, bindings))),
     }
-    if status.show_keys && matches!(status.phase, Phase::Message | Phase::Playing) {
-        shown.keys = Some([KeyAction::Left, KeyAction::Right].map(|a| caps(a, bindings)));
-    }
-    shown
 }
 
 /// The keyboard keys of an action and what they print, arrows last.
@@ -204,10 +213,26 @@ struct TutorialRoot;
 #[derive(Component)]
 struct Cap(KeyCode);
 
+/// The button of a card that leaves the experience.
+#[derive(Component)]
+struct Leave;
+
+fn on_leave_press(
+    mut ev: On<PointerPress>,
+    buttons: Query<(), With<Leave>>,
+    menu: Res<MenuState>,
+    mut commands: Commands,
+) {
+    if ev.button == PointerButton::Primary && !menu.open && buttons.contains(ev.entity) {
+        ev.propagate(false);
+        commands.trigger(StopLocalGame);
+    }
+}
+
 /// Spawn what the tutorial shows, hidden under the menu.
 fn draw(
     mut commands: Commands,
-    status: Option<Res<TutorialStatus>>,
+    hud: Option<Res<ModeHud>>,
     menu: Res<MenuState>,
     bindings: Res<KeyBindings>,
     layers: Query<Entity, With<crate::shell::OverlayLayer>>,
@@ -217,9 +242,9 @@ fn draw(
     let Ok(layer) = layers.single() else {
         return;
     };
-    let next = status
+    let next = hud
         .filter(|_| !menu.open)
-        .map(|status| shown(&status, &bindings))
+        .map(|hud| shown(&hud, &bindings))
         .unwrap_or_default();
     if *last == next {
         return;
@@ -228,13 +253,17 @@ fn draw(
         commands.entity(e).despawn();
     }
     commands.entity(layer).with_children(|root| {
-        if next.line.is_some() || next.card.is_some() {
+        let strips = next.line.iter().chain(&next.counters);
+        if strips.clone().next().is_some() || !next.bars.is_empty() || next.card.is_some() {
             // Where a match announces its rounds.
             spawn_root(root, "round-banner").with_children(|banner| {
-                if let Some(line) = &next.line {
+                for text in strips {
                     banner
                         .spawn((Node::default(), ClassList::new("hud-strip")))
-                        .with_child((Text::new(line), ClassList::new("bold")));
+                        .with_child((Text::new(text), ClassList::new("bold")));
+                }
+                for (label, fraction) in &next.bars {
+                    spawn_bar(banner, label, *fraction);
                 }
                 if let Some(card) = &next.card {
                     spawn_card(banner, card);
@@ -251,6 +280,23 @@ fn draw(
     *last = next;
 }
 
+fn spawn_bar(banner: &mut ChildSpawnerCommands, label: &str, fraction: f32) {
+    banner
+        .spawn((Node::default(), ClassList::new("hud-strip")))
+        .with_children(|strip| {
+            strip.spawn(Text::new(label));
+            strip
+                .spawn((Node::default(), ClassList::new("gauge-track")))
+                .with_child((
+                    Node {
+                        width: Val::Percent(fraction * 100.0),
+                        ..default()
+                    },
+                    ClassList::new("gauge-bar gauge-fill"),
+                ));
+        });
+}
+
 fn spawn_root<'a>(root: &'a mut ChildSpawnerCommands, class: &str) -> EntityCommands<'a> {
     root.spawn((
         TutorialRoot,
@@ -264,13 +310,19 @@ fn spawn_card(banner: &mut ChildSpawnerCommands, card: &Card) {
     banner
         .spawn((Node::default(), ClassList::new("card card-accent-top")))
         .with_children(|node| {
-            node.spawn((Text::new(&card.title), ClassList::new("text-accent bold")));
+            if let Some(title) = &card.title {
+                node.spawn((Text::new(title), ClassList::new("text-accent bold")));
+            }
             if let Some(fail) = &card.fail {
                 node.spawn((Text::new(fail), ClassList::new("text-warn")));
             }
             node.spawn(Text::new(&card.text));
-            if let Some(go_on) = &card.go_on {
-                node.spawn((Text::new(go_on), ClassList::new("muted")));
+            if let Some((go_on, ready)) = &card.go_on {
+                let class = if *ready { "text-accent" } else { "muted" };
+                node.spawn((Text::new(go_on), ClassList::new(class)));
+            }
+            if card.leave {
+                spawn_text_button(node, "Back to menu", "btn", Leave);
             }
         });
 }
@@ -310,41 +362,61 @@ fn light_caps(keys: Res<ButtonInput<KeyCode>>, mut caps: Query<(&Cap, &mut Class
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game::tutorial::Fail;
+    use game::api::HudBanner;
 
     #[test]
     fn a_ride_shows_only_its_objective_and_a_message_waits_on_a_card() {
         let bindings = KeyBindings::default();
-        let playing = TutorialStatus {
-            steps: 2,
-            phase: Phase::Playing,
-            ticks_left: 60 * shared::TICK_HZ as u32,
-            message: "Read me.".into(),
-            objective: "Reach it".into(),
+        let riding = ModeHud {
+            step: Some((1, 2)),
+            objective: Some("Reach it".into()),
             show_keys: true,
-            ..TutorialStatus::default()
+            ..ModeHud::default()
         };
-        let ride = shown(&playing, &bindings);
+        let ride = shown(&riding, &bindings);
         assert_eq!(ride.line.as_deref(), Some("Reach it"));
         assert!(ride.card.is_none() && ride.keys.is_some());
-        let late = TutorialStatus {
-            ticks_left: shared::TICK_HZ as u32 + 1,
-            ..playing.clone()
+        let late = ModeHud {
+            secs_left: Some(2),
+            ..riding.clone()
         };
         assert_eq!(
             shown(&late, &bindings).line.as_deref(),
             Some("Reach it   2s")
         );
-        let again = TutorialStatus {
-            phase: Phase::Message,
-            fail: Some(Fail::Timeout),
-            ..playing
+        let again = ModeHud {
+            message: Some("Read me.".into()),
+            banner: Some(HudBanner {
+                text: "Out of time.".into(),
+                kind: BannerKind::Fail,
+            }),
+            ..riding
         };
         let read = shown(&again, &bindings);
         assert!(read.line.is_none());
         let card = read.card.unwrap();
         assert_eq!(card.text, "Read me.");
         assert_eq!(card.fail.as_deref(), Some("Out of time."));
+        assert!(!card.leave);
+    }
+
+    #[test]
+    fn an_end_or_an_error_offers_the_way_back_to_the_menu() {
+        let bindings = KeyBindings::default();
+        let done = ModeHud {
+            banner: Some(HudBanner {
+                text: "DONE".into(),
+                kind: BannerKind::Done,
+            }),
+            ..ModeHud::default()
+        };
+        assert!(shown(&done, &bindings).card.unwrap().leave);
+        let broken = ModeHud {
+            error: Some("boom".into()),
+            ..ModeHud::default()
+        };
+        let card = shown(&broken, &bindings).card.unwrap();
+        assert!(card.leave && card.text == "boom");
     }
 
     #[test]

@@ -1,6 +1,5 @@
 //! The runner of a scripted experience: it shows an [`ExperienceDirector`] each
-//! tick as an [`EngineView`] and applies the commands it queues. Like the
-//! tutorial, it replaces the match: nobody respawns, the director places riders
+//! tick as an [`EngineView`] and applies the commands it queues. It replaces the match: nobody respawns, the director places riders
 //! itself, and the `MatchStatus` is a plain entity the runner despawns (it adds
 //! replication to it, if it replicates).
 //!
@@ -16,7 +15,6 @@ use bevy_math::Vec2;
 use bots::Brain;
 use bots::config::Personality;
 use bots::spec::{BuildSpec, DEFAULT_DIFFICULTY};
-use scene::step::SEED;
 use scene::{MAX_RIDERS, MAX_WALLS, Scene};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
@@ -41,6 +39,10 @@ use crate::rider::{deaths_by_player, player_of, rider_of, set_rubber, set_speed_
 use crate::round::drain_deaths;
 use crate::script::Script;
 use crate::zone::ZoneIndex;
+
+/// The seed an experience's riders are placed with, and of its draws unless the
+/// runner brings others.
+pub const SEED: u64 = 0;
 
 /// What plays an experience. Deterministic: no clock and no randomness but the
 /// draws of the [`EngineApi`].

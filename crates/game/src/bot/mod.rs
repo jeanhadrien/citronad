@@ -7,7 +7,7 @@
 //! roster bot is one player (its brain, its seat) and one rider for the life of
 //! the game: the rider dies, waits, and is placed again on a safe spot, like a
 //! human's (`RespawnIn`, `BotLives`; the runner's respawn system does it). A director may seat its own bots per
-//! attempt (the tutorial).
+//! attempt (an experience).
 //!
 //! What a runner brings: the debug gate ([`BotDebugConfig`]), a [`BotFan`]
 //! (parallel looks), a [`BotValve`] (load cap), a [`BotPin`] (fixed detail
@@ -67,7 +67,7 @@ pub struct BotLives(pub u64);
 pub struct BotRoster(pub Vec<BotBuild>);
 
 /// The tick the bots decide on: counts fixed ticks from the start, or from
-/// the moment a director resets it (a tutorial attempt starts at 0, as a lab
+/// the moment a director resets it (an experience starts its riders at 0, as a lab
 /// run does). `bot_brain_input` reads it, then moves it on.
 #[derive(Resource, Default)]
 pub struct DriveTick(pub u32);
@@ -148,7 +148,7 @@ pub struct BotDrive;
 /// simulation (`BotDrive`, in `GameSet::Input`, after the runner's human input
 /// and the scripts it orders before the set).
 ///
-/// Once per app: a second call (the tutorial's systems and the practice's
+/// Once per app: a second call (the experience's systems and the practice's
 /// both ask for it) does nothing, and the first call's `debug` stays.
 pub fn add_drive(app: &mut App, debug: BotDebugConfig) {
     if app.world().contains_resource::<DriveAdded>() {
@@ -197,7 +197,7 @@ pub fn add_bots_systems(app: &mut App) {
     );
 }
 
-/// What every seated player carries (a bot, or a tutorial's scripted rider):
+/// What every seated player carries (a bot, or an experience's scripted rider):
 /// identity, color and score; seat `slot` picks the color. Its rider
 /// (`crate::rider::rider`, no generation) starts dead until someone places it.
 /// The runner adds whatever the network needs.

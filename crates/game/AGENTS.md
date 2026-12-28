@@ -1,7 +1,7 @@
 # `game/` — the game as ECS systems, for any runner
 
 The rules that need an ECS world and hold whoever runs it. Runners: `server`
-(online), `client` (tutorial and practice) and `lab` (headless); each adds its
+(online), `client` (scripts and practice) and `lab` (headless); each adds its
 own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
 
 ## Boundaries
@@ -32,7 +32,7 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
 - Every `add_*` is build-time (systems gated on a resource); every `begin_*` /
   `end_*` pair is runtime and symmetric, guarded by a symmetry test (snapshot
   resources, begin, tick, end, compare; the match is covered by practice's).
-- `add_drive` is idempotent, so tutorial, experience and practice registrations coexist.
+- `add_drive` is idempotent, so experience and practice registrations coexist.
 - Seeded order never depends on entity bits: humans by `JoinOrder`, bots by seat.
 - The match (lineup, scores, sides, teams, zones, director facts) works on player
   entities; pawn facts reach it through `rider::deaths_by_player`. A player on
@@ -43,8 +43,7 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
 - A removed soldier is named in `rider::LeftPawns`, so the director still credits
   its kills.
 - Walls change only while every rider is retired, followed by a countdown,
-  a tutorial message or a new placement by a director.
-- Tutorial scripts and judge are written for 120 Hz.
+  a pause or a new placement by a director.
 
 ## Test
 

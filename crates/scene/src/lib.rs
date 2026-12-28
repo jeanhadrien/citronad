@@ -23,7 +23,7 @@
 //! ```
 //!
 //! Script times are in the [`Time`] unit the file's reader chooses: ticks for
-//! lab scenarios (exact turns for goldens), seconds for tutorial steps.
+//! lab scenarios (exact turns for goldens), seconds where a file says so.
 //!
 //! [`Scene::from_table`] checks what any runner needs (names, starts, scripts,
 //! builds). [`Scene::check_limits`] adds what a hosted scene must also hold:
@@ -32,13 +32,12 @@
 //!
 //! [`Scene::place`] decides where each rider begins; runners apply it.
 //!
-//! [`step`] is the tutorial's step file, built on scenes. [`room`] is the
+//! [`room`] is the
 //! game part of a room's config file (rules, physics, arena, roster), which
 //! every runner of a room reads the same way.
 
 mod place;
 pub mod room;
-pub mod step;
 
 pub use place::{Placement, brain_seed, rider_seed};
 

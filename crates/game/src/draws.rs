@@ -15,7 +15,7 @@
 use bevy_ecs::prelude::*;
 
 /// Where a game's draws come from. The runner inserts it: the server a seed
-/// from its config (else entropy), a test or a tutorial a seed.
+/// from its config (else entropy), a test or an experience a seed.
 #[derive(Resource, Clone, Copy, Debug)]
 pub enum Draws {
     /// Every draw is [`draw`] over this seed.

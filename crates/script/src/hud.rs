@@ -13,6 +13,7 @@ pub(crate) struct HudSpec {
     objective: Option<String>,
     banner: Option<BannerSpec>,
     show_keys: bool,
+    pulse_rubber: bool,
     goal_area: Option<[f32; 4]>,
     secs_left: Option<u32>,
     counters: Vec<CounterSpec>,
@@ -81,6 +82,7 @@ impl HudSpec {
             objective: self.objective,
             banner,
             show_keys: self.show_keys,
+            pulse_rubber: self.pulse_rubber,
             goal_area: self.goal_area.map(|[x1, y1, x2, y2]| HudRect {
                 min: [x1.min(x2), y1.min(y2)],
                 max: [x1.max(x2), y1.max(y2)],

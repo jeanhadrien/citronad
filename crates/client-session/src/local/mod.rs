@@ -1,7 +1,7 @@
 //! A local game: the `game` crate running in the client's own world, with no
-//! server (the tutorial and a practice match). The online client
+//! server (a scripted experience, such as the tutorial, and a practice match). The online client
 //! predicts one rider and shows what a server replicates; here the client is
-//! the runner, so [`start_tutorial`] and [`start_practice`] set up what a server would (the
+//! the runner, so [`start_experience`] and [`start_practice`] set up what a server would (the
 //! simulation role, the death log, seeded draws, the director, the arena, the
 //! human) and [`stop`] puts the world back as it was.
 //!
@@ -40,7 +40,7 @@ use tracing::info;
 pub struct LocalGame;
 
 /// Wire a local game into the app, once at build; nothing runs until
-/// [`start_tutorial`]. Call after `add_input_and_prediction` (the shared
+/// [`start_experience`]. Call after `add_input_and_prediction` (the shared
 /// resources, the simulation in `GameSet::Simulate`).
 pub fn add_local(app: &mut App) {
     client_core::play::add_play_mode(app);
@@ -61,8 +61,8 @@ pub fn add_local(app: &mut App) {
         FixedUpdate,
         game::GameRules.run_if(in_state(PlayMode::Local).and_then(resource_exists::<LocalKind>)),
     );
-    // The tutorial director's systems run while its resource exists.
-    game::tutorial::add_tutorial_systems(app);
+    // An experience's systems run while its resource exists.
+    game::experience::add_experience_systems(app);
     // The practice match's, gated by the match and roster resources. Bots run
     // on this thread (no `BotFan`), under the `BotValve`.
     game::practice::add_practice_systems(app);
@@ -72,13 +72,17 @@ pub fn add_local(app: &mut App) {
     app.add_systems(
         FixedUpdate,
         (
-            // A tutorial message reads the player's input of this very tick.
-            (write_turns.before(game::tutorial::resume), write_soldier).in_set(GameSet::Input),
+            // The turn that ended a pause rides on the tick after it.
+            (
+                write_turns.before(game::experience::replay_resume_turn),
+                write_soldier,
+            )
+                .in_set(GameSet::Input),
             // Humans are placed before the bots, as the server does.
             spawn_humans
                 .in_set(GameSet::Spawn)
                 .before(game::bot::respawn_bots),
-            // The tutorial fails often and says so in its panel: no feed.
+            // An experience says what happened in its own HUD: no feed.
             feed::kill_feed.in_set(GameSet::Observe).run_if(practice),
             shot_tracers.in_set(GameSet::Observe),
         ),
@@ -173,12 +177,21 @@ fn pause_with_menu(
     }
 }
 
-/// Start the tutorial `steps` (`game::tutorial::load` checks them) on this
-/// offline client, switched to the compiled rate its scripts and judge are
-/// written for (a server may have left it at another). Errors (nothing
-/// changed) when a local game already runs. On success the next frame is
-/// `PlayMode::Local`.
-pub fn start_tutorial(world: &mut World, steps: Vec<game::tutorial::Step>) -> Result<(), String> {
+/// Compile the Luau `source` (the tutorial, or a script of the player's) and
+/// [`start_experience`] it; `name` is what its error traces call it.
+pub fn start_script(world: &mut World, name: &str, source: &str) -> Result<(), String> {
+    let script = script::ScriptExperience::from_source(name, source)?;
+    start_experience(world, Box::new(script))
+}
+
+/// Start an experience on this offline client, switched to the compiled rate
+/// its scripts are written for (a server may have left it at another). Errors
+/// (nothing changed) when a local game already runs. On success the next frame
+/// is `PlayMode::Local`.
+pub fn start_experience(
+    world: &mut World,
+    director: Box<dyn game::experience::ExperienceDirector>,
+) -> Result<(), String> {
     if world.contains_resource::<LocalKind>() {
         return Err("A local game is already running.".to_owned());
     }
@@ -196,9 +209,6 @@ pub fn start_tutorial(world: &mut World, steps: Vec<game::tutorial::Step>) -> Re
     world.insert_resource(DeathLog::default());
     // No shot resources: soldiers live only in a match, and only the match
     // drains the shot log (`game::round::drain_deaths`).
-    world.insert_resource(game::Draws::Seeded(game::tutorial::SEED));
-    game::tutorial::begin_tutorial(world, steps);
-
     let mut commands = world.commands();
     game::spawn_arena(
         &mut commands,
@@ -209,11 +219,12 @@ pub fn start_tutorial(world: &mut World, steps: Vec<game::tutorial::Step>) -> Re
     );
     world.flush();
     spawn_human(world);
+    game::experience::begin_experience(world, director, shared::TICK_HZ);
 
     if let Some(mut next) = world.get_resource_mut::<NextState<PlayMode>>() {
         next.set(PlayMode::Local);
     }
-    info!("Local tutorial started");
+    info!("Local experience started");
     Ok(())
 }
 
@@ -254,7 +265,7 @@ pub fn start_practice_with(world: &mut World, room: &str, hz: f64) -> Result<(),
 
 /// The soldiers' shots, as a server holds them: the input orders them, the
 /// sim fires them into the log, the match drains it (soldier.md). A practice
-/// only: the tutorial has no match, so no soldier.
+/// only: an experience has no match, so no soldier.
 fn insert_shots(world: &mut World) {
     world.insert_resource(ShotOrders::default());
     world.insert_resource(ShotLog::default());
@@ -314,7 +325,7 @@ pub fn stop(world: &mut World) {
     for entity in entities {
         world.despawn(entity);
     }
-    game::tutorial::end_tutorial(world);
+    game::experience::end_experience(world);
     game::practice::end_practice(world);
     world.remove_resource::<DeathLog>();
     world.remove_resource::<ShotOrders>();

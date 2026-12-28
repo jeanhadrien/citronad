@@ -152,6 +152,8 @@ pub struct ModeHud {
     pub objective: Option<String>,
     pub banner: Option<HudBanner>,
     pub show_keys: bool,
+    /// Draw the eye to the rubber gauge.
+    pub pulse_rubber: bool,
     /// An area of the world to highlight.
     pub goal_area: Option<HudRect>,
     pub secs_left: Option<u32>,

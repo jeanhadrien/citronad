@@ -50,11 +50,10 @@ simulator.
 
 ### 1c. Tutorial and Practice (desktop and browser)
 
-Both run inside the client, with no server. To try another tutorial file
+Both run inside the client, with no server. To try another tutorial script
 without a rebuild, set `CITRONAD_TUTORIAL=path` before starting the desktop
-client (the browser always plays `crates/scene/tutorials/basics.toml`). Check
-that each `solution` a step has passes and its `must_fail` scripts do not:
-`cargo nextest run -p citronad-lab --test tutorial`. The Practice room is
+client (the browser always plays `crates/script/modes/tutorial.luau`). Check
+the shipped one's steps: `cargo nextest run -p citronad-lab --test tutorial`. The Practice room is
 `crates/scene/rooms/practice.toml`.
 
 ### 2. Web client against a local server

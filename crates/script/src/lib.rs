@@ -15,6 +15,14 @@ use mlua::{Lua, Table, Thread, Value, VmState};
 pub use experience::ScriptExperience;
 pub use runtime::{MEMORY_HEADROOM, ScriptRuntime, TICK_BUDGET};
 
+/// The tutorial the client ships.
+pub const TUTORIAL: &str = include_str!("../modes/tutorial.luau");
+
+/// [`TUTORIAL`], ready to play.
+pub fn tutorial() -> Result<ScriptExperience, String> {
+    ScriptExperience::from_source("tutorial", TUTORIAL)
+}
+
 /// Runs Luau's C++ static constructors. Nothing does it on
 /// `wasm32-unknown-unknown`, and Luau traps (divide by zero) without them.
 fn init_runtime() {

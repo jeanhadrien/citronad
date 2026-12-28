@@ -14,12 +14,14 @@ the trace and the PNG. It also measures bots.
 - What stays here is a fixture, not a rule: a scripted `respawn` and a rider's
   `respawn_after` decide *when* a rider comes back outside a match; the
   placement is still `game`'s.
+- `tutorial.rs` is the exception to the lab's own world: it drives the shipped
+  script through `game::experience`, as the client does (`tests/tutorial.rs`).
 - Lab-only by nature: traces, metrics, forced-kill attribution, pattern score,
   tournaments, seeds, TOML file formats.
 - Wall clock is allowed only for cost timing, reported apart from the
   deterministic output. `rayon` results must not depend on the thread count.
-- The lab runs at 120 Hz only (goldens, `decisions.expected` and the tutorial
-  judge exist at 120).
+- The lab runs at 120 Hz only (goldens, `decisions.expected` and the tutorial's
+  solutions exist at 120).
 
 ## Commands
 

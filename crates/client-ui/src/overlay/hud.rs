@@ -10,7 +10,7 @@
 
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
-use game::tutorial::{Phase, TutorialStatus};
+use game::api::ModeHud;
 use shared::{Arena, Drive, Life, Rider, SimParams, SpeedMult};
 
 use crate::shell::{OverlayLayer, ink};
@@ -284,10 +284,10 @@ fn draw_hud(
     }
 }
 
-/// Pulse the rubber label while the tutorial freezes the ride to explain it.
-fn pulse_rubber(tutorial: Option<Res<TutorialStatus>>, mut parts: Query<(&Part, &mut ClassList)>) {
+/// Pulse the rubber label while a script draws the eye to it.
+fn pulse_rubber(hud: Option<Res<ModeHud>>, mut parts: Query<(&Part, &mut ClassList)>) {
     const PULSING: &str = "pulsing";
-    let paused = tutorial.is_some_and(|t| t.phase == Phase::Paused);
+    let paused = hud.is_some_and(|hud| hud.pulse_rubber);
     for (part, mut classes) in &mut parts {
         if *part == Part::RubberLabel && paused != classes.contains(PULSING) {
             if paused {

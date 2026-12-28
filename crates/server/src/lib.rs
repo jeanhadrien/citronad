@@ -188,7 +188,7 @@ pub fn add_game(
 }
 
 /// What decides who rides when: a match of rounds. (The tutorial is a local
-/// game of the client, `game::tutorial`; no server hosts it.)
+/// script of the client, `script::TUTORIAL`; no server hosts it.)
 pub enum Director {
     Match(shared::MatchRules),
 }
