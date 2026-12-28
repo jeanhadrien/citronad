@@ -5,8 +5,8 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use shared::protocol::KillLine;
 use shared::{
-    Braking, DeathRecord, Drive, Grinding, IsColliding, Life, LifeGeneration, Pawn, PawnOf,
-    Profile, Rider, ShouldHandleDeath, SoldierOf, SpeedMult, Trail,
+    Arena, Braking, DeathRecord, Drive, Grinding, IsColliding, Life, LifeGeneration, Pawn, PawnOf,
+    Profile, Rider, ShouldHandleDeath, SimParams, SoldierOf, SpeedMult, Trail,
 };
 
 /// What a new rider of `player` carries: the pawn, not placed yet, on
@@ -115,6 +115,46 @@ pub fn kill_lines<'a>(
     deaths
         .iter()
         .filter_map(move |record| KillLine::of(record, name))
+}
+
+/// The arena's physics, the defaults without an arena.
+fn physics(world: &mut World) -> SimParams {
+    world
+        .query_filtered::<&SimParams, With<Arena>>()
+        .iter(world)
+        .next()
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Set the cruise speed of a living rider, held to the arena's speed range.
+/// The sim goes on fading it towards 1.
+pub(crate) fn set_speed_mult(world: &mut World, rider: Entity, mult: f32) {
+    let params = physics(world);
+    if !mult.is_finite() || !world.get::<Life>(rider).is_some_and(|life| life.alive) {
+        return;
+    }
+    // Not `clamp`: it panics on a room with its bounds crossed.
+    let mult = mult.max(params.min_speed_mult).min(params.max_speed_mult);
+    let mut rider = world.entity_mut(rider);
+    if let Some(mut drive) = rider.get_mut::<Drive>() {
+        drive.target_speed = mult;
+    }
+    if let Some(mut speed) = rider.get_mut::<SpeedMult>() {
+        speed.set_if_neq(SpeedMult(mult));
+    }
+}
+
+/// Set the rubber of a living rider, from 0 (it dies on the next tick) to the
+/// arena's full rubber.
+pub(crate) fn set_rubber(world: &mut World, rider: Entity, rubber: f32) {
+    let params = physics(world);
+    if !rubber.is_finite() || !world.get::<Life>(rider).is_some_and(|life| life.alive) {
+        return;
+    }
+    if let Some(mut drive) = world.get_mut::<Drive>(rider) {
+        drive.rubber = rubber.min(params.base_rubber).max(0.0);
+    }
 }
 
 /// Stop riders where they are: dead, trail gone, as after a crash.

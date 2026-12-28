@@ -10,10 +10,12 @@
 //! The tick is [`GameSet`]: the runner puts its own systems in the sets, the
 //! rules of this crate sit in the same ones.
 
+pub mod api;
 pub mod arena;
 pub mod bot;
 pub mod director;
 pub mod draws;
+pub mod experience;
 pub mod player;
 pub mod practice;
 pub mod respawn;

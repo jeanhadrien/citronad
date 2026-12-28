@@ -3198,6 +3198,7 @@ dependencies = [
  "citronad-scene",
  "citronad-shared",
  "glam 0.33.12",
+ "serde",
  "tracing",
 ]
 

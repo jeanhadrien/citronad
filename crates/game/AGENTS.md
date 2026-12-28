@@ -18,6 +18,12 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
   seeded replay contract (guarded by `server::seed::replay`). Never change them.
 - A round is judged through the `ModeDirector` seam (`director.rs`);
   `DeclarativeDirector` runs the room file's rules.
+- A scripted experience is an `ExperienceDirector` (`experience.rs`) speaking
+  the vocabulary of `api.rs`. No scripting VM here: it lives in `script/`.
+- `api.rs` names riders and zones by handles, never by `Entity`. A new power for
+  modes is an `EngineCommand`, validated where it is applied (finite numbers,
+  arena bounds, caps): scripts are untrusted.
+- A runner orders its human input before `experience::replay_resume_turn`.
 
 ## Rules
 
@@ -26,7 +32,7 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
 - Every `add_*` is build-time (systems gated on a resource); every `begin_*` /
   `end_*` pair is runtime and symmetric, guarded by a symmetry test (snapshot
   resources, begin, tick, end, compare; the match is covered by practice's).
-- `add_drive` is idempotent, so tutorial and practice registrations coexist.
+- `add_drive` is idempotent, so tutorial, experience and practice registrations coexist.
 - Seeded order never depends on entity bits: humans by `JoinOrder`, bots by seat.
 - The match (lineup, scores, sides, teams, zones, director facts) works on player
   entities; pawn facts reach it through `rider::deaths_by_player`. A player on
@@ -36,8 +42,8 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
   `drain_deaths` at the end of `Publish`.
 - A removed soldier is named in `rider::LeftPawns`, so the director still credits
   its kills.
-- Walls change only while every rider is retired, followed by a countdown
-  or a tutorial message.
+- Walls change only while every rider is retired, followed by a countdown,
+  a tutorial message or a new placement by a director.
 - Tutorial scripts and judge are written for 120 Hz.
 
 ## Test

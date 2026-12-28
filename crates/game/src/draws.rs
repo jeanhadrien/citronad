@@ -65,6 +65,8 @@ pub enum Draw {
     HumanSpot = 6,
     /// The deal of the teams at a new match.
     Teams = 7,
+    /// A draw asked by an experience's director.
+    Experience = 8,
 }
 
 /// Who a draw is for: a bot by its seat, a human by its join order.

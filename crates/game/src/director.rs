@@ -4,20 +4,35 @@
 
 use core::fmt::Debug;
 
+use bevy_ecs::entity::Entity;
 use scene::room::{GameConfig, ZoneSetup};
 use shared::spawn::SpawnLayout;
 use shared::{Effect, ModeRules, ModeState, RoundCall, Teams};
+
+use crate::api::{ModeCue, ModeHud};
 
 /// One `Playing` tick as a director sees it: plain data in a stable order, so
 /// a seeded match replays.
 pub type TickSnapshot<'a> = shared::TickFacts<'a>;
 
 /// What a director wants done to the world.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum DirectorAction {
     Effect(Effect),
     /// At most one per tick.
     EndRound(RoundCall),
+    /// The cruise speed of a player's rider, held to the arena's range.
+    SetSpeedMult {
+        entity: Entity,
+        mult: f32,
+    },
+    /// The rubber of a player's rider, held to the arena's range.
+    SetRubber {
+        entity: Entity,
+        rubber: f32,
+    },
+    SetHud(Box<ModeHud>),
+    PlayCue(ModeCue),
 }
 
 /// Judges the rounds of a match. Deterministic: no clock and no randomness of
@@ -150,7 +165,6 @@ impl RoomMode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_ecs::entity::Entity;
     use shared::{ModeAction, Rule, Score, Scoring, Target, Trigger};
 
     #[test]

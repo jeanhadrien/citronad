@@ -26,11 +26,13 @@ use shared::{
 };
 use tracing::{info, warn};
 
+use crate::api::{ModeCue, ModeHud};
 use crate::bot::BotBrain;
 use crate::director::{DirectorAction, RoomMode, TickSnapshot};
 use crate::draws::{Draw, Draws, RiderIndex};
+use crate::experience::set_hud;
 use crate::player::{Human, InitialSpawn, Players, Respawns, is_alive, player_index, retire};
-use crate::rider::{LeftPawns, PawnOwners, deaths_by_player, rider_of};
+use crate::rider::{LeftPawns, PawnOwners, deaths_by_player, rider_of, set_rubber, set_speed_mult};
 use crate::team::{self, team_of};
 use crate::zone::{self, ZoneLog};
 use crate::{GameSet, configure_sets};
@@ -275,6 +277,7 @@ pub fn add_match(app: &mut App, state: MatchState) {
 pub fn add_match_systems(app: &mut App) {
     configure_sets(app);
     app.add_message::<MatchEvent>();
+    app.add_message::<ModeCue>();
     // The countdown holds whatever the runner put in `Simulate` (MATCH-11).
     app.configure_sets(FixedUpdate, GameSet::Simulate.run_if(sim_running));
     let running = resource_exists::<MatchState>;
@@ -322,6 +325,7 @@ pub fn end_match(world: &mut World) {
     world.remove_resource::<MatchState>();
     world.remove_resource::<ZoneLog>();
     world.remove_resource::<LeftPawns>();
+    world.remove_resource::<ModeHud>();
     world.remove_resource::<Respawns>();
 }
 
@@ -550,6 +554,22 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
                     text,
                     color,
                 };
+            }
+            DirectorAction::SetSpeedMult { entity, mult } => {
+                if let Some(rider) = rider_of(world, entity) {
+                    set_speed_mult(world, rider, mult);
+                }
+            }
+            DirectorAction::SetRubber { entity, rubber } => {
+                if let Some(rider) = rider_of(world, entity) {
+                    set_rubber(world, rider, rubber);
+                }
+            }
+            DirectorAction::SetHud(hud) => set_hud(world, *hud),
+            DirectorAction::PlayCue(cue) => {
+                if let Some(mut cues) = world.get_resource_mut::<Messages<ModeCue>>() {
+                    cues.write(cue);
+                }
             }
         }
     }

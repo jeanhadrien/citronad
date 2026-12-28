@@ -19,6 +19,8 @@ bevy_math.workspace = true
 # `Instant` that also works in the browser (`std::time::Instant` panics there).
 bevy_platform.workspace = true
 glam.workspace = true
+# `ModeHud` is plain data a runner can replicate.
+serde.workspace = true
 tracing.workspace = true
 
 [lints]
