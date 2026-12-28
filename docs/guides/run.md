@@ -53,7 +53,7 @@ simulator.
 Both run inside the client, with no server. To try another tutorial file
 without a rebuild, set `CITRONAD_TUTORIAL=path` before starting the desktop
 client (the browser always plays `crates/scene/tutorials/basics.toml`). Check
-that every step's `solution` passes and its `must_fail` scripts do not:
+that each `solution` a step has passes and its `must_fail` scripts do not:
 `cargo nextest run -p citronad-lab --test tutorial`. The Practice room is
 `crates/scene/rooms/practice.toml`.
 

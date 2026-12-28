@@ -1,6 +1,6 @@
 # The tutorial the client ships, for players who have never seen the game.
-# Format: `crates/scene/src/step.rs`. Times are in seconds. Every step's
-# `solution` must pass in the lab
+# Format: `crates/scene/src/step.rs`. Times are in seconds. A step's
+# `solution`, if it has one, must pass in the lab
 # (`cargo nextest run -p citronad-lab --test tutorial`).
 #
 # What a step has not taught yet is left out of its physics: no brake (hence no
@@ -86,16 +86,14 @@ at = [-440, -534]
 heading = "+x"
 trail = [[-745, -534]]
 
-# Brake: a corridor between two laid trails, six corners 70 units apart and
-# 30 wide. In the lab, turning 0.2 to 0.3 s after the middle of each corner dies
-# without the brake and passes with it held; the tank lasts longer than in a
-# match so that it covers the corridor, held from the start or not. The guides ride loops clear of it until the timeout.
+# Brake: a corridor between two laid trails, six corners 70 units apart, 30 wide
+# up to the first turn and 15 after it. Tuned by hand: no `solution`. The tank
+# lasts longer than in a match so that it covers the corridor. The guides ride
+# loops clear of it until the timeout.
 [[step]]
 message = "You are too fast for these corners. Hold {brake} to brake, and steer through!"
 objective = "Hold {brake} and get out"
 timeout = 16
-solution = ["1.0 brake", "1.81 left", "3.05 right", "4.08 right", "5.48 left", "6.52 left", "7.92 right"]
-must_fail = [["1.53 left", "2.17 right", "2.70 right"]]
 goal = { kind = "reach", areas = [[-200, -48, -50, 102]] }
 
 [step.hint]
@@ -115,14 +113,14 @@ heading = "+x"
 
 [[step.scene.rider]]
 name = "guide"
-at = [-240, -5]
+at = [-240, -12.5]
 heading = "+y"
-trail = [[-670, -85], [-465, -85], [-465, -15], [-365, -15], [-365, -85], [-325, -85], [-325, -15], [-240, -15]]
+trail = [[-670, -85], [-457.5, -85], [-457.5, -22.5], [-372.5, -22.5], [-372.5, -92.5], [-317.5, -92.5], [-317.5, -22.5], [-240, -22.5]]
 script = ["3.33 right", "9.60 right", "12.93 right"]
 
 [[step.scene.rider]]
 name = "rival"
-at = [-240, -45]
+at = [-240, -37.5]
 heading = "+x"
-trail = [[-670, -115], [-435, -115], [-435, -45], [-395, -45], [-395, -115], [-295, -115], [-295, -45]]
+trail = [[-670, -115], [-442.5, -115], [-442.5, -37.5], [-387.5, -37.5], [-387.5, -107.5], [-302.5, -107.5], [-302.5, -37.5]]
 script = ["5.93 right", "8.93 right"]

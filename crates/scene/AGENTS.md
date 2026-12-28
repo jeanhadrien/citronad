@@ -40,4 +40,5 @@ shipped step's `solution` passes, and idling and its `must_fail` near misses
 fail: `cargo nextest run -p citronad-lab --test tutorial` (also runs
 `fixtures/riders.toml`, test steps that are not shipped). A new step: sweep the
 turn time in the lab to find the pass window, put `solution` mid-window and a
-`must_fail` just before it.
+`must_fail` just before it. A step JH tunes by hand (the brake corridor) has no
+`solution` and no check: don't add one.

@@ -33,6 +33,6 @@ Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative)
 
 ## Test
 
-- `tests/local_tutorial.rs` plays every shipped step's `solution` through real
+- `tests/local_tutorial.rs` plays every shipped `solution` through real
   key presses, and a short practice match, headlessly. Online client behaviour
   is tested through `nettest`.

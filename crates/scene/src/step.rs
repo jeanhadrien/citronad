@@ -7,7 +7,7 @@
 //! objective = "Reach the squares"   # shown while riding
 //! show_keys = true                  # optional: draw the turn keys on screen
 //! timeout = 20                      # seconds from the start of the ride
-//! solution = ["2.9 left"]           # the player's moves that pass (lab check)
+//! solution = ["2.9 left"]           # optional: moves that pass (lab check)
 //! must_fail = [["1.5 left"]]        # optional: near misses that must not pass
 //! goal = { kind = "reach", areas = [[300, 200, 600, 500]] }  # in this order
 //! # or { kind = "rubber_spent_then_alive" }, { kind = "kill", rider = "bot" }
@@ -96,7 +96,8 @@ pub struct Step {
     pub fails: Fails,
     pub hints: Hints,
     pub pause: Option<Pause>,
-    /// The player's script that passes, counted from placement.
+    /// The player's script that passes, counted from placement. Empty for a
+    /// step only tuned by hand.
     pub solution: BTreeMap<u32, Action>,
     /// Near misses: player scripts that must not pass (lab check).
     pub must_fail: Vec<BTreeMap<u32, Action>>,
@@ -341,6 +342,7 @@ struct RawStep {
     pause: Option<Pause>,
     #[serde(default)]
     physics: SimParams,
+    #[serde(default)]
     solution: Vec<String>,
     #[serde(default)]
     must_fail: Vec<Vec<String>>,
