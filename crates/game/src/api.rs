@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use shared::{ArenaSize, SimParams, Turn};
 use tracing::warn;
 
-/// A scripted move and a start heading, as a [`SpawnRiderSpec`] takes them.
-pub use scene::{Action, Heading};
+/// A scripted move and a start heading, as a [`SpawnRiderSpec`] takes them, and
+/// the reader of written scripts.
+pub use scene::{Action, Heading, Time, parse_script};
 
 /// Most commands one tick may queue; the rest are dropped.
 pub const MAX_COMMANDS_PER_TICK: usize = 256;
@@ -327,6 +328,11 @@ impl<'a> EngineApi<'a> {
         } else {
             warn!(?command, "Mode: too many commands this tick, one dropped");
         }
+    }
+
+    /// Drop what this tick queued, for a mode that failed halfway.
+    pub fn discard_commands(&mut self) {
+        self.commands.clear();
     }
 
     pub fn set_walls(&mut self, walls: Vec<[f32; 4]>) {

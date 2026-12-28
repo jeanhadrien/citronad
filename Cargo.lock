@@ -3283,9 +3283,11 @@ dependencies = [
 name = "citronad-script"
 version = "0.0.0"
 dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_math",
  "citronad-game",
  "citronad-shared",
- "glam 0.33.12",
  "mlua",
  "serde",
  "tracing",

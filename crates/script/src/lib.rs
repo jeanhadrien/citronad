@@ -1,10 +1,19 @@
-//! Luau scripting on top of the game. Create every VM with [`new_lua`].
+//! Luau scripting on top of the game: [`ScriptExperience`] plays a script as an
+//! experience, on a VM from [`new_lua`].
 
-use std::cell::Cell;
+mod bindings;
+mod experience;
+mod hud;
+mod rider;
+mod runtime;
+mod slot;
 
-// The script API will sit on it; named so Cargo does not call it unused.
-use game as _;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use mlua::{Lua, Table, Thread, Value, VmState};
+
+pub use experience::ScriptExperience;
+pub use runtime::{MEMORY_HEADROOM, ScriptRuntime, TICK_BUDGET};
 
 /// Runs Luau's C++ static constructors. Nothing does it on
 /// `wasm32-unknown-unknown`, and Luau traps (divide by zero) without them.
@@ -21,11 +30,16 @@ fn init_runtime() {
     }
 }
 
-/// A VM without wall clock or randomness. The host registers its globals,
-/// then calls [`Lua::sandbox`] before running a script.
+/// A VM without wall clock, randomness, file access or a view of its own
+/// memory. The host registers its globals, then calls [`Lua::sandbox`] before
+/// running a script.
 pub fn new_lua() -> mlua::Result<Lua> {
     init_runtime();
     let lua = Lua::new();
+    // `require` reads the disk; the collector's figures differ run to run.
+    for name in ["require", "collectgarbage", "gcinfo"] {
+        lua.globals().set(name, Value::Nil)?;
+    }
     let os: Table = lua.globals().get("os")?;
     for name in ["clock", "date", "time"] {
         os.set(name, Value::Nil)?;
@@ -84,14 +98,13 @@ fn run() -> mlua::Result<String> {
 
 /// A runaway loop and a large allocation must both come back as errors.
 fn check_limits(lua: &Lua) -> mlua::Result<()> {
-    let budget = Cell::new(1_000_u32);
+    let budget = AtomicU32::new(1_000);
     let budget_spent = "script budget spent";
-    lua.set_interrupt(move |_| match budget.get().checked_sub(1) {
-        Some(left) => {
-            budget.set(left);
-            Ok(VmState::Continue)
+    lua.set_interrupt(move |_| {
+        match budget.try_update(Ordering::Relaxed, Ordering::Relaxed, |b| b.checked_sub(1)) {
+            Ok(_) => Ok(VmState::Continue),
+            Err(_) => Err(mlua::Error::runtime(budget_spent)),
         }
-        None => Err(mlua::Error::runtime(budget_spent)),
     });
     let looped = lua.load("while true do end").exec();
     lua.remove_interrupt();

@@ -7,15 +7,37 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
 
 - Depends on `shared/` and `game/`; only this crate depends on `mlua`, so
   `game` stays pure Rust.
-- Scripts see a script API, never ECS internals (worlds, entities, components).
-- Deterministic and sandboxed: create VMs with `new_lua` (no wall clock, no
-  randomness), call `sandbox(true)` before running a script, and bound its CPU
-  (interrupt) and memory.
+- Scripts see the script API, never ECS internals (worlds, entities, components).
+  Bindings stay thin over `game::api`: a rule or a check on a command belongs in
+  `game`.
+- Deterministic and sandboxed: create VMs with `new_lua` (no wall clock,
+  randomness, `require` or collector figures), register globals and preludes
+  before `sandbox(true)`, and bound CPU (`TICK_BUDGET`) and memory
+  (`MEMORY_HEADROOM`).
 - `math` functions differ in the last bits between targets: a script result
   must not feed predicted state.
+- `unsafe` stays in `slot.rs` (the lent `EngineApi`) and the wasm constructors.
+  Callbacks reach the API through `bindings::with_api`, and never call back into
+  the VM from inside it.
 - Native and browser: Luau is C++, so wasm32 builds need a WASI SDK
   (`WASI_SDK_PATH`, `web/README.md`). The `#[global_allocator]` it needs lives
   in the client binary, never in a library.
+
+## Script API
+
+Globals: `arena`, `riders`, `input`, `events`, `hud`, `audio`, `mode`, `rng`
+(`bindings.rs`, rider handles in `rider.rs`), `task` and `geom` (`prelude/`).
+
+- Entry points, returned in a table or global: `on_start`, `on_round_start`,
+  `on_death(death)`, `on_tick`, `run` (spawned as a task). They run in that
+  order, then the tasks. `task.wait_*` works only in a task.
+- Reads show the tick's view; writes apply after the tick. A rider spawned this
+  tick reads as `nil` (and not `alive`) until the next.
+- Tables the host takes reject unknown keys.
+- A failed script stays stopped: its tick's commands are dropped, and the
+  experience pauses with the error in `ModeHud`.
+- Script times are seconds (`task`, `arena.spawn`'s `script`), converted with
+  `arena.hz()`.
 
 ## Test
 

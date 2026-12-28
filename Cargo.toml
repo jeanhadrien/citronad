@@ -39,7 +39,7 @@ postcard = "1.1"
 tracing = "0.1"
 rand = "0.10"
 # Luau, built from source: needs a C++ compiler (WASI SDK for wasm32).
-mlua = { version = "0.12", features = ["luau", "vendored", "serialize"] }
+mlua = { version = "0.12", features = ["luau", "vendored", "serialize", "send"] }
 
 # Dev builds: light optimisation for sim/bots/server keeps dev runs at a
 # realistic speed; the client stays at 0 because it is mostly Bevy/UI glue

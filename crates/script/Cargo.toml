@@ -11,10 +11,14 @@ name = "script"
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
 game = { path = "../game", package = "citronad-game" }
-glam.workspace = true
+bevy_math.workspace = true
 mlua.workspace = true
 serde.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+bevy_app.workspace = true
+bevy_ecs.workspace = true
 
 [lints]
 workspace = true
