@@ -1,5 +1,60 @@
 # Changelog
 
+## [2.0.0](https://github.com/jeanhadrien/citronad/compare/client-v1.5.0...client-v2.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the chassis shape, add the player page and History tab
+
+### Features
+
+* add on-foot soldier mechanic and Player/Rider pawn split ([790b2bd](https://github.com/jeanhadrien/citronad/commit/790b2bd5fc9391f53388840f22ce959d394b1a2d))
+* **client-render:** show a still bike and trail corner in the look preview ([8a2fd38](https://github.com/jeanhadrien/citronad/commit/8a2fd38c88bd7051d10f5924f8a09d9a98c44d84))
+* **client-ui:** add tooltips and clearer History icons ([1acb8cd](https://github.com/jeanhadrien/citronad/commit/1acb8cdc5c30e1f98b2e857deadec1ae279c6003))
+* **client-ui:** cancel the queue from a paused local game ([4ebf311](https://github.com/jeanhadrien/citronad/commit/4ebf311416e9b75e596be204a43712ffbeca230f))
+* **client-ui:** confirm before stopping the hosted server ([14c53a1](https://github.com/jeanhadrien/citronad/commit/14c53a171b4dfa03176ea35cee848aa945c168b3))
+* **client-ui:** give every menu control one ready/busy/disabled state ([39a0250](https://github.com/jeanhadrien/citronad/commit/39a0250e97e31f514596984f332f95136ec8ffc4))
+* **client-ui:** make the ranked button toggle between play and cancel ([bdf8498](https://github.com/jeanhadrien/citronad/commit/bdf8498e8de64b4672b98645beb7d640fc8ce8cf))
+* **client-ui:** say loading, failed or empty, select rooms by id and show the whole board ([4dbc556](https://github.com/jeanhadrien/citronad/commit/4dbc55664c3bb3e481f004e1f9d9692c5c99e3a3))
+* **client:** rebind every action and add On foot and Graphics settings ([cb0deab](https://github.com/jeanhadrien/citronad/commit/cb0deab198767723f915ebab1131a3dbfceee63a))
+* **netcode:** tune input delay live from the workbench ([3eedcc7](https://github.com/jeanhadrien/citronad/commit/3eedcc70f5d1a119e36bb720ff3208a7fe0c1a46))
+* **netcode:** turn on input delay by default and drop TIME-5 ([42a63eb](https://github.com/jeanhadrien/citronad/commit/42a63eba7b45d4b358fc61389b8880e444a25ded))
+* **perf:** capacity command to size a server by its full rooms ([f0bb996](https://github.com/jeanhadrien/citronad/commit/f0bb99676600d9f9cb6ce8703099df072c28978e))
+* remove the chassis shape, add the player page and History tab ([8954992](https://github.com/jeanhadrien/citronad/commit/89549921d22acaf8f7b23434f473259d504f7427))
+* **replay:** add the replay file format, truth recorder and playback core ([9bee869](https://github.com/jeanhadrien/citronad/commit/9bee869aa6f1fad91908febe4aab0448cb998a84))
+* **replay:** move truth replay transfer from game link to server-manager ([f806321](https://github.com/jeanhadrien/citronad/commit/f80632189e52a6292b47acd823f034ac43c22518))
+* **replay:** netcode debug drawer showing the client's and server's timelines ([99c8a11](https://github.com/jeanhadrien/citronad/commit/99c8a114545a5830d03effba43dacb6490e3b209))
+* **replay:** record matches on server and client, send the server's file, keep them on disk ([a6c3740](https://github.com/jeanhadrien/citronad/commit/a6c37403d1c209886ccbd574919caf1a1292f2c5))
+* **replay:** watch saved replays: session, replays menu and viewer controls ([3a9fd46](https://github.com/jeanhadrien/citronad/commit/3a9fd46e102289b5619f535ff81451e16f5a9817))
+* **server:** bench mode reports process CPU and tick lateness ([1b9e79a](https://github.com/jeanhadrien/citronad/commit/1b9e79abc9e61f05fb8a880f5620dbfe1b6d89f2))
+* **tutorial:** narrow the brake corridor to 15 units after the first turn ([4f76981](https://github.com/jeanhadrien/citronad/commit/4f76981d0ddd71e8d674466c8a93cbd9382bcdd0))
+* **tutorial:** teach every mechanic, one message at a time ([6a1a6b9](https://github.com/jeanhadrien/citronad/commit/6a1a6b95c0830b949776d05f1d5b40e30fbcbd00))
+* **ui:** confirm before resetting a settings tab ([b4937b4](https://github.com/jeanhadrien/citronad/commit/b4937b427ae1d0b27ae68a6ce8797dbe18379af6))
+* **ui:** fold on-foot controls into split settings card ([2c54f5f](https://github.com/jeanhadrien/citronad/commit/2c54f5faf2253e60b0494a997e149eb1b8274de6))
+* **ui:** redesign host tab with native text inputs, file picker, and online mode placeholder ([a41b5ad](https://github.com/jeanhadrien/citronad/commit/a41b5ad2b920771fb48a33b9ca5a1486eb718277))
+
+
+### Bug Fixes
+
+* **client:** frame the preview on the bike and draw text fields one line high ([3e99a76](https://github.com/jeanhadrien/citronad/commit/3e99a76c31f4173da6059a818b95b0da45a3a682))
+* **client:** highlight the key prompt, dim Load while picking and gate the look preview ([d4cc353](https://github.com/jeanhadrien/citronad/commit/d4cc353c9f714f475eaba8d0038d4feaa64750d3))
+* **client:** keep one replay file per match track and remove failed saves ([830ed4c](https://github.com/jeanhadrien/citronad/commit/830ed4c95a7aaafc54d1b2e43ac86cef70b64c21))
+* **netcode:** draw opponents late enough to interpolate them ([ed735e9](https://github.com/jeanhadrien/citronad/commit/ed735e9c5f79e37cd877d7a85ea3382dad7d2f44))
+* **netcode:** keep a delayed turn when a resync shrinks the input delay ([4bd461e](https://github.com/jeanhadrien/citronad/commit/4bd461e0d4f787034bbc3853a133a72874a935f9))
+* **replay:** add match_id secret commitment, harden GCS signing, enable official recording, raise quota, and polish UI ([87a32ca](https://github.com/jeanhadrien/citronad/commit/87a32cab715fc666b8546af06db99a21883fd16e))
+* **replay:** harden the manager replay transfer after review ([0f42295](https://github.com/jeanhadrien/citronad/commit/0f42295bdaa6a9b6802f6e7ce9cb042aba3d616c))
+* **replay:** make the netcode drawer show every correction where it happens ([a6d9833](https://github.com/jeanhadrien/citronad/commit/a6d9833f42de275c7f6d9f83ff855238c2138c0a))
+* **replay:** record the server clock, every rollback and turn verdict, and the link ([4bc92bc](https://github.com/jeanhadrien/citronad/commit/4bc92bc34f0726d35f561cec4b1eaa47d3ff6769))
+* **replay:** refuse unwanted and oversized files, prune by local save time, share the send rate ([ced52c8](https://github.com/jeanhadrien/citronad/commit/ced52c842c4d8fa04fed47fc8b35f72cc5cdef04))
+* **workbench:** stop the startup panic and make the ghost params savable ([868cfbb](https://github.com/jeanhadrien/citronad/commit/868cfbb88d3dadbdf273b3f2ebc92faf2eba0285))
+
+
+### Performance Improvements
+
+* **client-ui:** run menu systems only while the menu is open ([36d19e7](https://github.com/jeanhadrien/citronad/commit/36d19e7531611baf19973291f61ab440d6128a06))
+* **server:** look for the bench pacing once, not every tick ([7c546ba](https://github.com/jeanhadrien/citronad/commit/7c546ba0d03dfcebc6b0a2e722145eb7233ba2ff))
+
 ## [1.5.0](https://github.com/jeanhadrien/citronad/compare/client-v1.4.2...client-v1.5.0) (2026-12-17)
 
 
