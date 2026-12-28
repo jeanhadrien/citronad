@@ -31,6 +31,17 @@ if ($cliVersion -ne $lockVersion) {
     throw "wasm-bindgen CLI is $cliVersion but Cargo.lock has $lockVersion. Run: cargo install wasm-bindgen-cli --version $lockVersion --locked"
 }
 
+# Luau is C++: compile it with the WASI SDK, with standard Wasm exceptions.
+# crates/game/build.rs links the SDK libraries.
+if (-not $env:WASI_SDK_PATH) { throw 'Set WASI_SDK_PATH to a WASI SDK (>= 34), see SPIKE_MLUA.md' }
+$sdkBin = Join-Path $env:WASI_SDK_PATH 'bin'
+$env:CC_wasm32_unknown_unknown = Join-Path $sdkBin 'clang.exe'
+$env:CXX_wasm32_unknown_unknown = Join-Path $sdkBin 'clang++.exe'
+$env:AR_wasm32_unknown_unknown = Join-Path $sdkBin 'llvm-ar.exe'
+$env:CXXSTDLIB_wasm32_unknown_unknown = 'c++'
+$env:CFLAGS_wasm32_unknown_unknown = '--target=wasm32-wasip1'
+$env:LUAU_CXXFLAGS = '--target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false'
+
 cargo build --profile $CargoProfile --target wasm32-unknown-unknown -p citronad-client
 if ($LASTEXITCODE) { throw 'cargo build failed' }
 
@@ -53,6 +64,7 @@ if ($WasmOpt) {
 }
 
 Copy-Item (Join-Path $PSScriptRoot 'index.html') $dist
+Copy-Item (Join-Path $PSScriptRoot 'wasi.js') $dist
 # Bevy fetches `assets/...` relative to the page.
 New-Item -ItemType Directory (Join-Path $dist 'assets') | Out-Null
 Copy-Item (Join-Path $root 'crates/client/assets/audio') (Join-Path $dist 'assets') -Recurse

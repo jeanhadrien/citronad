@@ -14,6 +14,7 @@ pub mod arena;
 pub mod bot;
 pub mod director;
 pub mod draws;
+pub mod lua_spike;
 pub mod player;
 pub mod practice;
 pub mod respawn;

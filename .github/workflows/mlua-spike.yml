@@ -1,0 +1,107 @@
+name: mlua-spike
+
+# Feasibility check of Luau scripting (`SPIKE_MLUA.md`). Isolated from
+# lint.yml and deploy.yml.
+on:
+  push:
+    branches: [spike/mlua-wasm]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WASI_SDK_VERSION: "34"
+
+jobs:
+  windows:
+    name: Windows native + wasm32
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Clippy (client with the workbench feature)
+        run: cargo clippy -p citronad-client --features workbench --all-targets --locked -- -D warnings
+
+      - name: Game tests
+        run: cargo test -p citronad-game --locked
+
+      - name: Install WASI SDK
+        shell: bash
+        run: |
+          name="wasi-sdk-$WASI_SDK_VERSION.0-x86_64-windows"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK_VERSION/$name.tar.gz"
+          tar -xzf "$name.tar.gz"
+          echo "WASI_SDK_PATH=$(cygpath -m "$PWD/$name")" >> "$GITHUB_ENV"
+
+      - name: Resolve wasm-bindgen version
+        id: bindgen
+        shell: bash
+        run: |
+          version="$(grep -A1 '^name = "wasm-bindgen"' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -n1 | tr -d '\r')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Build web client
+        run: ./web/build.ps1 -CargoProfile release
+
+      - name: Run the Luau smoke test in Chrome
+        run: |
+          npm i --prefix web --no-save playwright-core@1
+          node web/smoke-test.mjs
+
+  linux:
+    name: Linux wasm32
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install WASI SDK
+        run: |
+          name="wasi-sdk-$WASI_SDK_VERSION.0-x86_64-linux"
+          cd "$RUNNER_TEMP"
+          curl -fsSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK_VERSION/$name.tar.gz" | tar -xz
+          echo "WASI_SDK_PATH=$PWD/$name" >> "$GITHUB_ENV"
+
+      - name: Resolve wasm-bindgen version
+        id: bindgen
+        run: |
+          version="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -n1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Build web client
+        run: CARGO_PROFILE=release bash web/build.sh
+
+      - name: Run the Luau smoke test in Chrome
+        run: |
+          npm i --prefix web --no-save playwright-core@1
+          node web/smoke-test.mjs

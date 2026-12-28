@@ -12,6 +12,10 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version <wasm-bindgen version in Cargo.lock> --locked
 ```
 
+Luau is C++, so the build also needs a [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases)
+(34 or newer): unpack it anywhere and set `WASI_SDK_PATH` to that folder (the
+root `.env` works for `just` recipes).
+
 Then (the scripts do the same thing; both refuse a mismatched CLI version):
 
 ```

@@ -70,6 +70,11 @@ fn main() {
     // After `LogPlugin`, so the outcome is logged.
     #[cfg(not(target_family = "wasm"))]
     citronad_client::priority::raise();
+    // Spike (`SPIKE_MLUA.md`): proves Luau is linked and runs on this target.
+    match game::lua_spike::smoke_test() {
+        Ok(out) => tracing::info!("luau smoke test: {out}"),
+        Err(e) => tracing::warn!("luau smoke test failed: {e}"),
+    }
     // The first camera would otherwise get egui, under the grid.
     // Absorb: a click or key egui takes (workbench, debug panel) must not also
     // reach the menu and the turns. Input systems run after
