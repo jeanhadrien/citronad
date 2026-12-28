@@ -51,6 +51,12 @@
     import init from "./citronad-client.js";
 
     const loading = document.getElementById("loading");
+    // The letters this keyboard prints (Chromium only), for the key names the
+    // game shows; without them it learns each letter at the first press.
+    try {
+      const layout = await navigator.keyboard.getLayoutMap();
+      document.documentElement.dataset.layout = JSON.stringify(Object.fromEntries(layout));
+    } catch {}
     try {
       await init();
     } catch (err) {

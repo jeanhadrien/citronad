@@ -36,7 +36,8 @@ own transport, sessions, metrics and entropy. Root rules: `../../AGENTS.md`.
   `drain_deaths` at the end of `Publish`.
 - A removed soldier is named in `rider::LeftPawns`, so the director still credits
   its kills.
-- Walls change only while every rider is retired, followed by a countdown.
+- Walls change only while every rider is retired, followed by a countdown
+  or a tutorial message.
 - Tutorial scripts and judge are written for 120 Hz.
 
 ## Test

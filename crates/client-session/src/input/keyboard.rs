@@ -45,17 +45,21 @@
 //! keys; the menu, the chat box and a lost keyboard focus empty it. The writers
 //! copy it into every fresh tick's `PlayerInput::brake`; rollback replays the
 //! recorded value. A brake key pressed on a dead rider also asks to respawn.
+//!
+//! A TUTORIAL MESSAGE TAKES THE KEYS, like the menu, but for the one it waits
+//! for: Space, or a turn that is also ridden.
 
 use std::collections::VecDeque;
 
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
-use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
+use bevy::input::keyboard::{Key, KeyboardFocusLost, KeyboardInput};
 use bevy::prelude::*;
 use client_core::play::{
     ChatState, FirstPerson, LocalRider, MenuState, PlayMode, RespawnRefused, TurnPlayed,
 };
 use client_core::settings::{Binding, KeyAction, KeyBindings, RebindState};
+use game::tutorial::{Tutorial, Wait};
 use lightyear::prelude::input::native::{InputMarker, NativeBuffer};
 use lightyear::prelude::{
     Client, Connected, LocalTimeline, LocalTimelineSync, MessageReceiver, MessageSender, Rollback,
@@ -270,6 +274,29 @@ pub struct TimelineState<'w> {
     rollback: Option<Res<'w, Rollback>>,
 }
 
+/// Name the bound letter keys as the keyboard prints them, from what each press
+/// types: a layout the system could not tell us still shows right.
+pub fn learn_key_names(
+    mut presses: MessageReader<KeyboardInput>,
+    held: Res<ButtonInput<KeyCode>>,
+    mut bindings: ResMut<KeyBindings>,
+) {
+    // Alt types other characters than the printed one.
+    let alt = held.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    for press in presses.read().filter(|_| !alt) {
+        let Key::Character(typed) = &press.logical_key else {
+            continue;
+        };
+        let letter = typed.to_uppercase();
+        if letter.chars().count() == 1
+            && letter.chars().all(char::is_alphabetic)
+            && bindings.misnames(press.key_code, &letter)
+        {
+            bindings.rename(press.key_code, &letter);
+        }
+    }
+}
+
 pub fn buffer_keyboard_input(
     mut key_events: MessageReader<KeyboardInput>,
     mut pending: ResMut<PendingInput>,
@@ -279,6 +306,7 @@ pub fn buffer_keyboard_input(
     mut rebind: ResMut<RebindState>,
     mut spectate: ResMut<SpectateSteps>,
     (menu, chat, first_person): (Res<MenuState>, Res<ChatState>, Option<Res<FirstPerson>>),
+    mut tutorial: Option<ResMut<Tutorial>>,
     clients: Query<Entity, (With<Client>, With<Connected>)>,
     timeline: TimelineState,
     players: RiderQuery,
@@ -351,6 +379,39 @@ pub fn buffer_keyboard_input(
     if menu.captures_input() || chat.captures_input() || first_person.active() {
         pending.0.clear();
         brake.clear();
+        key_events.clear();
+        focus_lost.clear();
+        return;
+    }
+    if let Some(tutorial) = tutorial.as_deref_mut()
+        && let Some(wait) = tutorial.wait()
+    {
+        pending.0.clear();
+        brake.clear();
+        for event in key_events.read() {
+            if !event.state.is_pressed() || event.repeat {
+                continue;
+            }
+            let turn = match (wait, bindings.riding_action(event.key_code)) {
+                (Wait::Space, _) if event.key_code == KeyCode::Space => None,
+                (Wait::Turn, Some(KeyAction::Left)) => Some(TurnDirection::Left),
+                (Wait::Turn, Some(KeyAction::Right)) => Some(TurnDirection::Right),
+                _ => continue,
+            };
+            if !tutorial.proceed() {
+                continue;
+            }
+            // The turn that ends the freeze is ridden on the next tick.
+            if let Some(direction) = turn
+                && let Some(generation) = player.and_then(|(_, life)| life.generation)
+            {
+                pending.0.push_back(PendingPress {
+                    direction,
+                    generation: generation.0,
+                });
+            }
+            break;
+        }
         key_events.clear();
         focus_lost.clear();
         return;
@@ -695,7 +756,7 @@ mod tests {
         world.init_resource::<Messages<RespawnIntent>>();
         let keys = [
             KeyCode::ArrowLeft,
-            KeyCode::KeyQ,
+            KeyCode::KeyA,
             KeyCode::ArrowRight,
             KeyCode::KeyK,
         ];
@@ -830,8 +891,8 @@ mod tests {
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
         for (key_code, state, repeat) in [
-            (KeyCode::KeyQ, ButtonState::Released, false),
-            (KeyCode::KeyQ, ButtonState::Pressed, true),
+            (KeyCode::KeyA, ButtonState::Released, false),
+            (KeyCode::KeyA, ButtonState::Pressed, true),
             (KeyCode::KeyZ, ButtonState::Pressed, false),
         ] {
             world.write_message(KeyboardInput {
@@ -916,7 +977,7 @@ mod tests {
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<RespawnIntent>>();
         world.get_mut::<Life>(player).unwrap().alive = false;
-        for key_code in [KeyCode::KeyQ, KeyCode::KeyK] {
+        for key_code in [KeyCode::KeyA, KeyCode::KeyK] {
             world.write_message(KeyboardInput {
                 key_code,
                 logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
@@ -1020,7 +1081,7 @@ mod tests {
         // Rewound dead state must not clear or replace the fresh live queue.
         world.get_mut::<Life>(player).unwrap().alive = false;
         world.write_message(KeyboardInput {
-            key_code: KeyCode::KeyQ,
+            key_code: KeyCode::KeyA,
             logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
             state: ButtonState::Pressed,
             text: None,
@@ -1057,7 +1118,7 @@ mod tests {
             .0
             .turn = Turn::Left;
         world.write_message(KeyboardInput {
-            key_code: KeyCode::KeyQ,
+            key_code: KeyCode::KeyA,
             logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
             state: ButtonState::Pressed,
             text: None,
@@ -1318,6 +1379,33 @@ mod tests {
     }
 
     #[test]
+    fn a_press_teaches_the_letter_its_key_prints() {
+        let (mut world, _, _) = setup();
+        world.init_resource::<Messages<KeyboardInput>>();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        let label = |world: &World| {
+            let bindings = world.resource::<KeyBindings>();
+            bindings.first_label(KeyAction::Left).map(str::to_owned)
+        };
+        // AltGr first: what it types is not the key's letter.
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::AltRight);
+        press_logical(&mut world, KeyCode::KeyA, Key::Character("\u{105}".into()));
+        world.run_system_once(learn_key_names).unwrap();
+        assert_eq!(label(&world).as_deref(), Some("A"));
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::AltRight);
+        world.resource_mut::<Messages<KeyboardInput>>().clear();
+        press_logical(&mut world, KeyCode::KeyA, Key::Character("q".into()));
+        press_logical(&mut world, KeyCode::KeyS, Key::Dead(None));
+        world.run_system_once(learn_key_names).unwrap();
+        assert_eq!(label(&world).as_deref(), Some("Q"));
+        assert!(!world.resource::<KeyBindings>().misnames(KeyCode::KeyS, "S"));
+    }
+
+    #[test]
     fn capture_escape_cancels_without_binding() {
         let (mut world, _, _) = setup();
         world.init_resource::<Messages<KeyboardInput>>();
@@ -1342,7 +1430,7 @@ mod tests {
         let _ = client;
         world.get_mut::<Life>(player).unwrap().generation = Some(shared::LifeGeneration(9));
         world.resource_mut::<InputLifecycle>().observed = Some((player, Some(9)));
-        for key in [KeyCode::KeyQ, KeyCode::KeyQ, KeyCode::KeyK] {
+        for key in [KeyCode::KeyA, KeyCode::KeyA, KeyCode::KeyK] {
             press(&mut world, key);
         }
         world.run_system_once(buffer_keyboard_input).unwrap();

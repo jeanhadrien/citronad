@@ -137,6 +137,7 @@ pub fn add_input_and_prediction(app: &mut App) {
             input::receive_turn_acks,
             // Before the rider's keys: they stand aside while a soldier lives.
             input::follow_soldier,
+            input::learn_key_names,
             input::buffer_keyboard_input,
             // A brake key on a dead rider: online, the server places it again.
             input::send_respawn_request.run_if(in_state(play::PlayMode::Online)),

@@ -131,8 +131,9 @@ impl KeyAction {
     fn defaults(self) -> Vec<Binding> {
         use KeyCode::*;
         let keys: &[KeyCode] = match self {
-            Self::Left => &[KeyQ, KeyS, KeyD, ArrowLeft],
-            Self::Right => &[KeyK, KeyL, KeyM, ArrowRight],
+            // Three home-row keys per hand: QSD JKL on AZERTY, ASD JKL on QWERTY.
+            Self::Left => &[KeyA, KeyS, KeyD, ArrowLeft],
+            Self::Right => &[KeyJ, KeyK, KeyL, ArrowRight],
             Self::Brake => &[DEFAULT_BRAKE_KEY],
             // Physical positions, so an AZERTY player walks with ZQSD.
             Self::Forward => &[KeyW, ArrowUp],
@@ -264,6 +265,27 @@ impl KeyBindings {
     /// The first key of an action as shown in on-screen text, if it has one.
     pub fn first_label(&self, action: KeyAction) -> Option<&str> {
         self.keys(action).first().map(key_label)
+    }
+
+    /// Every bound key, by position.
+    pub fn bound(&self) -> impl Iterator<Item = &Binding> {
+        self.lists.iter().flatten()
+    }
+
+    /// Whether a binding of `code` shows something else than `label`.
+    pub fn misnames(&self, code: KeyCode, label: &str) -> bool {
+        self.bound()
+            .any(|b| b.code == code.into() && b.label != label)
+    }
+
+    /// Show `label` on every binding of `code`: a default is named by its
+    /// QWERTY letter until the player's keyboard says better.
+    pub fn rename(&mut self, code: KeyCode, label: &str) {
+        for binding in self.lists.iter_mut().flatten() {
+            if binding.code == code.into() {
+                label.clone_into(&mut binding.label);
+            }
+        }
     }
 
     /// What `key` does while riding, if anything (one list at most).
@@ -496,12 +518,24 @@ mod tests {
     }
 
     #[test]
-    fn defaults_match_js_client() {
+    fn default_turn_keys_are_three_per_hand_on_the_home_row() {
         use KeyCode::*;
         let bindings = KeyBindings::default();
-        assert_eq!(codes(&bindings, Left), [KeyQ, KeyS, KeyD, ArrowLeft]);
-        assert_eq!(codes(&bindings, Right), [KeyK, KeyL, KeyM, ArrowRight]);
+        assert_eq!(codes(&bindings, Left), [KeyA, KeyS, KeyD, ArrowLeft]);
+        assert_eq!(codes(&bindings, Right), [KeyJ, KeyK, KeyL, ArrowRight]);
         assert_eq!(codes(&bindings, Brake), [Space]);
+    }
+
+    #[test]
+    fn a_key_is_renamed_in_every_list_that_holds_it() {
+        let mut bindings = KeyBindings::default();
+        assert!(bindings.misnames(KeyCode::KeyA, "Q"));
+        bindings.rename(KeyCode::KeyA, "Q");
+        assert!(!bindings.misnames(KeyCode::KeyA, "Q"));
+        assert_eq!(bindings.first_label(Left), Some("Q"));
+        assert_eq!(bindings.first_label(StrafeLeft), Some("Q"));
+        assert!(bindings.is(Left, KeyCode::KeyA), "the key itself stays");
+        assert!(!bindings.misnames(KeyCode::KeyZ, "W"), "not bound");
     }
 
     #[test]
@@ -516,10 +550,10 @@ mod tests {
         let mut bindings = KeyBindings::default();
         let none = unidentified();
         // Within riding.
-        assert!(bindings.add_key(Right, KeyCode::KeyQ, &none).is_err());
+        assert!(bindings.add_key(Right, KeyCode::KeyA, &none).is_err());
         assert!(bindings.add_key(Brake, KeyCode::KeyK, &none).is_err());
         // Riding and on foot share.
-        assert!(bindings.add_key(StrafeLeft, KeyCode::KeyQ, &none).is_ok());
+        assert!(bindings.add_key(StrafeLeft, KeyCode::KeyJ, &none).is_ok());
         // A general key is taken from both, and takes from both.
         assert!(bindings.add_key(Left, KeyCode::Tab, &none).is_err());
         assert!(bindings.add_key(Forward, KeyCode::F8, &none).is_err());

@@ -1,27 +1,53 @@
-# The tutorial the desktop client ships. Format: `crates/scene/src/step.rs`.
-# Times are in seconds. Every step's `solution` must pass in the lab
-# (`cargo nextest run -p citronad-lab tutorial`).
+# The tutorial the client ships, for players who have never seen the game.
+# Format: `crates/scene/src/step.rs`. Times are in seconds. Every step's
+# `solution` must pass in the lab
+# (`cargo nextest run -p citronad-lab --test tutorial`).
+#
+# What a step has not taught yet is left out of its physics: no brake (hence no
+# brake gauge) before the last step, no rubber cost in the first.
 
+# Steering: one square to the left, then one to the right. The trail is too
+# short to trip on and the edge only stops the player.
 [[step]]
-prompt = "Reach the marked square. Turn with your left and right keys."
-timeout = 20
-solution = ["4.1 left"]
-goal = { kind = "reach", area = [200, 100, 450, 350] }
+message = "Your bike never stops. Turn left with {left} and right with {right} to reach the squares."
+objective = "Reach the square"
+show_keys = true
+timeout = 60
+solution = ["2.0 left", "4.67 right"]
+must_fail = [["2.0 left"]]
+goal = { kind = "reach", areas = [[-375, -225, -225, -75], [-75, 25, 75, 175]] }
+hint = { timeout = "Turn when you are level with the square." }
+
+[step.physics]
+trail_max_length = 30
+rubber_cost = 0
+brake_decel_per_sec = 0
 
 [step.scene]
 [[step.scene.rider]]
 name = "player"
-at = [-500, -400]
+at = [-600, -300]
 heading = "+x"
 
 # Rubber: the edge ahead stops the player; a turn before rubber runs out
 # saves them. Turning before the contact costs nothing and does not pass.
 [[step]]
-prompt = "Ride into the edge. It stops you and drains your rubber: turn away before it runs out, then stay alive."
+message = "Ride straight into the wall. Trust me."
+objective = "Ride into the wall"
 timeout = 20
-solution = ["1.60 left"]
-must_fail = [["1.20 left"]]
+solution = ["2.2 left"]
+must_fail = [["1.8 left"]]
 goal = { kind = "rubber_spent_then_alive" }
+hint = { crash = "Ride straight into the wall, then turn before your rubber runs out." }
+
+[step.pause]
+rubber_below = 0.6
+message = "The wall is draining your rubber. Turn left with {left} or right with {right} to escape!"
+after = "Riding along walls makes you faster!"
+solo = "Now without the pause. Hit the wall, then turn away in time."
+
+[step.physics]
+brake_decel_per_sec = 0
 
 [step.scene]
 [[step.scene.rider]]
@@ -29,27 +55,74 @@ name = "player"
 at = [450, 0]
 heading = "+x"
 
-# Grind: riding against trails and walls speeds you up, two at once more than
-# one. The guide's laid trail crosses the player's path, a wall runs just
-# below it; the guide rides away along the edge.
+# Grind and cut off: the player starts in the lane between the guide's trail
+# and the edge, close enough to grind both. The guide is too far from the edge
+# to grind it, so it stays slower.
 [[step]]
-prompt = "Ride into the guide's trail, let it stop you, then turn into the lane along it. Grinding both sides speeds you up most."
-timeout = 10
-solution = ["1.60 right"]
-must_fail = [["1.30 right"]]
-goal = { kind = "speed_at_least", speed = 2.5 }
-fail = { rider_dead = ["guide"] }
+message = "Ride along their trail to go faster. Get ahead, then turn left with {left} to cut them off!"
+objective = "Get ahead, then cut them off"
+timeout = 9
+solution = ["4.3 left"]
+must_fail = [["2.5 left"]]
+goal = { kind = "kill", rider = "guide" }
+
+[step.hint]
+trail = "Too early. Get ahead of them first, then turn left."
+crash = "Turn left across their path once you are ahead."
+timeout = "Cut closer in front of them, so they cannot turn away."
+
+[step.physics]
+brake_decel_per_sec = 0
 
 [step.scene]
-walls = [[-495, -9, 640, -9]]
 [[step.scene.rider]]
 name = "player"
-at = [-500, -300]
-heading = "+y"
+at = [-740, -542]
+heading = "+x"
 
 [[step.scene.rider]]
 name = "guide"
-at = [650, 0]
+at = [-440, -534]
 heading = "+x"
-trail = [[-650, 0]]
-script = ["0.15 left", "2.65 left", "7.65 left"]
+trail = [[-745, -534]]
+
+# Brake: a corridor between two laid trails, six corners 70 units apart. In the
+# lab, turning 0.2 to 0.4 s after the middle of each corner dies without the
+# brake and passes with it held; the tank lasts longer than in a match so that
+# it covers the corridor. The guides ride loops clear of it until the timeout.
+[[step]]
+message = "You are too fast for these corners. Hold {brake} to brake, and steer through!"
+objective = "Hold {brake} and get out"
+timeout = 16
+solution = ["1.0 brake", "1.81 left", "3.06 right", "4.07 right", "5.49 left", "6.47 left", "7.9 right"]
+must_fail = [["1.53 left", "2.18 right", "2.68 right", "3.34 left", "3.81 left"]]
+goal = { kind = "reach", areas = [[-200, -48, -50, 102]] }
+
+[step.hint]
+trail = "Hold {brake} before the first corner, and keep holding it."
+crash = "Hold {brake} before the first corner, and keep holding it."
+timeout = "Let go of {brake} on the way out."
+
+[step.physics]
+trail_max_length = 10000
+brake_drain_per_sec = 0.15
+
+[step.scene]
+[[step.scene.rider]]
+name = "player"
+at = [-650, -100]
+heading = "+x"
+
+[[step.scene.rider]]
+name = "guide"
+at = [-240, 0]
+heading = "+y"
+trail = [[-670, -80], [-470, -80], [-470, -10], [-360, -10], [-360, -80], [-330, -80], [-330, -10], [-240, -10]]
+script = ["3.33 right", "9.60 right", "12.93 right"]
+
+[[step.scene.rider]]
+name = "rival"
+at = [-240, -50]
+heading = "+x"
+trail = [[-670, -120], [-430, -120], [-430, -50], [-400, -50], [-400, -120], [-290, -120], [-290, -50]]
+script = ["5.93 right", "8.93 right"]

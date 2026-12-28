@@ -4,10 +4,11 @@
 
 # 1. A scripted rider turns left 0.5 s (tick 60) after placement.
 [[step]]
-prompt = "scripted turn"
+message = "scripted turn"
+objective = "scripted turn"
 timeout = 5
 solution = []
-goal = { kind = "reach", area = [300, 200, 600, 500] }
+goal = { kind = "reach", areas = [[300, 200, 600, 500]] }
 
 [step.scene]
 [[step.scene.rider]]
@@ -23,7 +24,8 @@ script = ["0.5 left"]
 
 # 2. A rider rides into the player's laid trail: a kill for the player.
 [[step]]
-prompt = "kill"
+message = "kill"
+objective = "kill"
 timeout = 5
 solution = []
 goal = { kind = "kill", rider = "victim" }
@@ -42,10 +44,11 @@ heading = "-y"
 
 # 3. The same death, guarded: the attempt fails.
 [[step]]
-prompt = "guarded"
+message = "guarded"
+objective = "guarded"
 timeout = 5
 solution = []
-goal = { kind = "reach", area = [300, 200, 600, 500] }
+goal = { kind = "reach", areas = [[300, 200, 600, 500]] }
 fail = { rider_dead = ["victim"] }
 
 [step.scene]
@@ -62,10 +65,11 @@ heading = "-y"
 
 # 4. A bot on a safe spawn rides along an idle player.
 [[step]]
-prompt = "bot"
+message = "bot"
+objective = "bot"
 timeout = 5
 solution = []
-goal = { kind = "reach", area = [300, 200, 600, 500] }
+goal = { kind = "reach", areas = [[300, 200, 600, 500]] }
 
 [step.scene]
 [[step.scene.rider]]

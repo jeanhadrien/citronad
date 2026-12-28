@@ -26,20 +26,37 @@ impl Script {
     pub fn at(&self, tick: u32) -> Option<Action> {
         self.0.get(&tick).copied()
     }
+
+    /// Whether the script holds the brake on `tick`.
+    pub fn brakes(&self, tick: u32) -> bool {
+        self.0
+            .range(..=tick)
+            .rev()
+            .find_map(|(_, action)| match action {
+                Action::Brake => Some(true),
+                Action::Release | Action::Respawn => Some(false),
+                Action::Left | Action::Right => None,
+            })
+            .unwrap_or(false)
+    }
 }
 
-/// Play the scripts: each scripted rider's turn due this tick, else hold.
+/// Play the scripts: each scripted rider's turn due this tick, else hold, and
+/// its brake.
 /// Reads [`DriveTick`] before the bots' drive moves it on.
 pub fn script_input(
     tick: Res<DriveTick>,
     mut riders: Query<(&Script, &mut ActionState<PlayerInput>)>,
 ) {
     for (script, mut input) in &mut riders {
-        input.0 = PlayerInput::from(match script.at(tick.0) {
-            Some(Action::Left) => Turn::Left,
-            Some(Action::Right) => Turn::Right,
-            _ => Turn::None,
-        });
+        input.0 = PlayerInput {
+            brake: script.brakes(tick.0),
+            ..PlayerInput::from(match script.at(tick.0) {
+                Some(Action::Left) => Turn::Left,
+                Some(Action::Right) => Turn::Right,
+                _ => Turn::None,
+            })
+        };
     }
 }
 
@@ -76,5 +93,16 @@ mod tests {
         }
         use Turn::{Left, None as Hold, Right};
         assert_eq!(seen, [Hold, Hold, Left, Hold, Right, Hold]);
+    }
+
+    #[test]
+    fn a_brake_is_held_through_turns_until_released() {
+        let script = Script(BTreeMap::from([
+            (1, Action::Brake),
+            (2, Action::Left),
+            (4, Action::Release),
+        ]));
+        let held: Vec<bool> = (0..6).map(|tick| script.brakes(tick)).collect();
+        assert_eq!(held, [false, true, true, true, false, false]);
     }
 }

@@ -98,6 +98,14 @@ pub fn pointer_locked() -> Option<bool> {
     }
 }
 
+/// The page's keyboard layout: a JSON map from key code (`"KeyA"`) to what the
+/// key prints, left by `web/index.html` where the browser tells it.
+#[cfg(target_family = "wasm")]
+pub fn keyboard_layout() -> Option<String> {
+    let page = web_sys::window()?.document()?.document_element()?;
+    page.get_attribute("data-layout")
+}
+
 /// Part of a shipped asset file and the file's whole length.
 pub struct AssetRange {
     pub bytes: Vec<u8>,

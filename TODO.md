@@ -75,14 +75,13 @@ Code: `crates/server/src/embedded.rs`, `crates/client-host/src/host.rs`.
 ## Tests
 
 - AGENT: `sim_preserves_gameplay_invariants` (`crates/shared/tests/properties.rs`) fails on its saved regression seed at HEAD; suspected geometry slack too tight. Fix it, or skip it in nextest until then.
-- AGENT: These tests fail (checked 2026-12-27), likely from `BASE_SPEED` 200 -> 150 (inferred): `space a_trail_blocks_until_its_tail_passes` (bots); lab scenarios `turning_away_escapes`, `the_rim_grinds`, `full_speed_rubber`; tutorial `every_shipped_step`; gates `a_bot_builds_speed_to_run_a_rider_down`, `strong_bots_solve_the_puzzles`; `citronad-scene step::tests::files_are_checked_where_a_runner_would_fail_late` (speed cap assert).
+- AGENT: These tests fail (checked 2026-12-27), likely from `BASE_SPEED` 200 -> 150 (inferred): `space a_trail_blocks_until_its_tail_passes` (bots); lab scenarios `turning_away_escapes`, `the_rim_grinds`, `full_speed_rubber`; gates `a_bot_builds_speed_to_run_a_rider_down`, `strong_bots_solve_the_puzzles`.
 
 ## Brake: follow-ups
 
 Spec: `docs/specs/gameplay/brake.md`.
 
 - AGREED: Bots brake. Their copies of the cruise law (`bots/src/forecast.rs`, `bots/src/grind.rs`) lack the brake term and the minimum-speed floor, and the forecast assumes opponents never brake: read their `Braking`. Needs its own plan.
-- AGREED: Tutorial step that teaches the brake.
 - AGREED: Lab scenarios with a brake event, so a golden covers a braking rider.
 - AGREED: Brake sound (client only, see `docs/to_handle/audio.md`).
 

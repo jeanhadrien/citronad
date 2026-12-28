@@ -779,23 +779,19 @@ fn spectate_cues(
     }
 }
 
-/// The tutorial as last seen: its countdown seconds and its results.
+/// The tutorial as last seen.
 #[derive(Default)]
-struct TutorialEdges(Option<(usize, u32, Phase, u32)>);
+struct TutorialEdges(Option<(usize, u32, Phase)>);
 
 impl TutorialEdges {
     fn step(&mut self, status: &TutorialStatus) -> Option<Sfx> {
-        let secs = match status.phase {
-            Phase::Countdown => status.ticks_left.div_ceil(shared::TICK_HZ as u32),
-            _ => 0,
-        };
-        let key = (status.step, status.attempt, status.phase, secs);
+        let key = (status.step, status.attempt, status.phase);
         let was = self.0.replace(key)?;
         if was == key {
             return None;
         }
         match status.phase {
-            Phase::Countdown => Some(Sfx::TutorialTick),
+            Phase::Message | Phase::Paused => Some(Sfx::TutorialTick),
             Phase::Passed => Some(Sfx::TutorialPass),
             Phase::Failed => Some(Sfx::TutorialFail),
             Phase::Done => Some(Sfx::TutorialDone),
@@ -1259,16 +1255,17 @@ mod tests {
     }
 
     #[test]
-    fn the_tutorial_ticks_each_countdown_second_and_sounds_each_result_once() {
-        let hz = shared::TICK_HZ as u32;
+    fn the_tutorial_ticks_at_each_message_and_sounds_each_result_once() {
         let mut edges = TutorialEdges::default();
         let mut sounds = Vec::new();
         for (phase, ticks) in [
             (Phase::Waiting, 0),
-            (Phase::Countdown, 2 * hz),
-            (Phase::Countdown, 2 * hz - 1),
-            (Phase::Countdown, hz),
+            (Phase::Message, 60),
+            (Phase::Message, 59),
             (Phase::Playing, 600),
+            (Phase::Paused, 60),
+            (Phase::Paused, 0),
+            (Phase::Playing, 500),
             (Phase::Passed, 60),
             (Phase::Passed, 59),
             (Phase::Failed, 60),

@@ -3,12 +3,17 @@
 //! director places riders itself, and the `MatchStatus` is a constant (a plain
 //! entity; the runner adds replication to it, if it replicates).
 //!
-//! An attempt: retire everyone, set the step's walls and seat its other
-//! players (each with its rider), hold a countdown, apply the scene (every rider placed where the
-//! scene says, the player in a new life so stale turns die, the bot and script
-//! clock back to 0), then judge every tick after the deaths are resolved: pass
-//! or fail, show the result for a moment, then the next step or the same step
-//! again. The status is the [`TutorialStatus`] resource, rewritten each tick.
+//! An attempt: retire everyone, set the step's walls and physics, seat its
+//! other players and apply the scene (every rider placed where the scene says,
+//! the player in a new life so stale turns die, the bot and script clock back to
+//! 0), all in one tick. The sim then stands still under the step's message until
+//! the player goes on ([`Tutorial::proceed`]), and every tick is judged after
+//! its deaths are resolved: pass or fail, show the result for a moment, then the
+//! next step or the same step again. The status is the [`TutorialStatus`]
+//! resource, rewritten each tick.
+//!
+//! A step with a `pause` is ridden twice: guided, where the sim freezes once in
+//! the middle of the ride until the player turns, then solo, without the freeze.
 //!
 //! Scene riders play as in any runner of a step: the same placements
 //! (`scene::Scene::place`, seed `scene::step::SEED`), scripts and bot
@@ -22,7 +27,7 @@ use scene::step::{Area, Death, Judge, PLAYER, RiderState};
 use shared::spawn::{SpawnField, placed_at};
 use shared::{
     Arena, ArenaSize, DeathLog, DeathRecord, IsColliding, Life, LifeGeneration, MatchPhase,
-    MatchStatus, Pawn, Pose, Rider, SpeedMult, TICK_HZ, WallSegments,
+    MatchStatus, Pawn, Pose, Rider, SimParams, TICK_HZ, WallSegments,
 };
 use tracing::{info, warn};
 
@@ -32,16 +37,19 @@ pub use scene::Action;
 pub use scene::step::{BUILTIN as TUTORIAL, Fail, SEED, Step};
 
 use crate::GameSet;
-use crate::bot::{BotBrain, DriveTick};
+use crate::bot::{BotBrain, BotDrive, DriveTick};
 use crate::player::{Human, InitialSpawn, Respawns};
 use crate::rider::{deaths_by_player, player_of, rider_of};
 use crate::round::drain_deaths;
 use crate::script::Script;
 
-/// Hold before the player is placed: time to read the prompt.
-pub const COUNTDOWN_TICKS: u32 = 2 * TICK_HZ as u32;
+/// How long a message ignores the keys: a player about to crash is already
+/// pressing them.
+pub const READ_TICKS: u32 = TICK_HZ as u32 / 2;
 /// How long a pass or a fail is shown before the next attempt.
 pub const RESULT_TICKS: u32 = TICK_HZ as u32;
+/// Failed solo rides before the guided one comes back.
+pub const SOLO_TRIES: u32 = 3;
 
 /// Parse a step file and check it is playable here: on top of
 /// `scene::step::parse`, every step's riders can be placed on its arena.
@@ -50,7 +58,12 @@ pub fn load(text: &str) -> Result<Vec<Step>, String> {
     for (i, step) in steps.iter().enumerate() {
         let mut world = World::new();
         let size = ArenaSize::default();
-        world.spawn((Arena, size, WallSegments(step_walls(step, size))));
+        world.spawn((
+            Arena,
+            size,
+            step.physics,
+            WallSegments(step_walls(step, size)),
+        ));
         let mut field = SpawnField::walls(&mut world).ok_or("no arena")?;
         step.scene
             .place(&mut field, scene::step::SEED, shared::TICK_HZ)
@@ -92,6 +105,9 @@ pub fn add_tutorial_systems(app: &mut App) {
     crate::bot::add_drive(app, crate::bot::BotDebugConfig::default());
     // The scene riders' scripts: `Input`, before `BotDrive`, on the bots' clock.
     crate::script::add_script_systems(app);
+    // A message holds the sim, and the clock of the bots and scripts with it.
+    app.configure_sets(FixedUpdate, GameSet::Simulate.run_if(riding));
+    app.configure_sets(FixedUpdate, BotDrive.run_if(riding));
     let running = resource_exists::<Tutorial>;
     app.add_systems(
         FixedUpdate,
@@ -127,6 +143,11 @@ pub fn end_tutorial(world: &mut World) {
     world.insert_resource(crate::bot::BotMemory::default());
 }
 
+/// Whether the sim runs: not under a message.
+fn riding(tutorial: Option<Res<Tutorial>>) -> bool {
+    tutorial.is_none_or(|tutorial| tutorial.wait().is_none())
+}
+
 fn copy_deaths(log: Res<DeathLog>, mut out: ResMut<TickDeaths>) {
     out.0.clone_from(&log.0);
 }
@@ -136,12 +157,22 @@ pub enum Phase {
     /// No player yet.
     #[default]
     Waiting,
-    Countdown,
+    /// The scene is placed and stands still under the message.
+    Message,
     Playing,
+    /// The freeze in the middle of a guided ride.
+    Paused,
     Passed,
     Failed,
     /// Every step passed.
     Done,
+}
+
+/// What a message waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    Space,
+    Turn,
 }
 
 /// What the client shows of the tutorial: a resource, rewritten each tick by
@@ -154,11 +185,14 @@ pub struct TutorialStatus {
     /// Attempts started so far (1 for the first).
     pub attempt: u32,
     pub phase: Phase,
-    /// Ticks left in the countdown, the attempt or the result.
+    /// Ticks left in the attempt or the result, or until a message listens.
     pub ticks_left: u32,
-    pub prompt: String,
-    /// The area the goal marks, if any.
+    pub message: String,
+    pub objective: String,
+    pub show_keys: bool,
+    /// The area to go to now, if the goal has one.
     pub goal_area: Option<Rect>,
+    /// Why the last attempt failed, until the next ride starts.
     pub fail: Option<Fail>,
 }
 
@@ -171,6 +205,12 @@ pub struct Tutorial {
     /// Ticks spent in the current phase.
     ticks: u32,
     fail: Option<Fail>,
+    /// The step's guided ride is done: ride without the freeze.
+    solo: bool,
+    /// Solo rides failed in a row.
+    solo_fails: u32,
+    /// This attempt's freeze has happened.
+    paused: bool,
     /// Decides the attempt while `Playing`; a new one at each placement.
     judge: Judge,
     /// The constant `MatchStatus` entity, spawned on first use.
@@ -188,6 +228,9 @@ impl Tutorial {
             phase: Phase::Waiting,
             ticks: 0,
             fail: None,
+            solo: false,
+            solo_fails: 0,
+            paused: false,
             status: None,
         }
     }
@@ -201,11 +244,78 @@ impl Tutorial {
         self.ticks = 0;
     }
 
+    /// What the message on screen waits for, `None` without one.
+    pub fn wait(&self) -> Option<Wait> {
+        match self.phase {
+            Phase::Message => Some(Wait::Space),
+            Phase::Paused => Some(Wait::Turn),
+            _ => None,
+        }
+    }
+
+    /// The player did what the message waits for: ride on from the next tick.
+    /// `false` while the message is too fresh to have been read.
+    pub fn proceed(&mut self) -> bool {
+        let ready = self.wait().is_some() && self.ticks >= READ_TICKS;
+        if ready {
+            self.fail = None;
+            self.enter(Phase::Playing);
+        }
+        ready
+    }
+
+    /// Keep the score of a decided attempt: which ride comes next.
+    fn settle(&mut self, outcome: Result<(), Fail>) {
+        match outcome {
+            Ok(()) => self.enter(Phase::Passed),
+            Err(fail) => {
+                self.fail = Some(fail);
+                if self.solo {
+                    self.solo_fails += 1;
+                    self.solo = self.solo_fails < SOLO_TRIES;
+                }
+                self.enter(Phase::Failed);
+            }
+        }
+    }
+
+    /// Move on after a pass: the solo ride of a step with a freeze, or the next
+    /// step. `false` after the last one.
+    fn advance(&mut self) -> bool {
+        self.solo_fails = 0;
+        self.solo = !self.solo && self.current().pause.is_some();
+        if self.solo {
+            return true;
+        }
+        if self.step + 1 == self.steps.len() {
+            return false;
+        }
+        self.step += 1;
+        true
+    }
+
+    fn message(&self) -> &str {
+        let step = self.current();
+        let pause = step.pause.as_ref();
+        if self.phase == Phase::Paused
+            && let Some(pause) = pause
+        {
+            return &pause.message;
+        }
+        if let Some(hint) = self.fail.as_ref().and_then(|fail| step.hint(fail)) {
+            return hint;
+        }
+        match pause {
+            Some(pause) if self.solo => &pause.solo,
+            _ => &step.message,
+        }
+    }
+
     fn view(&self) -> TutorialStatus {
         let step = self.current();
         let ticks_left = match self.phase {
             Phase::Playing => self.judge.ticks_left(),
-            Phase::Countdown => COUNTDOWN_TICKS.saturating_sub(self.ticks),
+            Phase::Message | Phase::Paused => READ_TICKS.saturating_sub(self.ticks),
             Phase::Passed | Phase::Failed => RESULT_TICKS.saturating_sub(self.ticks),
             Phase::Waiting | Phase::Done => 0,
         };
@@ -215,8 +325,13 @@ impl Tutorial {
             attempt: self.attempt,
             phase: self.phase,
             ticks_left,
-            prompt: step.prompt.clone(),
-            goal_area: step.goal.area().map(rect),
+            message: self.message().to_owned(),
+            objective: match &step.pause {
+                Some(pause) if self.paused => pause.after.clone(),
+                _ => step.objective.clone(),
+            },
+            show_keys: step.show_keys,
+            goal_area: self.judge.area().map(rect),
             fail: self.fail.clone(),
         }
     }
@@ -250,18 +365,15 @@ pub fn advance_tutorial(world: &mut World) {
             clear_scene(world);
             world.resource_mut::<Tutorial>().enter(Phase::Waiting);
         }
-        (Some(_), Phase::Waiting) => start_attempt(world),
-        (Some((entity, _)), Phase::Countdown) if ticks >= COUNTDOWN_TICKS => {
-            apply_scene(world, entity);
-            world.resource_mut::<Tutorial>().enter(Phase::Playing);
-        }
+        (Some((entity, _)), Phase::Waiting) => start_attempt(world, entity),
         (Some((entity, alive)), Phase::Playing) => judge(world, entity, alive),
-        (Some(_), Phase::Failed) if ticks >= RESULT_TICKS => start_attempt(world),
-        (Some(_), Phase::Passed) if ticks >= RESULT_TICKS => {
+        (Some((entity, _)), Phase::Failed) if ticks >= RESULT_TICKS => {
+            start_attempt(world, entity);
+        }
+        (Some((entity, _)), Phase::Passed) if ticks >= RESULT_TICKS => {
             let mut tutorial = world.resource_mut::<Tutorial>();
-            if tutorial.step + 1 < tutorial.steps.len() {
-                tutorial.step += 1;
-                start_attempt(world);
+            if tutorial.advance() {
+                start_attempt(world, entity);
             } else {
                 info!("Tutorial: every step passed");
                 tutorial.enter(Phase::Done);
@@ -272,12 +384,11 @@ pub fn advance_tutorial(world: &mut World) {
     publish(world);
 }
 
-/// Retire every rider, set the step's walls, seat its other players (their
-/// riders dead until placed) and hold the countdown of a new attempt. Seating them now
-/// gives their replicated entities the countdown to reach the client.
-fn start_attempt(world: &mut World) {
+/// Retire every rider, set the step's arena, seat its other players, place
+/// everyone and hold them under the message of a new attempt.
+fn start_attempt(world: &mut World, human: Entity) {
     clear_scene(world);
-    set_walls(world);
+    set_arena(world);
     let step = world.resource::<Tutorial>().current().clone();
     for (index, rider) in step.scene.riders.iter().enumerate() {
         if index == step.player {
@@ -290,32 +401,33 @@ fn start_attempt(world: &mut World) {
             world.entity_mut(pawn).insert(Script(rider.script.clone()));
         }
     }
+    apply_scene(world, human);
     let mut tutorial = world.resource_mut::<Tutorial>();
     tutorial.attempt += 1;
-    tutorial.fail = None;
-    tutorial.enter(Phase::Countdown);
+    tutorial.paused = false;
+    tutorial.enter(Phase::Message);
     info!(
         step = tutorial.step,
         attempt = tutorial.attempt,
+        solo = tutorial.solo,
         "Tutorial: attempt starts"
     );
 }
 
-/// The arena boundary plus the current step's walls. Called only while every
-/// rider is retired, and the countdown that follows is longer than a client
-/// rollback: no simulated tick, here or re-simulated on a client, sees a
-/// rider and a wall change together. Unchanged walls are not replicated
-/// again.
-fn set_walls(world: &mut World) {
-    let tutorial = world.resource::<Tutorial>();
-    let step = tutorial.current().clone();
-    let mut arena = world.query_filtered::<(&ArenaSize, &mut WallSegments), With<Arena>>();
-    let Ok((size, mut walls)) = arena.single_mut(world) else {
-        warn!("Tutorial: no arena to set the walls on");
+/// The current step's walls and physics. Called only while every rider is
+/// retired, before a message holds the sim: no simulated tick sees a rider and
+/// an arena change together.
+fn set_arena(world: &mut World) {
+    let step = world.resource::<Tutorial>().current().clone();
+    let mut arena =
+        world.query_filtered::<(&ArenaSize, &mut WallSegments, &mut SimParams), With<Arena>>();
+    let Ok((size, mut walls, mut physics)) = arena.single_mut(world) else {
+        warn!("Tutorial: no arena to set the step on");
         return;
     };
     let next = step_walls(&step, *size);
     walls.set_if_neq(WallSegments(next));
+    physics.set_if_neq(step.physics);
 }
 
 /// The arena boundary of `size` plus the step's own walls.
@@ -351,7 +463,7 @@ fn retire_all(world: &mut World) {
 /// Place every rider of the step where the scene says: the human player's
 /// (`human`) in a new life, so turns sent for an earlier attempt are stale;
 /// the seated players', bots with a fresh brain. Restart the bot and script clock and the
-/// judge. Runs at the end of a tick: the next tick is placement tick 0.
+/// judge. The first tick of the ride is placement tick 0.
 fn apply_scene(world: &mut World, human: Entity) {
     let step = world.resource::<Tutorial>().current().clone();
     world.resource_mut::<Tutorial>().judge = Judge::new(&step);
@@ -421,7 +533,6 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
     let state = RiderState {
         alive,
         position: player.get::<Pose>().map_or(Vec2::ZERO, |p| p.pos_f32()),
-        speed: player.get::<SpeedMult>().map_or(0.0, |s| s.0),
         colliding: player.get::<IsColliding>().is_some_and(|c| c.0),
         rubber: player.get::<shared::Drive>().map_or(0.0, |d| d.rubber),
     };
@@ -444,21 +555,21 @@ fn judge(world: &mut World, entity: Entity, alive: bool) {
             .collect();
         tutorial.judge.observe(&state, &deaths)
     });
+    let mut tutorial = world.resource_mut::<Tutorial>();
     let Some(outcome) = outcome else {
+        let step = tutorial.current();
+        let freeze = step
+            .pause
+            .as_ref()
+            .is_some_and(|pause| pause.due(&state, &step.physics));
+        if freeze && !tutorial.solo && !tutorial.paused {
+            tutorial.paused = true;
+            tutorial.enter(Phase::Paused);
+        }
         return;
     };
-    let mut tutorial = world.resource_mut::<Tutorial>();
-    match outcome {
-        Ok(()) => {
-            info!(step = tutorial.step, "Tutorial: step passed");
-            tutorial.enter(Phase::Passed);
-        }
-        Err(fail) => {
-            info!(step = tutorial.step, ?fail, "Tutorial: attempt failed");
-            tutorial.fail = Some(fail);
-            tutorial.enter(Phase::Failed);
-        }
-    }
+    info!(step = tutorial.step, ?outcome, "Tutorial: attempt decided");
+    tutorial.settle(outcome);
     // Nobody rides while the result is shown.
     retire_all(world);
 }
@@ -532,22 +643,37 @@ mod tests {
         }
     }
 
+    /// Read the message on screen and go on.
+    fn go(world: &mut World) {
+        run(world, READ_TICKS);
+        assert!(world.resource_mut::<Tutorial>().proceed());
+    }
+
     #[test]
-    fn an_attempt_places_the_player_in_a_new_life_after_the_countdown() {
+    fn an_attempt_places_the_player_in_a_new_life_and_waits_for_the_message() {
         let (mut world, human) = setup();
         run(&mut world, 1);
-        assert_eq!(status(&world).phase, Phase::Countdown);
+        assert_eq!(status(&world).phase, Phase::Message);
         assert_eq!(status(&world).attempt, 1);
-        run(&mut world, COUNTDOWN_TICKS);
-        assert_eq!(status(&world).phase, Phase::Playing);
         let rider = pawn(&world, human);
         assert!(world.get::<Life>(rider).unwrap().alive);
         assert!(world.get::<InitialSpawn>(human).is_none());
         assert_eq!(world.get::<Life>(rider).unwrap().generation.unwrap().0, 8);
-        assert_eq!(
-            world.get::<Pose>(rider).unwrap().pos_f32(),
-            Vec2::new(-500.0, -400.0)
+        let tutorial = world.resource::<Tutorial>();
+        let (start, physics) = (
+            tutorial.current().scene.riders[0].at.unwrap(),
+            tutorial.current().physics,
         );
+        assert_eq!(world.get::<Pose>(rider).unwrap().pos_f32(), start.position);
+        let on_arena = *world.query::<&SimParams>().single(&world).unwrap();
+        assert_eq!(on_arena, physics, "the step's physics");
+        // A key pressed too early does not skip the message, and time does not.
+        assert!(!world.resource_mut::<Tutorial>().proceed());
+        run(&mut world, 10 * READ_TICKS);
+        assert_eq!(status(&world).phase, Phase::Message);
+        go(&mut world);
+        run(&mut world, 1);
+        assert_eq!(status(&world).phase, Phase::Playing);
         // The match status says: playing, nobody respawns.
         let match_status = world.query::<&MatchStatus>().single(&world).unwrap();
         assert!(!match_status.respawn_now);
@@ -557,38 +683,74 @@ mod tests {
     fn a_death_fails_and_restarts_the_same_step_in_another_life() {
         let (mut world, human) = setup();
         let human = pawn(&world, human);
-        run(&mut world, 1 + COUNTDOWN_TICKS);
+        run(&mut world, 1);
+        go(&mut world);
         world.get_mut::<Life>(human).unwrap().alive = false;
         run(&mut world, 1);
         assert_eq!(status(&world).phase, Phase::Failed);
-        assert_eq!(status(&world).fail, Some(Fail::Death));
-        run(&mut world, RESULT_TICKS + COUNTDOWN_TICKS);
+        assert_eq!(status(&world).fail, Some(Fail::Crash));
+        run(&mut world, RESULT_TICKS);
         let now = status(&world);
-        assert_eq!((now.phase, now.attempt, now.step), (Phase::Playing, 2, 0));
-        assert_eq!(now.fail, None);
+        assert_eq!((now.phase, now.attempt, now.step), (Phase::Message, 2, 0));
+        assert_eq!(now.fail, Some(Fail::Crash), "the message says why");
         assert_eq!(world.get::<Life>(human).unwrap().generation.unwrap().0, 9);
+        go(&mut world);
+        run(&mut world, 1);
+        assert_eq!(status(&world).fail, None);
     }
 
     #[test]
-    fn reaching_the_area_passes_and_idling_times_out() {
+    fn reaching_every_area_passes_and_idling_times_out() {
         let (mut world, human) = setup();
         let human = pawn(&world, human);
-        run(&mut world, 1 + COUNTDOWN_TICKS);
-        world
-            .entity_mut(human)
-            .insert(Pose::new(Vec2::new(450.0, 300.0).as_dvec2(), Vec2::X));
         run(&mut world, 1);
+        go(&mut world);
+        while let Some(area) = world.resource::<Tutorial>().judge.area() {
+            assert_ne!(status(&world).phase, Phase::Passed);
+            let center = rect(area).center().as_dvec2();
+            world.entity_mut(human).insert(Pose::new(center, Vec2::X));
+            run(&mut world, 1);
+        }
         assert_eq!(status(&world).phase, Phase::Passed);
         assert!(!world.get::<Life>(human).unwrap().alive, "retired");
         run(&mut world, RESULT_TICKS);
         assert_eq!(status(&world).phase, Phase::Done);
 
         let (mut world, _) = setup();
-        run(
-            &mut world,
-            1 + COUNTDOWN_TICKS + load(scene::step::BUILTIN).unwrap()[0].timeout,
-        );
+        run(&mut world, 1);
+        go(&mut world);
+        let timeout = world.resource::<Tutorial>().current().timeout;
+        run(&mut world, timeout);
         assert_eq!(status(&world).fail, Some(Fail::Timeout));
+    }
+
+    #[test]
+    fn a_step_with_a_freeze_is_ridden_guided_then_solo() {
+        let steps = load(scene::step::BUILTIN).unwrap();
+        let step = steps.iter().find(|s| s.pause.is_some()).unwrap().clone();
+        let pause = step.pause.clone().unwrap();
+        let crash = || Err(Fail::Crash);
+        let mut tutorial = Tutorial::new(vec![step]);
+        // Guided fails never change the ride.
+        for _ in 0..2 * SOLO_TRIES {
+            tutorial.settle(crash());
+            assert!(!tutorial.solo);
+        }
+        tutorial.settle(Ok(()));
+        assert!(tutorial.advance(), "the solo ride comes next");
+        tutorial.fail = None;
+        tutorial.enter(Phase::Message);
+        assert_eq!(tutorial.view().message, pause.solo);
+        for _ in 1..SOLO_TRIES {
+            tutorial.settle(crash());
+            assert!(tutorial.solo);
+        }
+        tutorial.settle(crash());
+        assert!(!tutorial.solo, "help comes back");
+        tutorial.settle(Ok(()));
+        assert!(tutorial.advance());
+        tutorial.settle(Ok(()));
+        assert!(!tutorial.advance(), "no step left");
     }
 
     #[test]
@@ -604,8 +766,8 @@ mod tests {
         schedule.add_systems(
             (
                 crate::script::script_input,
-                crate::bot::bot_brain_input,
-                shared::simulate_riders,
+                crate::bot::bot_brain_input.run_if(riding),
+                shared::simulate_riders.run_if(riding),
                 copy_deaths,
                 // `drain_deaths` empties the log at the end of the tick.
                 |mut log: ResMut<DeathLog>| log.0.clear(),
@@ -629,9 +791,8 @@ mod tests {
         world.init_resource::<crate::bot::BotDebugConfig>();
         world.init_resource::<crate::bot::BotTickCost>();
         let mut schedule = tick_schedule();
-        while world.resource::<Tutorial>().phase != Phase::Playing {
-            schedule.run(&mut world);
-        }
+        schedule.run(&mut world);
+        go(&mut world);
         (world, schedule, human)
     }
 
@@ -672,7 +833,7 @@ mod tests {
         let mut tutorial = world.resource_mut::<Tutorial>();
         assert_eq!(tutorial.attempt, 1);
         tutorial.steps.truncate(2);
-        while status(&world).phase == Phase::Playing {
+        while world.resource::<Tutorial>().phase == Phase::Playing {
             schedule.run(&mut world);
         }
         assert_eq!(
@@ -689,7 +850,7 @@ mod tests {
         assert_eq!(alive, 0, "nobody rides while the result shows");
 
         let (mut world, mut schedule, _) = placed(2);
-        while status(&world).phase == Phase::Playing {
+        while world.resource::<Tutorial>().phase == Phase::Playing {
             schedule.run(&mut world);
         }
         assert_eq!(status(&world).fail, Some(Fail::RiderDead("victim".into())));
@@ -737,7 +898,7 @@ mod tests {
             Some(LifeGeneration(7)),
         );
         // Long enough for the director to publish its status and place the scene.
-        for _ in 0..(COUNTDOWN_TICKS + 5) {
+        for _ in 0..5 {
             app.world_mut().run_schedule(FixedUpdate);
         }
         assert!(app.world().contains_resource::<TutorialStatus>());

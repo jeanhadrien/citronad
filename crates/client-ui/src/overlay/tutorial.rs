@@ -1,11 +1,16 @@
 //! The tutorial, started from the menu: a local game (`local`), on desktop and
 //! in the browser. The `game` crate runs it in this world, so there is no
 //! server to start or poll; this module starts it, shows its status (the
-//! `TutorialStatus` resource: prompt, clock, result) and the goal area, and
-//! hides the round bar and death panel while it runs. Leaving is
-//! `local::stop`.
+//! `TutorialStatus` resource: message, objective, result), the turn keys and
+//! the goal area, and hides the round bar and death panel while it runs.
+//! Leaving is `local::stop`.
+//!
+//! The player never has to read and ride at once: a message is a card over the
+//! frozen scene, a ride shows one short objective line.
 
 use bevy::prelude::*;
+use bevy_flair::prelude::ClassList;
+use client_core::settings::{InputCode, KeyAction, KeyBindings};
 use game::tutorial::{Phase, TutorialStatus};
 
 pub use client_core::play::TutorialView;
@@ -70,117 +75,281 @@ fn steps() -> Result<Vec<game::tutorial::Step>, String> {
 pub fn add_tutorial(app: &mut App) {
     app.init_resource::<TutorialState>();
     app.init_resource::<TutorialGoal>();
-    app.add_systems(Update, (sync_goal, draw_panel));
+    app.add_systems(Update, (sync_goal, (draw, light_caps).chain()));
 }
 
 /// Publish the active goal rectangle for `render` to outline.
 fn sync_goal(status: Option<Res<TutorialStatus>>, mut goal: ResMut<TutorialGoal>) {
     let next = status
-        .filter(|s| matches!(s.phase, Phase::Countdown | Phase::Playing))
+        .filter(|s| matches!(s.phase, Phase::Message | Phase::Playing | Phase::Paused))
         .and_then(|s| s.goal_area);
     if goal.0 != next {
         goal.0 = next;
     }
 }
 
-mod panel {
-    use game::tutorial::{Phase, TutorialStatus};
+/// Seconds left from which the objective line counts them.
+const LAST_SECS: u32 = 10;
 
-    /// Title and detail line of the panel for a status.
-    pub fn lines(status: &TutorialStatus) -> (String, String) {
-        let secs = status.ticks_left.div_ceil(shared::TICK_HZ as u32);
-        let step = format!("STEP {} / {}", status.step + 1, status.steps);
-        match status.phase {
-            Phase::Waiting => ("TUTORIAL".into(), "Get ready...".into()),
-            Phase::Countdown => (step, format!("{}   Go in {secs}", status.prompt)),
-            Phase::Playing => (step, format!("{}   {secs}s", status.prompt)),
-            Phase::Passed => (step, "Well done!".into()),
-            Phase::Failed => (
-                step,
-                format!(
-                    "{} Try again.",
-                    status
-                        .fail
-                        .as_ref()
-                        .map_or("Failed.".into(), |fail| fail.label())
-                ),
-            ),
-            Phase::Done => (
-                "TUTORIAL COMPLETE".into(),
-                "Open the menu (Escape) to leave.".into(),
-            ),
+/// Everything the overlay shows, rebuilt when it changes.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Shown {
+    card: Option<Card>,
+    /// The objective while riding, or the result of a ride.
+    line: Option<String>,
+    /// The left and right turn keys.
+    keys: Option<[Vec<(KeyCode, String)>; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Card {
+    title: String,
+    /// Why the last ride failed.
+    fail: Option<String>,
+    text: String,
+    /// What to press, if the text does not say it.
+    go_on: Option<&'static str>,
+}
+
+fn shown(status: &TutorialStatus, bindings: &KeyBindings) -> Shown {
+    let title = format!("STEP {} / {}", status.step + 1, status.steps);
+    let message = name_keys(&status.message, bindings);
+    let mut shown = Shown::default();
+    match status.phase {
+        Phase::Waiting => {}
+        Phase::Message => {
+            shown.card = Some(Card {
+                title,
+                fail: status.fail.as_ref().map(|fail| fail.label()),
+                text: message,
+                go_on: Some("Press SPACE to continue"),
+            });
+        }
+        Phase::Paused => {
+            shown.card = Some(Card {
+                title,
+                fail: None,
+                text: message,
+                go_on: None,
+            });
+        }
+        Phase::Playing => {
+            let objective = name_keys(&status.objective, bindings);
+            let secs = status.ticks_left.div_ceil(shared::TICK_HZ as u32);
+            shown.line = Some(if secs <= LAST_SECS {
+                format!("{objective}   {secs}s")
+            } else {
+                objective
+            });
+        }
+        Phase::Passed => shown.line = Some("Well done!".into()),
+        Phase::Failed => shown.line = status.fail.as_ref().map(|fail| fail.label()),
+        Phase::Done => {
+            shown.card = Some(Card {
+                title: "TUTORIAL COMPLETE".into(),
+                fail: None,
+                text: "You know all the moves. Open the menu (Escape) to leave.".into(),
+                go_on: None,
+            });
         }
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use game::tutorial::Fail;
-
-        #[test]
-        fn the_panel_says_what_the_director_said() {
-            let status = TutorialStatus {
-                step: 0,
-                steps: 2,
-                phase: Phase::Playing,
-                ticks_left: 121,
-                prompt: "Reach it.".into(),
-                ..TutorialStatus::default()
-            };
-            assert_eq!(
-                lines(&status),
-                ("STEP 1 / 2".into(), "Reach it.   2s".into())
-            );
-            let failed = TutorialStatus {
-                phase: Phase::Failed,
-                fail: Some(Fail::Timeout),
-                ..status
-            };
-            assert!(lines(&failed).1.starts_with("Out of time."));
-        }
+    if status.show_keys && matches!(status.phase, Phase::Message | Phase::Playing) {
+        shown.keys = Some([KeyAction::Left, KeyAction::Right].map(|a| caps(a, bindings)));
     }
+    shown
+}
+
+/// The keyboard keys of an action and what they print, arrows last.
+fn caps(action: KeyAction, bindings: &KeyBindings) -> Vec<(KeyCode, String)> {
+    let mut caps: Vec<_> = bindings
+        .keys(action)
+        .iter()
+        .filter_map(|b| match b.code {
+            InputCode::Key(code) => Some((code, b.label.clone())),
+            InputCode::Mouse { .. } => None,
+        })
+        .collect();
+    caps.sort_by_key(|(code, _)| is_arrow(*code));
+    caps
+}
+
+fn is_arrow(code: KeyCode) -> bool {
+    use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+    matches!(code, ArrowLeft | ArrowRight | ArrowUp | ArrowDown)
+}
+
+/// Put the player's keys in a step's text: `Q/S/D`, or the arrow if that is
+/// all there is.
+fn name_keys(text: &str, bindings: &KeyBindings) -> String {
+    let mut text = text.to_owned();
+    for (name, action) in [
+        ("{left}", KeyAction::Left),
+        ("{right}", KeyAction::Right),
+        ("{brake}", KeyAction::Brake),
+    ] {
+        let mut keys = caps(action, bindings);
+        if keys.iter().any(|(code, _)| !is_arrow(*code)) {
+            keys.retain(|(code, _)| !is_arrow(*code));
+        }
+        let labels: Vec<_> = keys.into_iter().map(|(_, label)| label).collect();
+        text = text.replace(name, &labels.join("/"));
+    }
+    text
 }
 
 #[derive(Component)]
 struct TutorialRoot;
 
-/// The tutorial card at the top-right of the screen, hidden under the menu.
-fn draw_panel(
+/// A key drawn on screen, lit while held.
+#[derive(Component)]
+struct Cap(KeyCode);
+
+/// Spawn what the tutorial shows, hidden under the menu.
+fn draw(
     mut commands: Commands,
     status: Option<Res<TutorialStatus>>,
     menu: Res<MenuState>,
+    bindings: Res<KeyBindings>,
     layers: Query<Entity, With<crate::shell::OverlayLayer>>,
     existing: Query<Entity, With<TutorialRoot>>,
-    mut last: Local<Option<(String, String)>>,
+    mut last: Local<Shown>,
 ) {
     let Ok(layer) = layers.single() else {
         return;
     };
-    let next = status.filter(|_| !menu.open).map(|s| panel::lines(&s));
+    let next = status
+        .filter(|_| !menu.open)
+        .map(|status| shown(&status, &bindings))
+        .unwrap_or_default();
     if *last == next {
         return;
     }
-    *last = next.clone();
-
     for e in &existing {
         commands.entity(e).despawn();
     }
-    let Some((title, detail)) = next else {
-        return;
-    };
     commands.entity(layer).with_children(|root| {
-        root.spawn((
-            TutorialRoot,
-            Node::default(),
-            bevy_flair::prelude::ClassList::new("tutorial-card"),
-            Pickable::IGNORE,
-        ))
-        .with_children(|card| {
-            card.spawn((
-                Text::new(title),
-                bevy_flair::prelude::ClassList::new("text-accent bold"),
-            ));
-            card.spawn(Text::new(detail));
-        });
+        let mut place = |class: &str, fill: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+            root.spawn((
+                TutorialRoot,
+                Node::default(),
+                ClassList::new(class),
+                Pickable::IGNORE,
+            ))
+            .with_children(|node| fill(node));
+        };
+        if let Some(line) = &next.line {
+            place("tutorial-top", &mut |top| {
+                top.spawn((Text::new(line), ClassList::new("tutorial-line bold")));
+            });
+        }
+        if let Some(card) = &next.card {
+            place("tutorial-center", &mut |center| {
+                center
+                    .spawn((Node::default(), ClassList::new("tutorial-card")))
+                    .with_children(|node| spawn_card(node, card));
+            });
+        }
+        if let Some([left, right]) = &next.keys {
+            for (side, label, keys) in [
+                ("tutorial-keys tutorial-keys-left", "Left", left),
+                ("tutorial-keys tutorial-keys-right", "Right", right),
+            ] {
+                place(side, &mut |node| spawn_keys(node, label, keys));
+            }
+        }
     });
+    *last = next;
+}
+
+fn spawn_card(node: &mut ChildSpawnerCommands, card: &Card) {
+    node.spawn((Text::new(&card.title), ClassList::new("text-accent bold")));
+    if let Some(fail) = &card.fail {
+        node.spawn((Text::new(fail), ClassList::new("text-warn bold")));
+    }
+    node.spawn((Text::new(&card.text), ClassList::new("tutorial-text")));
+    if let Some(go_on) = card.go_on {
+        node.spawn((Text::new(go_on), ClassList::new("muted bold")));
+    }
+}
+
+fn spawn_keys(node: &mut ChildSpawnerCommands, label: &str, keys: &[(KeyCode, String)]) {
+    node.spawn((Text::new(label), ClassList::new("tutorial-text bold")));
+    node.spawn((Node::default(), ClassList::new("key-row")))
+        .with_children(|row| {
+            for (i, (code, label)) in keys.iter().enumerate() {
+                if i > 0 && is_arrow(*code) {
+                    row.spawn((Text::new("or"), ClassList::new("muted")));
+                }
+                row.spawn((Cap(*code), Node::default(), ClassList::new("key-cap")))
+                    .with_children(|cap| {
+                        cap.spawn(Text::new(label));
+                    });
+            }
+        });
+}
+
+fn light_caps(keys: Res<ButtonInput<KeyCode>>, mut caps: Query<(&Cap, &mut ClassList)>) {
+    const LIT: &str = "key-lit";
+    for (cap, mut classes) in &mut caps {
+        let lit = keys.pressed(cap.0);
+        if lit != classes.contains(LIT) {
+            if lit {
+                classes.add(LIT);
+            } else {
+                classes.remove(LIT);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game::tutorial::Fail;
+
+    #[test]
+    fn a_ride_shows_only_its_objective_and_a_message_waits_on_a_card() {
+        let bindings = KeyBindings::default();
+        let playing = TutorialStatus {
+            steps: 2,
+            phase: Phase::Playing,
+            ticks_left: 60 * shared::TICK_HZ as u32,
+            message: "Read me.".into(),
+            objective: "Reach it".into(),
+            show_keys: true,
+            ..TutorialStatus::default()
+        };
+        let ride = shown(&playing, &bindings);
+        assert_eq!(ride.line.as_deref(), Some("Reach it"));
+        assert!(ride.card.is_none() && ride.keys.is_some());
+        let late = TutorialStatus {
+            ticks_left: shared::TICK_HZ as u32 + 1,
+            ..playing.clone()
+        };
+        assert_eq!(
+            shown(&late, &bindings).line.as_deref(),
+            Some("Reach it   2s")
+        );
+        let again = TutorialStatus {
+            phase: Phase::Message,
+            fail: Some(Fail::Timeout),
+            ..playing
+        };
+        let read = shown(&again, &bindings);
+        assert!(read.line.is_none());
+        let card = read.card.unwrap();
+        assert_eq!(card.text, "Read me.");
+        assert_eq!(card.fail.as_deref(), Some("Out of time."));
+    }
+
+    #[test]
+    fn texts_name_the_keys_the_player_has() {
+        let mut bindings = KeyBindings::default();
+        bindings.rename(KeyCode::KeyA, "Q");
+        assert_eq!(name_keys("Turn {left}!", &bindings), "Turn Q/S/D!");
+        for _ in 0..3 {
+            bindings.remove_key(KeyAction::Left, 0).unwrap();
+        }
+        assert_eq!(name_keys("{left} {brake}", &bindings), "← Space");
+    }
 }

@@ -16,8 +16,8 @@ use bevy_egui::{
 };
 use citronad_client::{
     account, add_input_and_prediction, add_network, audio, browser, chat, config, connection,
-    input, lobby_replays, local_scan, menu, render, settings, sim, stats, telemetry, tutorial, ui,
-    ui_core,
+    input, layout, lobby_replays, local_scan, menu, render, settings, sim, stats, telemetry,
+    tutorial, ui, ui_core,
 };
 
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
@@ -110,6 +110,10 @@ fn main() {
     app.insert_resource(account::Accounts(saved.accounts.clone()));
     app.insert_resource(preferences);
     app.add_systems(Last, config::persist_preferences);
+    app.add_systems(
+        PreUpdate,
+        layout::name_keys.run_if(resource_changed::<settings::KeyBindings>),
+    );
 
     // Opt-in dev helpers: simulated network conditions and auto-join.
     if let Some(net_sim) = sim::NetSim::from_env() {

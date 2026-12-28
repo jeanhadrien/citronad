@@ -1,5 +1,5 @@
 //! Play a tutorial step in the lab: the player rides `script`, the step's
-//! `scene::step::Judge` decides, as on the hosted server. Checks that a step
+//! `scene::step::Judge` decides, as in the game. Checks that a step
 //! is solvable (its `solution` passes) and not trivial (idling does not).
 
 use std::collections::BTreeMap;
@@ -21,7 +21,6 @@ pub fn play(step: &Step, script: &BTreeMap<u32, Action>) -> Result<(), Fail> {
         let state = RiderState {
             alive: player.alive,
             position: player.position,
-            speed: player.speed,
             colliding: player.colliding,
             rubber: player.rubber,
         };
@@ -49,7 +48,7 @@ pub fn scenario(step: &Step, script: &BTreeMap<u32, Action>) -> Scenario {
     Scenario {
         until: step.timeout,
         arena: None,
-        physics: None,
+        physics: Some(step.physics),
         seed: scene::step::SEED,
         rules: None,
         tier: None,

@@ -196,7 +196,9 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     assert_eq!(entities_with::<LocalRider>(&mut app), 1);
     assert_eq!(entities_with::<Arena>(&mut app), 1);
 
-    let mut passed = vec![false; steps.len()];
+    let mut passed = vec![0; steps.len()];
+    // The turn that ended a freeze stands for the solution's.
+    let mut escaped = false;
     let mut guard = 0u32;
     while status(&app).phase != Phase::Done {
         guard += 1;
@@ -206,13 +208,25 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
             status(&app)
         );
         let now = status(&app);
-        if now.phase == Phase::Playing {
+        match now.phase {
+            Phase::Message if now.ticks_left == 0 => {
+                escaped = false;
+                press(&mut app, KeyCode::Space);
+            }
+            Phase::Paused if now.ticks_left == 0 => {
+                escaped = true;
+                press(&mut app, KeyCode::ArrowLeft);
+            }
+            _ => {}
+        }
+        if now.phase == Phase::Playing && !escaped {
             // Placement tick `d` is the next one: press what the step's
             // solution turns at it (the press leaves the queue this tick).
             let at = app.world().resource::<DriveTick>().0;
             match steps[now.step].solution.get(&at) {
                 Some(Action::Left) => press(&mut app, KeyCode::ArrowLeft),
                 Some(Action::Right) => press(&mut app, KeyCode::ArrowRight),
+                Some(Action::Brake) => press(&mut app, KeyCode::Space),
                 _ => {}
             }
         }
@@ -226,10 +240,14 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
             after.fail
         );
         if after.phase == Phase::Passed {
-            passed[after.step] = true;
+            passed[after.step] += u32::from(now.phase != Phase::Passed);
         }
     }
-    assert!(passed.iter().all(|p| *p), "every step passed: {passed:?}");
+    let rides: Vec<u32> = steps
+        .iter()
+        .map(|step| 1 + u32::from(step.pause.is_some()))
+        .collect();
+    assert_eq!(passed, rides, "one ride a step, two with a freeze");
 
     // Leaving: nothing of the game remains and the client predicts again.
     local::stop(app.world_mut());
@@ -247,10 +265,10 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     // The game runs again from clean: a second start plays the first step.
     local::start_tutorial(app.world_mut(), steps).unwrap();
     app.update();
-    for _ in 0..(game::tutorial::COUNTDOWN_TICKS + 10) {
+    for _ in 0..(game::tutorial::READ_TICKS + 10) {
         tick(&mut app);
     }
-    assert_eq!(status(&app).phase, Phase::Playing);
+    assert_eq!(status(&app).phase, Phase::Message);
     assert!(
         app.world_mut()
             .query_filtered::<&Life, With<LocalRider>>()

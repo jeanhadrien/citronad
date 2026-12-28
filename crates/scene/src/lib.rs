@@ -12,7 +12,7 @@
 //! speed = 1.0                      # optional starting cruise speed
 //! rubber = 120                     # optional starting rubber
 //! trail = [[-1000, -300]]          # optional corners laid already, oldest first
-//! script = ["40 left", "100 right"] # "<time> left|right|respawn", 0 = placement
+//! script = ["40 left", "100 right"] # "<time> left|right|brake|release|respawn", 0 = placement
 //!
 //! [[rider]]
 //! name = "trapper"
@@ -106,6 +106,9 @@ pub struct Rider {
 pub enum Action {
     Left,
     Right,
+    /// Hold the brake from here on, until `Release`.
+    Brake,
+    Release,
     Respawn,
 }
 
@@ -223,8 +226,8 @@ impl Scene {
     /// What a hosted scene must hold on top of `from_table`: the caps, walls
     /// and starts inside an arena of `size`, trails the game could have laid
     /// (cardinal legs, within `params.trail_max_length`), sane speed and
-    /// rubber (against `params`, the room's physics), and scripts that only
-    /// turn. It checks authored scene files, never tuned values.
+    /// rubber (against `params`, the room's physics), and scripts that never
+    /// respawn. It checks authored scene files, never tuned values.
     pub fn check_limits(&self, size: ArenaSize, params: &SimParams) -> Result<(), String> {
         let half = Vec2::new(size.width, size.height) * 0.5;
         let inside = |p: Vec2| p.is_finite() && p.abs().cmplt(half).all();
@@ -365,6 +368,8 @@ pub fn parse_script(
         let action = match action.to_ascii_lowercase().as_str() {
             "l" | "left" => Action::Left,
             "r" | "right" => Action::Right,
+            "brake" => Action::Brake,
+            "release" => Action::Release,
             "respawn" => Action::Respawn,
             other => return Err(format!("{name}: unknown action {other:?}")),
         };
@@ -387,6 +392,7 @@ pub fn parse_script(
                 }
                 last_turn = Some(tick);
             }
+            Action::Brake | Action::Release => {}
         }
     }
     Ok(script)

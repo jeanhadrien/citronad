@@ -30,6 +30,7 @@ pub mod config;
 pub mod cursor;
 #[cfg(not(target_family = "wasm"))]
 pub mod display;
+pub mod layout;
 // Scheduling priority: desktop only (a browser tab has none to set).
 #[cfg(not(target_family = "wasm"))]
 pub mod priority;

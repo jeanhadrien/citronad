@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use citronad_lab::tutorial::{play, scenario};
 use citronad_lab::{EventKind, Lab};
-use scene::step::{BUILTIN, Fail, parse};
+use scene::Action;
+use scene::step::{BUILTIN, Fail, PLAYER, RiderState, parse};
 
 const RIDERS: &str = include_str!("../../scene/fixtures/riders.toml");
 
@@ -19,6 +20,41 @@ fn every_shipped_step_passes_with_its_solution_and_not_idle() {
         assert!(play(step, &BTreeMap::new()).is_err(), "step {n}: idling");
         for (k, script) in step.must_fail.iter().enumerate() {
             assert!(play(step, script).is_err(), "step {n}: near miss {}", k + 1);
+        }
+    }
+}
+
+/// The solo ride (the solution) has to turn after the freeze would come, or the
+/// guided ride could pass without it; and whichever way the player leaves the
+/// freeze, the ride passes.
+#[test]
+fn a_freeze_comes_before_the_solution_and_either_turn_passes() {
+    for (i, step) in parse(BUILTIN).unwrap().iter().enumerate() {
+        let n = i + 1;
+        let Some(pause) = &step.pause else {
+            continue;
+        };
+        let mut lab = Lab::new(&scenario(step, &BTreeMap::new()));
+        let frozen = (1..step.timeout).find(|_| {
+            lab.step();
+            let player = lab.rider(PLAYER).unwrap();
+            let state = RiderState {
+                alive: player.alive,
+                position: player.position,
+                colliding: player.colliding,
+                rubber: player.rubber,
+            };
+            pause.due(&state, &step.physics)
+        });
+        let frozen = frozen.unwrap_or_else(|| panic!("step {n}: it never freezes"));
+        let turn = *step.solution.keys().next().unwrap();
+        assert!(
+            frozen < turn,
+            "step {n}: freezes at {frozen}, turns at {turn}"
+        );
+        for action in [Action::Left, Action::Right] {
+            let out = BTreeMap::from([(frozen, action)]);
+            assert_eq!(play(step, &out), Ok(()), "step {n}: {action:?}");
         }
     }
 }
