@@ -291,7 +291,7 @@ fn spawn_online_host(
     ctx: &Ctx,
     fonts: &UiFonts,
 ) {
-    let state = (&*ctx.name, &*ctx.host_store, ui);
+    let state = (ctx, ui);
     spawn_box(parent, "card card-accent-top", |card| {
         spawn_box(card, "card-header", |hdr| {
             spawn_box(hdr, "card-title", |t| {
@@ -382,7 +382,7 @@ fn spawn_config_editor(
 ) {
     let store = &*ctx.host_store;
     let running = matches!(host_view, HostView::Running { .. } | HostView::Starting);
-    let state = (&*ctx.name, store, ui);
+    let state = (ctx, ui);
     spawn_box(parent, "card card-live-top host-editor", |card| {
         spawn_card_header(
             card,

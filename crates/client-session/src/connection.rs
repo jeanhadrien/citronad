@@ -63,7 +63,8 @@ const MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION: u16 = 0;
 const MAXIMUM_PREDICTED_TICKS: u16 = 10;
 /// Deepest rollback the client runs (~833 ms at 120 Hz; Lightyear's own
 /// default of 20 aborts the corrections of late turns on a high-RTT link).
-const MAX_ROLLBACK_TICKS: u16 = 100;
+/// Also the most any of the input delay figures can be.
+pub const MAX_ROLLBACK_TICKS: u16 = 100;
 
 /// The client's session timings, as a resource so the workbench can edit them.
 /// Read where each is used, so a change applies at its next use.

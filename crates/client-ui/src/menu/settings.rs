@@ -1,6 +1,6 @@
 //! SETTINGS screen: single split card with a left navigation rail (General,
 //! Controls with collapsible section links, Graphics on desktop, Audio,
-//! Telemetry) and a scrollable right panel + Reset.
+//! Client, Telemetry) and a scrollable right panel + Reset.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -14,9 +14,11 @@ use client_core::settings::{
 use client_core::theme::{Theme, ThemeId};
 use client_core::ui::InterfaceScale;
 use client_lobby::telemetry::TelemetryChoice;
+use client_session::connection::SessionParams;
 
 use super::action_btn;
 use super::actions::{monitor_choice, monitor_choices};
+use super::fields::{TextField, TickField, spawn_text_field};
 use super::state::{
     Ctx, MenuButtonAction, MenuSlider, MenuUiState, Scroll, SettingsTab, SliderTarget, UiAction,
 };
@@ -63,6 +65,7 @@ pub(super) struct ResetTargets<'w> {
     rebind: Option<ResMut<'w, RebindState>>,
     display: Option<ResMut<'w, DisplaySettings>>,
     audio: Option<ResMut<'w, AudioSettings>>,
+    session: Option<ResMut<'w, SessionParams>>,
     telemetry: Option<ResMut<'w, TelemetryChoice>>,
 }
 
@@ -130,6 +133,14 @@ pub(super) fn resolve_reset(
                     *audio = AudioSettings::default();
                 }
             }
+            SettingsTab::Client => {
+                if let Some(session) = targets.session.as_deref_mut() {
+                    let default = SessionParams::default();
+                    for field in TickField::ALL {
+                        *field.of_mut(session) = field.of(&default);
+                    }
+                }
+            }
             SettingsTab::Telemetry => {
                 if let Some(telemetry) = targets.telemetry.as_deref_mut() {
                     *telemetry = TelemetryChoice::default();
@@ -173,6 +184,7 @@ pub(super) fn spawn_settings_tab(
                         SettingsTab::Controls => spawn_controls_tab(body, ui, ctx, fonts),
                         SettingsTab::Graphics => spawn_graphics_tab(body, ctx, fonts),
                         SettingsTab::Audio => spawn_audio_tab(body, ui, ctx),
+                        SettingsTab::Client => spawn_client_tab(body, ui, ctx),
                         SettingsTab::Telemetry => spawn_telemetry_tab(body, ctx, fonts),
                     },
                 );
@@ -208,6 +220,7 @@ fn tab_title(tab: SettingsTab) -> &'static str {
         SettingsTab::Controls => "Controls",
         SettingsTab::Graphics => "Graphics",
         SettingsTab::Audio => "Audio",
+        SettingsTab::Client => "Client",
         SettingsTab::Telemetry => "Telemetry",
     }
 }
@@ -264,6 +277,7 @@ fn tab_icon(tab: SettingsTab) -> Icon {
         SettingsTab::Controls => Icon::Keyboard,
         SettingsTab::Graphics => Icon::Eye,
         SettingsTab::Audio => Icon::VolumeOn,
+        SettingsTab::Client => Icon::Server,
         SettingsTab::Telemetry => Icon::Radio,
     }
 }
@@ -674,6 +688,22 @@ fn spawn_audio_tab(body: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx)
     }
 }
 
+fn spawn_client_tab(body: &mut ChildSpawnerCommands, ui: &MenuUiState, ctx: &Ctx) {
+    for field in TickField::ALL {
+        spawn_box(body, "row-item", |row| {
+            row.spawn(Text::new(field.label()));
+            spawn_text_field(
+                row,
+                TextField::Ticks(field),
+                "text-input ticks-input",
+                false,
+                (ctx, ui),
+                &ctx.theme,
+            );
+        });
+    }
+}
+
 fn spawn_telemetry_tab(body: &mut ChildSpawnerCommands, ctx: &Ctx, fonts: &UiFonts) {
     let locked = ctx.telemetry_export.off_reason();
     let state = match locked {
@@ -723,6 +753,7 @@ mod tests {
                 SettingsTab::General,
                 SettingsTab::Controls,
                 SettingsTab::Audio,
+                SettingsTab::Client,
                 SettingsTab::Telemetry,
             ]
         } else {
@@ -731,6 +762,7 @@ mod tests {
                 SettingsTab::Controls,
                 SettingsTab::Graphics,
                 SettingsTab::Audio,
+                SettingsTab::Client,
                 SettingsTab::Telemetry,
             ]
         };
@@ -769,6 +801,36 @@ mod tests {
 
         // When content fits without scrolling, do not force the last section.
         assert_eq!(active_controls_section(at_top, 0.0, 0.0), KeyGroup::Riding);
+    }
+
+    #[test]
+    fn client_reset_leaves_the_other_session_params_alone() {
+        let mut edited = SessionParams {
+            connect_timeout_secs: SessionParams::default().connect_timeout_secs + 1.0,
+            ..default()
+        };
+        let kept = edited.clone();
+        for field in TickField::ALL {
+            *field.of_mut(&mut edited) += 1;
+        }
+        let mut app = App::new();
+        app.add_message::<AlertResolved>()
+            .insert_resource(MenuUiState {
+                settings_tab: SettingsTab::Client,
+                ..default()
+            })
+            .insert_resource(edited)
+            .add_systems(Update, resolve_reset);
+        app.world_mut().write_message(AlertResolved {
+            tag: Some(RESET_ALERT),
+            choice: Some(RESET_CHOICE),
+        });
+        app.update();
+        let expected = SessionParams {
+            connect_timeout_secs: kept.connect_timeout_secs,
+            ..default()
+        };
+        assert_eq!(*app.world().resource::<SessionParams>(), expected);
     }
 
     #[test]

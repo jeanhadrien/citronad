@@ -156,6 +156,7 @@ fn main() {
     app.insert_resource(saved.interface_scale());
     app.insert_resource(saved.overlay());
     app.insert_resource(saved.audio());
+    app.insert_resource(saved.session());
     let (look, look_rolled) = saved.look();
     if name_rolled || look_rolled {
         // First launch (or an unreadable part): keep the roll across launches.

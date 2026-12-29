@@ -22,7 +22,7 @@ use client_lobby::browser::{BrowserRow, BrowserState, ManagerConfig};
 use client_lobby::local_scan::LocalServers;
 use client_lobby::replays::ReplayDownloads;
 use client_lobby::telemetry::{TelemetryChoice, TelemetryExport};
-use client_session::connection::{ConnectionPhase, Endpoint, Session};
+use client_session::connection::{ConnectionPhase, Endpoint, Session, SessionParams};
 
 use super::fields::TextField;
 use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection};
@@ -76,6 +76,7 @@ pub(super) enum SettingsTab {
     /// Desktop only.
     Graphics,
     Audio,
+    Client,
     Telemetry,
 }
 
@@ -87,6 +88,7 @@ impl SettingsTab {
             Self::Controls,
             Self::Graphics,
             Self::Audio,
+            Self::Client,
             Self::Telemetry,
         ]
         .into_iter()
@@ -99,6 +101,7 @@ impl SettingsTab {
             Self::Controls => "CONTROLS",
             Self::Graphics => "GRAPHICS",
             Self::Audio => "AUDIO",
+            Self::Client => "CLIENT",
             Self::Telemetry => "TELEMETRY",
         }
     }
@@ -330,6 +333,7 @@ pub(super) struct Ctx<'w> {
     pub telemetry_export: Res<'w, TelemetryExport>,
     pub look: ResMut<'w, Look>,
     pub audio: ResMut<'w, AudioSettings>,
+    pub session_params: ResMut<'w, SessionParams>,
     pub browser: ResMut<'w, BrowserState>,
     pub config: Res<'w, ManagerConfig>,
     pub local_servers: Res<'w, LocalServers>,

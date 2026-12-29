@@ -1,6 +1,6 @@
 //! The menu's text fields: Bevy's `TextInput` (`EditableText`) bound to menu
 //! state (player name, host file name and TOML, online room name and
-//! password).
+//! password, the Client settings' tick counts).
 //!
 //! A field owns its text while the player types: [`pull_fields`] copies each
 //! edit into the state right after Bevy applies it, and the menu tree is not
@@ -27,10 +27,11 @@ use bevy_flair::prelude::ClassList;
 use client_core::play::MenuState;
 use client_core::settings::PlayerName;
 use client_core::theme::Theme;
+use client_session::connection::{MAX_ROLLBACK_TICKS, SessionParams};
 use shared::protocol::MAX_NAME_CHARS;
 
 use super::host_configs::HostConfigStore;
-use super::state::MenuUiState;
+use super::state::{Ctx, MenuUiState};
 
 /// Maximum characters of a saved host config's file name.
 const MAX_FILE_NAME_CHARS: usize = 32;
@@ -49,6 +50,47 @@ pub(super) enum TextField {
     HostToml,
     RoomName,
     RoomPassword,
+    Ticks(TickField),
+}
+
+/// A [`SessionParams`] tick count that Settings edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum TickField {
+    MinimumDelay,
+    DelayBeforePrediction,
+    Predicted,
+}
+
+impl TickField {
+    pub const ALL: [Self; 3] = [
+        Self::MinimumDelay,
+        Self::DelayBeforePrediction,
+        Self::Predicted,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MinimumDelay => "Minimum input delay (ticks)",
+            Self::DelayBeforePrediction => "Maximum input delay before prediction (ticks)",
+            Self::Predicted => "Maximum predicted ticks",
+        }
+    }
+
+    pub fn of(self, params: &SessionParams) -> u16 {
+        match self {
+            Self::MinimumDelay => params.minimum_input_delay_ticks,
+            Self::DelayBeforePrediction => params.maximum_input_delay_before_prediction,
+            Self::Predicted => params.maximum_predicted_ticks,
+        }
+    }
+
+    pub fn of_mut(self, params: &mut SessionParams) -> &mut u16 {
+        match self {
+            Self::MinimumDelay => &mut params.minimum_input_delay_ticks,
+            Self::DelayBeforePrediction => &mut params.maximum_input_delay_before_prediction,
+            Self::Predicted => &mut params.maximum_predicted_ticks,
+        }
+    }
 }
 
 impl TextField {
@@ -59,6 +101,7 @@ impl TextField {
             Self::HostToml => None,
             Self::RoomName => Some(MAX_ROOM_NAME_CHARS),
             Self::RoomPassword => Some(MAX_PASSWORD_CHARS),
+            Self::Ticks(_) => Some(MAX_ROLLBACK_TICKS.to_string().len()),
         }
     }
 
@@ -72,8 +115,10 @@ impl TextField {
         name: &'a PlayerName,
         host: &'a HostConfigStore,
         ui: &'a MenuUiState,
+        params: &SessionParams,
     ) -> Cow<'a, str> {
         match self {
+            Self::Ticks(field) => Cow::Owned(field.of(params).to_string()),
             Self::PlayerName => Cow::Borrowed(&name.0),
             Self::HostFileName => Cow::Borrowed(&host.save_name),
             Self::HostToml => Cow::Borrowed(&host.editor_text),
@@ -100,11 +145,12 @@ pub(super) fn spawn_text_field(
     field: TextField,
     class: &str,
     read_only: bool,
-    state: (&PlayerName, &HostConfigStore, &MenuUiState),
+    state: (&Ctx, &MenuUiState),
     theme: &Theme,
 ) {
-    let (name, host, ui) = state;
-    let mut text = EditableText::new(field.display(name, host, ui));
+    let (ctx, ui) = state;
+    let shown = field.display(&ctx.name, &ctx.host_store, ui, &ctx.session_params);
+    let mut text = EditableText::new(shown);
     text.max_characters = field.max_chars();
     text.allow_newlines = field.multiline();
     if field.multiline() {
@@ -131,6 +177,9 @@ pub(super) fn spawn_text_field(
         // Printable characters only (a hidden password also refuses the
         // mask glyph itself, so every `MASK` it holds is a hidden character).
         EditableTextFilter::new(move |c| {
+            if matches!(field, TextField::Ticks(_)) {
+                return c.is_ascii_digit();
+            }
             (field.multiline() && (c == '\n' || c == '\t'))
                 || !(c.is_control() || (masked && c == MASK))
         }),
@@ -198,6 +247,7 @@ pub(super) fn pull_fields(
     mut name: ResMut<PlayerName>,
     mut host: ResMut<HostConfigStore>,
     mut ui: ResMut<MenuUiState>,
+    mut params: ResMut<SessionParams>,
     mut font_cx: ResMut<FontCx>,
     mut layout_cx: ResMut<LayoutCx>,
     mut clipboard: ResMut<Clipboard>,
@@ -250,6 +300,16 @@ pub(super) fn pull_fields(
             TextField::RoomPassword if current != ui.online.password.as_str() => {
                 ui.online.password = current.to_string();
             }
+            TextField::Ticks(tick) => {
+                // An emptied field keeps the last value until a digit is typed.
+                let Ok(typed) = current.to_string().parse::<u16>() else {
+                    continue;
+                };
+                let typed = typed.min(MAX_ROLLBACK_TICKS);
+                if tick.of(&params) != typed {
+                    *tick.of_mut(&mut params) = typed;
+                }
+            }
             _ => {}
         }
     }
@@ -257,16 +317,25 @@ pub(super) fn pull_fields(
 
 /// Show state changed by code (not by typing in the field) in the fields.
 pub(super) fn push_fields(
-    mut fields: Query<(&TextField, &mut EditableText)>,
+    mut fields: Query<(Entity, &TextField, &mut EditableText)>,
     name: Res<PlayerName>,
     host: Res<HostConfigStore>,
     ui: Res<MenuUiState>,
+    params: Res<SessionParams>,
+    focus: Res<InputFocus>,
 ) {
-    for (&field, mut text) in &mut fields {
+    for (entity, &field, mut text) in &mut fields {
         if text.is_composing() || text.pending_paste.is_some() {
             continue;
         }
-        let want = field.display(&name, &host, &ui);
+        // A number being retyped may be empty for a moment.
+        if matches!(field, TextField::Ticks(_))
+            && focus.get() == Some(entity)
+            && text.value().to_string().is_empty()
+        {
+            continue;
+        }
+        let want = field.display(&name, &host, &ui, &params);
         if text.value() != &*want {
             text.editor.set_text(&want);
             text.pending_edits.clear();
@@ -307,6 +376,45 @@ fn unmask_edit(password: &str, shown: &str, cursor: usize) -> Option<(String, us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_tick_count_is_bounded_and_can_be_retyped() {
+        let mut app = App::new();
+        app.init_resource::<HostConfigStore>()
+            .init_resource::<MenuUiState>()
+            .init_resource::<SessionParams>()
+            .init_resource::<InputFocus>()
+            .init_resource::<FontCx>()
+            .init_resource::<LayoutCx>()
+            .init_resource::<Clipboard>()
+            .insert_resource(PlayerName("Neo".into()))
+            .add_systems(Update, (pull_fields, push_fields).chain());
+        let field = TextField::Ticks(TickField::Predicted);
+        let entity = app.world_mut().spawn((field, EditableText::new(""))).id();
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(entity, bevy::input_focus::FocusCause::Navigated);
+        let mut typed = |text: &str| {
+            let world = app.world_mut();
+            let mut field = world.get_mut::<EditableText>(entity).unwrap();
+            field.editor.set_text(text);
+            app.update();
+            let world = app.world();
+            (
+                world.resource::<SessionParams>().maximum_predicted_ticks,
+                world
+                    .get::<EditableText>(entity)
+                    .unwrap()
+                    .value()
+                    .to_string(),
+            )
+        };
+        assert_eq!(typed("7"), (7, "7".into()));
+        assert_eq!(typed(""), (7, "".into()));
+        let max = MAX_ROLLBACK_TICKS;
+        assert_eq!(typed("999"), (max, max.to_string()));
+        assert_eq!(typed("0"), (0, "0".into()));
+    }
 
     #[test]
     fn hidden_password_edits_map_back_to_the_password() {
