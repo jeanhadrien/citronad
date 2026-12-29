@@ -1,12 +1,12 @@
 -- Coroutines resumed once a tick. The host calls `step` after the hooks.
-local arena, input = ...
+local clock, input = ...
 
 local tasks = {}
 local current = nil
 local task = {}
 
 local function ticks(secs)
-	return math.max(1, math.round(secs * arena.hz()))
+	return math.max(1, math.round(secs * clock.hz()))
 end
 
 local function yield_tick()

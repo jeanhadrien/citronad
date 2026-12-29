@@ -142,14 +142,14 @@ local function attempt(n, step, solo, last)
 
 	local player = riders.player()
 	local objective = step.objective
-	local left = math.round(step.timeout * arena.hz())
+	local left = math.round(step.timeout * session.hz())
 	local reached = 1
 	local frozen = false
 	local rubber, since_contact
 	local shown_secs, shown_reached
 
 	local function show()
-		local secs = math.ceil(left / arena.hz())
+		local secs = math.ceil(left / session.hz())
 		secs = if secs <= LAST_SECS then secs else nil
 		if secs ~= shown_secs or reached ~= shown_reached then
 			shown_secs, shown_reached = secs, reached
@@ -196,7 +196,7 @@ local function attempt(n, step, solo, last)
 				elseif since_contact and not player:colliding() then
 					since_contact += 1
 				end
-				if since_contact and since_contact >= math.round(SURVIVE_SECS * arena.hz()) then
+				if since_contact and since_contact >= math.round(SURVIVE_SECS * session.hz()) then
 					return {}
 				end
 			else
@@ -250,7 +250,7 @@ local function run()
 		task.spawn(function()
 			outcome = attempt(n, step, solo, last)
 		end)
-		while outcome == nil and not events.no_humans() do
+		while outcome == nil and not session.no_humans() do
 			task.wait_tick()
 		end
 
@@ -259,7 +259,7 @@ local function run()
 			task.cancel_all()
 			hud.clear()
 			task.wait_until(function()
-				return not events.no_humans()
+				return not session.no_humans()
 			end)
 		elseif outcome.kind then
 			last = outcome
@@ -282,7 +282,7 @@ local function run()
 		message = "You know all the moves. Open the menu (Escape) to leave.",
 	})
 	audio.cue("done")
-	mode.end_experience()
+	session.finish()
 end
 
 return { run = run }

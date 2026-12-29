@@ -3290,6 +3290,7 @@ dependencies = [
  "bevy_ecs",
  "bevy_math",
  "citronad-game",
+ "citronad-scene",
  "citronad-shared",
  "mlua",
  "serde",

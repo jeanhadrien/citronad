@@ -50,21 +50,7 @@ impl ScriptRuntime {
         lua.set_app_data(slot.clone());
         bindings::register(&lua)?;
 
-        let globals = lua.globals();
-        let arena: Table = globals.get("arena")?;
-        let input: Table = globals.get("input")?;
-        let scheduler: Table = lua
-            .load(include_str!("prelude/task.luau"))
-            .set_name("=task")
-            .set_mode(ChunkMode::Text)
-            .call((arena, input))?;
-        globals.set("task", scheduler.get::<Table>("task")?)?;
-        let geom: Table = lua
-            .load(include_str!("prelude/geom.luau"))
-            .set_name("=geom")
-            .set_mode(ChunkMode::Text)
-            .call(())?;
-        globals.set("geom", geom)?;
+        let Scheduler { spawn, step } = load_preludes(&lua, "arena")?;
 
         lua.sandbox(true)?;
         lua.set_memory_limit(lua.used_memory() + MEMORY_HEADROOM)?;
@@ -75,8 +61,8 @@ impl ScriptRuntime {
             .set_mode(ChunkMode::Text)
             .into_function()?;
         Ok(Self {
-            spawn: scheduler.get::<Table>("task")?.get("spawn")?,
-            step: scheduler.get("step")?,
+            spawn,
+            step,
             lua,
             slot,
             chunk: Some(chunk),
@@ -104,36 +90,16 @@ impl ScriptRuntime {
         }
         let view = api.view();
         let spent = Arc::new(AtomicBool::new(false));
-        self.limit_cpu(spent.clone());
+        limit_cpu(&self.lua, spent.clone());
         let slot = self.slot.clone();
         let result = slot.lend(api, || self.run(&view.deaths));
         self.lua.remove_interrupt();
 
-        // A script may `pcall` the budget error away: the flag still tells.
-        let error = match result {
-            Err(e) if spent.load(Ordering::Relaxed) => format!("{}\n{e}", budget_message()),
-            Err(e) => e.to_string(),
-            Ok(()) if spent.load(Ordering::Relaxed) => budget_message(),
-            Ok(()) => return Ok(()),
+        let Some(error) = failure(result, &spent) else {
+            return Ok(());
         };
-        let error = clip(error);
         self.error = Some(error.clone());
         Err(error)
-    }
-
-    fn limit_cpu(&self, spent: Arc<AtomicBool>) {
-        let left = AtomicU32::new(TICK_BUDGET);
-        self.lua.set_interrupt(move |_| {
-            let paid = left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(1)
-            });
-            if paid.is_ok() {
-                Ok(VmState::Continue)
-            } else {
-                spent.store(true, Ordering::Relaxed);
-                Err(mlua::Error::runtime("script budget spent"))
-            }
-        });
     }
 
     fn run(&mut self, deaths: &[DeathView]) -> mlua::Result<()> {
@@ -197,6 +163,65 @@ impl ScriptRuntime {
     }
 }
 
+/// The task scheduler's host side.
+pub(crate) struct Scheduler {
+    pub spawn: Function,
+    pub step: Function,
+}
+
+/// Register `task` and `geom`, before the sandbox. `clock` names the global
+/// whose `hz()` tasks count seconds with; `input` must be registered.
+pub(crate) fn load_preludes(lua: &Lua, clock: &str) -> mlua::Result<Scheduler> {
+    let globals = lua.globals();
+    let clock: Table = globals.get(clock)?;
+    let input: Table = globals.get("input")?;
+    let scheduler: Table = lua
+        .load(include_str!("prelude/task.luau"))
+        .set_name("=task")
+        .set_mode(ChunkMode::Text)
+        .call((clock, input))?;
+    let task: Table = scheduler.get("task")?;
+    globals.set("task", &task)?;
+    let geom: Table = lua
+        .load(include_str!("prelude/geom.luau"))
+        .set_name("=geom")
+        .set_mode(ChunkMode::Text)
+        .call(())?;
+    globals.set("geom", geom)?;
+    Ok(Scheduler {
+        spawn: task.get("spawn")?,
+        step: scheduler.get("step")?,
+    })
+}
+
+/// Interrupt the VM after [`TICK_BUDGET`] checks; `spent` tells it happened.
+pub(crate) fn limit_cpu(lua: &Lua, spent: Arc<AtomicBool>) {
+    let left = AtomicU32::new(TICK_BUDGET);
+    lua.set_interrupt(move |_| {
+        let paid = left.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+            left.checked_sub(1)
+        });
+        if paid.is_ok() {
+            Ok(VmState::Continue)
+        } else {
+            spent.store(true, Ordering::Relaxed);
+            Err(mlua::Error::runtime("script budget spent"))
+        }
+    });
+}
+
+/// The error of a run under [`limit_cpu`], `None` when it was clean. A script
+/// may `pcall` the budget error away: the flag still tells.
+pub(crate) fn failure(result: mlua::Result<()>, spent: &AtomicBool) -> Option<String> {
+    let error = match result {
+        Err(e) if spent.load(Ordering::Relaxed) => format!("{}\n{e}", budget_message()),
+        Err(e) => e.to_string(),
+        Ok(()) if spent.load(Ordering::Relaxed) => budget_message(),
+        Ok(()) => return None,
+    };
+    Some(clip(error))
+}
+
 fn budget_message() -> String {
     format!(
         "script budget spent: over {TICK_BUDGET} loop turns and calls in one tick \
@@ -204,7 +229,7 @@ fn budget_message() -> String {
     )
 }
 
-fn clip(mut error: String) -> String {
+pub(crate) fn clip(mut error: String) -> String {
     if let Some((end, _)) = error.char_indices().nth(MAX_ERROR_CHARS) {
         error.truncate(end);
     }

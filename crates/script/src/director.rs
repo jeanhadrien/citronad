@@ -11,9 +11,9 @@ use crate::ScriptRuntime;
 use crate::experience::error_hud;
 
 /// Times in a row a failed script is rebuilt for a new round.
-const MAX_RECOVERIES: u32 = 3;
+pub(crate) const MAX_RECOVERIES: u32 = 3;
 /// What players are told: the error names the server's files and code.
-const PUBLIC_ERROR: &str = "Mode script error";
+pub(crate) const PUBLIC_ERROR: &str = "Mode script error";
 
 /// A scripted match mode, on top of the room's declarative rules: they run and
 /// score as without a script. A script that fails stops and says so; the match

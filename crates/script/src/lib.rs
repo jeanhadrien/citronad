@@ -1,11 +1,14 @@
-//! Luau scripting on top of the game: [`ScriptExperience`] plays a script as an
-//! experience, [`ScriptMatchDirector`] judges a match with one, both on a VM
-//! from [`new_lua`].
+//! Luau scripting on top of the game: [`ScriptMode`] is a mode written in Luau
+//! ([`MODES`] ships the official ones), on a VM from [`new_lua`].
+//! [`ScriptExperience`] and [`ScriptMatchDirector`] are the older pair of
+//! hosts, still used by the runners.
 
 mod bindings;
 mod director;
 mod experience;
 mod hud;
+mod mode;
+mod presets;
 mod rider;
 mod runtime;
 mod slot;
@@ -18,6 +21,8 @@ use mlua::{Function, Lua, Table, Thread, Value, VmState};
 
 pub use director::ScriptMatchDirector;
 pub use experience::ScriptExperience;
+pub use mode::ScriptMode;
+pub use presets::{MODES, ModePreset, builtin_mode, load_mode, resolve_mode_path};
 pub(crate) use runtime::ScriptRuntime;
 
 /// The tutorial the client ships.
@@ -109,7 +114,9 @@ fn deterministic_tostring(lua: &Lua) -> mlua::Result<()> {
             Value::Function(_) => "<function>",
             Value::Thread(_) => "<thread>",
             Value::LightUserData(_) => "<userdata>",
-            Value::UserData(data) if !data.is::<rider::Rider>() => "<userdata>",
+            Value::UserData(data) if !data.is::<rider::Rider>() && !data.is::<mode::Rider>() => {
+                "<userdata>"
+            }
             _ => return original.call::<Value>(value),
         };
         lua.create_string(kind).map(Value::String)

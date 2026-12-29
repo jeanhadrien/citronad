@@ -20,8 +20,8 @@ use crate::rider::{Rider, handle_value, handle_values};
 use crate::slot::ApiSlot;
 
 /// The integers a Lua number holds exactly.
-const MAX_EXACT: i64 = 1 << 53;
-const WHITE: u32 = 0xFF_FFFF;
+pub(crate) const MAX_EXACT: i64 = 1 << 53;
+pub(crate) const WHITE: u32 = 0xFF_FFFF;
 /// Longest line `print` logs, in bytes.
 const MAX_PRINT_BYTES: usize = 512;
 /// The longest list and the deepest nesting any table the host takes needs.
@@ -41,7 +41,7 @@ pub(crate) fn take_clipped_str(value: &LuaString, max_chars: usize) -> String {
 
 /// A copy of a table the script gave, safe to deserialize: strings clipped,
 /// entries and depth bounded.
-fn bounded(lua: &Lua, value: Value, depth: u32) -> mlua::Result<Value> {
+pub(crate) fn bounded(lua: &Lua, value: Value, depth: u32) -> mlua::Result<Value> {
     match value {
         Value::String(text) if text.as_bytes().len() > MAX_HUD_TEXT => lua
             .create_string(take_clipped_str(&text, MAX_HUD_TEXT))
@@ -72,7 +72,7 @@ fn bounded(lua: &Lua, value: Value, depth: u32) -> mlua::Result<Value> {
 }
 
 /// Refuse a list longer than `max`, before any of it is read.
-fn cap_list(list: &Value, what: &str, max: usize) -> mlua::Result<()> {
+pub(crate) fn cap_list(list: &Value, what: &str, max: usize) -> mlua::Result<()> {
     match list {
         Value::Table(table) if table.raw_len() > max => {
             Err(mlua::Error::runtime(format!("more than {max} {what}")))
@@ -91,7 +91,7 @@ pub(crate) fn with_api<R>(
         .with(f)
 }
 
-fn function<A, R>(
+pub(crate) fn function<A, R>(
     lua: &Lua,
     table: &Table,
     name: &str,
@@ -104,7 +104,7 @@ where
     table.set(name, lua.create_function(f)?)
 }
 
-fn library(lua: &Lua, name: &str) -> mlua::Result<Table> {
+pub(crate) fn library(lua: &Lua, name: &str) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     lua.globals().set(name, &table)?;
     Ok(table)
@@ -121,11 +121,26 @@ pub(crate) fn register(lua: &Lua) -> mlua::Result<()> {
     hud(lua)?;
     audio(lua)?;
     mode(lua)?;
+    session(lua)?;
     rng(lua)
 }
 
+/// What `tutorial.luau` reads from a mode's `session`.
+fn session(lua: &Lua) -> mlua::Result<()> {
+    let session = library(lua, "session")?;
+    function(lua, &session, "hz", |lua, ()| {
+        with_api(lua, |api| api.view().hz)
+    })?;
+    function(lua, &session, "no_humans", |lua, ()| {
+        with_api(lua, |api| api.view().no_humans)
+    })?;
+    function(lua, &session, "finish", |lua, ()| {
+        with_api(lua, |api| api.end_experience())
+    })
+}
+
 /// `print` goes to the log: a server has no console to write on.
-fn print(lua: &Lua) -> mlua::Result<()> {
+pub(crate) fn print(lua: &Lua) -> mlua::Result<()> {
     function(lua, &lua.globals(), "print", |_, values: MultiValue| {
         if !tracing::enabled!(Level::DEBUG) {
             return Ok(());
@@ -225,7 +240,7 @@ fn arena(lua: &Lua) -> mlua::Result<()> {
 /// The table `arena.spawn` takes.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SpawnSpec {
+pub(crate) struct SpawnSpec {
     name: String,
     kind: Option<String>,
     at: Option<[f32; 2]>,
@@ -240,7 +255,7 @@ struct SpawnSpec {
 }
 
 impl SpawnSpec {
-    fn into_spec(self, hz: f64) -> Result<SpawnRiderSpec, String> {
+    pub(crate) fn into_spec(self, hz: f64) -> Result<SpawnRiderSpec, String> {
         let kind = self.kind.as_deref().unwrap_or(match () {
             () if self.build.is_some() => "bot",
             () if self.name == "player" && self.script.is_none() => "human",

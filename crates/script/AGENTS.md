@@ -24,43 +24,50 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
 - `math` functions differ in the last bits between targets: a script never
   mutates predicted physics state (`Drive`, `Pose`, `Trail`) of a riding rider,
   and never runs in prediction.
-- `unsafe` stays in `slot.rs` (the lent `EngineApi`) and the wasm constructors.
-  Callbacks reach the API through `bindings::with_api`, and never call back into
-  the VM from inside it.
+- `unsafe` stays in `slot.rs` (what the host lends: a setup or a tick's API) and
+  the wasm constructors. Callbacks reach it through `mode/bindings.rs` `init` /
+  `tick` (legacy: `bindings::with_api`), and never call back into the VM from
+  inside it.
 - Native and browser: Luau is C++, so wasm32 builds need a WASI SDK
   (`WASI_SDK_PATH`, `web/README.md`). The `#[global_allocator]` it needs lives
   in the client binary, never in a library.
 
-## Two kinds of script
+## Two hosts
 
-- An experience (`ScriptExperience`) places riders itself; a match mode
-  (`ScriptMatchDirector`) sits on the room's declarative rules and cannot spawn,
-  pause, or change walls or physics. Its hooks run on `Playing` ticks only,
-  `input` reads nothing, and a task outlives the round.
-- Room files name a match mode; every runner builds it with `room_mode`, never
-  `RoomMode::of`.
+- `ScriptMode` (`mode/`, registry in `presets.rs`) is the current one: a
+  `game::mode::ModeController`. New work goes here.
+- `ScriptExperience`, `ScriptMatchDirector`, `room_mode` and their `bindings.rs`
+  / `rider.rs` are what the runners still use; delete them once none does, and
+  add nothing to them.
 
-## Script API
+## Script API (`ScriptMode`)
 
-Globals: `arena`, `riders`, `input`, `events`, `hud`, `audio`, `mode`, `rng`
-(`bindings.rs`, rider handles in `rider.rs`), `task` and `geom` (`prelude/`).
+Globals: `session`, `arena`, `riders`, `zones`, `match`, `bots`, `hud`, `audio`,
+`input`, `events`, `rng`, `task` and `geom` (`prelude/`).
 
+- A global is registered once for both phases: one that only works at init or
+  during a tick says so.
+- An official mode plays as its room file in `scene/rooms/` does;
+  `tests/modes.rs` compares them.
 - `modes/` holds the shipped scripts. `modes/tutorial.luau`: a step's `physics`
   forgives a mistake or leaves out what is not taught yet, never changes how the
   bike rides. Its step solutions are in `crates/lab/tests/tutorial.rs` and
   `crates/client-session/tests/local_tutorial.rs`: retune them with it. The
   brake corridor is tuned by hand and has none: don't add one.
-- Entry points, returned in a table or global: `on_start`, `on_round_start`,
-  `on_death(death)`, `on_tick`, `run` (spawned as a task). They run in that
-  order, then the tasks. `task.wait_*` works only in a task.
+- Hooks, returned in a table or global: `on_init`, `on_start`,
+  `on_match_start`, `on_round_start`, `on_death(death)`,
+  `on_zone_enter|exit|conquered(event)`, `on_tick(dt)`, `run` (a task). They run
+  in that order, then the tasks. `task.wait_*` works only in a task.
 - Reads show the tick's view; writes apply after the tick. A rider spawned this
   tick reads as `nil` (and not `alive`) until the next.
 - Tables the host takes reject unknown keys.
-- A failed script's tick is dropped. An experience pauses and shows the error;
-  a match goes on, tells players only that the script failed (the trace is
-  logged), and rebuilds it on later rounds a limited number of times.
+- A failed script's tick is dropped. A mode without a match pauses; a match goes
+  on and rebuilds the script on later rounds a limited number of times. Online
+  players are told only that it failed (the trace is logged).
+- `load` errors name the script's code and the host's files: a runner does not
+  send them to players.
 - Script times are seconds (`task`, `arena.spawn`'s `script`), converted with
-  `arena.hz()`.
+  the session's rate.
 
 ## Test
 
