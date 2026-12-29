@@ -57,10 +57,10 @@ const INTERPOLATION_MARGIN: f32 = 1.0;
 /// Input delay (in ticks) applied whatever the ping.
 const MINIMUM_INPUT_DELAY_TICKS: u16 = 0;
 /// Ping (in ticks) covered by input delay before any is covered by prediction.
-const MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION: u16 = 3;
+const MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION: u16 = 0;
 /// Ping (in ticks) covered by prediction after that; the rest becomes more
 /// input delay. 0 is lockstep: no prediction, all of the ping is input delay.
-const MAXIMUM_PREDICTED_TICKS: u16 = 2;
+const MAXIMUM_PREDICTED_TICKS: u16 = 10;
 /// Deepest rollback the client runs (~833 ms at 120 Hz; Lightyear's own
 /// default of 20 aborts the corrections of late turns on a high-RTT link).
 const MAX_ROLLBACK_TICKS: u16 = 100;
