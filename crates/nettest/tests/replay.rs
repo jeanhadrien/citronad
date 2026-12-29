@@ -25,6 +25,8 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// One short timed round.
 const ROOM: &str = r#"
+mode = "rounds"
+
 [server]
 name = "Replay test"
 max_players = 4
@@ -39,6 +41,7 @@ secs = 14
 respawn = "anytime"
 last_standing = false
 end_without_humans_secs = 2
+wind_down_secs = 0
 
 [bots]
 roster = "builtin"

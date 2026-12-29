@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy_replicon::prelude::{AppVisibilityExt, SingleComponent, VisibilityFilter};
 use game::player::Seated;
 use lightyear::prelude::*;
-use shared::{Braking, Drive, Grinding, MatchStatus, PawnOf, SoldierOf, SpeedMult, Zone};
+use shared::{Braking, Drive, Grinding, PawnOf, SoldierOf, SpeedMult, WorldStatus, Zone};
 
 /// Stands in for the filters' client component: no link ever has it, so
 /// replicon asks the filters with `None` and they decide on the link alone.
@@ -63,9 +63,9 @@ pub fn add_visibility_filters(app: &mut App) {
         .add_visibility_filter::<OutputsNotFor>();
 }
 
-/// The match's status entity goes to every client, with whatever the match
-/// puts on it (teams, announcements, fog).
-pub fn replicate_status(add: On<Add<MatchStatus>>, mut commands: Commands) {
+/// The mode's status entity goes to every client, with whatever the mode puts
+/// on it (HUD, announcements, fog; a match's status and teams).
+pub fn replicate_status(add: On<Add<WorldStatus>>, mut commands: Commands) {
     commands
         .entity(add.entity)
         .insert(Replicate::to_clients(NetworkTarget::All));

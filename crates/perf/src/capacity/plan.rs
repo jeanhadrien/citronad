@@ -11,10 +11,8 @@ use crate::workload::{find_build, read_table, with_builds};
 
 /// Where `perf capacity run <name>` finds `<name>.toml`.
 const PLAN_DIR: &str = "crates/perf/capacity";
-/// The room presets a sweep's `modes` name.
-const ROOM_DIR: &str = "crates/scene/rooms";
-/// The tables of a server config that are the server's; the game's come from
-/// the room preset.
+/// The tables of a server config that are the server's; the game's are the
+/// mode's own.
 const SERVER_TABLES: [&str; 5] = ["server", "net", "session", "fog", "replay"];
 
 #[derive(Debug, Deserialize)]
@@ -151,8 +149,7 @@ pub struct Files {
 
 pub fn files(root: &Path, plan: &Plan, combo: &Combo) -> Result<Files, String> {
     let base = read_table(&root.join(&plan.config))?;
-    let preset = read_table(&root.join(ROOM_DIR).join(format!("{}.toml", combo.mode)))?;
-    let config = compose(&base, preset, combo)?;
+    let config = compose(&base, combo)?;
 
     let path = root.join(&plan.roster);
     let roster = read_table(&path)?;
@@ -185,16 +182,16 @@ pub fn files(root: &Path, plan: &Plan, combo: &Combo) -> Result<Files, String> {
     })
 }
 
-/// The server's tables of `base` and the game of `preset`, a room for
-/// `combo`'s riders.
-fn compose(base: &Table, preset: Table, combo: &Combo) -> Result<Table, String> {
+/// The server's tables of `base` and the shipped mode `combo` names, a room
+/// for its riders.
+fn compose(base: &Table, combo: &Combo) -> Result<Table, String> {
     let mut config = Table::new();
     for key in SERVER_TABLES {
         if let Some(table) = base.get(key) {
             config.insert(key.into(), table.clone());
         }
     }
-    config.extend(preset);
+    config.insert("mode".into(), Value::String(combo.mode.clone()));
     let humans = i64::try_from(combo.humans).map_err(|e| e.to_string())?;
     set_path(&mut config, "server.max_players", Value::Integer(humans))?;
     let server = config
@@ -251,13 +248,12 @@ rooms = [1, 4]
     }
 
     #[test]
-    fn a_room_takes_the_servers_tables_and_the_presets_game() {
+    fn a_room_takes_the_servers_tables_and_names_the_mode() {
         let base = toml::from_str(
-            "[server]\nname = \"n\"\nmax_players = 10\nmin_riders = 3\n\
+            "mode = \"rounds\"\n[server]\nname = \"n\"\nmax_players = 10\nmin_riders = 3\n\
              [round]\nsecs = 90\n[bots]\nroster = \"builtin\"",
         )
         .unwrap();
-        let preset: Table = toml::from_str("mode = \"Sumo\"\n[round]\nsecs = 7").unwrap();
         let mut combo = Combo {
             mode: "sumo".into(),
             tick_hz: 60,
@@ -265,14 +261,14 @@ rooms = [1, 4]
             bots: 2,
             rooms: 1,
         };
-        let config = compose(&base, preset.clone(), &combo).unwrap();
-        assert_eq!(config["round"]["secs"], Value::Integer(7));
+        let config = compose(&base, &combo).unwrap();
+        assert_eq!(config["mode"], Value::String("sumo".into()));
         assert_eq!(config["server"]["max_players"], Value::Integer(4));
         assert_eq!(config["session"]["tick_hz"], Value::Integer(60));
         assert!(config["server"].get("min_riders").is_none());
-        assert!(config.get("bots").is_none());
+        assert!(config.get("round").is_none() && config.get("bots").is_none());
         combo.bots = 0;
-        let config = compose(&base, preset, &combo).unwrap();
+        let config = compose(&base, &combo).unwrap();
         assert_eq!(config["server"]["min_riders"], Value::Integer(0));
     }
 }

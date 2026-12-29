@@ -13,15 +13,17 @@ Root rules: `../../AGENTS.md`.
   turns).
 - `Scene::check_limits` checks authored files against `SimParams::DEFAULT`,
   never tuned values.
-- `room::GameConfig` owns the game tables of a room config (`room::TABLES`) and
-  refuses unknown keys in them; the runner checks what is left. Never add a
-  runner's table here.
+- `room::RoomOverrides` owns the game keys of a room config
+  (`room::OVERRIDE_TABLES`) and refuses unknown keys in them; the runner checks
+  what is left. Never add a runner's table here. `room::GameConfig` is the older
+  full format, still read by the client and the lab.
 - The file formats become a public contract once community servers load them:
   keep keys stable, add rather than rename.
 
-- A room's `script` is only resolved here (`GameConfig::mode_script`); the
-  runner compiles it through `script/`. Room files come from strangers: a path
-  they name never leaves their folder.
+- A room's mode is only named here; the runner loads it through `script/`. Room
+  files come from strangers: a path they name never leaves their folder. The
+  one exception is an absolute `bots.roster` in an operator's file on disk
+  (`perf` writes one).
 
 ## Known facts
 

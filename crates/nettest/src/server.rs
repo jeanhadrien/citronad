@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use citronad_server as ts;
+use game::api::{MatchSetup, ModeApi, ModeSetup};
+use game::mode::ModeController;
 use game::player::Human;
 use glam::Vec2;
 use lightyear::prelude::input::native::NativeBuffer;
@@ -15,6 +17,14 @@ use shared::{
 use ts::turns::TurnLog;
 
 use crate::{Impairment, install_conditioner};
+
+/// A mode that leaves the match to its rules.
+#[derive(Debug)]
+struct RulesOnly;
+
+impl ModeController for RulesOnly {
+    fn on_tick(&mut self, _: &mut ModeApi) {}
+}
 
 /// What the server knew about one rider at the end of one fixed tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,11 +102,15 @@ impl TestServer {
     fn configured(port: u16, config: &ts::config::ServerConfig, impairment: Impairment) -> Self {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
+        let mut mode = config
+            .load_mode(config.tick_rate().hz())
+            .expect("a playable mode");
+        mode.roster.clear();
         let cell = ts::add_game(
             &mut app,
             config,
+            mode,
             ([0, 0, 0, 0], port).into(),
-            Vec::new(),
             game::bot::BotDebugConfig::default(),
         )
         .expect("a playable room");
@@ -154,11 +168,43 @@ impl TestServer {
             ts::tuning::install(&mut app, source);
             cell
         });
+        // Some tests want rules no mode setup allows (no countdown), so the
+        // match starts from a default setup and takes `rules` directly.
+        let hz = app
+            .world()
+            .get_resource::<shared::TickRate>()
+            .map_or(shared::TICK_HZ, |rate| rate.hz());
+        let setup = ModeSetup {
+            match_config: Some(MatchSetup::default()),
+            ..ModeSetup::default()
+        };
         ts::add_core(
             &mut app,
             ([0, 0, 0, 0], port).into(),
-            ts::Director::Match(rules),
+            ts::Director::Mode {
+                setup: setup.validate(hz).expect("a default match"),
+                controller: Box::new(RulesOnly),
+                fog: None,
+            },
         );
+        app.world_mut()
+            .resource_mut::<game::MatchState>()
+            .set_rules(rules);
+        if let Some(cell) = &cell {
+            let start = ts::tuning::lock(cell).applied.clone();
+            let world = app.world_mut();
+            let arena = world
+                .query_filtered::<Entity, With<shared::Arena>>()
+                .single(world)
+                .expect("one arena");
+            world.entity_mut(arena).insert((
+                start.physics,
+                start.arena,
+                shared::TurnInterval::from_secs(start.turn_interval_secs, hz),
+            ));
+            let walls = shared::arena_walls(start.arena.width, start.arena.height);
+            world.entity_mut(arena).insert(shared::WallSegments(walls));
+        }
         if let Some(web) = web {
             ts::add_web(&mut app, web);
         }

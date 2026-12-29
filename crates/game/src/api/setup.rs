@@ -5,11 +5,13 @@ use bevy_math::Vec2;
 use bots::zones::ZoneRole;
 use serde::Deserialize;
 use shared::match_rules::RESPAWN_DELAY_SECS;
-use shared::spawn::SpawnLayout;
+use shared::spawn::{SafeSpawn, SpawnLayout, SpawnRules, spawn_is_safe};
 use shared::{
     ArenaSize, EndRules, MatchRules, Respawn, SimParams, Teams, TurnInterval, Zone, ZoneBehavior,
     ZoneOwner, ZoneShape, ZoneStyle,
 };
+
+use scene::room::{RespawnRule, RoomOverrides};
 
 use super::MAX_WALLS;
 
@@ -17,6 +19,9 @@ use super::MAX_WALLS;
 pub const MAX_ZONES: usize = 256;
 /// Longest minimum turn interval a mode may ask for.
 const MAX_TURN_INTERVAL_SECS: f64 = 1.0;
+/// Most riders a mode may ask bots to fill up to. Above [`scene::MAX_RIDERS`]
+/// on purpose: a server seats more.
+const MAX_MIN_RIDERS: u32 = 256;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModeSetup {
@@ -349,6 +354,63 @@ pub struct ModeOverrides {
     pub bots_overrides: Option<BotsOverrides>,
 }
 
+impl ModeOverrides {
+    /// What a room config file sets.
+    pub fn from_room(room: &RoomOverrides) -> Result<Self, String> {
+        let physics_overrides = room
+            .physics
+            .clone()
+            .map(|table| table.try_into::<PhysicsOverrides>())
+            .transpose()
+            .map_err(|e| format!("physics: {e}"))?;
+        Ok(Self {
+            match_overrides: room.r#match.as_ref().map(|m| MatchOverrides {
+                rounds: m.rounds,
+                intermission_secs: m.intermission_secs,
+                end_screen_secs: m.end_screen_secs,
+            }),
+            round_overrides: room.round.as_ref().map(|r| RoundOverrides {
+                secs: r.secs,
+                respawn_anytime: r.respawn.map(|r| matches!(r, RespawnRule::Anytime)),
+                respawn_delay_secs: r.respawn_delay_secs,
+                last_standing: r.last_standing,
+                end_without_humans: r.end_without_humans,
+                end_without_humans_secs: r.end_without_humans_secs,
+                countdown_secs: r.countdown_secs,
+                wind_down_secs: r.wind_down_secs,
+                turn_interval_secs: r.turn_interval_secs,
+            }),
+            physics_overrides,
+            arena_overrides: room.arena.as_ref().map(|a| ArenaOverrides {
+                width: a.width,
+                height: a.height,
+                walls: a.walls.clone(),
+            }),
+            bots_overrides: room.bots.as_ref().map(|b| BotsOverrides {
+                roster: b.roster.clone(),
+                min_riders: None,
+            }),
+        })
+    }
+
+    /// Whether a setting only a match has was given; a mode without one drops
+    /// it. The turn interval is the arena's, so it does not count.
+    pub fn has_match_overrides(&self) -> bool {
+        let matched = self
+            .match_overrides
+            .as_ref()
+            .is_some_and(|m| *m != MatchOverrides::default());
+        let round = self.round_overrides.as_ref().is_some_and(|r| {
+            let of_match = RoundOverrides {
+                turn_interval_secs: None,
+                ..r.clone()
+            };
+            of_match != RoundOverrides::default()
+        });
+        matched || round
+    }
+}
+
 /// A [`ModeSetup`] that passed [`ModeSetup::validate`].
 #[derive(Clone, Debug)]
 pub struct ValidatedSetup {
@@ -436,12 +498,67 @@ impl ModeSetup {
             .as_ref()
             .map(|m| m.rules(hz))
             .transpose()?;
+        if let Some(config) = &self.match_config {
+            check_spawns(&config.spawns, config.teams.0.len(), &self.arena)?;
+        }
+        if self.bots.min_riders.is_some_and(|n| n > MAX_MIN_RIDERS) {
+            return Err(format!("bots: min_riders is at most {MAX_MIN_RIDERS}"));
+        }
         Ok(ValidatedSetup {
             setup: self.clone(),
             rules,
             interval: TurnInterval::from_secs(*secs, hz),
         })
     }
+}
+
+/// One entry per team, each region inside the arena and every formation slot a
+/// safe start, clear of the walls and the other slots.
+fn check_spawns(layout: &SpawnLayout, teams: usize, arena: &ArenaSetup) -> Result<(), String> {
+    let (regions, formations): (Vec<_>, &[_]) = match layout {
+        SpawnLayout::RandomSafe => return Ok(()),
+        SpawnLayout::TeamRegions(regions) => (regions.clone(), &[]),
+        SpawnLayout::Formation(formations) => {
+            (formations.iter().map(|f| f.region).collect(), formations)
+        }
+    };
+    if teams == 0 || regions.len() != teams {
+        return Err("spawns: this layout needs one entry per team".into());
+    }
+    let ArenaSize { width, height } = arena.size;
+    let half = Vec2::new(width, height) * 0.5;
+    let inside = |p: Vec2| p.is_finite() && p.abs().cmple(half).all();
+    for area in &regions {
+        if !(inside(area.min) && inside(area.max) && area.min.cmplt(area.max).all()) {
+            return Err("spawns: a region is empty or leaves the arena".into());
+        }
+    }
+    let walls: Vec<[Vec2; 2]> = shared::arena_walls(width, height)
+        .iter()
+        .chain(&arena.walls)
+        .map(|w| [Vec2::new(w[0], w[1]), Vec2::new(w[2], w[3])])
+        .collect();
+    let rules = SpawnRules::from_sim(&arena.physics);
+    let mut taken = Vec::new();
+    for formation in formations {
+        let direction = formation.heading;
+        if ![Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].contains(&direction) {
+            return Err("spawns: a formation heads along an axis".into());
+        }
+        for &position in &formation.slots {
+            let spawn = SafeSpawn {
+                position,
+                direction,
+            };
+            if !inside(position) || !spawn_is_safe(&rules, spawn, arena.size, &walls, &taken) {
+                return Err(format!(
+                    "spawns: slot {position} is out of the arena or too close to a wall or slot"
+                ));
+            }
+            taken.push(position);
+        }
+    }
+    Ok(())
 }
 
 /// At most [`MAX_WALLS`] walls, all inside the arena.
@@ -535,4 +652,98 @@ pub(crate) fn physics_is_sane(p: &SimParams) -> bool {
     .iter()
     .all(|v| v.is_finite() && *v >= 0.0)
         && min_speed_mult <= max_speed_mult
+}
+
+#[cfg(test)]
+mod tests {
+    use shared::TeamInfo;
+    use shared::spawn::{Formation, Region};
+
+    use super::*;
+
+    fn teams_setup(layout: SpawnLayout) -> ModeSetup {
+        let team = |id| TeamInfo {
+            id: shared::TeamId(id),
+            ..TeamInfo::default()
+        };
+        ModeSetup {
+            match_config: Some(MatchSetup {
+                teams: Teams(vec![team(0), team(1)]),
+                spawns: layout,
+                ..MatchSetup::default()
+            }),
+            ..ModeSetup::default()
+        }
+    }
+
+    fn side(x: f32, slot: Vec2) -> Formation {
+        Formation {
+            region: Region {
+                min: Vec2::new(x - 100.0, -200.0),
+                max: Vec2::new(x + 100.0, 200.0),
+            },
+            heading: Vec2::X,
+            slots: vec![slot],
+        }
+    }
+
+    #[test]
+    fn a_formation_slot_no_rider_can_start_on_is_refused() {
+        let check = |slot: Vec2| {
+            let sides = vec![side(-300.0, Vec2::new(-300.0, 0.0)), side(300.0, slot)];
+            teams_setup(SpawnLayout::Formation(sides)).validate(shared::TICK_HZ)
+        };
+        assert!(check(Vec2::new(300.0, 0.0)).is_ok());
+        let half = ArenaSize::default().width * 0.5;
+        for slot in [
+            Vec2::new(half + 10.0, 0.0),
+            Vec2::new(half, 0.0),
+            Vec2::new(-300.0, 0.0),
+            Vec2::new(f32::NAN, 0.0),
+        ] {
+            assert!(check(slot).is_err(), "{slot}");
+        }
+    }
+
+    #[test]
+    fn a_layout_needs_one_entry_per_team_inside_the_arena() {
+        let region = |min: f32, max: f32| Region {
+            min: Vec2::splat(min),
+            max: Vec2::splat(max),
+        };
+        let check =
+            |regions| teams_setup(SpawnLayout::TeamRegions(regions)).validate(shared::TICK_HZ);
+        let good = region(-100.0, 100.0);
+        assert!(check(vec![good, good]).is_ok());
+        assert!(check(vec![good]).is_err());
+        assert!(check(vec![good, region(100.0, 100.0)]).is_err());
+        assert!(check(vec![good, region(0.0, ArenaSize::default().width)]).is_err());
+    }
+
+    #[test]
+    fn only_settings_of_a_match_count_as_match_overrides() {
+        let overrides = |round| ModeOverrides {
+            round_overrides: Some(round),
+            ..ModeOverrides::default()
+        };
+        assert!(!ModeOverrides::default().has_match_overrides());
+        let turns = RoundOverrides {
+            turn_interval_secs: Some(0.1),
+            ..RoundOverrides::default()
+        };
+        assert!(!overrides(turns).has_match_overrides());
+        let timed = RoundOverrides {
+            secs: Some(30.0),
+            ..RoundOverrides::default()
+        };
+        assert!(overrides(timed).has_match_overrides());
+        let rounds = ModeOverrides {
+            match_overrides: Some(MatchOverrides {
+                rounds: Some(2),
+                ..MatchOverrides::default()
+            }),
+            ..ModeOverrides::default()
+        };
+        assert!(rounds.has_match_overrides());
+    }
 }

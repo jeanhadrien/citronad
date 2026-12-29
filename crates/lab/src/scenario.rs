@@ -47,6 +47,7 @@ use std::path::Path;
 
 use bots::config::BotBuild;
 use bots::schedule::Tier;
+use game::api::ValidatedSetup;
 use scene::room::GameConfig;
 use scene::{Rider, Scene};
 use serde::Deserialize;
@@ -195,6 +196,53 @@ impl Scenario {
             physics: Some(config.physics),
             seed,
             rules: Some(config.rules(shared::TICK_HZ, false)?),
+            tier: None,
+            respawn_after: vec![None; riders.len()],
+            scene: Scene {
+                walls: Vec::new(),
+                riders,
+            },
+        };
+        scenario.validate()?;
+        Ok(scenario)
+    }
+
+    /// [`Scenario::from_config`] of a mode's setup, validated at the lab's
+    /// 120 Hz: its arena, physics and match rules. Teams, zones and inner
+    /// walls are not carried: a setup with any is refused.
+    pub fn from_mode(
+        setup: &ValidatedSetup,
+        builds: Vec<BotBuild>,
+        seed: u64,
+        until: u32,
+    ) -> Result<Self, String> {
+        let mode = setup.setup();
+        let teams = mode.match_config.as_ref().map_or(0, |m| m.teams.0.len());
+        if teams > 0 || !mode.zones.is_empty() || !mode.arena.walls.is_empty() {
+            return Err("scenario: teams, zones and walls need the mode's runner".into());
+        }
+        let (size, physics) = (mode.arena.size, mode.arena.physics);
+        let riders: Vec<Rider> = builds
+            .into_iter()
+            .map(|build| Rider {
+                name: build.name.clone(),
+                at: None,
+                speed: 1.0,
+                rubber: physics.base_rubber,
+                trail: Vec::new(),
+                script: Default::default(),
+                bot: Some(build),
+            })
+            .collect();
+        let scenario = Self {
+            until,
+            arena: Some([size.width, size.height]),
+            physics: Some(physics),
+            seed,
+            rules: setup.match_rules().map(|rules| MatchRules {
+                needs_human: false,
+                ..*rules
+            }),
             tier: None,
             respawn_after: vec![None; riders.len()],
             scene: Scene {

@@ -58,10 +58,10 @@ the shipped one's steps: `cargo nextest run -p citronad-lab --test tutorial`. Th
 
 ### 1d. Scripted modes (Luau)
 
-A match mode: put `script = "my_mode.luau"` (a file in the config's folder or
-below, written with `/`) above the first table of a server config. It runs on
-top of the file's `[scoring]` and `[[rule]]`; a missing or unparsable script
-stops the server. HOST and Practice text has no folder, so it takes no script.
+A server mode: put `mode = "my_mode.luau"` (a file in the config's folder or
+below, written with `/`) above the first table of a server config, in place of
+a shipped mode's id. A missing or broken script stops the server. Start from
+one of `crates/script/modes/`. HOST and Practice do not use this yet.
 
 A solo experience (the tutorial's kind, not a match mode): start the desktop
 client with `CITRONAD_MODE=path.luau`.

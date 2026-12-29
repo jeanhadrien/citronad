@@ -55,6 +55,7 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
+use shared::WorldStatus;
 use shared::protocol::{
     TURN_QUEUE_CAP, TurnAck, TurnAckChannel, TurnBatch, TurnCommand, TurnDirection, TurnOutcome,
     TurnRejectReason, TurnVerdict,
@@ -498,7 +499,11 @@ pub fn apply_turn_commands(
     arena: Query<&NetParams, With<Arena>>,
     intervals: Query<&TurnInterval, With<Arena>>,
     mut log: Option<ResMut<TurnLog>>,
+    statuses: Query<&WorldStatus>,
 ) {
+    // A paused mode runs no sim, so a cooldown never ends: a turn must still
+    // reach the mode.
+    let paused = statuses.iter().any(|status| status.paused);
     let now = timeline.tick().0;
     let net = room_net(&arena);
     let interval = room_interval(&intervals);
@@ -520,7 +525,7 @@ pub fn apply_turn_commands(
             reject_queued(&mut log, &mut queue, link, turn, now, reason);
         }
         if let Some(turn) = due {
-            if drive.cooldown > 0 {
+            if drive.cooldown > 0 && !paused {
                 // The previous turn ran late: this one waits for the sim.
                 queue.hold(turn);
                 continue;

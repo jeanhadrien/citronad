@@ -32,7 +32,9 @@ pub mod tuning;
 pub mod turns;
 pub mod web;
 
-use ::game::{GameSet, MatchState, SessionTick};
+use ::game::api::ValidatedSetup;
+use ::game::mode::ModeController;
+use ::game::{GameSet, SessionTick};
 use bevy::app::PluginsState;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
@@ -118,16 +120,17 @@ fn run_per_tick(mut app: App) -> AppExit {
 }
 
 /// The game a config describes, listening on `bind` over UDP: [`add_core`]
-/// with the config's rules and player cap, and `roster` (empty: no bots) driven
-/// by [`bot::add_bots`]. Shared by the server binary and the hosted server of
-/// the client; each adds what only it has (announce, ranked, web, signals).
+/// with its loaded mode and player cap, and `mode.roster` (empty: no bots)
+/// driven by [`bot::add_bots`]. `mode` is [`config::ServerConfig::load_mode`] at
+/// the session's rate. Shared by the server binary and the hosted server of the
+/// client; each adds what only it has (announce, ranked, web, signals).
 /// Returns the room's tuning cell (`tuning`): what plays now, and where a
 /// proposal for the next break goes.
 pub fn add_game(
     app: &mut App,
     config: &config::ServerConfig,
+    mode: config::LoadedMode,
     bind: core::net::SocketAddr,
-    roster: Vec<bots::config::BotBuild>,
     debug: ::game::bot::BotDebugConfig,
 ) -> Result<tuning::TuningCell, String> {
     // A rate set on the app (the embedded host, the binary's env var) wins
@@ -140,68 +143,68 @@ pub fn add_game(
     app.insert_resource(rate);
     let hz = rate.hz();
     tracing::info!(hz, "Tick rate");
-    // A restarted room brings its own values; they are taken as written. A
-    // room from a file runs the file's checks.
-    let (start, rules, fog, interval) =
-        match app.world_mut().remove_resource::<tuning::InitialTuning>() {
-            Some(tuning::InitialTuning(start)) => {
-                let rules = start.rules.to_rules(hz);
-                let interval = shared::TurnInterval::from_secs(start.turn_interval_secs, hz);
-                let fog = start.fog;
-                (start, rules, fog, interval)
-            }
-            None => (
-                config.tuning(hz)?,
-                config.rules(hz)?,
-                config.fog()?,
-                config.game.turn_interval(hz)?,
-            ),
-        };
-    tracing::info!(?rules, "Match rules");
-    // First: a script that is missing or does not compile stops the start.
-    let seed = config.session.seed.unwrap_or_else(|| {
-        let seed = rand::random();
-        info!(seed, "Scripted mode: unseeded server, random seed drawn");
-        seed
-    });
-    let mode = script::room_mode(&config.game, seed)?;
+    let config::LoadedMode {
+        mut setup,
+        controller,
+        mut roster,
+        roster_text,
+    } = mode;
+    // A restarted room brings its own values, in place of the config's.
+    let start = match app.world_mut().remove_resource::<tuning::InitialTuning>() {
+        Some(tuning::InitialTuning(start)) => {
+            setup = config::retuned(setup.setup(), &start).validate(hz)?;
+            start
+        }
+        None => config.tuning_of(&setup, hz)?,
+    };
+    tracing::info!(mode = %config.room.mode, rules = ?setup.match_rules(), "Mode");
     // A seeded session replays what the server decides alone (`seed`).
     if let Some(seed) = config.session.seed {
         tracing::info!(seed, "Session seed: bot brains and spawn spots are seeded");
     }
     seed::install(app, config.session.seed);
     app.insert_resource(admission::MaxPlayers(config.server.max_players));
-    tracing::info!(ticks = interval.0, "Minimum turn interval");
-    // Before `add_core`: the arena is spawned at startup from the tuning.
+    let matched = setup.match_rules().is_some();
+    if !matched && !roster.is_empty() {
+        tracing::warn!("The mode plays no match and seats its own riders: the roster is unused");
+        roster.clear();
+    }
+    let min_riders = config.server.min_riders.or(setup.setup().bots.min_riders);
+    let fog = start.fog;
+    // Before `add_core`: the arena's turn timing is read from it at startup.
     let source = tuning::TuningSource::cell(start);
     let cell = source.state();
     tuning::install(app, source);
-    add_core(app, bind, Director::Match(rules));
+    let director = Director::Mode {
+        setup,
+        controller: Box::new(controller),
+        fog,
+    };
+    add_core(app, bind, director);
     if config.replay.enabled {
         replay::enable(app, &config.server.name, hz);
     }
-    // The room's mode (teams, zones, walls, rules) lasts as long as the server.
-    if let Some(mut state) = app.world_mut().remove_resource::<MatchState>() {
-        state.fog = fog;
-        app.insert_resource(state.with_mode(mode));
-    }
-    tracing::info!(roster = %config.game.bots.roster, bots = roster.len(), "Bot roster");
+    tracing::info!(bots = roster.len(), "Bot roster");
     // The roster's text, for the workbench's Bots tab; none in a room without bots.
     if !roster.is_empty() {
-        tuning::lock(&cell).roster = config.game.roster_text().unwrap_or_default();
+        tuning::lock(&cell).roster = roster_text.unwrap_or_default();
     }
-    bot::add_bots(app, roster, config.server.min_riders, debug);
+    bot::add_bots(app, roster, min_riders, debug);
     Ok(cell)
 }
 
-/// What decides who rides when: a match of rounds. (The tutorial is a local
-/// script of the client, `script::TUTORIAL`; no server hosts it.)
+/// What decides who rides when: a mode, run by `game::mode`. (The tutorial is
+/// a local mode of the client; no server hosts it.)
 pub enum Director {
-    Match(shared::MatchRules),
+    Mode {
+        setup: ValidatedSetup,
+        controller: Box<dyn ModeController>,
+        fog: Option<shared::FogRules>,
+    },
 }
 
 /// Everything a server needs except bots, the manager announcer and logging:
-/// Lightyear, protocol, connection lifecycle, the `director`, respawns, turns
+/// Lightyear, protocol, connection lifecycle, the `director`'s mode, respawns, turns
 /// and simulation. Expects `MinimalPlugins` to be present; `bind` is the UDP
 /// address to listen on. Browser players need [`add_web`] on top.
 pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) {
@@ -305,9 +308,12 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
             // Overwrites Lightyear's native-input fallback; humans' input
             // before the bots' (`BotDrive`), both before the sim.
             // Not during a countdown: no sim tick would run the turn.
+            // A paused mode without a match still reads turns: one may end
+            // the pause (`replay_resume_turn`).
             turns::apply_turn_commands
                 .in_set(GameSet::Input)
                 .before(::game::bot::BotDrive)
+                .before(::game::mode::replay_resume_turn)
                 .run_if(::game::sim_running),
             // A link's shots become its soldier's orders, like turns before
             // the sim that fires them.
@@ -331,40 +337,32 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
                 .chain()
                 .in_set(GameSet::Observe)
                 .after(::game::round::count_scores),
-            // What the director asked to sound, this tick.
+            // What the mode asked to sound, this tick.
             chat::broadcast_cues.in_set(GameSet::Publish),
             // Only ranked servers report results (see `ranked`); after the
-            // director.
+            // mode.
             ranked::forward_eliminations
                 .run_if(resource_exists::<ranked::RankedMode>)
                 .in_set(GameSet::Publish),
         ),
     );
-    // The director judges this tick's deaths, then places riders for the next.
-    match director {
-        Director::Match(rules) => {
-            ::game::round::add_match(
-                app,
-                ::game::round::MatchState::new(rules).at_rate(rate.hz()),
-            );
-            app.init_resource::<game::RoundClock>();
-            // The tick a countdown ends on is told to the clients from it.
-            app.init_resource::<SessionTick>();
-            app.add_systems(
-                FixedUpdate,
-                stamp_session_tick
-                    .in_set(GameSet::Direct)
-                    .before(::game::round::advance_match),
-            );
-            app.add_systems(
-                FixedUpdate,
-                // Counts what `advance_match` just reported, this tick.
-                game::count_match_events
-                    .in_set(GameSet::Direct)
-                    .after(::game::round::advance_match),
-            );
-        }
-    }
+    // The mode judges this tick's deaths, then places riders for the next.
+    ::game::mode::add_mode_systems(app);
+    app.init_resource::<game::RoundClock>();
+    // The tick a countdown ends on is told to the clients from it.
+    app.init_resource::<SessionTick>();
+    app.add_systems(
+        FixedUpdate,
+        (
+            stamp_session_tick
+                .in_set(GameSet::Direct)
+                .before(::game::mode::advance_mode),
+            // Counts what the match just reported, this tick.
+            game::count_match_events
+                .in_set(GameSet::Direct)
+                .after(::game::mode::advance_mode),
+        ),
+    );
     app.add_systems(
         Update,
         (
@@ -380,14 +378,15 @@ pub fn add_core(app: &mut App, bind: core::net::SocketAddr, director: Director) 
     figures::add(app);
     replay::add(app);
 
-    app.add_systems(
-        Startup,
-        (
-            systems::spawn_server_arena_and_start,
-            ::game::round::sync_walls,
-        )
-            .chain(),
-    );
+    app.add_systems(Startup, systems::spawn_server_arena_and_start);
+
+    // Last: its status, zones and arena meet the replication observers above.
+    let Director::Mode {
+        setup,
+        controller,
+        fog,
+    } = director;
+    ::game::mode::begin_mode(app.world_mut(), setup, controller, rate.hz(), false, fog);
 }
 
 /// Hand the match this tick's number.

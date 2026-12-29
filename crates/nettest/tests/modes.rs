@@ -1,6 +1,7 @@
-//! A fortress room over real UDP loopback: both clients receive the teams and
-//! zones, the countdown holds prediction and server until the same tick, and a
-//! conquest reaches them as a zone, an announcement and a team win.
+//! Luau modes over real UDP loopback. A fortress match: both clients receive
+//! the teams and zones, the countdown holds prediction and server until the
+//! same tick, and a conquest reaches them as a zone, an announcement and a
+//! team win. A mode without a match: its status, pause, spawns and cues.
 
 // Test crate: unwraps and prints are fine here.
 #![allow(
@@ -12,6 +13,7 @@
 
 use std::time::Duration;
 
+use bevy::input::keyboard::KeyCode;
 use citronad_nettest::{Net, serial};
 use shared::{MatchPhase, ZoneState};
 
@@ -19,83 +21,104 @@ const WAIT: Duration = Duration::from_secs(20);
 
 /// Blue rides right along y = 350 into Gold's base; Gold rides left along
 /// y = -350, away from Blue's. A crossing is enough to conquer.
-const ROOM: &str = r#"
-mode = "Fortress"
-
-[server]
-name = "nettest"
-max_players = 4
-
-[match]
-rounds = 2
-intermission_secs = 2
-end_screen_secs = 5
-
-[round]
-secs = 60
-respawn = "next_round"
-last_standing = true
-wind_down_secs = 3
-
-[bots]
-roster = "builtin"
-
-[[teams.team]]
-name = "Blue"
-hue = 215.0
-
-[[teams.team]]
-name = "Gold"
-hue = 45.0
-
-[spawns]
-layout = "formation"
-
-[[spawns.team]]
-region = [-665.0, -465.0, -350.0, 465.0]
-heading = "right"
-slots = [[-600.0, 350.0]]
-
-[[spawns.team]]
-region = [350.0, -465.0, 665.0, 465.0]
-heading = "left"
-slots = [[600.0, -350.0]]
-
-[[zone]]
-circle = { center = [-500.0, 350.0], radius = 140.0 }
-owner = "Blue"
-conquest = { attack_rate = 4.0, max_rate = 4.0 }
-
-[[zone]]
-circle = { center = [500.0, 350.0], radius = 140.0 }
-owner = "Gold"
-conquest = { attack_rate = 4.0, max_rate = 4.0 }
-
-[[rule]]
-on = "zone_conquered"
-do = [
-    { announce = { text = "Fortress conquered!" } },
-    { end_round = { winner = "actor", reason = "Fortress conquered" } },
-]
+const FORTRESS: &str = r#"
+session.name("Fortress")
+match.configure({
+    rounds = 2,
+    intermission_secs = 2,
+    end_screen_secs = 5,
+    round_secs = 60,
+    respawn = "next_round",
+    last_standing = true,
+    wind_down_secs = 3,
+})
+match.set_teams({ { name = "Blue", hue = 215 }, { name = "Gold", hue = 45 } })
+match.set_spawns({
+    layout = "formation",
+    teams = {
+        { region = { -665, -465, -350, 465 }, heading = "right", slots = { { -600, 350 } } },
+        { region = { 350, -465, 665, 465 }, heading = "left", slots = { { 600, -350 } } },
+    },
+})
+for _, base in { { owner = "Blue", x = -500 }, { owner = "Gold", x = 500 } } do
+    zones.add({
+        circle = { center = { base.x, 350 }, radius = 140 },
+        owner = base.owner,
+        conquest = { attack_rate = 4, max_rate = 4 },
+    })
+end
+function on_zone_conquered(event)
+    hud.announce("Fortress conquered!")
+    match.end_round({ winner = event.rider, winner_team = event.team, reason = "Fortress conquered" })
+end
 "#;
 
-/// Shows the last killer's streak.
+/// A free for all that shows the last killer's streak.
 const STREAKS: &str = r#"
+match.configure({
+    rounds = 1,
+    intermission_secs = 1,
+    end_screen_secs = 8,
+    round_secs = 180,
+    respawn = "anytime",
+    last_standing = false,
+})
 local streak = 0
 local function show(text)
     hud.set({ counters = { { label = "Streak", value = text } } })
 end
-return {
-    on_round_start = function()
-        streak = 0
-        show("-")
-    end,
-    on_death = function(death)
-        streak += 1
-        show(`{death.killer_name} x{streak}`)
-    end,
-}
+function on_round_start()
+    streak = 0
+    show("-")
+end
+function on_death(death)
+    streak += 1
+    show(`{death.killer_name} x{streak}`)
+end
 "#;
+
+/// No match: the human starts paused beside a scripted rider, a turn resumes,
+/// and the scripted rider leaves a moment later.
+const FREEFORM: &str = r#"
+session.name("Freeform")
+local dummy, since = nil, nil
+local function show(state)
+    hud.set({ counters = { { label = "State", value = state } } })
+end
+function on_tick()
+    if not riders.player() then
+        return
+    end
+    if not dummy then
+        arena.spawn({ name = "player", at = { -600, 0 }, heading = "+x" })
+        dummy = arena.spawn({ name = "dummy", at = { -600, 300 }, heading = "+x" })
+        arena.pause()
+        show("paused")
+    elseif arena.paused() then
+        if input.turned() then
+            arena.resume()
+            audio.cue("go")
+            show("riding")
+            since = session.tick()
+        end
+    elseif since and session.tick() > since + session.hz() / 4 then
+        since = nil
+        arena.retire(dummy)
+        show("alone")
+    end
+end
+"#;
+
+/// A net whose server plays the mode `source`, written to `name`.luau beside
+/// its config.
+fn scripted(name: &str, source: &str) -> Net {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(dir.join(format!("{name}.luau")), source).unwrap();
+    let room = dir.join(format!("{name}.toml"));
+    let text = format!("mode = \"{name}.luau\"\n[server]\nname = \"nettest\"\nmax_players = 4\n");
+    std::fs::write(&room, text).unwrap();
+    Net::in_room_file(&room)
+}
 
 fn phase(net: &mut Net, client: usize) -> Option<MatchPhase> {
     net.clients[client].match_status().map(|s| s.phase)
@@ -104,7 +127,7 @@ fn phase(net: &mut Net, client: usize) -> Option<MatchPhase> {
 #[test]
 fn a_countdown_unfreezes_on_one_tick_and_a_conquest_reaches_the_clients() {
     let _guard = serial();
-    let mut net = Net::in_room(ROOM);
+    let mut net = scripted("fortress_fast", FORTRESS);
     let clients = [
         net.add_client_with("Ann", |_| {}),
         net.add_client_with("Bob", |_| {}),
@@ -182,19 +205,7 @@ fn a_countdown_unfreezes_on_one_tick_and_a_conquest_reaches_the_clients() {
 #[test]
 fn a_scripted_room_replicates_its_hud_and_sounds() {
     let _guard = serial();
-    let preset = game::practice::PRESETS
-        .iter()
-        .find(|preset| preset.id == "ffa")
-        .unwrap();
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    std::fs::write(dir.join("streaks.luau"), STREAKS).unwrap();
-    let room = dir.join("streaks.toml");
-    let text = format!(
-        "script = \"streaks.luau\"\n{}\n[server]\nname = \"nettest\"\nmax_players = 4\n",
-        preset.text.trim_start_matches('\u{feff}')
-    );
-    std::fs::write(&room, text).unwrap();
-    let mut net = Net::in_room_file(&room);
+    let mut net = scripted("streaks", STREAKS);
     let clients = [
         net.add_client_with("Ann", |_| {}),
         net.add_client_with("Bob", |_| {}),
@@ -222,4 +233,62 @@ fn a_scripted_room_replicates_its_hud_and_sounds() {
             .all(|&i| shown(net, i, "Ann x1") && net.clients[i].cues() == [shared::ModeCue::Chime])
     });
     assert!(boosted, "{:?}", net.clients[1].mode_hud());
+}
+
+#[test]
+fn a_mode_without_a_match_runs_online() {
+    let _guard = serial();
+    let mut net = scripted("freeform", FREEFORM);
+    let ann = net.add_client_with("Ann", |_| {});
+    let state = |net: &mut Net, value: &str| {
+        net.clients[ann]
+            .mode_hud()
+            .and_then(|hud| hud.counters.first().cloned())
+            .is_some_and(|counter| counter.value == value)
+    };
+    let status = |net: &mut Net| {
+        let world = net.clients[ann].app.world_mut();
+        world
+            .query::<&shared::WorldStatus>()
+            .iter(world)
+            .next()
+            .cloned()
+    };
+    let players = |net: &mut Net| {
+        let world = net.clients[ann].app.world_mut();
+        world
+            .query_filtered::<(), bevy::prelude::With<shared::Player>>()
+            .iter(world)
+            .count()
+    };
+
+    let paused = net.run_until(WAIT, |net| {
+        net.clients[ann].is_playing()
+            && state(net, "paused")
+            && status(net).is_some_and(|s| s.paused)
+            && players(net) == 2
+            && net.clients[ann].rider_alive()
+    });
+    assert!(paused, "{:?}", status(&mut net));
+    assert_eq!(status(&mut net).unwrap().mode_name, "Freeform");
+    assert!(net.clients[ann].match_status().is_none());
+    let id = net.clients[ann].player_id().unwrap();
+    let held = net.server.tick();
+    assert!(net.run_until(WAIT, |net| net.server.tick() > held + 30));
+    let trace = &net.server.trace().0;
+    assert_eq!(
+        trace[&(id.clone(), held)].position,
+        trace[&(id.clone(), held + 30)].position,
+        "a paused mode does not ride"
+    );
+
+    net.clients[ann].press(KeyCode::ArrowLeft);
+    let riding = net.run_until(WAIT, |net| {
+        status(net).is_some_and(|s| !s.paused) && net.clients[ann].cues() == [shared::ModeCue::Go]
+    });
+    assert!(riding, "{:?}", status(&mut net));
+    let alone = net.run_until(WAIT, |net| state(net, "alone") && players(net) == 1);
+    assert!(alone, "{} players", players(&mut net));
+    assert!(net.clients[ann].rider_alive());
+    assert!(net.clients[ann].match_status().is_none());
 }

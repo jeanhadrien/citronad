@@ -91,7 +91,8 @@ mod replay {
             }
         }
         world.insert_resource(Respawns::ByMatch);
-        world.insert_resource(MatchState::new(config.rules(shared::TICK_HZ).unwrap()));
+        let mode = config.load_mode(shared::TICK_HZ).unwrap();
+        world.insert_resource(MatchState::new(*mode.setup.match_rules().unwrap()));
         world.insert_resource(SimulationRole::Server);
         world.init_resource::<DeathLog>();
         world.init_resource::<crate::elimination::Eliminations>();
@@ -101,7 +102,7 @@ mod replay {
         world.init_resource::<BotMemory>();
         world.insert_resource(BotValve::off());
         world.insert_resource(BotDebugConfig::default());
-        world.insert_resource(BotRoster(config.game.roster().unwrap()));
+        world.insert_resource(BotRoster(mode.roster));
         let size = ArenaSize::default();
         world.spawn((
             Arena,
