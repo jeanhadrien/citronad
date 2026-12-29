@@ -15,7 +15,7 @@ use crate::draws::{JoinOrder, RiderIndex};
 #[derive(Component)]
 pub struct Human;
 
-/// A player that is not a human: a bot, or an experience's scripted rider. Added
+/// A player that is not a human: a bot, or a mode's scripted rider. Added
 /// by [`crate::bot::seat`], so every non-human player carries it; a runner
 /// keys non-human handling on it (the server replicates these to every
 /// client) rather than on the absence of [`Human`].
@@ -43,8 +43,8 @@ pub fn assert_player_is_classified(
 #[derive(Component)]
 pub struct InitialSpawn;
 
-/// Whether respawns happen, set by the runner from its director: a match lets
-/// riders respawn by its flow; an experience places riders itself.
+/// Whether respawns happen, set by whoever runs the game: a match lets
+/// riders respawn by its flow; a mode without a match places riders itself.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Respawns {
     ByMatch,

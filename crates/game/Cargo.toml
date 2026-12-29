@@ -3,7 +3,7 @@ name = "citronad-game"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "The game as ECS systems for any runner: seats, riders, draws, bot driving, the match and experience directors."
+description = "The game as ECS systems for any runner: seats, riders, draws, bot driving, the match and the mode runner."
 
 [lib]
 name = "game"

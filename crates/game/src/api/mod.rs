@@ -2,9 +2,6 @@
 //! builds a [`ModeSetup`], then reads a [`ModeView`] of each tick and queues
 //! [`ModeCommand`]s through [`ModeApi`]; the runner ([`crate::mode`]) applies
 //! them. Riders and zones are named by handles, never by entity.
-//!
-//! [`EngineView`], [`EngineCommand`] and [`EngineApi`] are the vocabulary of
-//! [`crate::experience`].
 
 mod command;
 mod setup;
@@ -12,13 +9,14 @@ mod view;
 
 use std::collections::BTreeMap;
 
-use bevy_math::{Rect, Vec2};
+use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
-use shared::{ArenaSize, SimParams, Turn};
-use tracing::warn;
+use shared::Turn;
 
 /// A scripted move and a start heading, as a [`SpawnRiderSpec`] takes them, and
 /// the reader of written scripts.
+/// The `roster` value that names the builtin one.
+pub use scene::room::BUILTIN as BUILTIN_ROSTER;
 pub use scene::{
     Action, Heading, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS, Time, parse_script,
 };
@@ -27,9 +25,11 @@ pub use shared::{BannerKind, HudBanner, HudBar, HudCounter, HudRect, ModeCue, Mo
 
 pub use bots::zones::ZoneRole;
 pub use command::{ModeApi, ModeCommand, RoundWinner};
+pub use setup::{ATTACK_RATE, DEFEND_RATE, IDLE_REGEN_RATE};
 pub use setup::{
     ArenaOverrides, ArenaSetup, BotSetup, BotsOverrides, MAX_ZONES, MatchOverrides, MatchSetup,
-    ModeOverrides, ModeSetup, PhysicsOverrides, RoundOverrides, ValidatedSetup, ZoneSpec,
+    ModeOverrides, ModeSetup, PhysicsOverrides, RoundOverrides, TEAM_SPREAD, ValidatedSetup,
+    ZoneSpec,
 };
 pub(crate) use setup::{check_walls, physics_is_sane};
 pub use view::{MatchPhaseView, ModeView, ZoneEventKind, ZoneEventView};
@@ -37,69 +37,22 @@ pub use view::{MatchPhaseView, ModeView, ZoneEventKind, ZoneEventView};
 /// Most commands one tick may queue; the rest are dropped.
 pub const MAX_COMMANDS_PER_TICK: usize = 256;
 
-/// A rider, for the whole experience. Never reused.
+/// A rider, for the whole mode. Never reused.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub struct RiderHandle(pub u32);
 
 impl RiderHandle {
-    /// The human of a solo experience.
+    /// The human of a solo mode.
     pub const PLAYER: Self = Self(0);
 }
 
-/// A zone, by its place in the room's list.
+/// A zone, by its place in the mode's list.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub struct ZoneHandle(pub u32);
-
-/// The world as a mode sees it on one tick.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct EngineView {
-    /// Ticks elapsed in the experience, paused ones included.
-    pub tick: u64,
-    pub hz: f64,
-    pub dt: f32,
-    pub arena_size: ArenaSize,
-    pub physics: SimParams,
-    pub paused: bool,
-    /// In an experience, humans by join order then spawned riders by handle;
-    /// in a match, the match's own order (bots by seat, then humans).
-    pub riders: Vec<RiderView>,
-    pub human_input: HumanInputView,
-    /// This tick's deaths.
-    pub deaths: Vec<DeathView>,
-    pub zones: Vec<ZoneView>,
-    pub time_up: bool,
-    pub no_humans: bool,
-}
-
-impl EngineView {
-    pub fn rider(&self, handle: RiderHandle) -> Option<&RiderView> {
-        self.riders.iter().find(|rider| rider.handle == handle)
-    }
-
-    /// The first rider of that name.
-    pub fn rider_by_name(&self, name: &str) -> Option<&RiderView> {
-        self.riders.iter().find(|rider| rider.name == name)
-    }
-
-    /// The first human rider.
-    pub fn player(&self) -> Option<&RiderView> {
-        self.riders.iter().find(|rider| rider.is_human)
-    }
-
-    /// The living riders inside the rectangle of two opposite corners.
-    pub fn riders_in_rect(&self, min: Vec2, max: Vec2) -> Vec<RiderHandle> {
-        let area = Rect::from_corners(min, max);
-        self.riders
-            .iter()
-            .filter(|rider| rider.alive && area.contains(rider.position))
-            .map(|rider| rider.handle)
-            .collect()
-    }
-}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RiderView {
@@ -197,172 +150,4 @@ pub enum SpawnKind {
         build: String,
         difficulty: Option<u32>,
     },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum EngineCommand {
-    /// The inner walls, `[x1, y1, x2, y2]`; only while nobody rides.
-    SetWalls(Vec<[f32; 4]>),
-    SetPhysics(Box<SimParams>),
-    SetPaused(bool),
-    SpawnRider {
-        handle: RiderHandle,
-        spec: SpawnRiderSpec,
-    },
-    RetireRider(RiderHandle),
-    RetireAll,
-    AddScore {
-        handle: RiderHandle,
-        delta: i32,
-    },
-    Announce {
-        text: String,
-        color: u32,
-    },
-    SetHud(Box<ModeHud>),
-    PlayCue(ModeCue),
-    EndRound {
-        winner: Option<RiderHandle>,
-        reason: Option<String>,
-    },
-    EndExperience,
-}
-
-/// One tick of a mode: what it sees, what it asks for, and its randomness.
-/// Commands apply in order after the tick's call, so the view does not change.
-pub struct EngineApi<'a> {
-    view: &'a EngineView,
-    commands: Vec<EngineCommand>,
-    /// Commands over the cap this tick.
-    dropped: u32,
-    next_handle: u32,
-    rng: &'a mut dyn FnMut() -> u64,
-}
-
-impl<'a> EngineApi<'a> {
-    /// `next_handle` is the first free rider handle.
-    pub fn new(view: &'a EngineView, next_handle: u32, rng: &'a mut dyn FnMut() -> u64) -> Self {
-        Self {
-            view,
-            commands: Vec::new(),
-            dropped: 0,
-            next_handle,
-            rng,
-        }
-    }
-
-    /// The queued commands and the next free rider handle.
-    pub fn finish(self) -> (Vec<EngineCommand>, u32) {
-        if self.dropped > 0 {
-            warn!(
-                dropped = self.dropped,
-                "Mode: too many commands this tick, the rest dropped"
-            );
-        }
-        (self.commands, self.next_handle)
-    }
-
-    pub fn view(&self) -> &'a EngineView {
-        self.view
-    }
-
-    pub fn push(&mut self, command: EngineCommand) {
-        if self.commands.len() < MAX_COMMANDS_PER_TICK {
-            self.commands.push(command);
-        } else {
-            self.dropped = self.dropped.saturating_add(1);
-        }
-    }
-
-    /// Drop what this tick queued, for a mode that failed halfway.
-    pub fn discard_commands(&mut self) {
-        self.commands.clear();
-    }
-
-    pub fn set_walls(&mut self, walls: Vec<[f32; 4]>) {
-        self.push(EngineCommand::SetWalls(walls));
-    }
-
-    pub fn set_physics(&mut self, physics: SimParams) {
-        self.push(EngineCommand::SetPhysics(Box::new(physics)));
-    }
-
-    pub fn set_paused(&mut self, paused: bool) {
-        self.push(EngineCommand::SetPaused(paused));
-    }
-
-    /// The handle of the spawned rider ([`RiderHandle::PLAYER`] for the human).
-    /// It names nobody if the spawn is refused.
-    pub fn spawn_rider(&mut self, spec: SpawnRiderSpec) -> RiderHandle {
-        let handle = if spec.kind == SpawnKind::Human {
-            RiderHandle::PLAYER
-        } else {
-            let handle = RiderHandle(self.next_handle);
-            self.next_handle = self.next_handle.saturating_add(1);
-            handle
-        };
-        self.push(EngineCommand::SpawnRider { handle, spec });
-        handle
-    }
-
-    pub fn retire_rider(&mut self, handle: RiderHandle) {
-        self.push(EngineCommand::RetireRider(handle));
-    }
-
-    pub fn retire_all(&mut self) {
-        self.push(EngineCommand::RetireAll);
-    }
-
-    pub fn add_score(&mut self, handle: RiderHandle, delta: i32) {
-        self.push(EngineCommand::AddScore { handle, delta });
-    }
-
-    pub fn announce(&mut self, text: impl Into<String>, color: u32) {
-        let text = text.into();
-        self.push(EngineCommand::Announce { text, color });
-    }
-
-    pub fn set_hud(&mut self, hud: ModeHud) {
-        self.push(EngineCommand::SetHud(Box::new(hud)));
-    }
-
-    pub fn play_cue(&mut self, cue: ModeCue) {
-        self.push(EngineCommand::PlayCue(cue));
-    }
-
-    pub fn end_round(&mut self, winner: Option<RiderHandle>, reason: Option<String>) {
-        self.push(EngineCommand::EndRound { winner, reason });
-    }
-
-    pub fn end_experience(&mut self) {
-        self.push(EngineCommand::EndExperience);
-    }
-
-    /// The next seeded draw.
-    pub fn draw_u64(&mut self) -> u64 {
-        (self.rng)()
-    }
-
-    /// The next seeded draw, in `0.0..1.0`.
-    pub fn draw_f32(&mut self) -> f32 {
-        // The 24 high bits: every value is exact in an `f32`.
-        (self.draw_u64() >> 40) as f32 / (1u64 << 24) as f32
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_mode_cannot_queue_more_than_the_cap() {
-        let view = EngineView::default();
-        let mut rng = || u64::MAX;
-        let mut api = EngineApi::new(&view, 1, &mut rng);
-        assert!(api.draw_f32() < 1.0);
-        for _ in 0..MAX_COMMANDS_PER_TICK + 5 {
-            api.retire_all();
-        }
-        assert_eq!(api.finish().0.len(), MAX_COMMANDS_PER_TICK);
-    }
 }

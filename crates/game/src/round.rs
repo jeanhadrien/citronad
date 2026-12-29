@@ -1,11 +1,10 @@
-//! The match: one or more rounds played by the configured `MatchRules` and the
-//! room's mode ([`RoomMode`]).
+//! The match: one or more rounds played by the configured `MatchRules` on a
+//! mode's [`MatchPlan`].
 //!
-//! Every match game runs one ([`MatchState`], from a room file's game tables).
-//! The state machine is `shared::MatchFlow`; the system [`advance_match`] asks
-//! the mode's director about the tick and applies what both decided to the
-//! world (retiring players and placing their riders, teams, walls, zones,
-//! scores);
+//! The state machine is `shared::MatchFlow`. A running mode judges each
+//! `Playing` tick ([`crate::mode`]); without one [`advance_match`] plays the
+//! rules alone. Either way the match applies what was decided to the world
+//! (retiring players and placing their riders, teams, walls, zones, scores);
 //! [`publish_status`] mirrors the match into the [`MatchStatus`] entity.
 //! Respawns ask [`MatchState::may_spawn`]. Nothing here is read by
 //! `simulate_riders`; a countdown only pauses it ([`sim_running`]). Normative
@@ -14,29 +13,28 @@
 //! Counting is the runner's: every step of the flow is a [`MatchEvent`] it can
 //! read (the server's metrics).
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
 use shared::spawn::SpawnField;
+use shared::spawn::SpawnLayout;
 use shared::{
-    Announcement, Arena, ArenaSize, DeathLog, DeathRecord, Effect, FogRules, Life, LifeGeneration,
-    MatchFlow, MatchPhase, MatchRules, MatchStatus, MatchStep, Player, Profile, Respawn, RiderFact,
-    Roster, RoundCall, RoundEnd, Score, ShotLog, Side, Standing, TeamId, Teams, WallSegments,
-    ZoneEvent, ZoneOwner, arena_walls, clip_text, match_winner, round_winner,
+    Announcement, Arena, ArenaSize, DeathLog, FogRules, Life, LifeGeneration, MatchFlow,
+    MatchPhase, MatchRules, MatchStatus, MatchStep, Player, Profile, Roster, RoundCall, RoundEnd,
+    Score, ShotLog, Side, Standing, TeamId, Teams, WallSegments, arena_walls, clip_text,
+    match_winner, round_winner,
 };
 use tracing::{info, warn};
 
-use crate::api::{EngineView, HumanInputView, ModeCue, ModeHud, RiderHandle};
+use bots::zones::ZoneRole;
+
+use crate::api::{ModeCue, ModeHud};
 use crate::bot::BotBrain;
-use crate::director::{DirectorAction, MatchView, RoomMode, TickSnapshot};
 use crate::draws::{Draw, Draws, RiderIndex};
-use crate::experience::{arena_params, death_views, rider_view, zone_views};
 use crate::player::{Human, InitialSpawn, Players, Respawns, is_alive, player_index, retire};
 use crate::rider::{LeftPawns, PawnOwners, deaths_by_player, rider_of};
 use crate::team::{self, team_of};
-use crate::zone::{self, ZoneLog};
+use crate::zone::{self, ZoneLog, ZoneSetup};
 use crate::{GameSet, configure_sets};
 
 /// What the match did this tick, for the runner to count or show.
@@ -62,12 +60,34 @@ pub fn sim_running(state: Option<Res<MatchState>>) -> bool {
     state.is_none_or(|state| state.phase() != MatchPhase::Countdown)
 }
 
+/// What a mode lays out for its match. The default is a plain free for all: no
+/// teams, zones or inner walls.
+#[derive(Debug, Default)]
+pub struct MatchPlan {
+    /// Display label, empty without one.
+    pub name: String,
+    /// Empty for a free for all.
+    pub teams: Teams,
+    pub layout: SpawnLayout,
+    pub zones: Vec<ZoneSetup>,
+    /// What each zone means to the bots, one per zone.
+    pub roles: Vec<ZoneRole>,
+    /// Inner walls, `[x1, y1, x2, y2]`.
+    pub walls: Vec<[f32; 4]>,
+    /// Whether points, not round wins, decide the match (RULE-5).
+    pub awards_points: bool,
+    /// Points the winner of a round earns.
+    pub round_win_points: i32,
+    /// Points that end the match.
+    pub score_target: Option<i32>,
+}
+
 /// The match as a game runs it: the shared flow, plus what only the world
 /// keeps.
 #[derive(Resource, Debug)]
 pub struct MatchState {
     flow: MatchFlow,
-    mode: RoomMode,
+    plan: MatchPlan,
     /// The room's teams with their score of this match.
     teams: Teams,
     /// The players of a room with teams, oldest first.
@@ -90,13 +110,8 @@ pub struct MatchState {
     /// whether a human may respawn. The step changes who is alive, not who is
     /// here.
     players: Players,
-    /// The mode's HUD; `None` until a director shows one.
+    /// The mode's HUD; `None` until it shows one.
     hud: Option<ModeHud>,
-    /// The handle a scripted mode knows each player by.
-    handles: BTreeMap<Entity, RiderHandle>,
-    next_handle: u32,
-    /// `Playing` ticks a director has seen.
-    view_ticks: u64,
     /// Nothing is sent anywhere: the limits below do not apply.
     local: bool,
     /// Ticks published, the clock of the limits below.
@@ -138,7 +153,7 @@ impl MatchState {
     pub fn new(rules: MatchRules) -> Self {
         Self {
             flow: MatchFlow::new(rules),
-            mode: RoomMode::default(),
+            plan: MatchPlan::default(),
             teams: Teams::default(),
             joined: Vec::new(),
             winner: None,
@@ -151,10 +166,6 @@ impl MatchState {
             hz: shared::TICK_HZ,
             players: Players::default(),
             hud: None,
-            handles: BTreeMap::new(),
-            // 0 is `RiderHandle::PLAYER`, the human of an experience.
-            next_handle: 1,
-            view_ticks: 0,
             local: false,
             clock: 0,
             hud_due: 0,
@@ -170,21 +181,18 @@ impl MatchState {
         self
     }
 
-    /// The same match played by a room's mode. Build time: the mode lasts as
-    /// long as the match state.
+    /// The same match on a mode's plan. Build time: the plan lasts as long as
+    /// the match state.
     #[must_use]
-    pub fn with_mode(mut self, mode: RoomMode) -> Self {
-        if mode.director.needs_two_riders() {
-            self.flow.set_min_riders(2);
-        }
-        self.teams = mode.teams.clone();
-        self.mode = mode;
+    pub fn with_plan(mut self, plan: MatchPlan) -> Self {
+        self.teams = plan.teams.clone();
+        self.plan = plan;
         self
     }
 
     /// The room's spawn layout, used by mid-round respawns (LAYOUT-3).
     pub(crate) fn spawn_layout(&self) -> &shared::spawn::SpawnLayout {
-        &self.mode.layout
+        &self.plan.layout
     }
 
     /// Already playing round 1, its players' riders placed by the runner (the lab's
@@ -219,7 +227,7 @@ impl MatchState {
 
     /// The display label of the room's mode, empty without one.
     pub fn mode_name(&self) -> &str {
-        &self.mode.name
+        &self.plan.name
     }
 
     /// The room's teams and their scores; empty for a free for all.
@@ -345,7 +353,7 @@ impl MatchState {
     /// The view of the match the clients get, from the players of the tick.
     fn status(&self) -> MatchStatus {
         MatchStatus {
-            mode_name: self.mode.name.clone(),
+            mode_name: self.plan.name.clone(),
             rounds: self.flow.rules().rounds,
             round: self.flow.round(),
             phase: self.flow.phase(),
@@ -382,7 +390,7 @@ struct MatchAdded;
 
 /// The match's systems and messages, once at build: each runs only while a
 /// [`MatchState`] exists, so a runner that plays matches on demand (the
-/// client's practice) calls [`begin_match`] and [`end_match`] at runtime.
+/// client's local game) calls [`begin_match`] and [`end_match`] at runtime.
 pub fn add_match_systems(app: &mut App) {
     if app.world().contains_resource::<MatchAdded>() {
         return;
@@ -406,9 +414,9 @@ pub fn add_match_systems(app: &mut App) {
                 .run_if(running),
             // Places riders for the next tick, after the tick's deaths are
             // judged and before the sim runs again. The soldier rules first:
-            // who went on foot is alive for the director (SOL-11). A soldier
+            // who went on foot is alive for the mode (SOL-11). A soldier
             // that rides again leaves its name in `LeftPawns`, so the
-            // director still credits its kill.
+            // mode still credits its kill.
             // A mode drives its match itself (`mode::advance_mode`).
             (
                 crate::soldier::step_soldiers,
@@ -514,11 +522,10 @@ fn emit(world: &mut World, event: MatchEvent) {
 }
 
 /// Run the match one tick and apply what it decided: joiners get a team, a
-/// break balances the teams, the director judges a `Playing` tick, then the
-/// flow moves on. Runs after the tick's simulation and death observers.
+/// break balances the teams, then the flow moves on. Runs after the tick's simulation and death observers.
 /// Exclusive: placing riders needs every rider's fresh pose.
 pub fn advance_match(world: &mut World) {
-    advance_match_with(world, direct);
+    advance_match_with(world, |_, _| None);
 }
 
 /// [`advance_match`] with who judges a `Playing` tick: `judge` applies what it
@@ -533,7 +540,7 @@ pub(crate) fn advance_match_with(
         MatchPhase::Playing => judge(world, &riders),
         _ => None,
     };
-    // The director may have retired some.
+    // The judge may have retired some.
     if riders.alive.iter().any(|&r| !is_alive(world, r)) {
         riders = Players::of(world);
     }
@@ -620,186 +627,6 @@ fn update_teams(world: &mut World) {
     world.resource_mut::<MatchState>().joined = joined;
 }
 
-/// What a director reads of one `Playing` tick, gathered in a stable order.
-pub(crate) struct Facts {
-    pub riders: Vec<RiderFact>,
-    /// Named by players.
-    pub deaths: Vec<DeathRecord>,
-    pub zones: Vec<(u8, ZoneOwner, ZoneEvent)>,
-    pub no_humans: bool,
-}
-
-pub(crate) fn tick_facts(world: &mut World, riders: &Players) -> Facts {
-    let facts: Vec<RiderFact> = riders
-        .ordered(world)
-        .into_iter()
-        .map(|entity| {
-            let standing = world.get::<Standing>(entity);
-            RiderFact {
-                entity,
-                team: standing.and_then(|s| s.team),
-                alive: is_alive(world, entity),
-                score: standing.map_or_else(Score::default, |s| s.score),
-            }
-        })
-        .collect();
-    // A pawn that left this tick (a soldier riding again) is named from the
-    // record of its departure.
-    let left = world.get_resource::<LeftPawns>();
-    let deaths = world
-        .get_resource::<DeathLog>()
-        .map_or_else(Vec::new, |log| {
-            deaths_by_player(&log.0, |pawn| {
-                crate::rider::player_of(world, pawn)
-                    .or_else(|| left.and_then(|left| left.player_of(pawn)))
-            })
-        });
-    let zones = world
-        .get_resource::<ZoneLog>()
-        .map_or_else(Vec::new, |log| log.0.clone());
-    Facts {
-        riders: facts,
-        deaths,
-        zones,
-        no_humans: riders.roster().humans_alive == 0
-            && world.resource::<MatchState>().flow.rules().respawn == Respawn::Never,
-    }
-}
-
-/// Show the director this `Playing` tick and apply its effects; returns its
-/// call to end the round.
-fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
-    let Facts {
-        riders: facts,
-        deaths,
-        zones,
-        no_humans,
-    } = tick_facts(world, riders);
-    let view = world
-        .resource::<MatchState>()
-        .mode
-        .director
-        .needs_view()
-        .then(|| match_view(world, riders, &facts, &deaths));
-    let actions = {
-        let mut state = world.resource_mut::<MatchState>();
-        let teams: Vec<(TeamId, Score)> = state.teams.0.iter().map(|t| (t.id, t.score)).collect();
-        let snapshot = TickSnapshot {
-            riders: &facts,
-            teams: &teams,
-            deaths: &deaths,
-            zones: &zones,
-            time_up: state.flow.time_up(),
-            no_humans,
-        };
-        let view = view.map(|mut view| {
-            view.engine.time_up = snapshot.time_up;
-            view.engine.no_humans = snapshot.no_humans;
-            view
-        });
-        state.mode.director.on_tick(&snapshot, view.as_ref())
-    };
-    // Each sound once a tick, however often the script asks: every one is sent
-    // to every client.
-    let mut cued = Vec::new();
-    let mut call = None;
-    for action in actions {
-        match action {
-            DirectorAction::EndRound(ended) => {
-                call.get_or_insert(ended);
-            }
-            DirectorAction::Effect(Effect::Points {
-                rider,
-                team,
-                points,
-            }) => add_points(world, rider, team, points),
-            DirectorAction::Effect(Effect::Retire(rider)) => retire(world, &[rider]),
-            DirectorAction::Effect(Effect::Announce { text, color }) => {
-                world.resource_mut::<MatchState>().announce(text, color);
-            }
-            DirectorAction::SetHud(hud) => {
-                world.resource_mut::<MatchState>().hud = Some(hud.sanitized());
-            }
-            DirectorAction::PlayCue(cue) => {
-                if cued.contains(&cue) {
-                    continue;
-                }
-                cued.push(cue);
-                if world.resource_mut::<MatchState>().take_cue()
-                    && let Some(mut cues) = world.get_resource_mut::<Messages<ModeCue>>()
-                {
-                    cues.write(cue);
-                }
-            }
-        }
-    }
-    call
-}
-
-/// The tick as a scripted mode reads it. Handles are given in the order of
-/// `facts`, which no entity's bits decide.
-pub(crate) fn match_view(
-    world: &mut World,
-    players: &Players,
-    facts: &[RiderFact],
-    deaths: &[DeathRecord],
-) -> MatchView {
-    let (arena_size, physics) = arena_params(world);
-    let zones = zone_views(world);
-    let present: BTreeSet<Entity> = facts.iter().map(|fact| fact.entity).collect();
-    let (handles, tick, hz) = {
-        let mut state = world.resource_mut::<MatchState>();
-        state.view_ticks += 1;
-        let state = &mut *state;
-        // A player that left may still be named by this tick's deaths.
-        state.handles.retain(|player, _| {
-            present.contains(player)
-                || deaths
-                    .iter()
-                    .any(|d| d.victim == *player || d.cause.killer() == Some(*player))
-        });
-        for fact in facts {
-            state.handles.entry(fact.entity).or_insert_with(|| {
-                let handle = RiderHandle(state.next_handle);
-                state.next_handle = state.next_handle.saturating_add(1);
-                handle
-            });
-        }
-        (state.handles.clone(), state.view_ticks, state.hz)
-    };
-    let riders = facts
-        .iter()
-        .filter_map(|fact| {
-            let human = players
-                .all
-                .iter()
-                .any(|&(entity, _, human)| entity == fact.entity && human);
-            rider_view(world, handles[&fact.entity], fact.entity, human, &physics)
-        })
-        .collect();
-    let deaths = death_views(world, deaths, |player| handles.get(&player).copied());
-    MatchView {
-        engine: EngineView {
-            tick,
-            hz,
-            dt: (1.0 / hz) as f32,
-            arena_size,
-            physics,
-            paused: false,
-            riders,
-            human_input: HumanInputView::default(),
-            deaths,
-            zones,
-            time_up: false,
-            no_humans: false,
-        },
-        players: handles
-            .into_iter()
-            .map(|(player, handle)| (handle, player))
-            .collect(),
-    }
-}
-
 pub(crate) fn add_points(
     world: &mut World,
     rider: Option<Entity>,
@@ -846,11 +673,7 @@ fn round_over(world: &mut World, end: RoundEnd, winner: Option<Side>, call: Opti
         Some(_) => winner,
         None => round_winner(&rules, end, winner, || sides(world)),
     };
-    let points = world
-        .resource::<MatchState>()
-        .mode
-        .director
-        .round_win_points();
+    let points = world.resource::<MatchState>().plan.round_win_points;
     let new_points = match winner {
         Some(Side::Rider(rider)) => world.get_mut::<Standing>(rider).map(|mut standing| {
             standing.score.wins += 1;
@@ -869,7 +692,11 @@ fn round_over(world: &mut World, end: RoundEnd, winner: Option<Side>, call: Opti
     };
     if let Some(total) = new_points {
         let mut state = world.resource_mut::<MatchState>();
-        if state.mode.director.score_target_reached(total) {
+        if state
+            .plan
+            .score_target
+            .is_some_and(|target| total >= target)
+        {
             state.flow.end_match_after_round();
         }
     }
@@ -885,7 +712,7 @@ fn round_over(world: &mut World, end: RoundEnd, winner: Option<Side>, call: Opti
 /// The winner shown at the end of the match is the match's (RULE-5).
 fn match_over(world: &mut World) {
     let sides = sides(world);
-    let awards = world.resource::<MatchState>().mode.director.awards_points();
+    let awards = world.resource::<MatchState>().plan.awards_points;
     let name = match_winner(awards, &sides).and_then(|side| side_name(world, side));
     info!(winner = ?name, "Match: over");
     world.resource_mut::<MatchState>().winner = name;
@@ -898,7 +725,7 @@ pub fn sync_walls(world: &mut World) {
     let Some(state) = world.get_resource::<MatchState>() else {
         return;
     };
-    let inner = state.mode.walls.clone();
+    let inner = state.plan.walls.clone();
     let mut arena = world.query_filtered::<(&ArenaSize, &mut WallSegments), With<Arena>>();
     if let Ok((size, mut walls)) = arena.single_mut(world) {
         let mut next = arena_walls(size.width, size.height);
@@ -926,14 +753,13 @@ fn begin_round(world: &mut World, riders: &Players, new_match: bool) {
         // The sim runs again on the tick after the countdown's last.
         let countdown = state.flow.rules().intermission.max(1);
         state.unfreeze_tick = tick.map(|t| t.0.wrapping_add(countdown).wrapping_add(1));
-        state.mode.director.on_round_start();
         state.hud = state.hud.as_ref().map(|_| ModeHud::default());
         (
             state.flow.round(),
             state.begun,
-            state.mode.layout.clone(),
-            state.mode.zones.clone(),
-            state.mode.director.zone_roles(&state.mode.zones),
+            state.plan.layout.clone(),
+            state.plan.zones.clone(),
+            state.plan.roles.clone(),
         )
     };
     emit(world, MatchEvent::Begun { round, new_match });
@@ -1085,7 +911,7 @@ pub fn publish_status(world: &mut World) {
 mod tests {
     use super::*;
     use glam::{DVec2, Vec2};
-    use shared::{EndRules, Pose, Zone, ZoneMeter, ZoneState};
+    use shared::{EndRules, Pose, Respawn, Zone, ZoneMeter, ZoneState};
 
     const COUNTDOWN: u32 = 3;
 
@@ -1140,16 +966,60 @@ mod tests {
         app_with(MatchState::new(rules), ArenaSize::default(), n)
     }
 
-    fn preset(id: &str, n: usize) -> (App, Vec<Entity>) {
-        let text = scene::room::PRESETS
-            .iter()
-            .find(|p| p.id == id)
-            .unwrap()
-            .text;
-        let (config, _) = scene::room::GameConfig::parse(text, std::path::Path::new("")).unwrap();
-        let state = MatchState::new(config.rules(shared::TICK_HZ, true).unwrap())
-            .with_mode(RoomMode::of(&config));
-        app_with(state, config.arena_size(), n)
+    fn two_teams() -> Teams {
+        Teams(
+            ["Blue", "Gold"]
+                .iter()
+                .zip(0..)
+                .map(|(&name, id)| shared::TeamInfo {
+                    id: TeamId(id),
+                    name: name.into(),
+                    ..shared::TeamInfo::default()
+                })
+                .collect(),
+        )
+    }
+
+    /// Two teams in formation, a conquest zone each.
+    fn bases(n: usize) -> (App, Vec<Entity>) {
+        let formation = |x: f32, heading: Vec2| shared::spawn::Formation {
+            region: shared::spawn::Region {
+                min: Vec2::new(x - 100.0, -400.0),
+                max: Vec2::new(x + 100.0, 400.0),
+            },
+            heading,
+            slots: vec![Vec2::new(x, 0.0), Vec2::new(x, 100.0)],
+        };
+        let base = |x: f32, team: u8| ZoneSetup {
+            zone: Zone {
+                shape: shared::ZoneShape::Circle {
+                    center: Vec2::new(x, 0.0),
+                    radius: 140.0,
+                },
+                owner: shared::ZoneOwner::Team(TeamId(team)),
+            },
+            behavior: shared::ZoneBehavior::Conquest {
+                attack_rate: 0.2,
+                defend_rate: 0.2,
+                idle_regen_rate: 0.1,
+                max_rate: None,
+                shrink_with_progress: false,
+                min_radius: 0.0,
+            },
+            style: Default::default(),
+        };
+        let plan = MatchPlan {
+            teams: two_teams(),
+            layout: SpawnLayout::Formation(vec![
+                formation(-600.0, Vec2::X),
+                formation(600.0, Vec2::NEG_X),
+            ]),
+            zones: vec![base(-500.0, 0), base(500.0, 1)],
+            roles: vec![ZoneRole::default(); 2],
+            ..MatchPlan::default()
+        };
+        let state = MatchState::new(rules(3, None)).with_plan(plan);
+        app_with(state, ArenaSize::default(), n)
     }
 
     /// A player and its rider; the player is what the match judges.
@@ -1372,7 +1242,16 @@ mod tests {
 
     #[test]
     fn teams_fill_evenly_and_move_only_the_newest_at_a_break() {
-        let (mut app, riders) = preset("fortress", 6);
+        let plan = MatchPlan {
+            teams: two_teams(),
+            ..MatchPlan::default()
+        };
+        let rules = MatchRules {
+            wind_down: 3,
+            ..rules(3, None)
+        };
+        let state = MatchState::new(rules).with_plan(plan);
+        let (mut app, riders) = app_with(state, ArenaSize::default(), 6);
         until(&mut app, MatchPhase::Playing);
         let side = |app: &App, id: TeamId| -> Vec<Entity> {
             riders
@@ -1415,8 +1294,8 @@ mod tests {
     }
 
     #[test]
-    fn fortress_places_the_formation_and_a_conquest_wins_the_round() {
-        let (mut app, riders) = preset("fortress", 4);
+    fn a_formation_is_placed_and_the_zones_reset_at_each_countdown() {
+        let (mut app, riders) = bases(4);
         until(&mut app, MatchPhase::Countdown);
         for &rider in &riders {
             let x = app
@@ -1433,7 +1312,7 @@ mod tests {
             assert_eq!(x, side);
         }
         until(&mut app, MatchPhase::Playing);
-        // A Blue rider sits in the Gold base until it falls.
+        // A Blue rider sits in the Gold base.
         let attacker = riders
             .iter()
             .copied()
@@ -1458,42 +1337,13 @@ mod tests {
             zones.into_iter().map(|z| z.1).collect()
         };
         assert_eq!(meters(&mut app), [ZoneState::Idle, ZoneState::Active]);
-        until(&mut app, MatchPhase::WindDown);
-        let now = status(&mut app);
-        assert_eq!(now.winner.as_deref(), Some("Blue"));
-        assert_eq!(now.round_end_reason.as_deref(), Some("Fortress conquered"));
-        let announced = app
-            .world_mut()
-            .query::<&Announcement>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(announced.seq, 1);
-        let teams = app
-            .world_mut()
-            .query::<&Teams>()
-            .single(app.world())
-            .unwrap();
-        assert_eq!(teams.0[0].score.wins, 1);
-        // The next countdown resets the zones.
+        // The Gold riders crash: the round is over, and the next one starts.
+        for &rider in &riders {
+            if team(&app, rider) == TeamId(1) {
+                kill(&mut app, rider);
+            }
+        }
         until(&mut app, MatchPhase::Countdown);
         assert_eq!(meters(&mut app), [ZoneState::Idle, ZoneState::Idle]);
-    }
-
-    #[test]
-    fn leaving_the_sumo_ring_retires_a_rider_and_the_last_one_wins() {
-        let (mut app, riders) = preset("sumo", 3);
-        until(&mut app, MatchPhase::Playing);
-        tick(&mut app);
-        assert!(riders.iter().all(|&r| alive(&app, r)), "no one left yet");
-        for &rider in &riders[1..] {
-            move_to(&mut app, rider, DVec2::new(5000.0, 0.0));
-        }
-        tick(&mut app);
-        assert!(!alive(&app, riders[1]) && !alive(&app, riders[2]));
-        assert_eq!(
-            app.world().get::<Standing>(riders[1]).unwrap().score.deaths,
-            0
-        );
-        assert_eq!(status(&mut app).winner.as_deref(), Some("r0"));
     }
 }

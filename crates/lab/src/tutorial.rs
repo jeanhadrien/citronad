@@ -1,22 +1,24 @@
 //! Play the shipped tutorial headlessly: the real script runner
-//! (`game::experience`) and sim, the test standing in for the human's keys.
+//! (`game::mode`) and sim, the test standing in for the human's keys.
 
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
+use game::GameSet;
 use game::api::{BannerKind, ModeHud};
 use game::bot::DriveTick;
-use game::experience::{add_experience_systems, begin_experience};
+use game::mode::{add_mode_systems, begin_mode};
 use game::player::{Human, InitialSpawn};
-use game::{GameSet, spawn_arena};
 use shared::{
-    ActionState, ArenaSize, DeathLog, Life, LifeGeneration, NetParams, Pawn, Player, PlayerInput,
-    Pose, Profile, SimParams, SimulationRole, Standing, TICK_HZ, Turn, TurnInterval,
+    ActionState, DeathLog, Life, LifeGeneration, Pawn, Player, PlayerInput, Pose, Profile,
+    SimulationRole, Standing, TICK_HZ, Turn,
 };
 
 /// The tutorial running for one human.
 pub struct Tutorial {
     app: App,
     human: Entity,
+    /// The mode's status entity: its HUD.
+    status: Entity,
 }
 
 impl Default for Tutorial {
@@ -30,21 +32,12 @@ impl Tutorial {
         let mut app = App::new();
         app.insert_resource(SimulationRole::Server);
         app.insert_resource(DeathLog::default());
-        add_experience_systems(&mut app);
+        add_mode_systems(&mut app);
         app.add_systems(
             FixedUpdate,
             shared::simulate_riders.in_set(GameSet::Simulate),
         );
         let world = app.world_mut();
-        let mut commands = world.commands();
-        spawn_arena(
-            &mut commands,
-            ArenaSize::default(),
-            SimParams::DEFAULT,
-            NetParams::DEFAULT,
-            TurnInterval::default(),
-        );
-        world.flush();
         let (human, _) = game::rider::spawn_player(
             world,
             (
@@ -59,9 +52,11 @@ impl Tutorial {
             ),
             Some(LifeGeneration::for_session(0)),
         );
-        let script = script::tutorial().expect("the shipped tutorial compiles");
-        begin_experience(world, Box::new(script), TICK_HZ);
-        Self { app, human }
+        let (setup, script) =
+            script::load_mode("tutorial", None).expect("the shipped tutorial compiles");
+        let setup = setup.validate(TICK_HZ).expect("the shipped tutorial runs");
+        let status = begin_mode(world, setup, Box::new(script), TICK_HZ, true, None);
+        Self { app, human, status }
     }
 
     /// One tick with `input` held by the human; a turn is of its current life,
@@ -83,7 +78,7 @@ impl Tutorial {
 
     pub fn hud(&self) -> &ModeHud {
         static EMPTY: std::sync::LazyLock<ModeHud> = std::sync::LazyLock::new(ModeHud::default);
-        game::experience::shown_hud(self.app.world()).unwrap_or(&EMPTY)
+        self.app.world().get(self.status).unwrap_or(&EMPTY)
     }
 
     /// Ticks ridden since the placement: the clock the scripts run on.

@@ -4,20 +4,13 @@
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
-use game::api::{EngineApi, ModeApi, ModeSetup};
+use game::api::{ModeApi, ModeSetup};
 
 /// What a slot lends: a type, whatever lifetime it borrows for.
 pub(crate) trait Lend: 'static {
     type At<'a>;
     /// Said when nothing is lent.
     const CLOSED: &'static str;
-}
-
-pub(crate) struct Engine;
-
-impl Lend for Engine {
-    type At<'a> = EngineApi<'a>;
-    const CLOSED: &'static str = "the engine API is only available during a tick";
 }
 
 pub(crate) struct Tick;
@@ -34,7 +27,6 @@ impl Lend for Setup {
     const CLOSED: &'static str = "the mode setup is only available during init";
 }
 
-pub(crate) type ApiSlot = Slot<Engine>;
 pub(crate) type ModeSlot = Slot<Tick>;
 pub(crate) type SetupSlot = Slot<Setup>;
 

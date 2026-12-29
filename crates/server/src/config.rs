@@ -60,7 +60,7 @@
 use std::path::Path;
 
 use bots::config::BotBuild;
-use game::api::{ModeOverrides, ModeSetup, ValidatedSetup};
+use game::api::{ModeSetup, ValidatedSetup};
 use scene::room::RoomOverrides;
 use script::ScriptMode;
 use serde::Deserialize;
@@ -284,30 +284,16 @@ impl ServerConfig {
     /// Load the mode and apply the config's overrides, for a session at `hz`
     /// ticks per second. The error may name files of the host: not for players.
     pub fn load_mode(&self, hz: f64) -> Result<LoadedMode, String> {
-        let spec = self.room.mode.as_str();
-        let (mut setup, controller) = script::load_mode(spec, self.room.base_dir())?;
-        // A mode file's roster is beside it; a shipped mode has no folder.
-        let mode_dir = match script::builtin_mode(spec) {
-            Some(_) => None,
-            None => script::resolve_mode_path(spec, self.room.base_dir())?
-                .parent()
-                .map(Path::to_path_buf),
-        };
-        let overrides = ModeOverrides::from_room(&self.room)?;
-        if setup.match_config.is_none() && overrides.has_match_overrides() {
-            tracing::warn!(
-                mode = spec,
-                "[match] and [round] settings are ignored: the mode plays no match"
-            );
-        }
-        let mode_roster = setup.bots.roster.clone();
-        setup.apply_overrides(&overrides);
+        let script::LoadedRoom {
+            mut setup,
+            controller,
+            roster: (roster, roster_text),
+        } = script::load_room(&self.room)?;
         // Bots alone never play on a server.
         if let Some(config) = &mut setup.match_config {
             config.needs_human = true;
         }
         let setup = setup.validate(hz)?;
-        let (roster, roster_text) = self.room.roster(&mode_roster, mode_dir.as_deref())?;
         Ok(LoadedMode {
             setup,
             controller,

@@ -1,57 +1,25 @@
 //! Luau scripting on top of the game: [`ScriptMode`] is a mode written in Luau
 //! ([`MODES`] ships the official ones), on a VM from [`new_lua`].
-//! [`ScriptExperience`] and [`ScriptMatchDirector`] are the older pair of
-//! hosts, still used by the runners.
 
 mod bindings;
-mod director;
-mod experience;
 mod hud;
 mod mode;
 mod presets;
-mod rider;
 mod runtime;
 mod slot;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use game::{GameConfig, RoomMode};
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, Table, Thread, Value, VmState};
 
-pub use director::ScriptMatchDirector;
-pub use experience::ScriptExperience;
 pub use mode::ScriptMode;
-pub use presets::{MODES, ModePreset, builtin_mode, load_mode, resolve_mode_path};
-pub(crate) use runtime::ScriptRuntime;
+pub use presets::{
+    LoadedRoom, MODES, ModePreset, builtin_mode, load_mode, load_room, resolve_mode_path,
+};
 
 /// The tutorial the client ships.
 pub const TUTORIAL: &str = include_str!("../modes/tutorial.luau");
-
-/// [`TUTORIAL`], ready to play.
-pub fn tutorial() -> Result<ScriptExperience, String> {
-    ScriptExperience::from_source("tutorial", TUTORIAL)
-}
-
-/// The mode of a room as a match plays it, its script compiled when it has
-/// one. `seed` fixes the script's `rng`.
-pub fn room_mode(config: &GameConfig, seed: u64) -> Result<RoomMode, String> {
-    let mut mode = RoomMode::of(config);
-    let Some(path) = config.mode_script()? else {
-        return Ok(mode);
-    };
-    let source =
-        std::fs::read_to_string(&path).map_err(|e| format!("script: {}: {e}", path.display()))?;
-    // Not the path: the name reaches players.
-    let name = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("script");
-    let director = ScriptMatchDirector::new(name, &source, config.mode_rules(), seed)
-        .map_err(|e| format!("script: {e}"))?;
-    mode.director = Box::new(director);
-    Ok(mode)
-}
 
 /// Runs Luau's C++ static constructors. Nothing does it on
 /// `wasm32-unknown-unknown`, and Luau traps (divide by zero) without them.
@@ -114,9 +82,7 @@ fn deterministic_tostring(lua: &Lua) -> mlua::Result<()> {
             Value::Function(_) => "<function>",
             Value::Thread(_) => "<thread>",
             Value::LightUserData(_) => "<userdata>",
-            Value::UserData(data) if !data.is::<rider::Rider>() && !data.is::<mode::Rider>() => {
-                "<userdata>"
-            }
+            Value::UserData(data) if !data.is::<mode::Rider>() => "<userdata>",
             _ => return original.call::<Value>(value),
         };
         lua.create_string(kind).map(Value::String)

@@ -779,7 +779,7 @@ fn spectate_cues(
     }
 }
 
-/// The sounds a scripted experience asks for.
+/// The sounds a mode asks for.
 fn mode_cues(mut asked: MessageReader<ModeCue>, mut cues: MessageWriter<Cue>) {
     for cue in asked.read() {
         cues.write(Cue::play(match cue {

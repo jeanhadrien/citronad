@@ -1,9 +1,9 @@
 //! A scripted rider's moves: a scene rider's `script`, one action per tick,
-//! counted from its placement. An experience's scripted riders play it, and so do
+//! counted from its placement. A mode's scripted riders play it, and so do
 //! the lab's scripted riders; a bot never needs one for its turns.
 //!
 //! The clock is [`DriveTick`], the tick the bots decide on: a runner (or a
-//! director, per attempt) resets it, so a script and a bot share placement
+//! mode, per attempt) resets it, so a script and a bot share placement
 //! tick 0. Inputs are one-shot: a tick without a move holds, or a lingering
 //! turn would spin the rider.
 

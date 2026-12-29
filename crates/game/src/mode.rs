@@ -14,35 +14,33 @@ use bots::Brain;
 use bots::config::Personality;
 use bots::spec::{BuildSpec, DEFAULT_DIFFICULTY};
 use bots::zones::ZoneRole;
-use scene::room::ZoneSetup;
 use scene::{MAX_RIDERS, Scene};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
 use shared::spawn::{SafeSpawn, SpawnField, placed_at};
 use shared::{
-    ActionState, Announcement, Arena, ArenaSize, DeathLog, DeathRecord, FogRules, Life,
-    LifeGeneration, MatchPhase, MatchStep, NetParams, Player, PlayerInput, Rider, RoundCall,
-    RoundEnd, Score, ShotLog, Side, SimParams, Standing, TeamId, Turn, WallSegments, WorldStatus,
-    ZoneEvent, ZoneOwner, arena_walls, clip_text,
+    ActionState, Announcement, Arena, ArenaSize, Braking, DeathCause, DeathLog, DeathRecord, Drive,
+    FogRules, IsColliding, Life, LifeGeneration, MatchPhase, MatchStep, NetParams, Player,
+    PlayerInput, Pose, Profile, Respawn, Rider, RoundCall, RoundEnd, Score, ShotLog, Side,
+    SimParams, SpeedMult, Standing, TeamId, Turn, WallSegments, WorldStatus, Zone, ZoneEvent,
+    ZoneMeter, ZoneOwner, ZoneShape, ZoneState, arena_walls, clip_text,
 };
 use tracing::{info, warn};
 
 use crate::api::{
-    HumanInputView, MatchPhaseView, ModeApi, ModeCommand, ModeCue, ModeHud, ModeView, RiderHandle,
-    RiderView, RoundWinner, SpawnKind, SpawnRiderSpec, ValidatedSetup, ZoneEventKind,
-    ZoneEventView, ZoneHandle, ZoneSpec, check_walls, physics_is_sane,
+    DeathView, HumanInputView, MatchPhaseView, ModeApi, ModeCommand, ModeCue, ModeHud, ModeView,
+    RiderHandle, RiderView, RoundWinner, SpawnKind, SpawnRiderSpec, ValidatedSetup, ZoneEventKind,
+    ZoneEventView, ZoneHandle, ZoneSpec, ZoneView, check_walls, physics_is_sane,
 };
 use crate::bot::{BotBrain, BotDrive, BotMemory, DriveTick};
-use crate::director::{DirectorAction, MatchView, ModeDirector, RoomMode, TickSnapshot};
 use crate::draws::{Draw, Draws, JoinOrder, RiderIndex};
-use crate::experience::{arena_params, death_views, rider_view, zone_views};
-use crate::player::{Human, InitialSpawn, Players, Respawns, retire};
-use crate::rider::{LeftPawns, player_of, rider_of};
+use crate::player::{Human, InitialSpawn, Players, Respawns, is_alive, retire};
+use crate::rider::{LeftPawns, deaths_by_player, player_of, rider_of};
 use crate::round::{
-    self, ANNOUNCE_RATE, CUE_RATE, HUD_PER_SEC, MatchState, Throttle, ticks_between,
+    self, ANNOUNCE_RATE, CUE_RATE, HUD_PER_SEC, MatchPlan, MatchState, Throttle, ticks_between,
 };
 use crate::script::Script;
-use crate::zone::{self, ZoneLog};
+use crate::zone::{self, ZoneIndex, ZoneLog, ZoneSetup};
 use crate::{GameSet, configure_sets};
 
 /// The seed a mode's riders are placed with, and of its draws unless the runner
@@ -76,19 +74,24 @@ pub struct ModeState {
     score_target: Option<i32>,
     /// Draws taken so far.
     draws: u64,
-    /// Ticks run without a match, paused ones included.
+    /// Without a match, ticks run, paused ones included; with one, the
+    /// `Playing` ticks judged.
     tick: u64,
     /// Humans that held the brake on the last tick.
     braking: BTreeSet<Entity>,
     /// Commands refused once already, so each is logged once.
     refused: BTreeSet<&'static str>,
 
+    /// The handle the mode knows each of a match's players by.
+    handles: BTreeMap<Entity, RiderHandle>,
+    /// The first handle nobody has had.
+    next_handle: u32,
+
     // Without a match only.
     paused: bool,
     finished: bool,
     /// Handle to player entity.
     riders: BTreeMap<RiderHandle, Entity>,
-    next_handle: u32,
     /// A human was there on the last tick.
     present: bool,
     /// The controller ticks.
@@ -129,40 +132,6 @@ impl ModeState {
         if self.refused.insert(command) {
             warn!(command, "Mode: {why}");
         }
-    }
-}
-
-/// What the match asks of its director that the controller does not decide
-/// tick by tick. The controller itself judges through [`judge`].
-#[derive(Debug)]
-struct MatchScoring {
-    roles: Vec<ZoneRole>,
-    awards_points: bool,
-    round_win_points: i32,
-    score_target: Option<i32>,
-}
-
-impl ModeDirector for MatchScoring {
-    fn on_round_start(&mut self) {}
-
-    fn on_tick(&mut self, _: &TickSnapshot, _: Option<&MatchView>) -> Vec<DirectorAction> {
-        Vec::new()
-    }
-
-    fn zone_roles(&self, _: &[ZoneSetup]) -> Vec<ZoneRole> {
-        self.roles.clone()
-    }
-
-    fn round_win_points(&self) -> i32 {
-        self.round_win_points
-    }
-
-    fn awards_points(&self) -> bool {
-        self.awards_points
-    }
-
-    fn score_target_reached(&self, points: i32) -> bool {
-        self.score_target.is_some_and(|target| points >= target)
     }
 }
 
@@ -271,20 +240,18 @@ pub fn begin_mode(
     if let (Some(rules), Some(config)) = (rules, setup.match_config) {
         teams = config.teams.0.len();
         score_target = config.score_target;
-        let mode = RoomMode {
+        let plan = MatchPlan {
             name: name.clone(),
             teams: config.teams,
             layout: config.spawns,
             zones,
+            roles,
             walls: setup.arena.walls,
-            director: Box::new(MatchScoring {
-                roles,
-                awards_points: config.awards_points,
-                round_win_points: config.round_win_points,
-                score_target,
-            }),
+            awards_points: config.awards_points,
+            round_win_points: config.round_win_points,
+            score_target,
         };
-        let mut state = MatchState::new(rules).at_rate(hz).with_mode(mode);
+        let mut state = MatchState::new(rules).at_rate(hz).with_plan(plan);
         state.fog = fog;
         state.set_local(is_local);
         state.set_status_entity(status);
@@ -323,10 +290,11 @@ pub fn begin_mode(
         tick: 0,
         braking: BTreeSet::new(),
         refused: BTreeSet::new(),
+        handles: BTreeMap::new(),
+        next_handle: RiderHandle::PLAYER.0 + 1,
         paused: false,
         finished: false,
         riders: BTreeMap::new(),
-        next_handle: RiderHandle::PLAYER.0 + 1,
         present: false,
         started: false,
         headless: false,
@@ -505,7 +473,7 @@ fn ask(
     let mut count = state.draws;
     let mut rng = || {
         count += 1;
-        draws.pick(Draw::Experience, count, RiderIndex::Seat(0))
+        draws.pick(Draw::Mode, count, RiderIndex::Seat(0))
     };
     let mut api = ModeApi::new(view, next_handle, &mut rng);
     state.controller.on_tick(&mut api);
@@ -543,6 +511,82 @@ fn zone_events(
         .collect()
 }
 
+/// One `Playing` tick of a match as the mode reads it.
+struct MatchView {
+    riders: Vec<RiderView>,
+    deaths: Vec<DeathView>,
+    zones: Vec<ZoneView>,
+    zone_log: Vec<(u8, ZoneOwner, ZoneEvent)>,
+    no_humans: bool,
+    arena_size: ArenaSize,
+    physics: SimParams,
+    /// The player each handle of the view names. A player keeps its handle.
+    players: BTreeMap<RiderHandle, Entity>,
+}
+
+/// Handles are given in the players' stable order, which no entity's bits
+/// decide.
+fn match_view(world: &mut World, state: &mut ModeState, players: &Players) -> MatchView {
+    let ordered = players.ordered(world);
+    // A pawn that left this tick (a soldier riding again) is named from the
+    // record of its departure.
+    let left = world.get_resource::<LeftPawns>();
+    let deaths = world
+        .get_resource::<DeathLog>()
+        .map_or_else(Vec::new, |log| {
+            deaths_by_player(&log.0, |pawn| {
+                player_of(world, pawn).or_else(|| left.and_then(|left| left.player_of(pawn)))
+            })
+        });
+    let zone_log = world
+        .get_resource::<ZoneLog>()
+        .map_or_else(Vec::new, |log| log.0.clone());
+    let no_humans = players.roster().humans_alive == 0
+        && world.resource::<MatchState>().rules().respawn == Respawn::Never;
+    let (arena_size, physics) = arena_params(world);
+    let zones = zone_views(world);
+
+    // A player that left may still be named by this tick's deaths.
+    state.handles.retain(|player, _| {
+        ordered.contains(player)
+            || deaths
+                .iter()
+                .any(|d| d.victim == *player || d.cause.killer() == Some(*player))
+    });
+    for &player in &ordered {
+        state.handles.entry(player).or_insert_with(|| {
+            let handle = RiderHandle(state.next_handle);
+            state.next_handle = state.next_handle.saturating_add(1);
+            handle
+        });
+    }
+    let handles = &state.handles;
+    let riders = ordered
+        .iter()
+        .filter_map(|&player| {
+            let human = players
+                .all
+                .iter()
+                .any(|&(entity, _, human)| entity == player && human);
+            rider_view(world, handles[&player], player, human, &physics)
+        })
+        .collect();
+    let deaths = death_views(world, &deaths, |player| handles.get(&player).copied());
+    MatchView {
+        riders,
+        deaths,
+        zones,
+        zone_log,
+        no_humans,
+        arena_size,
+        physics,
+        players: handles
+            .iter()
+            .map(|(&player, &handle)| (handle, player))
+            .collect(),
+    }
+}
+
 fn team_number(world: &World, player: Entity) -> Option<u8> {
     Some(world.get::<Standing>(player)?.team?.0)
 }
@@ -571,10 +615,9 @@ fn judge(
     players: &Players,
     inputs: &BTreeMap<Entity, PlayerInput>,
 ) -> Option<RoundCall> {
-    let facts = round::tick_facts(world, players);
-    let shown = round::match_view(world, players, &facts.riders, &facts.deaths);
-    let handles: BTreeMap<Entity, RiderHandle> =
-        shown.players.iter().map(|(&h, &p)| (p, h)).collect();
+    let shown = match_view(world, state, players);
+    state.tick += 1;
+    let handles = state.handles.clone();
     let handle = |player| handles.get(&player).copied();
     let matched = world.resource::<MatchState>();
     let phase = MatchPhaseView {
@@ -584,31 +627,25 @@ fn judge(
         secs_left: matched.secs_left(),
         time_up: matched.time_up(),
     };
-    let engine = shown.engine;
     let view = ModeView {
-        tick: engine.tick,
-        hz: engine.hz,
-        dt: engine.dt,
+        tick: state.tick,
+        hz: state.hz,
+        dt: (1.0 / state.hz) as f32,
         is_local: state.is_local,
-        arena_size: engine.arena_size,
-        physics: engine.physics,
+        arena_size: shown.arena_size,
+        physics: shown.physics,
         paused: false,
         finished: false,
-        riders: engine.riders,
+        riders: shown.riders,
         inputs: input_views(state, inputs, handle),
-        deaths: engine.deaths,
-        zones: engine.zones,
-        zone_events: zone_events(&facts.zones, |p| team_number(world, p), handle),
+        deaths: shown.deaths,
+        zones: shown.zones,
+        zone_events: zone_events(&shown.zone_log, |p| team_number(world, p), handle),
         match_view: Some(phase),
-        no_humans: facts.no_humans,
+        no_humans: shown.no_humans,
     };
-    let next = view
-        .riders
-        .iter()
-        .map(|r| r.handle.0 + 1)
-        .max()
-        .unwrap_or(1);
-    let (commands, _) = ask(world, state, &view, next);
+    // A match places its own riders: a handle it did not give names nobody.
+    let (commands, _) = ask(world, state, &view, state.next_handle);
 
     let mut cued = Vec::new();
     let mut call: Option<RoundCall> = None;
@@ -1177,6 +1214,109 @@ fn free_brain_slot(world: &mut World) -> usize {
 /// Mirror the mode into its status entity: [`WorldStatus`], and without a match
 /// the HUD, [`HUD_PER_SEC`] times a second at most unless local or an error (a
 /// match publishes its own).
+fn arena_params(world: &mut World) -> (ArenaSize, SimParams) {
+    world
+        .query_filtered::<(&ArenaSize, &SimParams), With<Arena>>()
+        .iter(world)
+        .next()
+        .map_or_else(Default::default, |(size, params)| (*size, *params))
+}
+
+/// The tick's deaths of the players `handle` knows.
+fn death_views(
+    world: &World,
+    deaths: &[DeathRecord],
+    handle: impl Fn(Entity) -> Option<RiderHandle>,
+) -> Vec<DeathView> {
+    let name = |player: Entity| {
+        world
+            .get::<Profile>(player)
+            .map_or_else(String::new, |profile| profile.name.clone())
+    };
+    deaths
+        .iter()
+        .filter_map(|death| {
+            let victim = handle(death.victim)?;
+            let owner = death.cause.killer();
+            let killer = owner.and_then(&handle);
+            Some(DeathView {
+                victim,
+                victim_name: name(death.victim),
+                killer,
+                killer_name: killer.and(owner).map(name),
+                is_wall: death.cause == DeathCause::Wall,
+                is_self: death.cause == DeathCause::OwnTrail,
+            })
+        })
+        .collect()
+}
+
+fn rider_view(
+    world: &World,
+    handle: RiderHandle,
+    player: Entity,
+    is_human: bool,
+    physics: &SimParams,
+) -> Option<RiderView> {
+    let pawn = world.get_entity(rider_of(world, player)?).ok()?;
+    let pose = pawn.get::<Pose>().copied().unwrap_or_default();
+    let drive = pawn.get::<Drive>().copied().unwrap_or_default();
+    let standing = world.get::<Standing>(player);
+    let score = standing.map_or_else(Score::default, |s| s.score);
+    Some(RiderView {
+        handle,
+        name: world
+            .get::<Profile>(player)
+            .map_or_else(String::new, |profile| profile.name.clone()),
+        is_human,
+        alive: is_alive(world, player),
+        position: pose.pos_f32(),
+        heading: pose.heading,
+        speed: pawn.get::<SpeedMult>().map_or(0.0, |s| s.0) * physics.base_speed,
+        speed_mult: drive.target_speed,
+        rubber: drive.rubber,
+        rubber_ratio: if physics.base_rubber > 0.0 {
+            drive.rubber / physics.base_rubber
+        } else {
+            0.0
+        },
+        colliding: pawn.get::<IsColliding>().is_some_and(|c| c.0),
+        braking: pawn.get::<Braking>().is_some_and(|b| b.0),
+        may_turn: drive.cooldown == 0,
+        team: standing.and_then(|s| s.team).map(|team| team.0),
+        score: score.points,
+        kills: score.kills,
+        deaths: score.deaths,
+    })
+}
+
+fn zone_views(world: &mut World) -> Vec<ZoneView> {
+    let mut zones: Vec<ZoneView> = world
+        .query::<(&ZoneIndex, &Zone, &ZoneMeter)>()
+        .iter(world)
+        .map(|(index, zone, meter)| {
+            let (center, radius) = match zone.shape {
+                ZoneShape::Circle { center, radius } => (center, radius),
+                ZoneShape::Rect { a, b } => ((a + b) * 0.5, a.distance(b) * 0.5),
+            };
+            ZoneView {
+                handle: ZoneHandle(u32::from(index.0)),
+                name: format!("zone-{}", index.0),
+                center,
+                radius,
+                team: match zone.owner {
+                    ZoneOwner::Team(team) => Some(team.0),
+                    ZoneOwner::Neutral | ZoneOwner::Rider(_) => None,
+                },
+                progress: meter.progress,
+                captured: meter.state == ZoneState::Collapsed,
+            }
+        })
+        .collect();
+    zones.sort_by_key(|zone| zone.handle);
+    zones
+}
+
 fn publish_mode_status(world: &mut World) {
     let matched = world
         .get_resource::<MatchState>()

@@ -4,21 +4,28 @@
 
 use bevy_ecs::prelude::*;
 use bots::zones::ZoneRole;
-use scene::room::ZoneSetup;
 use shared::{
-    Life, MatchPhase, ModeAction, ModeRules, Pose, Standing, Target, Trigger, Zone, ZoneBehavior,
-    ZoneEvent, ZoneMemory, ZoneMeter, ZoneOwner, ZoneRider, step_zone,
+    Life, MatchPhase, Pose, Standing, Zone, ZoneBehavior, ZoneEvent, ZoneMemory, ZoneMeter,
+    ZoneOwner, ZoneRider, ZoneStyle, step_zone,
 };
 
 use crate::player::Players;
 use crate::rider::rider_of;
 use crate::round::MatchState;
 
-/// A zone's place in the room's list, what a rule's `zone` names. Local.
+/// A zone as a mode sets it up: what the match spawns at each `Countdown`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoneSetup {
+    pub zone: Zone,
+    pub behavior: ZoneBehavior,
+    pub style: ZoneStyle,
+}
+
+/// A zone's place in the mode's list. Local.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ZoneIndex(pub u8);
 
-/// This tick's zone events with the zone's index and owner, for the director.
+/// This tick's zone events with the zone's index and owner, for the mode.
 /// Events and owners name players.
 /// Inserted by `begin_match`; drained with the `DeathLog`.
 #[derive(Resource, Debug, Default)]
@@ -58,45 +65,6 @@ pub fn despawn_zones(world: &mut World) {
     for entity in zone_entities(world) {
         world.despawn(entity);
     }
-}
-
-/// What each zone means to the bots, never by the mode's name: a lethal edge
-/// and a destination by the rules' triggers and actions, a base by being a
-/// team-owned conquest zone. What is not understood means nothing.
-pub(crate) fn zone_roles(rules: Option<&ModeRules>, setups: &[ZoneSetup]) -> Vec<ZoneRole> {
-    // Rules name zones by a `u8` index; the room file is checked for it.
-    assert!(
-        setups.len() <= usize::from(u8::MAX) + 1,
-        "{} zones: a zone index is a u8",
-        setups.len()
-    );
-    let rules = rules.map_or(&[][..], |rules| &rules.rules);
-    (0..=u8::MAX)
-        .zip(setups)
-        .map(|(index, setup)| {
-            let on = |zone: Option<u8>| zone.is_none_or(|zone| zone == index);
-            let lethal_edge = rules.iter().any(|rule| {
-                matches!(rule.on, Trigger::ZoneExited(zone) if on(zone))
-                    && rule.then.contains(&ModeAction::Retire(Target::Actor))
-            });
-            let destination = rules.iter().any(|rule| {
-                matches!(rule.on, Trigger::ZoneEntered(zone) if on(zone))
-                    && rule.then.iter().any(|action| match *action {
-                        ModeAction::EndRound { ref winner, .. } => *winner == Some(Target::Actor),
-                        ModeAction::AddPoints { to, points } => to == Target::Actor && points > 0,
-                        _ => false,
-                    })
-            });
-            let base = matches!(setup.behavior, ZoneBehavior::Conquest { .. })
-                && matches!(setup.zone.owner, ZoneOwner::Team(_));
-            ZoneRole {
-                index,
-                lethal_edge,
-                base,
-                destination,
-            }
-        })
-        .collect()
 }
 
 /// Put every zone in its initial state (ZONE-3), the riders just placed inside
@@ -202,28 +170,5 @@ pub(crate) fn step_world_zones(world: &mut World, hz: f64) {
     }
     if let Some(mut out) = world.get_resource_mut::<ZoneLog>() {
         out.0.extend(log);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use scene::room::{FORTRESS, GameConfig, SUMO};
-
-    use super::*;
-
-    fn roles(room: &str) -> Vec<(bool, bool, bool)> {
-        let (config, _) = GameConfig::parse(room, Path::new("")).unwrap();
-        zone_roles(Some(&config.mode_rules()), &config.zones())
-            .iter()
-            .map(|role| (role.lethal_edge, role.base, role.destination))
-            .collect()
-    }
-
-    #[test]
-    fn the_shipped_rooms_give_their_zones_a_meaning() {
-        assert_eq!(roles(SUMO), [(true, false, false)]);
-        assert_eq!(roles(FORTRESS), [(false, true, false); 2]);
     }
 }

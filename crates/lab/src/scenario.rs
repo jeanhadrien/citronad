@@ -48,7 +48,6 @@ use std::path::Path;
 use bots::config::BotBuild;
 use bots::schedule::Tier;
 use game::api::ValidatedSetup;
-use scene::room::GameConfig;
 use scene::{Rider, Scene};
 use serde::Deserialize;
 use shared::{MatchRules, SimParams};
@@ -165,63 +164,20 @@ impl Scenario {
         Ok(scenario)
     }
 
-    /// The game part of a room's config file as a scenario: its arena, its
-    /// physics, its rules (in ticks of the lab's 120 Hz; `needs_human` off,
-    /// the lab's riders are all bots) and one bot rider per build, in order,
-    /// each on a safe spawn seeded by `seed`. `builds` is usually
-    /// `config.roster()`; a caller may pass others (more riders, stand-ins for
-    /// humans). `until` is the hard cap in ticks.
-    pub fn from_config(
-        config: &GameConfig,
-        builds: Vec<BotBuild>,
-        seed: u64,
-        until: u32,
-    ) -> Result<Self, String> {
-        let size = config.arena_size();
-        let riders: Vec<Rider> = builds
-            .into_iter()
-            .map(|build| Rider {
-                name: build.name.clone(),
-                at: None,
-                speed: 1.0,
-                rubber: config.physics.base_rubber,
-                trail: Vec::new(),
-                script: Default::default(),
-                bot: Some(build),
-            })
-            .collect();
-        let scenario = Self {
-            until,
-            arena: Some([size.width, size.height]),
-            physics: Some(config.physics),
-            seed,
-            rules: Some(config.rules(shared::TICK_HZ, false)?),
-            tier: None,
-            respawn_after: vec![None; riders.len()],
-            scene: Scene {
-                walls: Vec::new(),
-                riders,
-            },
-        };
-        scenario.validate()?;
-        Ok(scenario)
-    }
-
-    /// [`Scenario::from_config`] of a mode's setup, validated at the lab's
-    /// 120 Hz: its arena, physics and match rules. Teams, zones and inner
-    /// walls are not carried: a setup with any is refused.
+    /// A mode's setup as a scenario: its arena, its physics, its match rules
+    /// (`needs_human` off, the lab's riders are all bots) and one bot rider per
+    /// build, in order, each on a safe spawn seeded by `seed`. The setup is
+    /// validated at the lab's 120 Hz; `until` is the hard cap in ticks.
+    /// [`crate::Lab::new`] plays the rules alone: the mode's teams, zones,
+    /// inner walls and script are [`crate::Lab::in_mode`]'s.
     pub fn from_mode(
         setup: &ValidatedSetup,
         builds: Vec<BotBuild>,
         seed: u64,
         until: u32,
     ) -> Result<Self, String> {
-        let mode = setup.setup();
-        let teams = mode.match_config.as_ref().map_or(0, |m| m.teams.0.len());
-        if teams > 0 || !mode.zones.is_empty() || !mode.arena.walls.is_empty() {
-            return Err("scenario: teams, zones and walls need the mode's runner".into());
-        }
-        let (size, physics) = (mode.arena.size, mode.arena.physics);
+        let arena = &setup.setup().arena;
+        let (size, physics) = (arena.size, arena.physics);
         let riders: Vec<Rider> = builds
             .into_iter()
             .map(|build| Rider {

@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use citronad_lab::{EventKind, Lab, Scenario};
-use scene::room::{FFA, FORTRESS, GameConfig};
+use game::RoomOverrides;
 use shared::MatchPhase;
 
 /// Cap of a run, in ticks: past the room's countdown and round limit.
@@ -17,11 +17,18 @@ const UNTIL: u32 = 15_000;
 /// Riders in the room: full teams of five.
 const RIDERS: usize = 10;
 
-/// The shipped `room` full of its bots, rotated by `seed` so both sides get
+/// The shipped mode `id`, as a room that changes nothing plays it.
+fn shipped(id: &str) -> script::LoadedRoom {
+    let (room, _) = RoomOverrides::parse(&format!("mode = \"{id}\""), Path::new("")).unwrap();
+    script::load_room(&room).unwrap()
+}
+
+/// The shipped mode `id` full of its bots, rotated by `seed` so both sides get
 /// every personality.
-fn room_lab(room: &str, seed: u64, until: u32) -> Lab {
-    let (config, _) = GameConfig::parse(room, Path::new("")).unwrap();
-    let roster = config.roster().unwrap();
+fn room_lab(id: &str, seed: u64, until: u32) -> Lab {
+    let room = shipped(id);
+    let setup = room.setup.validate(shared::TICK_HZ).unwrap();
+    let roster = room.roster.0;
     let builds: Vec<_> = roster
         .iter()
         .cycle()
@@ -29,10 +36,10 @@ fn room_lab(room: &str, seed: u64, until: u32) -> Lab {
         .take(RIDERS)
         .cloned()
         .collect();
-    let mut scenario = Scenario::from_config(&config, builds, seed, until).unwrap();
+    let mut scenario = Scenario::from_mode(&setup, builds, seed, until).unwrap();
     // The lab has no humans: that rule would end every round.
     scenario.rules.as_mut().unwrap().end.no_human_left = None;
-    Lab::in_room(&scenario, &config)
+    Lab::in_mode(&scenario, setup, Box::new(room.controller))
 }
 
 #[derive(Default, Debug)]
@@ -52,7 +59,7 @@ struct Figures {
 fn first_rounds(seeds: std::ops::Range<u64>) -> Figures {
     let mut figures = Figures::default();
     for seed in seeds {
-        let mut lab = room_lab(FORTRESS, seed, UNTIL);
+        let mut lab = room_lab("fortress", seed, UNTIL);
         let (mut started, mut seen) = (None, 0);
         while lab.tick() < UNTIL {
             lab.step();
@@ -143,8 +150,8 @@ fn bot_micros_per_tick(room: &str, seeds: std::ops::Range<u64>, ticks: u32) -> f
 #[test]
 #[ignore = "the measurement: wall-clock cost"]
 fn fortress_cost() {
-    let fortress = bot_micros_per_tick(FORTRESS, 1..6, 2400);
-    let ffa = bot_micros_per_tick(FFA, 1..6, 2400);
+    let fortress = bot_micros_per_tick("fortress", 1..6, 2400);
+    let ffa = bot_micros_per_tick("ffa", 1..6, 2400);
     eprintln!("bots per tick: fortress {fortress:.0} us, ffa {ffa:.0} us");
 }
 

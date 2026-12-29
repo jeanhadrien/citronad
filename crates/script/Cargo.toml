@@ -11,7 +11,6 @@ name = "script"
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
 game = { path = "../game", package = "citronad-game" }
-scene = { path = "../scene", package = "citronad-scene" }
 bevy_math.workspace = true
 mlua.workspace = true
 serde.workspace = true

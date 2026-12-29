@@ -194,7 +194,7 @@ struct TutorialRoot;
 #[derive(Component)]
 struct Cap(KeyCode);
 
-/// The button of a card that leaves the experience.
+/// The button of a card that leaves the local game.
 #[derive(Component)]
 struct Leave;
 

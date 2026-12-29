@@ -1,7 +1,8 @@
 # `scene/` — scenes set up on the arena
 
 What is set up before riders ride, read from TOML and handed to a runner as
-resolved types: lab scenarios and the game tables of a room config (`room`), so every runner plays the same file.
+resolved types: lab scenarios and the override keys of a room config (`room`),
+so every runner reads the same file.
 Root rules: `../../AGENTS.md`.
 
 ## Boundaries
@@ -15,8 +16,8 @@ Root rules: `../../AGENTS.md`.
   never tuned values.
 - `room::RoomOverrides` owns the game keys of a room config
   (`room::OVERRIDE_TABLES`) and refuses unknown keys in them; the runner checks
-  what is left. Never add a runner's table here. `room::GameConfig` is the older
-  full format, still read by the client and the lab.
+  what is left. Never add a runner's table here. A room only overrides: what a
+  mode sets up lives in its script.
 - The file formats become a public contract once community servers load them:
   keep keys stable, add rather than rename.
 

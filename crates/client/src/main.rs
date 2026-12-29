@@ -127,7 +127,7 @@ fn main() {
     citronad_client::priority::raise();
     // Only the browser build can fail at run time what it linked.
     #[cfg(target_family = "wasm")]
-    match script::smoke_test().and_then(|out| script::tutorial().map(|_| out)) {
+    match script::smoke_test().and_then(|out| script::load_mode("tutorial", None).map(|_| out)) {
         Ok(out) => info!("luau smoke test: {out}"),
         Err(error) => warn!(%error, "luau smoke test failed"),
     }

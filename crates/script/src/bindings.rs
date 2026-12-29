@@ -1,23 +1,13 @@
-//! The script API: thin wrappers over [`EngineApi`]. Getters read the tick's
-//! view; everything else queues a command that applies after the tick.
+//! What every binding of the script API is built from: registration, and the
+//! clipped, bounded reads of what a script hands the host.
 
 use bevy_math::Vec2;
-use game::api::{
-    DeathView, EngineApi, Heading, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS, ModeCue,
-    SpawnKind, SpawnRiderSpec, Time, parse_script,
-};
-use mlua::{
-    FromLuaMulti, IntoLuaMulti, Lua, LuaSerdeExt, LuaString, MaybeSend, MultiValue, Table,
-    UserDataRef, Value,
-};
+use game::api::{Heading, MAX_SCRIPT_ENTRIES, SpawnKind, SpawnRiderSpec, Time, parse_script};
+use mlua::{FromLuaMulti, IntoLuaMulti, Lua, LuaString, MaybeSend, MultiValue, Table, Value};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
-use shared::{MAX_HUD_BARS, MAX_HUD_COUNTERS, MAX_HUD_TEXT, SimParams, Turn, clip_text};
+use shared::{MAX_HUD_TEXT, clip_text};
 use tracing::{Level, debug};
-
-use crate::hud::HudSpec;
-use crate::rider::{Rider, handle_value, handle_values};
-use crate::slot::ApiSlot;
 
 /// The integers a Lua number holds exactly.
 pub(crate) const MAX_EXACT: i64 = 1 << 53;
@@ -81,16 +71,6 @@ pub(crate) fn cap_list(list: &Value, what: &str, max: usize) -> mlua::Result<()>
     }
 }
 
-/// Use the tick's [`EngineApi`] from a callback.
-pub(crate) fn with_api<R>(
-    lua: &Lua,
-    f: impl for<'a> FnOnce(&mut EngineApi<'a>) -> R,
-) -> mlua::Result<R> {
-    lua.app_data_ref::<ApiSlot>()
-        .ok_or_else(|| mlua::Error::runtime("no engine API in this VM"))?
-        .with(f)
-}
-
 pub(crate) fn function<A, R>(
     lua: &Lua,
     table: &Table,
@@ -108,35 +88,6 @@ pub(crate) fn library(lua: &Lua, name: &str) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     lua.globals().set(name, &table)?;
     Ok(table)
-}
-
-/// Register every global of the script API, before the sandbox.
-pub(crate) fn register(lua: &Lua) -> mlua::Result<()> {
-    crate::rider::register_cache(lua)?;
-    print(lua)?;
-    arena(lua)?;
-    riders(lua)?;
-    input(lua)?;
-    events(lua)?;
-    hud(lua)?;
-    audio(lua)?;
-    mode(lua)?;
-    session(lua)?;
-    rng(lua)
-}
-
-/// What `tutorial.luau` reads from a mode's `session`.
-fn session(lua: &Lua) -> mlua::Result<()> {
-    let session = library(lua, "session")?;
-    function(lua, &session, "hz", |lua, ()| {
-        with_api(lua, |api| api.view().hz)
-    })?;
-    function(lua, &session, "no_humans", |lua, ()| {
-        with_api(lua, |api| api.view().no_humans)
-    })?;
-    function(lua, &session, "finish", |lua, ()| {
-        with_api(lua, |api| api.end_experience())
-    })
 }
 
 /// `print` goes to the log: a server has no console to write on.
@@ -162,79 +113,6 @@ pub(crate) fn print(lua: &Lua) -> mlua::Result<()> {
         debug!("Script: {line}");
         Ok(())
     })
-}
-
-fn arena(lua: &Lua) -> mlua::Result<()> {
-    let arena = library(lua, "arena")?;
-    function(lua, &arena, "size", |lua, ()| {
-        with_api(lua, |api| {
-            let size = api.view().arena_size;
-            (size.width, size.height)
-        })
-    })?;
-    function(lua, &arena, "physics", |lua, ()| {
-        let physics = with_api(lua, |api| api.view().physics)?;
-        lua.to_value(&physics)
-    })?;
-    function(lua, &arena, "paused", |lua, ()| {
-        with_api(lua, |api| api.view().paused)
-    })?;
-    function(lua, &arena, "tick", |lua, ()| {
-        with_api(lua, |api| api.view().tick)
-    })?;
-    function(lua, &arena, "hz", |lua, ()| {
-        with_api(lua, |api| api.view().hz)
-    })?;
-    function(lua, &arena, "dt", |lua, ()| {
-        with_api(lua, |api| api.view().dt)
-    })?;
-    function(lua, &arena, "set_walls", |lua, walls: Value| {
-        cap_list(&walls, "walls", MAX_WALLS)?;
-        let walls: Vec<[f32; 4]> = lua.from_value(bounded(lua, walls, 0)?)?;
-        with_api(lua, |api| api.set_walls(walls))
-    })?;
-    function(lua, &arena, "set_physics", |lua, overrides: Table| {
-        // Missing fields come from `SimParams::DEFAULT`, unknown ones fail.
-        let physics: SimParams = lua.from_value(bounded(lua, Value::Table(overrides), 0)?)?;
-        with_api(lua, |api| api.set_physics(physics))
-    })?;
-    function(lua, &arena, "set_paused", |lua, paused: bool| {
-        with_api(lua, |api| api.set_paused(paused))
-    })?;
-    function(lua, &arena, "pause", |lua, ()| {
-        with_api(lua, |api| api.set_paused(true))
-    })?;
-    function(lua, &arena, "resume", |lua, ()| {
-        with_api(lua, |api| api.set_paused(false))
-    })?;
-    function(lua, &arena, "spawn", |lua, spec: Table| {
-        cap_list(&spec.get("trail")?, "trail corners", MAX_TRAIL_CORNERS)?;
-        cap_list(&spec.get("script")?, "script entries", MAX_SCRIPT_ENTRIES)?;
-        let spec: SpawnSpec = lua.from_value(bounded(lua, Value::Table(spec), 0)?)?;
-        let hz = with_api(lua, |api| api.view().hz)?;
-        let spec = spec.into_spec(hz).map_err(mlua::Error::runtime)?;
-        let handle = with_api(lua, |api| api.spawn_rider(spec))?;
-        handle_value(lua, handle)
-    })?;
-    function(lua, &arena, "retire", |lua, rider: UserDataRef<Rider>| {
-        let handle = rider.0;
-        with_api(lua, |api| api.retire_rider(handle))
-    })?;
-    function(lua, &arena, "retire_all", |lua, ()| {
-        with_api(lua, |api| api.retire_all())
-    })?;
-    function(
-        lua,
-        &arena,
-        "riders_in_rect",
-        |lua, (x1, y1, x2, y2): (f32, f32, f32, f32)| {
-            let handles = with_api(lua, |api| {
-                api.view()
-                    .riders_in_rect(Vec2::new(x1, y1), Vec2::new(x2, y2))
-            })?;
-            handle_values(lua, handles)
-        },
-    )
 }
 
 /// The table `arena.spawn` takes.
@@ -300,173 +178,4 @@ impl SpawnSpec {
             trail: self.trail.into_iter().map(Vec2::from).collect(),
         })
     }
-}
-
-fn riders(lua: &Lua) -> mlua::Result<()> {
-    let riders = library(lua, "riders")?;
-    function(lua, &riders, "all", |lua, ()| {
-        let handles = with_api(lua, |api| {
-            api.view().riders.iter().map(|r| r.handle).collect()
-        })?;
-        handle_values(lua, handles)
-    })?;
-    function(lua, &riders, "player", |lua, ()| {
-        let handle = with_api(lua, |api| api.view().player().map(|r| r.handle))?;
-        handle.map(|handle| handle_value(lua, handle)).transpose()
-    })?;
-    function(lua, &riders, "by_name", |lua, name: LuaString| {
-        let name = name.to_str()?;
-        let handle = with_api(lua, |api| api.view().rider_by_name(&name).map(|r| r.handle))?;
-        handle.map(|handle| handle_value(lua, handle)).transpose()
-    })
-}
-
-fn input(lua: &Lua) -> mlua::Result<()> {
-    fn turn(lua: &Lua) -> mlua::Result<Option<&'static str>> {
-        with_api(lua, |api| match api.view().human_input.turn {
-            Turn::None => None,
-            Turn::Left | Turn::LeftFor(_) => Some("left"),
-            Turn::Right | Turn::RightFor(_) => Some("right"),
-        })
-    }
-    let input = library(lua, "input")?;
-    function(lua, &input, "turn", |lua, ()| turn(lua))?;
-    function(lua, &input, "turned", |lua, ()| Ok(turn(lua)?.is_some()))?;
-    function(lua, &input, "brake", |lua, ()| {
-        with_api(lua, |api| api.view().human_input.brake)
-    })?;
-    function(lua, &input, "brake_pressed", |lua, ()| {
-        with_api(lua, |api| api.view().human_input.brake_pressed)
-    })
-}
-
-/// A death as scripts see it, in `events.deaths()` and `on_death`.
-pub(crate) fn death_table(lua: &Lua, death: &DeathView) -> mlua::Result<Table> {
-    let table = lua.create_table()?;
-    table.set("victim", handle_value(lua, death.victim)?)?;
-    table.set("victim_name", death.victim_name.as_str())?;
-    if let Some(killer) = death.killer {
-        table.set("killer", handle_value(lua, killer)?)?;
-    }
-    table.set("killer_name", death.killer_name.as_deref())?;
-    table.set("is_wall", death.is_wall)?;
-    table.set("is_self", death.is_self)?;
-    Ok(table)
-}
-
-fn events(lua: &Lua) -> mlua::Result<()> {
-    let events = library(lua, "events")?;
-    function(lua, &events, "deaths", |lua, ()| {
-        let deaths = with_api(lua, |api| api.view().deaths.clone())?;
-        deaths
-            .iter()
-            .map(|death| death_table(lua, death))
-            .collect::<mlua::Result<Vec<_>>>()
-    })?;
-    function(lua, &events, "zones", |lua, ()| {
-        let zones = with_api(lua, |api| api.view().zones.clone())?;
-        zones
-            .into_iter()
-            .map(|zone| {
-                let table = lua.create_table()?;
-                table.set("id", zone.handle.0)?;
-                table.set("name", zone.name)?;
-                table.set("x", zone.center.x)?;
-                table.set("y", zone.center.y)?;
-                table.set("radius", zone.radius)?;
-                table.set("team", zone.team)?;
-                table.set("progress", zone.progress)?;
-                table.set("captured", zone.captured)?;
-                Ok(table)
-            })
-            .collect::<mlua::Result<Vec<_>>>()
-    })?;
-    function(lua, &events, "time_up", |lua, ()| {
-        with_api(lua, |api| api.view().time_up)
-    })?;
-    function(lua, &events, "no_humans", |lua, ()| {
-        with_api(lua, |api| api.view().no_humans)
-    })
-}
-
-fn hud(lua: &Lua) -> mlua::Result<()> {
-    let hud = library(lua, "hud")?;
-    function(lua, &hud, "set", |lua, spec: Table| {
-        cap_list(&spec.get("counters")?, "counters", MAX_HUD_COUNTERS)?;
-        cap_list(&spec.get("bars")?, "bars", MAX_HUD_BARS)?;
-        let spec: HudSpec = lua.from_value(bounded(lua, Value::Table(spec), 0)?)?;
-        let hud = spec.into_hud().map_err(mlua::Error::runtime)?;
-        with_api(lua, |api| api.set_hud(hud))
-    })?;
-    function(lua, &hud, "clear", |lua, ()| {
-        with_api(lua, |api| api.set_hud(Default::default()))
-    })?;
-    function(
-        lua,
-        &hud,
-        "announce",
-        |lua, (text, color): (LuaString, Option<u32>)| {
-            let text = take_clipped_str(&text, MAX_HUD_TEXT);
-            with_api(lua, |api| api.announce(text, color.unwrap_or(WHITE)))
-        },
-    )
-}
-
-fn audio(lua: &Lua) -> mlua::Result<()> {
-    let audio = library(lua, "audio")?;
-    function(lua, &audio, "cue", |lua, name: LuaString| {
-        let cue = match take_clipped_str(&name, 32).as_str() {
-            "tick" => ModeCue::Tick,
-            "pass" => ModeCue::Pass,
-            "fail" => ModeCue::Fail,
-            "done" => ModeCue::Done,
-            "chime" => ModeCue::Chime,
-            "beep" => ModeCue::Beep,
-            "go" => ModeCue::Go,
-            other => {
-                return Err(mlua::Error::runtime(format!("unknown audio cue {other:?}")));
-            }
-        };
-        with_api(lua, |api| api.play_cue(cue))
-    })
-}
-
-fn mode(lua: &Lua) -> mlua::Result<()> {
-    let mode = library(lua, "mode")?;
-    function(
-        lua,
-        &mode,
-        "end_round",
-        |lua, (winner, reason): (Option<UserDataRef<Rider>>, Option<LuaString>)| {
-            let winner = winner.map(|rider| rider.0);
-            let reason = reason.map(|reason| take_clipped_str(&reason, MAX_HUD_TEXT));
-            with_api(lua, |api| api.end_round(winner, reason))
-        },
-    )?;
-    function(lua, &mode, "end_experience", |lua, ()| {
-        with_api(lua, |api| api.end_experience())
-    })
-}
-
-fn rng(lua: &Lua) -> mlua::Result<()> {
-    let rng = library(lua, "rng")?;
-    function(lua, &rng, "float", |lua, ()| {
-        with_api(lua, |api| api.draw_f32())
-    })?;
-    function(lua, &rng, "bool", |lua, ()| {
-        with_api(lua, |api| api.draw_u64() >> 63 == 1)
-    })?;
-    function(lua, &rng, "int", |lua, (lo, hi): (i64, i64)| {
-        let exact = -MAX_EXACT..=MAX_EXACT;
-        if lo > hi || !exact.contains(&lo) || !exact.contains(&hi) {
-            return Err(mlua::Error::runtime(format!(
-                "rng.int: bad range {lo}..{hi}"
-            )));
-        }
-        let span = u128::from(hi.abs_diff(lo)) + 1;
-        let draw = with_api(lua, |api| api.draw_u64())?;
-        // The draw's place in `0..2^64`, scaled to the span.
-        let offset = (u128::from(draw) * span) >> 64;
-        Ok(lo + offset as i64)
-    })
 }

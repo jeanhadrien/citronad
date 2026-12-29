@@ -9,7 +9,7 @@ use core::fmt;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use game::api::{ModeApi, ModeSetup, ZoneEventKind};
+use game::api::{BannerKind, HudBanner, ModeApi, ModeHud, ModeSetup, ZoneEventKind};
 use game::mode::ModeController;
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, Table, Value};
@@ -17,11 +17,26 @@ use tracing::warn;
 
 use self::bindings::{TeamNames, death_table, zone_event_table};
 pub(crate) use self::rider::Rider;
-use crate::director::{MAX_RECOVERIES, PUBLIC_ERROR};
-use crate::experience::error_hud;
 use crate::new_lua;
 use crate::runtime::{MEMORY_HEADROOM, Scheduler, clip, failure, limit_cpu, load_preludes};
 use crate::slot::{ModeSlot, SetupSlot};
+
+/// Times in a row a failed script is rebuilt for a new round.
+const MAX_RECOVERIES: u32 = 3;
+/// What players are told: the error names the server's files and code.
+const PUBLIC_ERROR: &str = "Mode script error";
+
+/// What a failed script shows.
+fn error_hud(error: String) -> ModeHud {
+    ModeHud {
+        banner: Some(HudBanner {
+            text: "Script error".to_owned(),
+            kind: BannerKind::Error,
+        }),
+        error: Some(error),
+        ..ModeHud::default()
+    }
+}
 
 #[derive(Default)]
 struct Hooks {
@@ -92,7 +107,7 @@ impl Vm {
         lua.set_app_data(slot.clone());
         lua.set_app_data(setup_slot.clone());
         bindings::register(&lua)?;
-        let scheduler = load_preludes(&lua, "session")?;
+        let scheduler = load_preludes(&lua)?;
 
         lua.sandbox(true)?;
         lua.set_memory_limit(lua.used_memory() + MEMORY_HEADROOM)?;

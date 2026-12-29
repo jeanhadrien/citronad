@@ -26,29 +26,25 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
   and never runs in prediction.
 - `unsafe` stays in `slot.rs` (what the host lends: a setup or a tick's API) and
   the wasm constructors. Callbacks reach it through `mode/bindings.rs` `init` /
-  `tick` (legacy: `bindings::with_api`), and never call back into the VM from
-  inside it.
+  `tick`, and never call back into the VM from inside it.
 - Native and browser: Luau is C++, so wasm32 builds need a WASI SDK
   (`WASI_SDK_PATH`, `web/README.md`). The `#[global_allocator]` it needs lives
   in the client binary, never in a library.
 
-## Two hosts
+## Modes
 
-- `ScriptMode` (`mode/`, registry in `presets.rs`) is the current one: a
-  `game::mode::ModeController`. New work goes here.
-- `ScriptExperience`, `ScriptMatchDirector`, `room_mode` and their `bindings.rs`
-  / `rider.rs` are what the runners still use; delete them once none does, and
-  add nothing to them.
+- `ScriptMode` (`mode/`, registry in `presets.rs`) is the one host: a
+  `game::mode::ModeController`.
+- `load_room` is how every runner turns a room config into a mode; only what is
+  the runner's own (such as `needs_human`) stays with it.
 
-## Script API (`ScriptMode`)
+## Script API
 
 Globals: `session`, `arena`, `riders`, `zones`, `match`, `bots`, `hud`, `audio`,
 `input`, `events`, `rng`, `task` and `geom` (`prelude/`).
 
 - A global is registered once for both phases: one that only works at init or
   during a tick says so.
-- An official mode plays as its room file in `scene/rooms/` does;
-  `tests/modes.rs` compares them.
 - `modes/` holds the shipped scripts. `modes/tutorial.luau`: a step's `physics`
   forgives a mistake or leaves out what is not taught yet, never changes how the
   bike rides. Its step solutions are in `crates/lab/tests/tutorial.rs` and

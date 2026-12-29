@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use game::RoomOverrides;
-use game::api::ModeOverrides;
 use script::ModePreset;
 
 /// Directory where user-saved host room TOML configs live (desktop only).
@@ -105,11 +104,7 @@ fn validate_room_toml(text: &str, hz: f64) -> Result<(), String> {
             "unknown key {key}: a room only has mode, [match], [round], [physics], [arena] and [bots]"
         ));
     }
-    let (mut setup, _) = script::load_mode(&room.mode, None)?;
-    let mode_roster = setup.bots.roster.clone();
-    setup.apply_overrides(&ModeOverrides::from_room(&room)?);
-    setup.validate(hz)?;
-    room.roster(&mode_roster, None)?;
+    script::load_room(&room)?.setup.validate(hz)?;
     Ok(())
 }
 

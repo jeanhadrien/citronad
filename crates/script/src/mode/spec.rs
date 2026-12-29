@@ -1,9 +1,11 @@
 //! The tables a mode describes its setup and its zones with.
 
 use bevy_math::Vec2;
-use game::api::{MAX_ZONES, MatchSetup, ZoneRole, ZoneSpec};
+use game::api::{
+    ATTACK_RATE, DEFEND_RATE, IDLE_REGEN_RATE, MAX_ZONES, MatchSetup, TEAM_SPREAD, ZoneRole,
+    ZoneSpec,
+};
 use mlua::{Lua, LuaSerdeExt, Table, Value};
-use scene::room::mode::{ATTACK_RATE, DEFEND_RATE, IDLE_REGEN_RATE, TEAM_SPREAD};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use shared::spawn::{Formation, Region, SpawnLayout};

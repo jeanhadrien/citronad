@@ -9,14 +9,15 @@ use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 use bevy_math::{DVec2, Vec2};
 use game::api::{
-    MatchOverrides, ModeApi, ModeCommand, ModeOverrides, ModeSetup, ModeView, ZoneRole,
+    DeathView, HumanInputView, MatchOverrides, ModeApi, ModeCommand, ModeOverrides, ModeSetup,
+    ModeView, RiderHandle, RiderView, ZoneRole,
 };
 use game::mode::{ModeController, add_mode_systems, begin_mode};
-use game::{Draws, GameConfig, GameSet, JoinOrder, MatchState};
+use game::{Draws, GameSet, JoinOrder, MatchState};
 use script::{MODES, ScriptMode, builtin_mode, load_mode};
 use shared::{
     ActionState, Announcement, DeathCause, DeathLog, DeathRecord, Life, MatchPhase, ModeHud, Pawn,
-    Player, PlayerInput, Pose, Profile, SimulationRole, Standing, TICK_HZ, Zone, ZoneShape,
+    Player, PlayerInput, Pose, Profile, SimulationRole, Standing, TICK_HZ, Turn, Zone, ZoneShape,
 };
 
 fn load(id: &str) -> (ModeSetup, ScriptMode) {
@@ -173,59 +174,19 @@ impl Run {
     }
 }
 
-/// The shipped room files are what the modes must play like.
 #[test]
-fn every_official_mode_sets_up_what_its_room_file_does() {
-    let rooms = scene::room::PRESETS;
-    let hostable: Vec<&str> = MODES.iter().filter(|m| m.hostable).map(|m| m.id).collect();
-    assert_eq!(hostable, rooms.map(|room| room.id));
-    for room in rooms {
-        let (config, _) = GameConfig::parse(room.text, Path::new("")).unwrap();
-        let (setup, _) = load(room.id);
-        assert_eq!(builtin_mode(room.id).unwrap().label, room.label);
+fn every_shipped_mode_sets_up_a_session_can_run() {
+    for preset in MODES {
+        let (setup, _) = load(preset.id);
         let validated = setup.validate(TICK_HZ).unwrap();
-        let rules = config.rules(TICK_HZ, true).unwrap();
-        assert_eq!(validated.match_rules(), Some(&rules), "{}", room.id);
-
-        assert_eq!(setup.name, config.mode_name(), "{}", room.id);
-        assert_eq!(setup.arena.size, config.arena_size(), "{}", room.id);
-        assert_eq!(setup.arena.walls, config.walls(), "{}", room.id);
-        assert_eq!(setup.arena.physics, config.physics, "{}", room.id);
+        // Only what a room can play over is listed for one.
         assert_eq!(
-            setup.arena.turn_interval_secs, config.round.turn_interval_secs,
+            validated.match_rules().is_some(),
+            preset.hostable,
             "{}",
-            room.id
+            preset.id
         );
-        assert_eq!(setup.bots.roster, config.bots.roster, "{}", room.id);
-
-        let zones: Vec<_> = setup
-            .zones
-            .iter()
-            .map(|z| (z.zone, z.behavior, z.style))
-            .collect();
-        let expected: Vec<_> = config
-            .zones()
-            .iter()
-            .map(|z| (z.zone, z.behavior, z.style))
-            .collect();
-        assert_eq!(zones, expected, "{}", room.id);
-
-        let matched = setup.match_config.unwrap();
-        assert_eq!(matched.teams, config.teams(), "{}", room.id);
-        assert_eq!(matched.spawns, config.spawn_layout(), "{}", room.id);
-        let scoring = config.mode_rules();
-        assert_eq!(
-            matched.awards_points,
-            scoring.awards_points(),
-            "{}",
-            room.id
-        );
-        assert_eq!(matched.round_win_points, scoring.scoring.round_win);
-        assert_eq!(matched.score_target, config.scoring.target);
     }
-    let (tutorial, _) = load("tutorial");
-    assert!(tutorial.match_config.is_none());
-    assert!(tutorial.validate(TICK_HZ).is_ok());
 }
 
 /// Fortress with bases that fall in one tick, two riders in opposing teams.
@@ -499,4 +460,305 @@ fn a_mode_file_stays_inside_its_folder() {
     assert!(load_mode("sub/mine.luau", Some(Path::new(""))).is_err());
     assert!(load_mode("sumo", None).is_ok());
     assert!(ScriptMode::load("t", r#"bots.set_roster("../../secrets")"#).is_err());
+}
+
+const GUIDE: RiderHandle = RiderHandle(1);
+
+/// A script ticked outside any world, at 10 Hz, with a human and a guide.
+struct Alone {
+    mode: ScriptMode,
+    view: ModeView,
+    seed: u64,
+}
+
+impl Alone {
+    fn new(script: &str) -> Self {
+        let rider = |handle, name: &str, is_human| RiderView {
+            handle,
+            name: name.to_owned(),
+            is_human,
+            alive: true,
+            ..RiderView::default()
+        };
+        Self {
+            mode: source(script).1,
+            view: ModeView {
+                hz: 10.0,
+                riders: vec![
+                    rider(RiderHandle::PLAYER, "you", true),
+                    rider(GUIDE, "guide", false),
+                ],
+                ..ModeView::default()
+            },
+            seed: 1,
+        }
+    }
+
+    fn tick(&mut self) -> Vec<ModeCommand> {
+        let seed = &mut self.seed;
+        let mut rng = || {
+            *seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+            *seed
+        };
+        let mut api = ModeApi::new(&self.view, 2, &mut rng);
+        self.mode.on_tick(&mut api);
+        let commands = api.finish_tick().0;
+        assert_eq!(self.mode.last_error(), None);
+        commands
+    }
+
+    /// The announcements of one tick.
+    fn says(&mut self) -> Vec<String> {
+        self.tick()
+            .into_iter()
+            .filter_map(|command| match command {
+                ModeCommand::Announce { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn input(&mut self, turn: Turn, brake_pressed: bool) {
+        let input = HumanInputView {
+            turn,
+            brake: brake_pressed,
+            brake_pressed,
+        };
+        self.view.inputs.insert(RiderHandle::PLAYER, input);
+    }
+}
+
+fn death(victim: RiderHandle, killer: Option<RiderHandle>) -> DeathView {
+    DeathView {
+        victim,
+        victim_name: "v".into(),
+        killer,
+        killer_name: killer.map(|_| "k".into()),
+        is_wall: killer.is_none(),
+        is_self: false,
+    }
+}
+
+#[test]
+fn hooks_run_and_handles_compare() {
+    for script in [
+        // Globals.
+        r#"
+        function on_start() hud.announce("start") end
+        function on_tick() hud.announce("tick") end
+        function on_death(death)
+            assert(death.victim == riders.by_name("guide"))
+            assert(death.victim ~= riders.player())
+            assert(death.killer == riders.player() and not death.is_wall)
+            local seen = { [death.killer] = true }
+            assert(seen[riders.player()], "handles are table keys")
+            hud.announce("died")
+        end
+        "#,
+        // A returned table.
+        r#"
+        return {
+            on_start = function() hud.announce("start") end,
+            on_tick = function() hud.announce("tick") end,
+            on_death = function(death) hud.announce("died") end,
+        }
+        "#,
+    ] {
+        let mut run = Alone::new(script);
+        assert_eq!(run.says(), ["start", "tick"]);
+        run.view.deaths = vec![death(GUIDE, Some(RiderHandle::PLAYER))];
+        assert_eq!(run.says(), ["died", "tick"]);
+    }
+}
+
+#[test]
+fn tasks_wait_in_ticks_seconds_and_on_input() {
+    let mut run = Alone::new(
+        r#"
+        local ready = false
+        function run()
+            hud.announce("a")
+            task.wait_ticks(2)
+            hud.announce("b")
+            task.wait_secs(0.3)
+            hud.announce("c")
+            assert(task.wait_until(function() return ready end, 0.2) == false)
+            hud.announce("timed out")
+            task.spawn(function() task.wait_tick(); ready = true end)
+            assert(task.wait_until(function() return ready end))
+            hud.announce("ready")
+            task.wait_confirm(0.2)
+            hud.announce("confirmed")
+            hud.announce(task.wait_turn())
+        end
+        "#,
+    );
+    let mut log = Vec::new();
+    for tick in 1..=30 {
+        // Held from before each wait: only a press after the minimum counts.
+        let turn = match tick {
+            18 => Turn::Left,
+            24 => Turn::RightFor(3),
+            _ => Turn::None,
+        };
+        run.input(turn, tick == 12 || tick == 16);
+        log.extend(run.says().into_iter().map(|text| (tick, text)));
+    }
+    let at = |tick, text: &str| (tick, text.to_owned());
+    assert_eq!(
+        log,
+        [
+            at(1, "a"),
+            at(3, "b"),
+            at(6, "c"),
+            at(8, "timed out"),
+            // The spawned task starts on tick 8 and sets the flag on tick 9;
+            // the waiter, resumed first, sees it on tick 10.
+            at(10, "ready"),
+            at(12, "confirmed"),
+            at(18, "left"),
+        ]
+    );
+}
+
+#[test]
+fn hooks_and_tasks_run_together_and_tasks_cancel() {
+    let mut run = Alone::new(
+        r#"
+        function attempt()
+            while true do
+                hud.announce("riding")
+                task.wait_tick()
+            end
+        end
+        function on_start() task.spawn(attempt) end
+        function on_death()
+            task.cancel_all()
+            task.spawn(function() hud.announce("retry") end)
+        end
+        "#,
+    );
+    assert_eq!(run.says(), ["riding"]);
+    assert_eq!(run.says(), ["riding"]);
+    run.view.deaths = vec![death(RiderHandle::PLAYER, None)];
+    assert_eq!(run.says(), ["retry"]);
+    run.view.deaths.clear();
+    assert!(run.says().is_empty());
+}
+
+#[test]
+fn a_failing_script_says_why() {
+    let cases = [
+        ("function on_tick() error('boom') end", "boom"),
+        ("function run() task.wait_tick() error('late') end", "late"),
+        (
+            "function run() arena.set_physics({ base_sped = 1 }) end",
+            "base_sped",
+        ),
+        ("function run() audio.cue('boing') end", "boing"),
+        ("function run() hud.set({ mesage = 'x' }) end", "mesage"),
+        (
+            "function on_tick() task.wait_tick() end",
+            "only works inside",
+        ),
+        (
+            "function on_tick() local t = {} for i = 1, 100 do t[i] = {label = 'a', value = 1} \
+             end hud.set({ counters = t }) end",
+            "more than",
+        ),
+    ];
+    for (script, expected) in cases {
+        let (_, mut mode) = source(script);
+        for _ in 0..3 {
+            tick_alone(&mut mode, &ModeView::default());
+        }
+        let error = mode.last_error().unwrap_or_default();
+        assert!(error.contains(expected), "{script}: {error}");
+    }
+    for refused in ["on_tick = 4", "require('x')", "function ("] {
+        assert!(ScriptMode::load("broken", refused).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn the_same_draws_give_the_same_commands() {
+    let script = r#"
+        function on_tick()
+            local n = rng.int(-3, 3)
+            assert(n >= -3 and n <= 3 and rng.int(5, 5) == 5)
+            local f = rng.float()
+            assert(f >= 0 and f < 1)
+            hud.announce(`{n} {f} {rng.bool()}`)
+        end
+    "#;
+    let play = |seed| {
+        let mut run = Alone::new(script);
+        run.seed = seed;
+        (0..20).flat_map(|_| run.tick()).collect::<Vec<_>>()
+    };
+    assert_eq!(play(7), play(7));
+    assert_ne!(play(7), play(8));
+}
+
+#[test]
+fn geom_mitres_a_corridor() {
+    Alone::new(
+        r#"
+        local function same(side, expected)
+            assert(#side == #expected)
+            for i, p in side do
+                assert(p[1] == expected[i][1] and p[2] == expected[i][2], `{i}: {p[1]} {p[2]}`)
+            end
+        end
+        function on_tick()
+            -- East, then a left turn north, then a right turn east.
+            local points = { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 200, 100 } }
+            local even = geom.corridor(points, 10)
+            same(even.left, { { 0, 5 }, { 95, 5 }, { 95, 105 }, { 200, 105 } })
+            same(even.right, { { 0, -5 }, { 105, -5 }, { 105, 95 }, { 200, 95 } })
+            local narrowing = geom.corridor(points, { 30, 16, 10 })
+            same(narrowing.left, { { 0, 15 }, { 92, 15 }, { 92, 105 }, { 200, 105 } })
+            same(narrowing.right, { { 0, -15 }, { 108, -15 }, { 108, 95 }, { 200, 95 } })
+
+            assert(not pcall(geom.corridor, { { 0, 0 }, { 1, 1 } }, 10))
+            assert(not pcall(geom.corridor, { { 0, 0 }, { 1, 0 }, { 2, 0 } }, 10))
+            assert(not pcall(geom.corridor, points, { 10 }))
+            assert(geom.in_rect(1, 1, { 2, 2, 0, 0 }) and not geom.in_rect(3, 1, geom.rect(1, 1, 2, 2)))
+        end
+        "#,
+    )
+    .tick();
+}
+
+#[test]
+fn what_escapes_the_limits_is_gone_and_values_show_no_address() {
+    Alone::new(
+        r#"
+        function on_tick()
+            assert(loadstring == nil and buffer == nil)
+            assert(tostring({}) == "<table>")
+            assert(tostring(print) == "<function>")
+            assert(tostring(coroutine.create(print)) == "<thread>")
+            assert(tostring(riders.player()) == "RiderHandle(0)")
+            assert(tostring(1.5) == "1.5" and tostring(nil) == "nil")
+            assert(tostring(setmetatable({}, { __tostring = function() return "own" end })) == "own")
+        end
+        "#,
+    )
+    .tick();
+}
+
+#[test]
+fn huge_texts_reach_the_host_clipped() {
+    let mut run = Alone::new(
+        r#"
+        function on_tick()
+            local huge = string.rep("x", 100000)
+            for _ = 1, 100 do hud.announce(huge) end
+        end
+        "#,
+    );
+    let said = run.says();
+    assert_eq!(said.len(), 100);
+    assert!(said.iter().all(|text| text.len() == shared::MAX_HUD_TEXT));
 }

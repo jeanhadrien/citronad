@@ -1,14 +1,15 @@
 use std::sync::{Arc, Mutex};
 
+use bevy_ecs::system::RunSystemOnce;
 use bevy_math::{DVec2, Vec2};
 use shared::{
-    MatchStatus, Pose, Profile, TICK_HZ, TeamId, TeamInfo, Teams, Zone, ZoneBehavior, ZoneMeter,
-    ZoneOwner, ZoneShape, ZoneState,
+    MatchStatus, Pose, Profile, SimParams, TICK_HZ, TeamId, TeamInfo, Teams, Zone, ZoneBehavior,
+    ZoneMeter, ZoneOwner, ZoneShape, ZoneState,
 };
 
 use super::*;
 use crate::api::{
-    ArenaOverrides, Heading, MatchOverrides, MatchSetup, ModeOverrides, ModeSetup,
+    Action, ArenaOverrides, Heading, HudBar, MatchOverrides, MatchSetup, ModeOverrides, ModeSetup,
     PhysicsOverrides, RoundOverrides,
 };
 use crate::testing;
@@ -318,6 +319,65 @@ fn a_freeform_mode_pauses_gates_walls_reads_every_human_and_finishes() {
     assert_eq!(run.shared.lock().unwrap().seen.len(), asked);
     assert!(run.status().finished);
     assert_eq!(run.app.world().get::<ModeHud>(status), Some(&hud));
+}
+
+#[test]
+fn a_freeform_mode_shows_sounds_sees_deaths_and_rides_its_scripts() {
+    let mut run = Run::new();
+    run.join(0, true);
+    run.begin(&ModeSetup::default());
+    let mut human = SpawnRiderSpec::new("you", SpawnKind::Human);
+    human.at = Some((START, Heading::PosX));
+    let mut rival = SpawnRiderSpec::new(
+        "rival",
+        SpawnKind::Scripted {
+            script: BTreeMap::from([(2, Action::Left)]),
+        },
+    );
+    rival.at = Some((Vec2::new(0.0, 300.0), Heading::PosX));
+    rival.trail = vec![Vec2::new(-200.0, 300.0)];
+    run.shared.lock().unwrap().spawns.extend([human, rival]);
+    let physics = SimParams {
+        base_speed: SimParams::DEFAULT.base_speed * 2.0,
+        ..SimParams::DEFAULT
+    };
+    run.send(vec![
+        ModeCommand::SetPhysics(Box::new(physics)),
+        ModeCommand::SetHud(Box::new(ModeHud {
+            bars: vec![HudBar {
+                label: "x".into(),
+                fraction: 7.0,
+            }],
+            ..ModeHud::default()
+        })),
+        ModeCommand::PlayCue(ModeCue::Pass),
+    ]);
+    let cues = run
+        .app
+        .world_mut()
+        .run_system_once(|mut cues: MessageReader<ModeCue>| {
+            cues.read().copied().collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(cues, [ModeCue::Pass]);
+    assert_eq!(run.get::<ModeHud>().unwrap().bars[0].fraction, 1.0);
+
+    // The player crashes into the arena's edge.
+    let death = (0..100_000)
+        .find_map(|_| {
+            run.tick();
+            run.seen()
+                .deaths
+                .iter()
+                .find(|d| d.victim == RiderHandle::PLAYER)
+                .cloned()
+        })
+        .unwrap();
+    assert!(death.is_wall && death.killer.is_none() && !death.is_self);
+    let view = run.seen();
+    assert_eq!(view.physics, physics);
+    assert_eq!(view.player().unwrap().deaths, 1);
+    assert_eq!(view.rider_by_name("rival").unwrap().heading, Vec2::Y);
 }
 
 #[test]

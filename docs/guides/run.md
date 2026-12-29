@@ -50,21 +50,16 @@ simulator.
 
 ### 1c. Tutorial and Practice (desktop and browser)
 
-Both run inside the client, with no server. To try another tutorial script
-without a rebuild, set `CITRONAD_TUTORIAL=path` before starting the desktop
-client (the browser always plays `crates/script/modes/tutorial.luau`). Check
-the shipped one's steps: `cargo nextest run -p citronad-lab --test tutorial`. The Practice room is
-`crates/scene/rooms/practice.toml`.
+Both run inside the client, with no server, playing the shipped modes of
+`crates/script/modes/`. Check the tutorial's steps after editing it:
+`cargo nextest run -p citronad-lab --test tutorial`.
 
 ### 1d. Scripted modes (Luau)
 
 A server mode: put `mode = "my_mode.luau"` (a file in the config's folder or
 below, written with `/`) above the first table of a server config, in place of
 a shipped mode's id. A missing or broken script stops the server. Start from
-one of `crates/script/modes/`. HOST and Practice do not use this yet.
-
-A solo experience (the tutorial's kind, not a match mode): start the desktop
-client with `CITRONAD_MODE=path.luau`.
+one of `crates/script/modes/`. HOST and Practice only offer the shipped modes.
 
 ### 2. Web client against a local server
 

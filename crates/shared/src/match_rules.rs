@@ -320,8 +320,6 @@ pub struct MatchFlow {
     humanless: u32,
     /// The round being wound down is the match's last.
     last_round: bool,
-    /// Extra minimum riders required by mode rules (MATCH-5).
-    min_riders_floor: usize,
 }
 
 impl MatchFlow {
@@ -334,7 +332,6 @@ impl MatchFlow {
             ticks: 0,
             humanless: 0,
             last_round: false,
-            min_riders_floor: 1,
         }
     }
 
@@ -364,11 +361,6 @@ impl MatchFlow {
     /// keep counting.
     pub fn set_rules(&mut self, rules: MatchRules) {
         self.rules = rules;
-    }
-
-    /// Raise the minimum riders required to start or continue a match (MATCH-5).
-    pub fn set_min_riders(&mut self, min: usize) {
-        self.min_riders_floor = min.max(1);
     }
 
     /// End the match when the current wind-down finishes (e.g. a round-win
@@ -424,7 +416,7 @@ impl MatchFlow {
         let riders = if roster.teams() {
             roster.team_sizes.iter().all(|&size| size > 0)
         } else {
-            roster.riders >= self.rules.min_riders().max(self.min_riders_floor)
+            roster.riders >= self.rules.min_riders()
         };
         riders && (!self.rules.needs_human || roster.humans > 0)
     }

@@ -11,7 +11,6 @@ pub mod elimination;
 pub mod hud;
 pub mod match_rules;
 pub mod math;
-pub mod mode;
 pub mod params;
 pub mod physics;
 pub mod polyline;
@@ -42,7 +41,6 @@ pub use match_rules::{
     round_winner, top_scorer,
 };
 pub use math::*;
-pub use mode::*;
 pub use params::*;
 pub use physics::*;
 pub use systems::rider::*;

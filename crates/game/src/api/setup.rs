@@ -17,6 +17,12 @@ use super::MAX_WALLS;
 
 /// Most zones of a mode: a zone index is a `u8`.
 pub const MAX_ZONES: usize = 256;
+/// A team's color band width, in degrees, unless the mode gives one.
+pub const TEAM_SPREAD: f32 = 30.0;
+/// A conquest zone's rates, in progress per second, unless the mode gives them.
+pub const ATTACK_RATE: f32 = 0.2;
+pub const DEFEND_RATE: f32 = 0.2;
+pub const IDLE_REGEN_RATE: f32 = 0.1;
 /// Longest minimum turn interval a mode may ask for.
 const MAX_TURN_INTERVAL_SECS: f64 = 1.0;
 /// Most riders a mode may ask bots to fill up to. Above [`scene::MAX_RIDERS`]
@@ -422,6 +428,15 @@ pub struct ValidatedSetup {
 impl ValidatedSetup {
     pub fn setup(&self) -> &ModeSetup {
         &self.setup
+    }
+
+    /// Play the match by `rules` instead, past what `validate` checks: for a
+    /// runner's fixture (the lab chains rounds with no break). Nothing without
+    /// a match.
+    pub fn set_match_rules(&mut self, rules: MatchRules) {
+        if let Some(own) = &mut self.rules {
+            *own = rules;
+        }
     }
 
     /// The match's rules in ticks; `None` without a match.

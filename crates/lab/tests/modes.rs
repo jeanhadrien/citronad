@@ -1,35 +1,40 @@
-//! The room modes end to end on the real sim: a fortress base is conquered,
-//! and a sumo ring closes past a rider. The rooms are the shipped ones, sped
+//! The shipped modes end to end on the real sim: a fortress base is conquered,
+//! and a sumo ring closes past a rider. The modes are the shipped ones, sped
 //! up or rearranged so that straight-riding riders decide them.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
-
 use citronad_lab::{EventKind, Lab, Scenario};
-use scene::room::{FORTRESS, GameConfig, SUMO};
+use game::api::ValidatedSetup;
+use script::{ScriptMode, builtin_mode};
 use shared::{MatchPhase, RoundEnd, ZoneState};
 
 /// Cap of every run, in ticks: a round that is not decided by then failed.
 const LIMIT: u32 = 1800;
 
-/// `text` with `from` replaced, which must be there.
-fn edit(text: &str, from: &str, to: &str) -> String {
-    assert!(text.contains(from), "the room no longer says {from:?}");
-    text.replace(from, to)
-}
-
-/// Two idle riders (they ride straight on) in the room of `text`.
-fn room(text: &str) -> (Lab, GameConfig) {
-    let (config, _) = GameConfig::parse(text, Path::new("")).unwrap();
-    let builds = config.roster().unwrap().into_iter().take(2).collect();
-    let mut scenario = Scenario::from_config(&config, builds, 5, LIMIT).unwrap();
+/// The shipped mode `id` with each `from` of `edits` (which must be there)
+/// replaced, and two idle riders (they ride straight on).
+fn room(id: &str, edits: &[(&str, &str)]) -> (Lab, ValidatedSetup) {
+    let mut source = builtin_mode(id).unwrap().source.to_owned();
+    for (from, to) in edits {
+        assert!(source.contains(from), "the mode no longer says {from:?}");
+        source = source.replace(from, to);
+    }
+    let (setup, mode) = ScriptMode::load(id, &source).unwrap();
+    let setup = setup.validate(shared::TICK_HZ).unwrap();
+    let builds = bots::roster::builtin()
+        .unwrap()
+        .into_iter()
+        .take(2)
+        .collect();
+    let mut scenario = Scenario::from_mode(&setup, builds, 5, LIMIT).unwrap();
     // The lab has no humans: that rule would end every round.
     scenario.rules.as_mut().unwrap().end.no_human_left = None;
     for rider in &mut scenario.scene.riders {
         rider.bot = None;
     }
-    (Lab::in_room(&scenario, &config), config)
+    let lab = Lab::in_mode(&scenario, setup.clone(), Box::new(mode));
+    (lab, setup)
 }
 
 fn step_until(lab: &mut Lab, mut done: impl FnMut(&Lab) -> bool) {
@@ -47,14 +52,20 @@ fn phase(lab: &Lab) -> Option<MatchPhase> {
 fn conquering_a_fortress_announces_it_scores_the_team_and_winds_down() {
     // Blue rides right along y = 350 into Gold's base; Gold rides left along
     // y = -350, away from Blue's. A crossing is enough to conquer.
-    let mut text = edit(FORTRESS, "[-600.0, 0.0],", "[-600.0, 350.0],");
-    text = edit(&text, "[600.0, 0.0],", "[600.0, -350.0],");
-    text = edit(&text, "center = [-500.0, 0.0]", "center = [-500.0, 350.0]");
-    text = edit(&text, "center = [500.0, 0.0]", "center = [500.0, 350.0]");
-    text = edit(&text, "attack_rate = 0.2", "attack_rate = 4.0");
-    text = edit(&text, "max_rate = 0.5", "max_rate = 4.0");
-    let (mut lab, config) = room(&text);
-    let rules = config.rules(shared::TICK_HZ, false).unwrap();
+    let (mut lab, setup) = room(
+        "fortress",
+        &[
+            ("{ -600, 0 },", "{ -600, 350 },"),
+            ("{ 600, 0 },", "{ 600, -350 },"),
+            (
+                "center = { base.x, 0 }, radius",
+                "center = { base.x, 350 }, radius",
+            ),
+            ("attack_rate = 0.2", "attack_rate = 4"),
+            ("max_rate = 0.5", "max_rate = 4"),
+        ],
+    );
+    let wind_down = setup.match_rules().unwrap().wind_down;
 
     step_until(&mut lab, |lab| phase(lab) == Some(MatchPhase::WindDown));
     let status = lab.status().unwrap().clone();
@@ -83,15 +94,14 @@ fn conquering_a_fortress_announces_it_scores_the_team_and_winds_down() {
     lab.step();
     assert_ne!(ahead(&lab), before);
     step_until(&mut lab, |lab| phase(lab) != Some(MatchPhase::WindDown));
-    assert_eq!(lab.tick() - decided, rules.wind_down);
+    assert_eq!(lab.tick() - decided, wind_down);
     step_until(&mut lab, |lab| phase(lab) == Some(MatchPhase::Countdown));
     assert!(lab.zones().iter().all(|(_, meter)| meter.progress == 0.0));
 }
 
 #[test]
 fn a_rider_the_sumo_ring_closes_past_is_retired_and_the_other_wins() {
-    let text = edit(SUMO, "rate = 12.0", "rate = 1200.0");
-    let (mut lab, _) = room(&text);
+    let (mut lab, _) = room("sumo", &[("rate = 12,", "rate = 1200,")]);
     step_until(&mut lab, |lab| phase(lab) == Some(MatchPhase::Playing));
     let start = lab.zones()[0].0.shape;
 

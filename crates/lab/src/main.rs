@@ -350,8 +350,10 @@ fn run_ladder(args: LadderArgs) -> Result<(), String> {
 
 fn run_match(args: MatchArgs) -> Result<(), String> {
     use citronad_lab::matches::{self, Stand};
-    let (config, _) = scene::room::GameConfig::load(&args.config)?;
-    let bots = config.roster()?;
+    let (room, _server_tables) = game::RoomOverrides::load(&args.config)?;
+    let loaded = script::load_room(&room)?;
+    let setup = loaded.setup.validate(shared::TICK_HZ)?;
+    let bots = loaded.roster.0;
     let mut humans: Vec<Stand> = match &args.humans {
         Some(path) => bots::roster::load(path)?
             .into_iter()
@@ -360,7 +362,7 @@ fn run_match(args: MatchArgs) -> Result<(), String> {
         None => Vec::new(),
     };
     humans.extend((1..=args.idle).map(|i| Stand::Idle(format!("Idle {i}"))));
-    let report = matches::play(&config, bots, humans, args.matches, args.seed, args.threads)?;
+    let report = matches::play(&setup, bots, humans, args.matches, args.seed, args.threads)?;
     if let Some(path) = &args.bmf {
         #[allow(unused_mut)]
         let mut bmf = report.bmf();

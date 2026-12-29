@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 use citronad_replay::*;
+use game::api::{MatchSetup, ModeApi, ModeSetup};
+use game::mode::{ModeController, add_mode_systems, begin_mode};
 use game::{Draws, GameSet};
 use shared::{
     DeathLog, Life, Pawn, Player, PlayerId, Pose, Profile, ShotLog, ShotOrders, SimulationRole,
@@ -60,7 +62,32 @@ fn observe(world: &mut World) {
 #[derive(Resource)]
 struct Tick(u32);
 
-fn app(room: &str) -> App {
+/// The runner judges nothing: the match plays its own rules.
+#[derive(Debug)]
+struct NoMode;
+
+impl ModeController for NoMode {
+    fn on_tick(&mut self, _: &mut ModeApi) {}
+}
+
+/// The practice match with `rounds` rounds of `secs`, its riders on foot after a
+/// crash.
+fn room(rounds: u32, secs: u32) -> ModeSetup {
+    let mut setup = ModeSetup {
+        match_config: Some(MatchSetup {
+            rounds,
+            round_secs: f64::from(secs),
+            last_standing: true,
+            ..MatchSetup::default()
+        }),
+        ..ModeSetup::default()
+    };
+    setup.arena.turn_interval_secs = 0.03;
+    setup.arena.physics.on_foot = true;
+    setup
+}
+
+fn app(room: ModeSetup) -> App {
     let mut app = App::new();
     app.insert_resource(Draws::Seeded(7));
     app.insert_resource(TickRate::new(HZ).unwrap());
@@ -79,7 +106,8 @@ fn app(room: &str) -> App {
         "0".into(),
         HZ,
     ));
-    game::practice::add_practice_systems(&mut app);
+    add_mode_systems(&mut app);
+    game::bot::add_bots_systems(&mut app);
     app.add_systems(
         FixedUpdate,
         (
@@ -92,18 +120,10 @@ fn app(room: &str) -> App {
             record.after(GameSet::Publish),
         ),
     );
-    game::practice::begin_practice(app.world_mut(), room, HZ).unwrap();
+    let setup = room.validate(HZ).unwrap();
+    begin_mode(app.world_mut(), setup, Box::new(NoMode), HZ, true, None);
 
-    // Ten riders: the roster cycled, over the room's own seats.
-    let seats: Vec<Entity> = app
-        .world_mut()
-        .query_filtered::<Entity, With<Player>>()
-        .iter(app.world())
-        .collect();
-    for seat in seats {
-        app.world_mut().despawn(seat);
-    }
-    game::bot::unseat_roster(app.world_mut());
+    // Ten riders: the roster cycled.
     let builtin = bots::roster::builtin().unwrap();
     let roster = builtin.iter().cycle().take(RIDERS - 1).cloned().collect();
     game::bot::seat_roster(app.world_mut(), roster);
@@ -153,13 +173,6 @@ fn play(app: &mut App, max_ticks: u32) -> (Vec<u8>, Vec<Riders>) {
     (recorder.take_finished().pop().expect("a file"), seen)
 }
 
-fn room(rounds: u32, secs: u32) -> String {
-    game::practice::PRACTICE
-        .replace("rounds = 5", &format!("rounds = {rounds}"))
-        .replace("secs = 90", &format!("secs = {secs}"))
-        + "\n[physics]\non_foot = true\n"
-}
-
 fn assert_same(world: &mut World, expected: &Riders, at: u32) {
     let shown = riders(world);
     assert_eq!(&shown, expected, "tick {at}");
@@ -167,7 +180,7 @@ fn assert_same(world: &mut World, expected: &Riders, at: u32) {
 
 #[test]
 fn a_recorded_match_plays_back_as_it_ran_and_seeking_equals_playing() {
-    let mut app = app(&room(2, 8));
+    let mut app = app(room(2, 8));
     let (file, seen) = play(&mut app, 8_000);
     let replay = Replay::open(file).unwrap();
     let summary = replay.summary().clone();
@@ -212,7 +225,7 @@ fn a_recorded_match_plays_back_as_it_ran_and_seeking_equals_playing() {
 
 #[test]
 fn a_damaged_file_is_an_error_never_a_panic() {
-    let mut app = app(&room(1, 2));
+    let mut app = app(room(1, 2));
     let (file, _) = play(&mut app, 2_000);
     assert!(Replay::open(file.clone()).is_ok());
     for cut in (0..file.len()).step_by(97) {
@@ -272,7 +285,7 @@ fn an_endless_recording_drops_its_oldest_ticks() {
 #[test]
 #[ignore = "a measurement"]
 fn measure_a_full_match() {
-    let mut app = app(&room(5, 90));
+    let mut app = app(room(5, 90));
     let (file, seen) = play(&mut app, 60 * 60 * 10);
     let mut cost = std::mem::take(&mut app.world_mut().resource_mut::<Cost>().0);
     cost.sort();

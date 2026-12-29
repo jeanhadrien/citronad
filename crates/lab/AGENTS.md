@@ -15,7 +15,7 @@ the trace and the PNG. It also measures bots.
   `respawn_after` decide *when* a rider comes back outside a match; the
   placement is still `game`'s.
 - `tutorial.rs` is the exception to the lab's own world: it drives the shipped
-  script through `game::experience`, as the client does (`tests/tutorial.rs`).
+  script through `game::mode`, as the client does (`tests/tutorial.rs`).
 - Lab-only by nature: traces, metrics, forced-kill attribution, pattern score,
   tournaments, seeds, TOML file formats.
 - Wall clock is allowed only for cost timing, reported apart from the
@@ -53,8 +53,8 @@ the trace and the PNG. It also measures bots.
 - Between rounds a match spends a break, a placement and a one-tick countdown
   (the sim and the bots' clock skip it): a scenario's `until` needs three more
   ticks per round than the sum of the limits.
-- Only `Lab::in_room` plays a room's mode tables (teams, zones, walls, rules);
-  scenarios, `match` and tournaments play the match rules alone.
+- Only `Lab::in_mode` plays a mode (teams, zones, walls, script); scenarios,
+  `match` and tournaments play the match rules alone.
 - Hash riders by the lab's rider index, never entity bits: they move whenever the world gains a resource.
 - Compare variants on the same seeds; chase big differences, not small ones.
 - Never leave a run in the background and stop; never take all cores.

@@ -2,7 +2,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use game::api::ModeSetup;
+use game::api::{ModeOverrides, ModeSetup};
+use game::{RoomOverrides, RoomRoster};
 
 use crate::ScriptMode;
 
@@ -104,4 +105,42 @@ pub fn load_mode(spec: &str, base_dir: Option<&Path>) -> Result<(ModeSetup, Scri
         .and_then(|stem| stem.to_str())
         .unwrap_or("script");
     ScriptMode::load(name, &source)
+}
+
+/// A room config's mode with the room's overrides applied, not validated yet.
+#[derive(Debug)]
+pub struct LoadedRoom {
+    pub setup: ModeSetup,
+    pub controller: ScriptMode,
+    /// The builds of the room's roster, else of the mode's, and their text.
+    pub roster: RoomRoster,
+}
+
+/// Load a room config as every runner plays it: its mode ([`load_mode`]), its
+/// overrides on top and its roster. The error may name files of the host.
+pub fn load_room(room: &RoomOverrides) -> Result<LoadedRoom, String> {
+    let spec = room.mode.as_str();
+    let (mut setup, controller) = load_mode(spec, room.base_dir())?;
+    // A mode file's roster is beside it; a shipped mode has no folder.
+    let mode_dir = match builtin_mode(spec) {
+        Some(_) => None,
+        None => resolve_mode_path(spec, room.base_dir())?
+            .parent()
+            .map(Path::to_path_buf),
+    };
+    let overrides = ModeOverrides::from_room(room)?;
+    if setup.match_config.is_none() && overrides.has_match_overrides() {
+        tracing::warn!(
+            mode = spec,
+            "[match] and [round] settings are ignored: the mode plays no match"
+        );
+    }
+    let mode_roster = setup.bots.roster.clone();
+    setup.apply_overrides(&overrides);
+    let roster = room.roster(&mode_roster, mode_dir.as_deref())?;
+    Ok(LoadedRoom {
+        setup,
+        controller,
+        roster,
+    })
 }

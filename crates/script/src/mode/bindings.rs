@@ -4,8 +4,9 @@
 
 use bevy_math::{Rect, Vec2};
 use game::api::{
-    DeathView, HumanInputView, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS, MatchSetup,
-    ModeApi, ModeCue, ModeSetup, RiderHandle, RiderView, RoundWinner, ZoneEventKind, ZoneEventView,
+    BUILTIN_ROSTER, DeathView, HumanInputView, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS,
+    MatchSetup, ModeApi, ModeCue, ModeSetup, RiderHandle, RiderView, RoundWinner, ZoneEventKind,
+    ZoneEventView,
 };
 use mlua::{Lua, LuaSerdeExt, LuaString, Table, UserDataRef, Value};
 use shared::{MAX_HUD_BARS, MAX_HUD_COUNTERS, MAX_HUD_TEXT, MatchPhase, SimParams, Turn};
@@ -420,7 +421,7 @@ fn bots(lua: &Lua) -> mlua::Result<()> {
     function(lua, &bots, "set_roster", |lua, name: LuaString| {
         let roster = take_clipped_str(&name, MAX_HUD_TEXT);
         // A runner reads a roster from disk: it never leaves the mode's folder.
-        if roster != scene::room::BUILTIN && !is_inside(&roster) {
+        if roster != BUILTIN_ROSTER && !is_inside(&roster) {
             return Err(mlua::Error::runtime(
                 "bots.set_roster takes \"builtin\" or a path inside the mode's folder",
             ));

@@ -69,7 +69,7 @@ rules (the `practice` mode) and seat every bot.
 
 Client (`citronad-client`): `MANAGER_URL` (runtime) / `CITRONAD_MANAGER_URL`
 (build time; the release workflow bakes in the production lobby),
-`CITRONAD_CONFIG_FILE`, `CITRONAD_TICK_HZ` (ticks per second the client starts at, 120 by default; a server at another rate switches it), `CITRONAD_TUTORIAL`, `CITRONAD_AUTOCONNECT=host:port`, `CITRONAD_SIM_LATENCY_MS`,
+`CITRONAD_CONFIG_FILE`, `CITRONAD_TICK_HZ` (ticks per second the client starts at, 120 by default; a server at another rate switches it), `CITRONAD_AUTOCONNECT=host:port`, `CITRONAD_SIM_LATENCY_MS`,
 `CITRONAD_SIM_JITTER_MS`, `CITRONAD_SIM_LOSS_PCT`, `CITRONAD_BOT_DEBUG`, `CITRONAD_TELEMETRY=off`
 (no telemetry for this launch) and `OTEL_EXPORTER_OTLP_ENDPOINT` (where the
 client exports; unset, release builds use `https://telemetry.citron.ad`

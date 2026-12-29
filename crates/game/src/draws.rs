@@ -6,7 +6,7 @@
 //! The rider index is the bot's seat or the human's join order, never entity
 //! bits: those follow spawn order, which differs from run to run. This is the
 //! one derivation for every runner that plays a match (the server, the
-//! client's practice, the lab's matches); only a scene's tick-0 placement
+//! client's local games, the lab's matches); only a scene's tick-0 placement
 //! (`scene::{rider_seed, brain_seed}`) is another.
 //!
 //! The discriminants of [`Draw`] and the order of the hash inputs are part of
@@ -15,7 +15,7 @@
 use bevy_ecs::prelude::*;
 
 /// Where a game's draws come from. The runner inserts it: the server a seed
-/// from its config (else entropy), a test or an experience a seed.
+/// from its config (else entropy), a test a seed.
 #[derive(Resource, Clone, Copy, Debug)]
 pub enum Draws {
     /// Every draw is [`draw`] over this seed.
@@ -65,8 +65,8 @@ pub enum Draw {
     HumanSpot = 6,
     /// The deal of the teams at a new match.
     Teams = 7,
-    /// A draw asked by an experience's director.
-    Experience = 8,
+    /// A draw asked by a mode.
+    Mode = 8,
 }
 
 /// Who a draw is for: a bot by its seat, a human by its join order.

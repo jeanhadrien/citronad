@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use bots::config::BotBuild;
 use citronad_lab::{Lab, Scenario};
-use game::api::{ModeOverrides, ValidatedSetup};
-use scene::room::RoomOverrides;
+use game::RoomOverrides;
+use game::api::ValidatedSetup;
 
 /// The configs the server ships (`crates/server/config`), read as files: the
 /// lab never links the server.
@@ -26,11 +26,11 @@ fn shipped(name: &str) -> PathBuf {
 /// The mode of a shipped config with its overrides, and its roster.
 fn load(name: &str) -> (ValidatedSetup, Vec<BotBuild>) {
     let (room, _server_tables) = RoomOverrides::load(&shipped(name)).unwrap();
-    let (mut setup, _controller) = script::load_mode(&room.mode, room.base_dir()).unwrap();
-    let mode_roster = setup.bots.roster.clone();
-    setup.apply_overrides(&ModeOverrides::from_room(&room).unwrap());
-    let (builds, _text) = room.roster(&mode_roster, None).unwrap();
-    (setup.validate(shared::TICK_HZ).unwrap(), builds)
+    let loaded = script::load_room(&room).unwrap();
+    (
+        loaded.setup.validate(shared::TICK_HZ).unwrap(),
+        loaded.roster.0,
+    )
 }
 
 #[test]
