@@ -4,8 +4,8 @@
 //! Plain data and pure decisions, outside the simulation: nothing here is read
 //! by `simulate_riders`, replicated or part of `PROTOCOL_ID`. [`MatchRules`]
 //! is the data, [`MatchFlow`] the state machine that plays a match by it.
-//! Rules of a mode (zones, scores) live in `mode` and reach the flow as a
-//! [`RoundCall`].
+//! Rules of a mode (zones, scores) live with whoever plays the match (the
+//! `game` crate) and reach the flow as a [`RoundCall`].
 
 use bevy_ecs::entity::Entity;
 use serde::{Deserialize, Serialize};

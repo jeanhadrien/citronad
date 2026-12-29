@@ -14,9 +14,10 @@ The Luau (`mlua`) runtime for game scripts, above `game`. Root rules:
   `new_lua`, register globals and preludes before `sandbox(true)`, load every
   chunk as `ChunkMode::Text` (bytecode is unverified), and bound CPU
   (`TICK_BUDGET`) and memory (`MEMORY_HEADROOM`).
-- The budget counts loop turns and calls, not the work of one C function, and
-  the memory limit does not see what the host allocates: no global that does
-  bulk work, and bindings clip strings and cap lists before copying them.
+- The interrupt counts loop turns and calls, not the work of one C function: a
+  global or binding that does bulk work `charge`s the budget for it first.
+- The memory limit does not see what the host allocates: bindings clip strings
+  and cap lists before copying them.
 - Deterministic: no wall clock, randomness, `require`, collector figures or
   addresses. `tostring` hides addresses, but `string.format`, interpolation and
   `pairs` order over userdata or table keys do not: never iterate a table keyed

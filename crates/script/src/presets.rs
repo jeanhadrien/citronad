@@ -1,8 +1,10 @@
 //! The shipped modes, and loading a mode by id or from a file.
 
-use std::path::{Component, Path, PathBuf};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
-use game::api::{ModeOverrides, ModeSetup};
+use game::api::{ModeOverrides, ModeSetup, is_inside};
 use game::{RoomOverrides, RoomRoster};
 
 use crate::ScriptMode;
@@ -60,17 +62,6 @@ pub fn builtin_mode(id: &str) -> Option<&'static ModePreset> {
     MODES.iter().find(|mode| mode.id == id)
 }
 
-/// Whether `path` stays inside the folder it is read from: no `..`, no absolute
-/// path, no network share. `\` and `:` are only a separator and a drive on
-/// Windows: refused on every system, so a mode means the same everywhere.
-pub(crate) fn is_inside(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['\\', ':'])
-        && Path::new(path)
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-}
-
 /// The file of the mode `spec` in `base_dir`. A spec may come from anyone, so
 /// it stays inside that folder, and without one there is no file.
 pub fn resolve_mode_path(spec: &str, base_dir: Option<&Path>) -> Result<PathBuf, String> {
@@ -90,6 +81,21 @@ pub fn resolve_mode_path(spec: &str, base_dir: Option<&Path>) -> Result<PathBuf,
         .ok_or_else(|| format!("mode: {spec:?} needs a folder on disk"))
 }
 
+/// Longest mode file read, in bytes: it may come from a stranger.
+const MAX_SOURCE_BYTES: u64 = 1 << 20;
+
+/// The text of the mode file at `path`, never reading past the cap.
+fn read_source(path: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(format!("larger than {MAX_SOURCE_BYTES} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+
 /// Load a shipped mode by id, else a `.luau` file inside `base_dir`. The error
 /// may name files of the host: not for players of a server.
 pub fn load_mode(spec: &str, base_dir: Option<&Path>) -> Result<(ModeSetup, ScriptMode), String> {
@@ -97,8 +103,7 @@ pub fn load_mode(spec: &str, base_dir: Option<&Path>) -> Result<(ModeSetup, Scri
         return ScriptMode::load(preset.id, preset.source);
     }
     let path = resolve_mode_path(spec, base_dir)?;
-    let source =
-        std::fs::read_to_string(&path).map_err(|e| format!("mode: {}: {e}", path.display()))?;
+    let source = read_source(&path).map_err(|e| format!("mode: {}: {e}", path.display()))?;
     // Not the path: the name reaches players.
     let name = path
         .file_stem()

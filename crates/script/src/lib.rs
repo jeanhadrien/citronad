@@ -11,7 +11,7 @@ mod slot;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use mlua::chunk::ChunkMode;
-use mlua::{Function, Lua, Table, Thread, Value, VmState};
+use mlua::{Function, Lua, MultiValue, Table, Thread, Value, VmState};
 
 pub use mode::ScriptMode;
 pub use presets::{
@@ -63,6 +63,7 @@ pub fn new_lua() -> mlua::Result<Lua> {
         math.set(name, Value::Nil)?;
     }
     deterministic_tostring(&lua)?;
+    metered_table_functions(&lua)?;
     Ok(lua)
 }
 
@@ -88,6 +89,68 @@ fn deterministic_tostring(lua: &Lua) -> mlua::Result<()> {
         lua.create_string(kind).map(Value::String)
     })?;
     lua.globals().set("tostring", tostring)
+}
+
+/// `table` functions that do a lot of work in one call pay for it from the
+/// tick's budget before doing it.
+fn metered_table_functions(lua: &Lua) -> mlua::Result<()> {
+    let table: Table = lua.globals().get("table")?;
+    for (name, cost) in [
+        ("sort", sort_cost as fn(&Lua, &MultiValue) -> u64),
+        ("move", move_cost),
+        ("concat", concat_cost),
+    ] {
+        let original: Function = table.get(name)?;
+        let metered = lua.create_function(move |lua, args: MultiValue| {
+            runtime::charge(lua, cost(lua, &args))?;
+            original.call::<MultiValue>(args)
+        })?;
+        table.set(name, metered)?;
+    }
+    Ok(())
+}
+
+/// `n log2 n` for `table.sort(t)`. A bad argument costs nothing: the original
+/// refuses it.
+fn sort_cost(_: &Lua, args: &MultiValue) -> u64 {
+    let Some(Value::Table(table)) = args.front() else {
+        return 0;
+    };
+    let n = table.raw_len() as u64;
+    n.saturating_mul(u64::from(u64::BITS - n.leading_zeros()))
+}
+
+/// The elements of `table.move(a, from, to, ..)`.
+fn move_cost(lua: &Lua, args: &MultiValue) -> u64 {
+    match (integer(lua, args.get(1)), integer(lua, args.get(2))) {
+        (Some(from), Some(to)) => span(from, to),
+        _ => 0,
+    }
+}
+
+/// The elements of `table.concat(t, sep, from, to)`.
+fn concat_cost(lua: &Lua, args: &MultiValue) -> u64 {
+    let Some(Value::Table(table)) = args.front() else {
+        return 0;
+    };
+    let from = integer(lua, args.get(2)).unwrap_or(1);
+    let to = integer(lua, args.get(3)).unwrap_or(table.raw_len() as i64);
+    span(from, to)
+}
+
+fn integer(lua: &Lua, value: Option<&Value>) -> Option<i64> {
+    let number = lua.coerce_number(value?.clone()).ok()??;
+    // Saturates.
+    Some(number as i64)
+}
+
+/// How many integers are in `from..=to`.
+fn span(from: i64, to: i64) -> u64 {
+    if to < from {
+        0
+    } else {
+        to.abs_diff(from).saturating_add(1)
+    }
 }
 
 /// Exercises what a target can get wrong: Rust calls and errors, coroutines,

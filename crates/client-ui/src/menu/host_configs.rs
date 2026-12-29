@@ -104,6 +104,9 @@ fn validate_room_toml(text: &str, hz: f64) -> Result<(), String> {
             "unknown key {key}: a room only has mode, [match], [round], [physics], [arena] and [bots]"
         ));
     }
+    if script::builtin_mode(&room.mode).is_some_and(|mode| !mode.hostable) {
+        return Err(format!("{} cannot be hosted; play it from PLAY", room.mode));
+    }
     script::load_room(&room)?.setup.validate(hz)?;
     Ok(())
 }
@@ -442,6 +445,14 @@ mod tests {
         ] {
             assert!(validate_room_toml(bad, hz).is_err(), "{bad:?} accepted");
         }
+    }
+
+    #[test]
+    fn a_mode_that_is_not_hostable_is_refused_as_a_room() {
+        assert_eq!(
+            validate_room_toml("mode = \"tutorial\"", shared::TICK_HZ),
+            Err("tutorial cannot be hosted; play it from PLAY".to_owned())
+        );
     }
 
     #[test]

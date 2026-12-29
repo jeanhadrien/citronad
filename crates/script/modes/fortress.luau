@@ -9,7 +9,6 @@ match.configure({
 	round_secs = 120,
 	respawn = "next_round",
 	last_standing = true,
-	countdown_secs = 3,
 	wind_down_secs = 3,
 	end_without_humans_secs = 2,
 })

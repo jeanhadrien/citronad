@@ -60,6 +60,10 @@ pub trait ModeController: core::fmt::Debug + Send + Sync {
     /// not, from the first tick a human is there (at once after
     /// [`ModeState::run_headless`]), until the mode finishes.
     fn on_tick(&mut self, api: &mut ModeApi);
+
+    /// Without a match, the last human left a mode that had finished, or that
+    /// others may still join: start over for the next one.
+    fn on_reset(&mut self) {}
 }
 
 #[derive(Resource, Debug)]
@@ -97,8 +101,9 @@ pub struct ModeState {
     /// The controller ticks.
     started: bool,
     headless: bool,
-    /// The turn that ended a pause, to ride on the next tick.
-    resume_turn: Turn,
+    /// The player whose turn ended a pause, and that turn, to ride on the next
+    /// tick.
+    resume_turn: Option<(Entity, Turn)>,
     /// The HUD to show, sanitized.
     hud: Option<ModeHud>,
     /// Ticks published, the clock of the limits below.
@@ -298,7 +303,7 @@ pub fn begin_mode(
         present: false,
         started: false,
         headless: false,
-        resume_turn: Turn::None,
+        resume_turn: None,
         hud: None,
         clock: 0,
         hud_due: 0,
@@ -367,19 +372,20 @@ fn mode_sim_running(state: Option<Res<ModeState>>) -> bool {
 pub fn replay_resume_turn(
     mut state: ResMut<ModeState>,
     humans: Query<&shared::Pawn, With<Human>>,
-    mut inputs: Query<&mut ActionState<PlayerInput>>,
+    mut riders: Query<(&mut ActionState<PlayerInput>, &mut Drive)>,
 ) {
-    if state.resume_turn == Turn::None {
+    let Some((player, turn)) = state.resume_turn.take() else {
         return;
-    }
-    let turn = std::mem::take(&mut state.resume_turn);
-    let first = state.riders.get(&RiderHandle::PLAYER).copied();
-    if let Some(mut input) = first
-        .and_then(|player| humans.get(player).ok())
-        .and_then(|pawn| inputs.get_mut(pawn.get()).ok())
+    };
+    if let Some((mut input, mut drive)) = humans
+        .get(player)
+        .ok()
+        .and_then(|pawn| riders.get_mut(pawn.get()).ok())
         && input.0.turn == Turn::None
     {
         input.0.turn = turn;
+        // The turn that paused the mode may still be cooling down.
+        drive.cooldown = 0;
     }
 }
 
@@ -691,7 +697,7 @@ fn judge(
                     None => None,
                 };
                 if winner.is_some() && side.is_none() {
-                    warn!(?winner, "Mode: no such winner");
+                    state.warn_once("winner", "no such winner");
                 }
                 if let Some(side) = side {
                     call.claim(side);
@@ -711,7 +717,9 @@ fn judge(
                     }
                 }
             }
-            ModeCommand::SetPhysics(physics) => set_physics(world, *physics),
+            ModeCommand::SetPhysics(_) => {
+                state.warn_once("set_physics", "a match keeps its physics");
+            }
             ModeCommand::AddZone(spec) => add_zone(world, state, &spec),
             ModeCommand::ClearZones => zone::despawn_zones(world),
             ModeCommand::SetPaused(_) => state.warn_once("set_paused", "a match pauses itself"),
@@ -753,6 +761,15 @@ fn step_freeform(world: &mut World, state: &mut ModeState, inputs: &BTreeMap<Ent
         info!("Mode: the player left");
         clear_riders(world, state);
         state.paused = false;
+        state.resume_turn = None;
+        state.hud = Some(ModeHud::default());
+        // A local mode still running keeps its place for the player's return.
+        let reset = std::mem::take(&mut state.finished) || !state.is_local;
+        if reset {
+            state.controller.on_reset();
+            // The fresh mode starts with its first player.
+            state.started = false;
+        }
     }
     state.present = !humans.is_empty();
     state.started |= state.present || state.headless;
@@ -776,10 +793,10 @@ fn step_freeform(world: &mut World, state: &mut ModeState, inputs: &BTreeMap<Ent
     apply(world, state, commands);
 
     if was_paused && !state.paused {
-        state.resume_turn = humans
-            .first()
-            .and_then(|human| inputs.get(human))
-            .map_or(Turn::None, |input| input.turn);
+        state.resume_turn = humans.first().and_then(|&human| {
+            let turn = inputs.get(&human)?.turn;
+            (turn != Turn::None).then_some((human, turn))
+        });
     }
 }
 
@@ -890,8 +907,8 @@ fn apply(world: &mut World, state: &mut ModeState, commands: Vec<ModeCommand>) {
         match command {
             // Batched above.
             ModeCommand::SpawnRider { .. } => {}
-            ModeCommand::SetWalls(inner) => set_walls(world, inner),
-            ModeCommand::SetPhysics(next) => set_physics(world, *next),
+            ModeCommand::SetWalls(inner) => set_walls(world, state, inner),
+            ModeCommand::SetPhysics(next) => set_physics(world, state, *next),
             ModeCommand::SetPaused(paused) => state.paused = paused,
             ModeCommand::RetireRider(handle) => retire_rider(world, state, handle),
             ModeCommand::RetireAll => {
@@ -950,17 +967,17 @@ fn play(world: &mut World, cue: ModeCue) {
     }
 }
 
-fn add_zone(world: &mut World, state: &ModeState, spec: &ZoneSpec) {
+fn add_zone(world: &mut World, state: &mut ModeState, spec: &ZoneSpec) {
     if let Err(e) = spec.check(state.teams) {
-        warn!("Mode: {e}");
+        state.warn_once("add_zone", &e);
     } else if !zone::add_zone(world, &zone_setup(spec), spec.role_at(0)) {
-        warn!("Mode: no room for another zone");
+        state.warn_once("zone_cap", "no room for another zone");
     }
 }
 
-fn set_physics(world: &mut World, next: SimParams) {
+fn set_physics(world: &mut World, state: &mut ModeState, next: SimParams) {
     if !physics_is_sane(&next) {
-        warn!("Mode: physics refused");
+        state.warn_once("set_physics", "physics refused");
         return;
     }
     let mut arena = world.query_filtered::<&mut SimParams, With<Arena>>();
@@ -969,18 +986,18 @@ fn set_physics(world: &mut World, next: SimParams) {
     }
 }
 
-fn set_walls(world: &mut World, inner: Vec<[f32; 4]>) {
+fn set_walls(world: &mut World, state: &mut ModeState, inner: Vec<[f32; 4]>) {
     if !living_pawns(world).is_empty() {
-        warn!("Mode: walls only change while nobody rides");
+        state.warn_once("set_walls_riding", "walls only change while nobody rides");
         return;
     }
     let mut arena = world.query_filtered::<(&ArenaSize, &mut WallSegments), With<Arena>>();
     let Ok((size, mut walls)) = arena.single_mut(world) else {
-        warn!("Mode: no arena");
+        state.warn_once("set_walls_arena", "no arena");
         return;
     };
     if let Err(e) = check_walls(&inner, *size) {
-        warn!("Mode: walls refused: {e}");
+        state.warn_once("set_walls", &format!("walls refused: {e}"));
         return;
     }
     let mut next = arena_walls(size.width, size.height);
@@ -1012,7 +1029,7 @@ fn clear_riders(world: &mut World, state: &mut ModeState) {
 
 fn retire_rider(world: &mut World, state: &mut ModeState, handle: RiderHandle) {
     let Some(&player) = state.riders.get(&handle) else {
-        warn!(?handle, "Mode: no such rider");
+        state.warn_once("retire_rider", "no such rider");
         return;
     };
     if world.get::<Human>(player).is_some() {
@@ -1054,7 +1071,7 @@ fn scene_rider(
         return Err("speed or rubber is not a number".to_owned());
     }
     let (script, bot) = match &spec.kind {
-        SpawnKind::Human => (BTreeMap::new(), None),
+        SpawnKind::Human { .. } => (BTreeMap::new(), None),
         SpawnKind::Scripted { script } => (script.clone(), None),
         SpawnKind::Bot { build, difficulty } => {
             let bot: Personality = Deserialize::deserialize(build.as_str().into_deserializer())
@@ -1111,26 +1128,44 @@ fn spawn_riders(
         walls: Vec::new(),
         riders: Vec::new(),
     };
-    // Each scene rider's handle, and whether it is the human's.
-    let mut seats = Vec::new();
-    let mut taken = state.riders.len();
+    // Each scene rider's handle, and whether it is a human's.
+    let mut seats: Vec<(RiderHandle, bool)> = Vec::new();
+    // Who holds one of the arena's places: the spawned riders and the humans
+    // riding. A connected human that does not ride takes none.
+    let mut placed: BTreeSet<RiderHandle> = state
+        .riders
+        .iter()
+        .filter(|&(_, &player)| world.get::<Human>(player).is_none() || is_alive(world, player))
+        .map(|(&handle, _)| handle)
+        .collect();
     for (handle, spec) in spawns {
-        let human = spec.kind == SpawnKind::Human;
-        if human && !state.riders.contains_key(&handle) {
-            warn!("Mode: no human to place");
+        let human = matches!(spec.kind, SpawnKind::Human { .. });
+        if human
+            && !state
+                .riders
+                .get(&handle)
+                .is_some_and(|&player| world.get::<Human>(player).is_some())
+        {
+            state.warn_once("spawn_human", "no human to place");
             continue;
         }
-        if !human && taken >= MAX_RIDERS {
-            warn!(?handle, "Mode: no more than {MAX_RIDERS} riders");
+        if !placed.contains(&handle) && placed.len() >= MAX_RIDERS {
+            state.warn_once("spawn_cap", &format!("no more than {MAX_RIDERS} riders"));
             continue;
         }
         match scene_rider(&spec, size, &physics) {
             Ok(rider) => {
-                taken += usize::from(!human);
-                scene.riders.push(rider);
-                seats.push((handle, human));
+                placed.insert(handle);
+                // A human asked for twice in a tick is placed once.
+                match seats.iter().position(|&(seated, _)| seated == handle) {
+                    Some(i) => scene.riders[i] = rider,
+                    None => {
+                        scene.riders.push(rider);
+                        seats.push((handle, human));
+                    }
+                }
             }
-            Err(e) => warn!(?handle, "Mode: spawn refused: {e}"),
+            Err(e) => state.warn_once("spawn", &format!("spawn refused: {e}")),
         }
     }
     // A human placed again leaves its old trail before the spots are chosen.
@@ -1147,7 +1182,7 @@ fn spawn_riders(
     let placements = match placements {
         Ok(placements) => placements,
         Err(e) => {
-            warn!("Mode: cannot place the riders: {e}");
+            state.warn_once("place", &format!("cannot place the riders: {e}"));
             return;
         }
     };
@@ -1178,7 +1213,7 @@ fn spawn_riders(
             player
         };
         let Some(pawn) = rider_of(world, player) else {
-            warn!(?handle, "Mode: a player without a rider");
+            state.warn_once("no_pawn", "a player without a rider");
             continue;
         };
         // The script counts from this placement, on the shared clock.
@@ -1211,9 +1246,7 @@ fn free_brain_slot(world: &mut World) -> usize {
         .unwrap_or(used.len())
 }
 
-/// Mirror the mode into its status entity: [`WorldStatus`], and without a match
-/// the HUD, [`HUD_PER_SEC`] times a second at most unless local or an error (a
-/// match publishes its own).
+/// The arena's live size and physics.
 fn arena_params(world: &mut World) -> (ArenaSize, SimParams) {
     world
         .query_filtered::<(&ArenaSize, &SimParams), With<Arena>>()
@@ -1317,6 +1350,9 @@ fn zone_views(world: &mut World) -> Vec<ZoneView> {
     zones
 }
 
+/// Mirror the mode into its status entity: [`WorldStatus`], and without a match
+/// the HUD, [`HUD_PER_SEC`] times a second at most unless local or an error (a
+/// match publishes its own).
 fn publish_mode_status(world: &mut World) {
     let matched = world
         .get_resource::<MatchState>()

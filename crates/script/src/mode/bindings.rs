@@ -6,7 +6,7 @@ use bevy_math::{Rect, Vec2};
 use game::api::{
     BUILTIN_ROSTER, DeathView, HumanInputView, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS,
     MatchSetup, ModeApi, ModeCue, ModeSetup, RiderHandle, RiderView, RoundWinner, ZoneEventKind,
-    ZoneEventView,
+    ZoneEventView, is_inside,
 };
 use mlua::{Lua, LuaSerdeExt, LuaString, Table, UserDataRef, Value};
 use shared::{MAX_HUD_BARS, MAX_HUD_COUNTERS, MAX_HUD_TEXT, MatchPhase, SimParams, Turn};
@@ -17,7 +17,6 @@ use crate::bindings::{
     MAX_EXACT, SpawnSpec, WHITE, bounded, cap_list, function, library, print, take_clipped_str,
 };
 use crate::hud::HudSpec;
-use crate::presets::is_inside;
 use crate::slot::{ModeSlot, SetupSlot};
 
 /// The team names of the setup, for the zones a tick adds.
@@ -172,9 +171,17 @@ fn arena(lua: &Lua) -> mlua::Result<()> {
     function(lua, &arena, "spawn", |lua, spec: Table| {
         cap_list(&spec.get("trail")?, "trail corners", MAX_TRAIL_CORNERS)?;
         cap_list(&spec.get("script")?, "script entries", MAX_SCRIPT_ENTRIES)?;
-        let spec: SpawnSpec = spec::read(lua, spec)?;
+        let Value::Table(copy) = bounded(lua, Value::Table(spec), 0)? else {
+            return Err(mlua::Error::runtime("arena.spawn takes a table"));
+        };
+        // A handle, not data to deserialize.
+        let target: Option<UserDataRef<Rider>> = copy.get("rider")?;
+        copy.raw_set("rider", Value::Nil)?;
+        let spec: SpawnSpec = lua.from_value(Value::Table(copy))?;
         let hz = tick(lua, "arena.spawn", |api| api.view().hz)?;
-        let spec = spec.into_spec(hz).map_err(mlua::Error::runtime)?;
+        let spec = spec
+            .into_spec(hz, target.map(|rider| rider.0))
+            .map_err(mlua::Error::runtime)?;
         let handle = tick(lua, "arena.spawn", |api| api.spawn_rider(spec))?;
         handle_value(lua, handle)
     })?;

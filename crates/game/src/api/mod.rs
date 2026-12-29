@@ -13,10 +13,12 @@ use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 use shared::Turn;
 
-/// A scripted move and a start heading, as a [`SpawnRiderSpec`] takes them, and
-/// the reader of written scripts.
 /// The `roster` value that names the builtin one.
 pub use scene::room::BUILTIN as BUILTIN_ROSTER;
+/// Whether a path a mode or a room names stays inside its folder.
+pub use scene::room::is_inside;
+/// A scripted move and a start heading, as a [`SpawnRiderSpec`] takes them, and
+/// the reader of written scripts.
 pub use scene::{
     Action, Heading, MAX_SCRIPT_ENTRIES, MAX_TRAIL_CORNERS, MAX_WALLS, Time, parse_script,
 };
@@ -141,8 +143,8 @@ impl SpawnRiderSpec {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpawnKind {
-    /// Places the human's rider in a new life.
-    Human,
+    /// Places a human's rider in a new life; `None` is the first human.
+    Human { target: Option<RiderHandle> },
     /// Moves by tick from its placement.
     Scripted { script: BTreeMap<u32, Action> },
     /// `build` is a personality name (`bots::spec::BuildSpec`).

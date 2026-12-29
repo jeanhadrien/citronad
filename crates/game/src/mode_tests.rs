@@ -23,6 +23,7 @@ struct Shared {
     seen: Vec<ModeView>,
     match_starts: u32,
     round_starts: u32,
+    resets: u32,
 }
 
 #[derive(Debug)]
@@ -35,6 +36,10 @@ impl ModeController for Mock {
 
     fn on_round_start(&mut self) {
         self.0.lock().unwrap().round_starts += 1;
+    }
+
+    fn on_reset(&mut self) {
+        self.0.lock().unwrap().resets += 1;
     }
 
     fn on_tick(&mut self, api: &mut ModeApi) {
@@ -260,7 +265,7 @@ fn a_freeform_mode_pauses_gates_walls_reads_every_human_and_finishes() {
     let status = run.begin(&ModeSetup::default());
     assert!(run.get::<MatchStatus>().is_none());
 
-    let mut spec = SpawnRiderSpec::new("you", SpawnKind::Human);
+    let mut spec = SpawnRiderSpec::new("you", SpawnKind::Human { target: None });
     spec.at = Some((START, Heading::PosX));
     run.shared.lock().unwrap().spawns.push(spec);
     run.send(vec![ModeCommand::SetPaused(true)]);
@@ -326,7 +331,7 @@ fn a_freeform_mode_shows_sounds_sees_deaths_and_rides_its_scripts() {
     let mut run = Run::new();
     run.join(0, true);
     run.begin(&ModeSetup::default());
-    let mut human = SpawnRiderSpec::new("you", SpawnKind::Human);
+    let mut human = SpawnRiderSpec::new("you", SpawnKind::Human { target: None });
     human.at = Some((START, Heading::PosX));
     let mut rival = SpawnRiderSpec::new(
         "rival",
@@ -399,6 +404,84 @@ fn a_freeform_mode_clears_its_riders_when_the_humans_leave() {
     run.tick();
     let view = run.seen();
     assert!(view.no_humans && view.riders.is_empty());
+}
+
+#[test]
+fn a_script_places_any_human_and_the_first_one_left_by_default() {
+    let mut run = Run::new();
+    let first = run.join(0, true);
+    run.join(1, true);
+    run.begin(&ModeSetup::default());
+    run.tick();
+    let handles: Vec<RiderHandle> = run.seen().riders.iter().map(|r| r.handle).collect();
+    let [one, two] = handles[..] else {
+        panic!("two humans: {handles:?}");
+    };
+    let place = |target, y| {
+        let mut spec = SpawnRiderSpec::new("you", SpawnKind::Human { target });
+        spec.at = Some((Vec2::new(0.0, y), Heading::PosX));
+        spec
+    };
+    let alive = |run: &Run, handle| run.seen().rider(handle).is_some_and(|r| r.alive);
+    run.shared.lock().unwrap().spawns = vec![place(Some(one), 0.0), place(Some(two), 200.0)];
+    run.tick();
+    run.tick();
+    assert!(alive(&run, one) && alive(&run, two));
+
+    run.send(vec![ModeCommand::RetireRider(two)]);
+    run.app.world_mut().despawn(first);
+    run.shared.lock().unwrap().spawns = vec![place(None, 0.0)];
+    run.tick();
+    run.tick();
+    assert!(alive(&run, two));
+}
+
+#[test]
+fn a_freeform_mode_starts_over_once_its_players_left_it_finished_or_online() {
+    for (is_local, finish, resets) in [(true, false, 0), (true, true, 1), (false, false, 1)] {
+        let mut run = Run::new();
+        let human = run.join(0, true);
+        let mock = Box::new(Mock(run.shared.clone()));
+        let setup = ModeSetup::default().validate(TICK_HZ).unwrap();
+        begin_mode(run.app.world_mut(), setup, mock, TICK_HZ, is_local, None);
+        run.tick();
+        if finish {
+            run.send(vec![ModeCommand::Finish]);
+        }
+        run.app.world_mut().despawn(human);
+        run.tick();
+        assert_eq!(run.shared.lock().unwrap().resets, resets);
+        assert!(!run.status().finished);
+        let asked = run.shared.lock().unwrap().seen.len();
+        run.join(1, true);
+        run.tick();
+        assert_eq!(run.shared.lock().unwrap().seen.len(), asked + 1);
+    }
+}
+
+#[test]
+fn the_turn_that_ends_a_pause_is_ridden_through_the_turn_cooldown() {
+    let mut run = Run::new();
+    let human = run.join(0, true);
+    let mut setup = ModeSetup::default();
+    setup.arena.turn_interval_secs = 0.5;
+    run.begin(&setup);
+    let mut spec = SpawnRiderSpec::new("you", SpawnKind::Human { target: None });
+    spec.at = Some((START, Heading::PosX));
+    run.shared.lock().unwrap().spawns.push(spec);
+    run.tick();
+    run.press(human, Turn::LeftFor(8), false);
+    run.tick();
+    run.press(human, Turn::None, false);
+    run.tick();
+    assert_eq!(run.seen().player().unwrap().heading, Vec2::Y);
+    run.send(vec![ModeCommand::SetPaused(true)]);
+    run.press(human, Turn::LeftFor(8), false);
+    run.send(vec![ModeCommand::SetPaused(false)]);
+    run.press(human, Turn::None, false);
+    run.tick();
+    run.tick();
+    assert_eq!(run.seen().player().unwrap().heading, Vec2::NEG_X);
 }
 
 #[test]
@@ -496,11 +579,22 @@ fn a_match_scores_refuses_what_is_its_own_and_draws_on_two_winners() {
         ModeCommand::SetPaused(true),
         ModeCommand::SpawnRider {
             handle: RiderHandle(99),
-            spec: SpawnRiderSpec::new("x", SpawnKind::Human),
+            spec: SpawnRiderSpec::new("x", SpawnKind::Human { target: None }),
         },
         ModeCommand::RetireAll,
         ModeCommand::Finish,
+        ModeCommand::SetPhysics(Box::new(SimParams {
+            base_speed: SimParams::DEFAULT.base_speed * 2.0,
+            ..SimParams::DEFAULT
+        })),
     ]);
+    let physics = *run
+        .app
+        .world_mut()
+        .query::<&SimParams>()
+        .single(run.app.world())
+        .unwrap();
+    assert_eq!(physics, SimParams::DEFAULT);
     assert_eq!(run.score(a).points, 3);
     let teams = run.app.world().resource::<MatchState>().teams().clone();
     assert_eq!(teams.0[usize::from(team)].score.points, 5);

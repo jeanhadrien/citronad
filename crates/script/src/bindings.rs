@@ -2,12 +2,16 @@
 //! clipped, bounded reads of what a script hands the host.
 
 use bevy_math::Vec2;
-use game::api::{Heading, MAX_SCRIPT_ENTRIES, SpawnKind, SpawnRiderSpec, Time, parse_script};
+use game::api::{
+    Heading, MAX_SCRIPT_ENTRIES, RiderHandle, SpawnKind, SpawnRiderSpec, Time, parse_script,
+};
 use mlua::{FromLuaMulti, IntoLuaMulti, Lua, LuaString, MaybeSend, MultiValue, Table, Value};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
 use shared::{MAX_HUD_TEXT, clip_text};
 use tracing::{Level, debug};
+
+use crate::runtime::charge;
 
 /// The integers a Lua number holds exactly.
 pub(crate) const MAX_EXACT: i64 = 1 << 53;
@@ -45,6 +49,7 @@ pub(crate) fn bounded(lua: &Lua, value: Value, depth: u32) -> mlua::Result<Value
             for pair in table.pairs::<Value, Value>() {
                 let (key, value) = pair?;
                 entries += 1;
+                charge(lua, 1)?;
                 if entries > MAX_ENTRIES {
                     return Err(mlua::Error::runtime(format!(
                         "more than {MAX_ENTRIES} entries in a table"
@@ -133,8 +138,14 @@ pub(crate) struct SpawnSpec {
 }
 
 impl SpawnSpec {
-    pub(crate) fn into_spec(self, hz: f64) -> Result<SpawnRiderSpec, String> {
+    /// `target` is the table's `rider`: the human to place.
+    pub(crate) fn into_spec(
+        self,
+        hz: f64,
+        target: Option<RiderHandle>,
+    ) -> Result<SpawnRiderSpec, String> {
         let kind = self.kind.as_deref().unwrap_or(match () {
+            () if target.is_some() => "human",
             () if self.build.is_some() => "bot",
             () if self.name == "player" && self.script.is_none() => "human",
             () => "script",
@@ -145,8 +156,11 @@ impl SpawnSpec {
         if kind != "bot" && (self.build.is_some() || self.difficulty.is_some()) {
             return Err(format!("a {kind} rider takes no `build` or `difficulty`"));
         }
+        if kind != "human" && target.is_some() {
+            return Err(format!("a {kind} rider takes no `rider`"));
+        }
         let kind = match kind {
-            "human" => SpawnKind::Human,
+            "human" => SpawnKind::Human { target },
             "script" => SpawnKind::Scripted {
                 script: parse_script(
                     &self.name,

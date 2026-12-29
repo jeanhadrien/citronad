@@ -121,11 +121,13 @@ impl<'a> ModeApi<'a> {
         self.push(ModeCommand::SetPaused(paused));
     }
 
-    /// The handle of the spawned rider ([`RiderHandle::PLAYER`] for the human).
-    /// It names nobody if the spawn is refused.
+    /// The handle of the spawned rider: for a human its own, the first human's
+    /// without a target. It names nobody if the spawn is refused.
     pub fn spawn_rider(&mut self, spec: SpawnRiderSpec) -> RiderHandle {
-        let handle = if spec.kind == SpawnKind::Human {
-            RiderHandle::PLAYER
+        let handle = if let SpawnKind::Human { target } = spec.kind {
+            target
+                .or_else(|| self.view.player().map(|rider| rider.handle))
+                .unwrap_or(RiderHandle::PLAYER)
         } else {
             let handle = RiderHandle(self.next_handle);
             self.next_handle = self.next_handle.saturating_add(1);

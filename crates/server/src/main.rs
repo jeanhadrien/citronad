@@ -15,6 +15,8 @@ const LOG_TARGETS: &[&str] = &[
     "citronad_shared",
     "citronad_bots",
     "citronad_scene",
+    "game",
+    "script",
 ];
 
 /// Env vars whose presence makes the server ranked (read properly, with

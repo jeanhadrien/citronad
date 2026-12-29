@@ -91,16 +91,26 @@ impl ZoneSpec {
         }
     }
 
-    /// Finite numbers, a size above zero and an owner the room has. With no
-    /// `teams` any team may own it: nothing but its color follows.
+    /// Finite numbers, an area above zero, rates the sim can apply and an owner
+    /// the room has. With no `teams` any team may own it: nothing but its color
+    /// follows. A conquest zone has an owner (ZONE-5).
     pub(crate) fn check(&self, teams: usize) -> Result<(), String> {
-        let shaped = match self.zone.shape {
+        let positive = |v: f32| v.is_finite() && v > 0.0;
+        let not_negative = |v: f32| v.is_finite() && v >= 0.0;
+        match self.zone.shape {
             ZoneShape::Circle { center, radius } => {
-                center.is_finite() && radius.is_finite() && radius > 0.0
+                if !(center.is_finite() && positive(radius)) {
+                    return Err("zone: a circle needs a finite center and a radius".into());
+                }
             }
-            ZoneShape::Rect { a, b } => a.is_finite() && b.is_finite(),
-        };
-        let behaves = match self.behavior {
+            ZoneShape::Rect { a, b } => {
+                let size = (b - a).abs();
+                if !(a.is_finite() && b.is_finite() && size.x > 0.0 && size.y > 0.0) {
+                    return Err("zone: a rectangle needs an area".into());
+                }
+            }
+        }
+        match self.behavior {
             ZoneBehavior::Conquest {
                 attack_rate,
                 defend_rate,
@@ -108,25 +118,42 @@ impl ZoneSpec {
                 max_rate,
                 shrink_with_progress: _,
                 min_radius,
-            } => [attack_rate, defend_rate, idle_regen_rate, min_radius]
-                .into_iter()
-                .chain(max_rate)
-                .all(f32::is_finite),
-            ZoneBehavior::Shrink { rate, min_radius } => rate.is_finite() && min_radius.is_finite(),
-            ZoneBehavior::Trigger => true,
-        };
+            } => {
+                if !matches!(self.zone.owner, ZoneOwner::Team(_)) {
+                    return Err("zone: a conquest zone needs a team as its owner".into());
+                }
+                if !(positive(attack_rate)
+                    && [defend_rate, idle_regen_rate, min_radius]
+                        .into_iter()
+                        .all(not_negative)
+                    && max_rate.is_none_or(positive))
+                {
+                    return Err("zone: a conquest rate or radius is out of range".into());
+                }
+            }
+            ZoneBehavior::Shrink { rate, min_radius } => {
+                if !matches!(self.zone.shape, ZoneShape::Circle { .. }) {
+                    return Err("zone: only a circle shrinks".into());
+                }
+                if !(positive(rate) && not_negative(min_radius)) {
+                    return Err("zone: a shrink rate or radius is out of range".into());
+                }
+            }
+            ZoneBehavior::Trigger => {}
+        }
         let owned = match self.zone.owner {
             ZoneOwner::Neutral => true,
             ZoneOwner::Team(team) => teams == 0 || usize::from(team.0) < teams,
             // An entity names nobody before the world exists.
             ZoneOwner::Rider(_) => false,
         };
-        let style = self.style.spin.is_finite() && self.style.full_spin.is_finite();
-        if shaped && behaves && owned && style {
-            Ok(())
-        } else {
-            Err("zone: a number is out of range, or nobody can own it".to_owned())
+        if !owned {
+            return Err("zone: nobody can own it".into());
         }
+        if !(self.style.spin.is_finite() && self.style.full_spin.is_finite()) {
+            return Err("zone: a spin is not a number".into());
+        }
+        Ok(())
     }
 }
 
@@ -469,6 +496,15 @@ impl ModeSetup {
         if let Some(from) = &overrides.match_overrides {
             apply!(from => to; rounds, intermission_secs, end_screen_secs);
         }
+        // The countdown follows an overridden intermission, unless the config
+        // sets its own.
+        let intermission = overrides
+            .match_overrides
+            .as_ref()
+            .and_then(|m| m.intermission_secs);
+        if intermission.is_some() {
+            to.countdown_secs = None;
+        }
         if let Some(from) = &overrides.round_overrides {
             apply!(from => to; respawn_anytime, respawn_delay_secs, last_standing,
                 end_without_humans, end_without_humans_secs, wind_down_secs);
@@ -733,6 +769,47 @@ mod tests {
         assert!(check(vec![good]).is_err());
         assert!(check(vec![good, region(100.0, 100.0)]).is_err());
         assert!(check(vec![good, region(0.0, ArenaSize::default().width)]).is_err());
+    }
+
+    #[test]
+    fn a_zone_the_sim_cannot_play_is_refused() {
+        let team = ZoneOwner::Team(shared::TeamId(0));
+        let circle = ZoneShape::Circle {
+            center: Vec2::ZERO,
+            radius: 20.0,
+        };
+        let rect = |b| ZoneShape::Rect { a: Vec2::ZERO, b };
+        let conquest = |attack_rate, defend_rate| ZoneBehavior::Conquest {
+            attack_rate,
+            defend_rate,
+            idle_regen_rate: IDLE_REGEN_RATE,
+            max_rate: None,
+            shrink_with_progress: false,
+            min_radius: 0.0,
+        };
+        let shrink = |rate| ZoneBehavior::Shrink {
+            rate,
+            min_radius: 0.0,
+        };
+        let check =
+            |shape, owner, behavior| ZoneSpec::new(Zone { shape, owner }, behavior).check(2);
+        let usual = conquest(ATTACK_RATE, DEFEND_RATE);
+        assert_eq!(check(circle, team, usual), Ok(()));
+        assert_eq!(check(circle, team, shrink(1.0)), Ok(()));
+        let flat = rect(Vec2::new(10.0, 0.0));
+        for (shape, owner, behavior) in [
+            (circle, ZoneOwner::Neutral, usual),
+            (circle, team, conquest(-ATTACK_RATE, DEFEND_RATE)),
+            (circle, team, conquest(ATTACK_RATE, -DEFEND_RATE)),
+            (circle, team, shrink(-1.0)),
+            (rect(Vec2::splat(10.0)), team, shrink(1.0)),
+            (flat, team, ZoneBehavior::Trigger),
+        ] {
+            assert!(
+                check(shape, owner, behavior).is_err(),
+                "{shape:?} {owner:?} {behavior:?}"
+            );
+        }
     }
 
     #[test]

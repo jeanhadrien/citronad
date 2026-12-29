@@ -10,7 +10,7 @@ use bevy_ecs::prelude::*;
 use bevy_math::{DVec2, Vec2};
 use game::api::{
     DeathView, HumanInputView, MatchOverrides, ModeApi, ModeCommand, ModeOverrides, ModeSetup,
-    ModeView, RiderHandle, RiderView, ZoneRole,
+    ModeView, RiderHandle, RiderView, RoundOverrides, ZoneRole,
 };
 use game::mode::{ModeController, add_mode_systems, begin_mode};
 use game::{Draws, GameSet, JoinOrder, MatchState};
@@ -46,6 +46,10 @@ impl ModeController for Shown {
 
     fn on_tick(&mut self, api: &mut ModeApi) {
         self.0.lock().unwrap().on_tick(api);
+    }
+
+    fn on_reset(&mut self) {
+        self.0.lock().unwrap().on_reset();
     }
 }
 
@@ -439,6 +443,8 @@ fn a_mode_file_stays_inside_its_folder() {
     let dir = std::env::temp_dir().join(format!("citronad-modes-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::write(dir.join("sub/mine.luau"), "session.name('mine')").unwrap();
+    std::fs::write(dir.join("huge.luau"), "-".repeat((1 << 20) + 1)).unwrap();
+    let huge = load_mode("huge.luau", Some(&dir)).map(|_| ());
     let inside = load_mode("sub/mine.luau", Some(&dir)).map(|(setup, _)| setup.name);
     let outside = [
         "../mine.luau",
@@ -453,6 +459,7 @@ fn a_mode_file_stays_inside_its_folder() {
     std::fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(inside.as_deref(), Ok("mine"));
+    assert!(huge.unwrap_err().contains("larger than"));
     for (spec, refused) in outside {
         assert!(refused, "{spec}");
     }
@@ -761,4 +768,107 @@ fn huge_texts_reach_the_host_clipped() {
     let said = run.says();
     assert_eq!(said.len(), 100);
     assert!(said.iter().all(|text| text.len() == shared::MAX_HUD_TEXT));
+}
+
+#[test]
+fn a_script_places_each_human_by_its_handle() {
+    let (setup, mode) = source(
+        r#"
+        function on_tick()
+            if session.tick() == 1 then
+                for _, human in riders.humans() do
+                    arena.spawn({ name = human:name(), rider = human })
+                end
+            end
+        end
+        "#,
+    );
+    let (mut run, humans) = Run::new(&setup, mode, 2, 0);
+    run.tick();
+    run.tick();
+    assert!(humans.iter().all(|&human| run.alive(human)));
+}
+
+#[test]
+fn players_leaving_an_online_mode_hand_a_fresh_one_to_the_next() {
+    for (script, fails) in [
+        ("function on_tick() session.finish() end", false),
+        ("function on_tick() error('boom') end", true),
+    ] {
+        let (setup, mode) = source(script);
+        let (mut run, humans) = Run::new(&setup, mode, 1, 0);
+        let controller = Box::new(run.mode.clone());
+        let setup = setup.validate(TICK_HZ).unwrap();
+        begin_mode(run.app.world_mut(), setup, controller, TICK_HZ, false, None);
+        let mut human = humans[0];
+        let mut fresh = 0;
+        for order in 1..=8 {
+            run.app.world_mut().run_schedule(FixedUpdate);
+            assert_eq!(run.mode.error().is_some(), fails);
+            run.app.world_mut().despawn(human);
+            run.app.world_mut().run_schedule(FixedUpdate);
+            fresh += usize::from(run.mode.error().is_none());
+            human = run
+                .app
+                .world_mut()
+                .spawn((Player, game::Human, Standing::default(), JoinOrder(order)))
+                .id();
+        }
+        // A script that keeps failing is rebuilt three times, no more.
+        assert_eq!(fresh, if fails { 3 } else { 8 }, "{script}");
+    }
+}
+
+#[test]
+fn bulk_work_is_paid_from_the_tick_budget() {
+    let setup = "
+        local many = table.create(5000, 1)
+        local huge = table.create(50000, '')
+        local walls = table.create(64, { 0, 0, 1, 1 })
+    ";
+    // Each call alone fits; few of them do not, far from the loop limit.
+    for (work, times) in [
+        ("table.sort(many)", 3),
+        ("table.move(huge, 1, #huge, 1)", 3),
+        ("table.concat(huge)", 3),
+        ("pcall(arena.set_walls, walls)", 500),
+    ] {
+        for (runs, spent) in [(1, false), (times, true)] {
+            let (_, mut mode) = source(&format!(
+                "{setup} function on_tick() for _ = 1, {runs} do {work} end end"
+            ));
+            tick_alone(&mut mode, &ModeView::default());
+            let error = mode.last_error().unwrap_or_default();
+            assert_eq!(
+                error.contains("budget spent"),
+                spent,
+                "{work} x{runs}: {error}"
+            );
+            assert_eq!(!error.is_empty(), spent, "{work} x{runs}: {error}");
+        }
+    }
+}
+
+#[test]
+fn an_overridden_intermission_sets_the_countdown_unless_one_is_given() {
+    let countdown = |mut setup: ModeSetup, own: Option<f64>| {
+        setup.apply_overrides(&ModeOverrides {
+            match_overrides: Some(MatchOverrides {
+                intermission_secs: Some(20.0),
+                ..MatchOverrides::default()
+            }),
+            round_overrides: Some(RoundOverrides {
+                countdown_secs: own,
+                ..RoundOverrides::default()
+            }),
+            ..ModeOverrides::default()
+        });
+        let validated = setup.validate(TICK_HZ).unwrap();
+        f64::from(validated.match_rules().unwrap().intermission) / TICK_HZ
+    };
+    let (explicit, _) = source("match.configure({ rounds = 1, countdown_secs = 3 })");
+    for setup in [load("fortress").0, explicit] {
+        assert_eq!(countdown(setup.clone(), None), 20.0);
+        assert_eq!(countdown(setup, Some(5.0)), 5.0);
+    }
 }

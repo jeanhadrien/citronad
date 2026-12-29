@@ -141,9 +141,13 @@ impl RoomOverrides {
     /// the one the mode in `mode_dir` asks for.
     ///
     /// A config on disk is the operator's own, so it may name a file by its
-    /// absolute path; everything else stays inside its folder.
+    /// absolute path, but not on a network share; everything else stays inside
+    /// its folder.
     pub fn roster(&self, mode_roster: &str, mode_dir: Option<&Path>) -> Result<Roster, String> {
         match self.bots.as_ref().and_then(|bots| bots.roster.as_deref()) {
+            Some(own) if self.base_dir.is_some() && is_network_path(own) => {
+                Err(format!("bots.roster: {own:?} is on a network share"))
+            }
             Some(own) if self.base_dir.is_some() && Path::new(own).is_absolute() => {
                 read_roster(Path::new(own))
             }
@@ -171,15 +175,22 @@ impl RoomOverrides {
     }
 }
 
+/// Two leading separators, in any mix: a UNC or device path on Windows.
+fn is_network_path(path: &str) -> bool {
+    matches!(path.as_bytes(), [b'\\' | b'/', b'\\' | b'/', ..])
+}
+
 fn read_roster(path: &Path) -> Result<Roster, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((bots::roster::load(path)?, Some(text)))
 }
 
-/// No `..`, absolute path, drive or network share. `\\` and `:` are refused on
+/// Whether `path` stays inside the folder it is read from: no `..`, absolute
+/// path, drive or network share, and not empty. `\\` and `:` are refused on
 /// every system, so a file means the same everywhere.
-fn is_inside(path: &str) -> bool {
-    !path.contains(['\\', ':'])
+pub fn is_inside(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains(['\\', ':'])
         && Path::new(path)
             .components()
             .all(|part| matches!(part, Component::Normal(_)))
@@ -241,6 +252,20 @@ mod tests {
             "mode = \"sumo\"\n[arena]\ndepth = 1.0",
         ] {
             assert!(parse(bad).is_err(), "{bad} accepted");
+        }
+    }
+
+    #[test]
+    fn an_operators_roster_is_not_read_from_a_network_share() {
+        for share in [
+            r"\\host\share\x.toml",
+            "//host/share/x.toml",
+            r"\/host/x.toml",
+        ] {
+            let text = format!("mode = \"sumo\"\n[bots]\nroster = '{share}'\n");
+            let (room, _) = RoomOverrides::parse(&text, Path::new("rooms")).unwrap();
+            let error = room.roster("", None).unwrap_err();
+            assert!(error.contains("network share"), "{share}: {error}");
         }
     }
 

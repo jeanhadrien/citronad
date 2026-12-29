@@ -21,7 +21,7 @@ use crate::new_lua;
 use crate::runtime::{MEMORY_HEADROOM, Scheduler, clip, failure, limit_cpu, load_preludes};
 use crate::slot::{ModeSlot, SetupSlot};
 
-/// Times in a row a failed script is rebuilt for a new round.
+/// Times in a row a failed script is rebuilt for a new round or new players.
 const MAX_RECOVERIES: u32 = 3;
 /// What players are told: the error names the server's files and code.
 const PUBLIC_ERROR: &str = "Mode script error";
@@ -204,7 +204,8 @@ fn find_hook(lua: &Lua, returned: Option<&Table>, name: &str) -> mlua::Result<Op
 
 /// A mode written in Luau. A script that fails stops and says so (and pauses a
 /// mode without a match); a match goes on, and the next round starts the script
-/// afresh, a limited number of times in a row.
+/// afresh, a limited number of times in a row. A mode without a match starts
+/// afresh when the runner resets it, within the same limit once it has failed.
 pub struct ScriptMode {
     name: String,
     source: String,
@@ -240,6 +241,28 @@ impl ScriptMode {
         self.error.as_deref()
     }
 
+    /// A fresh VM, unless the script has failed too many times in a row.
+    fn rebuild(&mut self) {
+        if self.error.is_some() && self.failures > MAX_RECOVERIES {
+            return;
+        }
+        // The setup is already the runner's: this one is dropped.
+        match Vm::load(&self.name, &self.source) {
+            Ok((_, vm)) => {
+                self.vm = vm;
+                self.error = None;
+            }
+            Err(error) => warn!(script = %self.name, "Script not rebuilt: {error}"),
+        }
+    }
+
+    /// Forget the past failures after a run without one.
+    fn settle(&mut self) {
+        if std::mem::take(&mut self.ran) && self.error.is_none() {
+            self.failures = 0;
+        }
+    }
+
     /// Show that the script stopped; the detail only where nothing is sent.
     fn show_error(&self, api: &mut ModeApi) {
         let Some(error) = &self.error else {
@@ -268,22 +291,17 @@ impl ModeController for ScriptMode {
     }
 
     fn on_round_start(&mut self) {
-        let ran = std::mem::take(&mut self.ran);
-        if self.error.is_none() {
-            if ran {
-                self.failures = 0;
-            }
-        } else if self.failures <= MAX_RECOVERIES {
-            // The setup is already the runner's: this one is dropped.
-            match Vm::load(&self.name, &self.source) {
-                Ok((_, vm)) => {
-                    self.vm = vm;
-                    self.error = None;
-                }
-                Err(error) => warn!(script = %self.name, "Script not rebuilt: {error}"),
-            }
+        self.settle();
+        if self.error.is_some() {
+            self.rebuild();
         }
         self.pending.round_started = true;
+    }
+
+    fn on_reset(&mut self) {
+        self.settle();
+        self.pending = Pending::default();
+        self.rebuild();
     }
 
     fn on_tick(&mut self, api: &mut ModeApi) {
