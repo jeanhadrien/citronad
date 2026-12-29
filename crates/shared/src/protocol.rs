@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -870,6 +870,9 @@ pub fn register_protocol(app: &mut App) {
     app.component::<Announcement>().replicate();
     // A scripted mode's HUD, on the status entity; written on change only.
     app.component::<ModeHud>().replicate();
+    // The running mode's pause and end, on the status entity; changes on those
+    // events only.
+    app.component::<WorldStatus>().replicate();
     // Zones: decided by the server alone (ZONE-27) and never read by the sim,
     // so no prediction. `ZoneBehavior` and `ZoneMemory` stay local.
     app.component::<Zone>().replicate();

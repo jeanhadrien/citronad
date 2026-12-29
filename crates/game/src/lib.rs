@@ -16,6 +16,7 @@ pub mod bot;
 pub mod director;
 pub mod draws;
 pub mod experience;
+pub mod mode;
 pub mod player;
 pub mod practice;
 pub mod respawn;

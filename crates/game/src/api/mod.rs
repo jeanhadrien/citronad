@@ -1,7 +1,14 @@
 //! The Engine API: the plain-Rust vocabulary a mode is written against. A mode
-//! reads an [`EngineView`] of the tick and queues [`EngineCommand`]s through
-//! [`EngineApi`]; the runner ([`crate::experience`]) applies them. Riders and
-//! zones are named by handles, never by entity.
+//! builds a [`ModeSetup`], then reads a [`ModeView`] of each tick and queues
+//! [`ModeCommand`]s through [`ModeApi`]; the runner ([`crate::mode`]) applies
+//! them. Riders and zones are named by handles, never by entity.
+//!
+//! [`EngineView`], [`EngineCommand`] and [`EngineApi`] are the vocabulary of
+//! [`crate::experience`].
+
+mod command;
+mod setup;
+mod view;
 
 use std::collections::BTreeMap;
 
@@ -17,6 +24,15 @@ pub use scene::{
 };
 
 pub use shared::{BannerKind, HudBanner, HudBar, HudCounter, HudRect, ModeCue, ModeHud};
+
+pub use bots::zones::ZoneRole;
+pub use command::{ModeApi, ModeCommand, RoundWinner};
+pub use setup::{
+    ArenaOverrides, ArenaSetup, BotSetup, BotsOverrides, MAX_ZONES, MatchOverrides, MatchSetup,
+    ModeOverrides, ModeSetup, PhysicsOverrides, RoundOverrides, ValidatedSetup, ZoneSpec,
+};
+pub(crate) use setup::{check_walls, physics_is_sane};
+pub use view::{MatchPhaseView, ModeView, ZoneEventKind, ZoneEventView};
 
 /// Most commands one tick may queue; the rest are dropped.
 pub const MAX_COMMANDS_PER_TICK: usize = 256;

@@ -24,7 +24,7 @@ use shared::{
     Announcement, Arena, ArenaSize, DeathLog, DeathRecord, Effect, FogRules, Life, LifeGeneration,
     MatchFlow, MatchPhase, MatchRules, MatchStatus, MatchStep, Player, Profile, Respawn, RiderFact,
     Roster, RoundCall, RoundEnd, Score, ShotLog, Side, Standing, TeamId, Teams, WallSegments,
-    arena_walls, clip_text, match_winner, round_winner,
+    ZoneEvent, ZoneOwner, arena_walls, clip_text, match_winner, round_winner,
 };
 use tracing::{info, warn};
 
@@ -97,6 +97,8 @@ pub struct MatchState {
     next_handle: u32,
     /// `Playing` ticks a director has seen.
     view_ticks: u64,
+    /// Nothing is sent anywhere: the limits below do not apply.
+    local: bool,
     /// Ticks published, the clock of the limits below.
     clock: u64,
     /// The earliest tick a changed HUD goes out again.
@@ -106,22 +108,22 @@ pub struct MatchState {
 }
 
 /// A mode writes what every client is sent: these are the most a second.
-const HUD_PER_SEC: f64 = 10.0;
+pub(crate) const HUD_PER_SEC: f64 = 10.0;
 /// `(per second, at once)`.
-const ANNOUNCE_RATE: (f64, u64) = (2.0, 4);
-const CUE_RATE: (f64, u64) = (4.0, 6);
+pub(crate) const ANNOUNCE_RATE: (f64, u64) = (2.0, 4);
+pub(crate) const CUE_RATE: (f64, u64) = (4.0, 6);
 
 /// Ticks between two of `per_sec` a second.
-fn ticks_between(per_sec: f64, hz: f64) -> u64 {
+pub(crate) fn ticks_between(per_sec: f64, hz: f64) -> u64 {
     (hz / per_sec).round().max(1.0) as u64
 }
 
 /// A token bucket in ticks: the tick at which it is full again.
 #[derive(Clone, Copy, Debug, Default)]
-struct Throttle(u64);
+pub(crate) struct Throttle(u64);
 
 impl Throttle {
-    fn take(&mut self, now: u64, hz: f64, (per_sec, burst): (f64, u64)) -> bool {
+    pub(crate) fn take(&mut self, now: u64, hz: f64, (per_sec, burst): (f64, u64)) -> bool {
         let cost = ticks_between(per_sec, hz);
         let full_at = self.0.max(now) + cost;
         let allowed = full_at <= now + cost * burst;
@@ -153,6 +155,7 @@ impl MatchState {
             // 0 is `RiderHandle::PLAYER`, the human of an experience.
             next_handle: 1,
             view_ticks: 0,
+            local: false,
             clock: 0,
             hud_due: 0,
             announces: Throttle::default(),
@@ -244,6 +247,57 @@ impl MatchState {
         self.status
     }
 
+    /// A local game sends nothing, so nothing is rate limited.
+    pub(crate) fn set_local(&mut self, local: bool) {
+        self.local = local;
+    }
+
+    /// The status a clients see before the first tick publishes it.
+    pub(crate) fn set_status_entity(&mut self, status: Entity) {
+        self.status = Some(status);
+    }
+
+    pub(crate) fn initial_status(&self) -> MatchStatus {
+        self.status()
+    }
+
+    /// The tick a countdown ends on, kept through the round after it.
+    pub(crate) fn unfreeze_tick(&self) -> Option<u32> {
+        self.unfreeze_tick
+    }
+
+    /// Whether the round clock runs out on this tick.
+    pub(crate) fn time_up(&self) -> bool {
+        self.flow.time_up()
+    }
+
+    /// Whole seconds left on the clock of this phase.
+    pub(crate) fn secs_left(&self) -> Option<u32> {
+        self.flow.secs_left(self.hz).map(u32::from)
+    }
+
+    /// Show `hud`, already sanitized.
+    pub(crate) fn show_hud(&mut self, hud: ModeHud) {
+        self.hud = Some(hud);
+    }
+
+    /// Announce `text`, if the rate allows it.
+    pub(crate) fn announce(&mut self, mut text: String, color: u32) {
+        clip_text(&mut text, shared::MAX_HUD_TEXT);
+        if self.local || self.announces.take(self.clock, self.hz, ANNOUNCE_RATE) {
+            self.announcement = Announcement {
+                seq: self.announcement.seq.wrapping_add(1),
+                text,
+                color,
+            };
+        }
+    }
+
+    /// Whether the rate allows a sound now; takes it if so.
+    pub(crate) fn take_cue(&mut self) -> bool {
+        self.local || self.cues.take(self.clock, self.hz, CUE_RATE)
+    }
+
     /// Whether a dead rider may be placed now (see `MatchFlow::may_spawn`).
     pub fn may_spawn(&self, human: bool, players: &Players) -> bool {
         let (sizes, alive) = self.team_figures(players);
@@ -322,10 +376,18 @@ pub fn add_match(app: &mut App, state: MatchState) {
     begin_match(app.world_mut(), state);
 }
 
+/// Marks an app whose match systems are registered.
+#[derive(Resource)]
+struct MatchAdded;
+
 /// The match's systems and messages, once at build: each runs only while a
 /// [`MatchState`] exists, so a runner that plays matches on demand (the
 /// client's practice) calls [`begin_match`] and [`end_match`] at runtime.
 pub fn add_match_systems(app: &mut App) {
+    if app.world().contains_resource::<MatchAdded>() {
+        return;
+    }
+    app.insert_resource(MatchAdded);
     configure_sets(app);
     app.add_message::<MatchEvent>();
     app.add_message::<ModeCue>();
@@ -347,7 +409,11 @@ pub fn add_match_systems(app: &mut App) {
             // who went on foot is alive for the director (SOL-11). A soldier
             // that rides again leaves its name in `LeftPawns`, so the
             // director still credits its kill.
-            (crate::soldier::step_soldiers, advance_match)
+            // A mode drives its match itself (`mode::advance_mode`).
+            (
+                crate::soldier::step_soldiers,
+                advance_match.run_if(not(resource_exists::<crate::mode::ModeState>)),
+            )
                 .chain()
                 .in_set(GameSet::Direct)
                 .run_if(running),
@@ -452,10 +518,19 @@ fn emit(world: &mut World, event: MatchEvent) {
 /// flow moves on. Runs after the tick's simulation and death observers.
 /// Exclusive: placing riders needs every rider's fresh pose.
 pub fn advance_match(world: &mut World) {
+    advance_match_with(world, direct);
+}
+
+/// [`advance_match`] with who judges a `Playing` tick: `judge` applies what it
+/// wants and returns its call to end the round. Returns the step the flow took.
+pub(crate) fn advance_match_with(
+    world: &mut World,
+    judge: impl FnOnce(&mut World, &Players) -> Option<RoundCall>,
+) -> MatchStep {
     update_teams(world);
     let mut riders = Players::of(world);
     let call = match world.resource::<MatchState>().phase() {
-        MatchPhase::Playing => direct(world, &riders),
+        MatchPhase::Playing => judge(world, &riders),
         _ => None,
     };
     // The director may have retired some.
@@ -518,6 +593,7 @@ pub fn advance_match(world: &mut World) {
     }
     // Kept for `publish_status`, after the runner's break hooks have run.
     world.resource_mut::<MatchState>().players = riders;
+    step
 }
 
 /// Joiners get a team; in a `Break` the teams are balanced, after whatever the
@@ -544,9 +620,16 @@ fn update_teams(world: &mut World) {
     world.resource_mut::<MatchState>().joined = joined;
 }
 
-/// Show the director this `Playing` tick and apply its effects; returns its
-/// call to end the round.
-fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
+/// What a director reads of one `Playing` tick, gathered in a stable order.
+pub(crate) struct Facts {
+    pub riders: Vec<RiderFact>,
+    /// Named by players.
+    pub deaths: Vec<DeathRecord>,
+    pub zones: Vec<(u8, ZoneOwner, ZoneEvent)>,
+    pub no_humans: bool,
+}
+
+pub(crate) fn tick_facts(world: &mut World, riders: &Players) -> Facts {
     let facts: Vec<RiderFact> = riders
         .ordered(world)
         .into_iter()
@@ -574,6 +657,24 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
     let zones = world
         .get_resource::<ZoneLog>()
         .map_or_else(Vec::new, |log| log.0.clone());
+    Facts {
+        riders: facts,
+        deaths,
+        zones,
+        no_humans: riders.roster().humans_alive == 0
+            && world.resource::<MatchState>().flow.rules().respawn == Respawn::Never,
+    }
+}
+
+/// Show the director this `Playing` tick and apply its effects; returns its
+/// call to end the round.
+fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
+    let Facts {
+        riders: facts,
+        deaths,
+        zones,
+        no_humans,
+    } = tick_facts(world, riders);
     let view = world
         .resource::<MatchState>()
         .mode
@@ -589,8 +690,7 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
             deaths: &deaths,
             zones: &zones,
             time_up: state.flow.time_up(),
-            no_humans: riders.roster().humans_alive == 0
-                && state.flow.rules().respawn == Respawn::Never,
+            no_humans,
         };
         let view = view.map(|mut view| {
             view.engine.time_up = snapshot.time_up;
@@ -614,17 +714,8 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
                 points,
             }) => add_points(world, rider, team, points),
             DirectorAction::Effect(Effect::Retire(rider)) => retire(world, &[rider]),
-            DirectorAction::Effect(Effect::Announce { mut text, color }) => {
-                clip_text(&mut text, shared::MAX_HUD_TEXT);
-                let mut state = world.resource_mut::<MatchState>();
-                let (now, hz) = (state.clock, state.hz);
-                if state.announces.take(now, hz, ANNOUNCE_RATE) {
-                    state.announcement = Announcement {
-                        seq: state.announcement.seq.wrapping_add(1),
-                        text,
-                        color,
-                    };
-                }
+            DirectorAction::Effect(Effect::Announce { text, color }) => {
+                world.resource_mut::<MatchState>().announce(text, color);
             }
             DirectorAction::SetHud(hud) => {
                 world.resource_mut::<MatchState>().hud = Some(hud.sanitized());
@@ -634,9 +725,7 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
                     continue;
                 }
                 cued.push(cue);
-                let mut state = world.resource_mut::<MatchState>();
-                let (now, hz) = (state.clock, state.hz);
-                if state.cues.take(now, hz, CUE_RATE)
+                if world.resource_mut::<MatchState>().take_cue()
                     && let Some(mut cues) = world.get_resource_mut::<Messages<ModeCue>>()
                 {
                     cues.write(cue);
@@ -649,7 +738,7 @@ fn direct(world: &mut World, riders: &Players) -> Option<RoundCall> {
 
 /// The tick as a scripted mode reads it. Handles are given in the order of
 /// `facts`, which no entity's bits decide.
-fn match_view(
+pub(crate) fn match_view(
     world: &mut World,
     players: &Players,
     facts: &[RiderFact],
@@ -711,7 +800,12 @@ fn match_view(
     }
 }
 
-fn add_points(world: &mut World, rider: Option<Entity>, team: Option<TeamId>, points: i32) {
+pub(crate) fn add_points(
+    world: &mut World,
+    rider: Option<Entity>,
+    team: Option<TeamId>,
+    points: i32,
+) {
     if let Some(mut standing) = rider.and_then(|r| world.get_mut::<Standing>(r)) {
         standing.score.points = standing.score.points.saturating_add(points);
     }
@@ -722,7 +816,7 @@ fn add_points(world: &mut World, rider: Option<Entity>, team: Option<TeamId>, po
 }
 
 /// Every side of the match with its score: the teams, else the players.
-fn sides(world: &mut World) -> Vec<(Side, Score)> {
+pub(crate) fn sides(world: &mut World) -> Vec<(Side, Score)> {
     let teams = &world.resource::<MatchState>().teams.0;
     if !teams.is_empty() {
         return teams.iter().map(|t| (Side::Team(t.id), t.score)).collect();
@@ -839,7 +933,7 @@ fn begin_round(world: &mut World, riders: &Players, new_match: bool) {
             state.begun,
             state.mode.layout.clone(),
             state.mode.zones.clone(),
-            zone::zone_roles(state.mode.director.rules(), &state.mode.zones),
+            state.mode.director.zone_roles(&state.mode.zones),
         )
     };
     emit(world, MatchEvent::Begun { round, new_match });
@@ -927,7 +1021,11 @@ pub fn publish_status(world: &mut World) {
     let mut state = world.resource_mut::<MatchState>();
     state.clock += 1;
     let (clock, mut hud_due) = (state.clock, state.hud_due);
-    let hud_gap = ticks_between(HUD_PER_SEC, state.hz);
+    let hud_gap = if state.local {
+        0
+    } else {
+        ticks_between(HUD_PER_SEC, state.hz)
+    };
     let state = world.resource::<MatchState>();
     let status = state.status();
     let announcement = state.announcement.clone();

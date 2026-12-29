@@ -123,6 +123,28 @@ pub struct HudBar {
     pub fraction: f32,
 }
 
+/// The state of the running mode, on its status entity.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldStatus {
+    /// Mode display name (clipped to [`MAX_HUD_TEXT`]).
+    pub mode_name: String,
+    /// True while the simulation is held (a match countdown or a mode's pause).
+    pub paused: bool,
+    /// The server tick a scheduled countdown ends on (MATCH-12).
+    pub unfreeze_tick: Option<u32>,
+    /// True once a mode without a match finished (it holds on its end HUD).
+    pub finished: bool,
+}
+
+impl WorldStatus {
+    /// Whether `tick` is still held by a scheduled or open-ended pause.
+    pub fn frozen(&self, tick: u32) -> bool {
+        self.unfreeze_tick
+            .is_some_and(|resume| (tick.wrapping_sub(resume) as i32) < 0)
+            || (self.paused && self.unfreeze_tick.is_none())
+    }
+}
+
 /// A sound a mode asks for, by name. The client decides what it sounds like.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ModeCue {
@@ -138,6 +160,23 @@ pub enum ModeCue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_holds_until_its_resume_tick_across_a_wrap() {
+        let scheduled = WorldStatus {
+            paused: true,
+            unfreeze_tick: Some(1),
+            ..WorldStatus::default()
+        };
+        assert!(scheduled.frozen(u32::MAX));
+        assert!(!scheduled.frozen(1));
+        let open = WorldStatus {
+            paused: true,
+            ..WorldStatus::default()
+        };
+        assert!(open.frozen(0));
+        assert!(!WorldStatus::default().frozen(0));
+    }
 
     #[test]
     fn a_hud_is_held_to_the_wire_caps() {

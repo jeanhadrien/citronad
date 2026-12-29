@@ -114,21 +114,44 @@ pub(crate) fn reset_zones(world: &mut World, setups: &[ZoneSetup], roles: &[Zone
     }
     let riders = zone_riders(world);
     for ((entity, setup), &role) in entities.into_iter().zip(setups).zip(roles) {
-        let (mut zone, mut meter) = (setup.zone, ZoneMeter::default());
-        let mut memory = ZoneMemory::new(zone.shape);
-        // A step of no time that changes nothing: it only records who is inside.
-        step_zone(
-            &mut zone,
-            &mut meter,
-            &mut memory,
-            &ZoneBehavior::Trigger,
-            &riders,
-            0.0,
-        );
-        world
-            .entity_mut(entity)
-            .insert((zone, meter, setup.style, setup.behavior, memory, role));
+        init_zone(world, entity, setup, role, &riders);
     }
+}
+
+/// `entity` as the zone `setup` in its initial state.
+fn init_zone(
+    world: &mut World,
+    entity: Entity,
+    setup: &ZoneSetup,
+    role: ZoneRole,
+    riders: &[ZoneRider],
+) {
+    let (mut zone, mut meter) = (setup.zone, ZoneMeter::default());
+    let mut memory = ZoneMemory::new(zone.shape);
+    // A step of no time that changes nothing: it only records who is inside.
+    step_zone(
+        &mut zone,
+        &mut meter,
+        &mut memory,
+        &ZoneBehavior::Trigger,
+        riders,
+        0.0,
+    );
+    world
+        .entity_mut(entity)
+        .insert((zone, meter, setup.style, setup.behavior, memory, role));
+}
+
+/// One more zone, after those there are; its index replaces `role`'s. `false`
+/// when no index is left.
+pub(crate) fn add_zone(world: &mut World, setup: &ZoneSetup, role: ZoneRole) -> bool {
+    let Ok(index) = u8::try_from(zone_entities(world).len()) else {
+        return false;
+    };
+    let riders = zone_riders(world);
+    let entity = world.spawn(ZoneIndex(index)).id();
+    init_zone(world, entity, setup, ZoneRole { index, ..role }, &riders);
+    true
 }
 
 /// One tick of every zone, while `Playing`, after the sim moved the riders.
@@ -138,9 +161,14 @@ pub fn step_zones(world: &mut World) {
         let state = world.resource::<MatchState>();
         (state.phase(), state.hz())
     };
-    if phase != MatchPhase::Playing {
-        return;
+    if phase == MatchPhase::Playing {
+        step_world_zones(world, hz);
     }
+}
+
+/// One tick of every zone at `hz` ticks per second, its events into the
+/// [`ZoneLog`].
+pub(crate) fn step_world_zones(world: &mut World, hz: f64) {
     let entities = zone_entities(world);
     if entities.is_empty() {
         return;

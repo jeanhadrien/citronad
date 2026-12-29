@@ -6,6 +6,7 @@ use core::fmt::Debug;
 use std::collections::BTreeMap;
 
 use bevy_ecs::entity::Entity;
+use bots::zones::ZoneRole;
 use scene::room::{GameConfig, ZoneSetup};
 use shared::spawn::SpawnLayout;
 use shared::{Effect, ModeRules, ModeState, RoundCall, Teams};
@@ -55,6 +56,12 @@ pub trait ModeDirector: Debug + Send + Sync {
     /// the zones' meanings are read from.
     fn rules(&self) -> Option<&ModeRules> {
         None
+    }
+
+    /// What each of the room's zones means to the bots, in their order: by
+    /// default, what [`ModeDirector::rules`] makes of them.
+    fn zone_roles(&self, zones: &[ZoneSetup]) -> Vec<ZoneRole> {
+        crate::zone::zone_roles(self.rules(), zones)
     }
 
     /// Points the winner of a round earns.
