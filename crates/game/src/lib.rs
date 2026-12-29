@@ -1,5 +1,5 @@
 //! The game as ECS systems, for any runner (the server, and the client's
-//! local game: the tutorial and a practice match).
+//! local game).
 //!
 //! Rules of the game that hold whoever runs it and need an ECS world: players,
 //! their riders and their markers, seeded draws, seats, bot driving, the match and the
@@ -10,19 +10,18 @@
 //! The tick is [`GameSet`]: the runner puts its own systems in the sets, the
 //! rules of this crate sit in the same ones.
 
+pub mod api;
 pub mod arena;
 pub mod bot;
-pub mod director;
 pub mod draws;
+pub mod mode;
 pub mod player;
-pub mod practice;
 pub mod respawn;
 pub mod rider;
 pub mod round;
 pub mod script;
 pub mod soldier;
 mod team;
-pub mod tutorial;
 pub mod zone;
 
 #[cfg(test)]
@@ -32,11 +31,11 @@ use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
 
 pub use arena::spawn_arena;
-pub use director::{DeclarativeDirector, DirectorAction, ModeDirector, RoomMode, TickSnapshot};
 pub use draws::{Draw, Draws, JoinOrder, RiderIndex, draw};
 pub use player::{Human, InitialSpawn, Players, Respawns, Seated, retire};
-pub use round::{MatchEvent, MatchState, SessionTick, sim_running};
-pub use zone::{ZoneIndex, ZoneLog};
+pub use round::{MatchEvent, MatchPlan, MatchState, SessionTick, sim_running};
+pub use scene::room::{RoomOverrides, Roster as RoomRoster};
+pub use zone::{ZoneIndex, ZoneLog, ZoneSetup};
 
 /// The phases of one fixed tick, in this order (`configure_sets` chains them).
 /// A new `FixedUpdate` system of the game goes in one of them and, when it must
@@ -54,7 +53,7 @@ pub enum GameSet {
     /// Whatever reads the tick's result: zones, scores, the runner's kill feed,
     /// eliminations, its death counters. Nothing drains the log here.
     Observe,
-    /// The director: `round::advance_match` (or the tutorial's).
+    /// The match and its mode: `round::advance_match` or `mode::advance_mode`.
     Direct,
     /// Runner hooks that act at a break (the server's tuning and roster).
     Break,

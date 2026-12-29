@@ -47,6 +47,10 @@
       }
     })();
   </script>
+  <!-- The C++ runtime of Luau imports WASI functions. -->
+  <script type="importmap">
+    { "imports": { "wasi_snapshot_preview1": "./wasi.js" } }
+  </script>
   <script type="module">
     import init from "./citronad-client.js";
 
@@ -63,7 +67,10 @@
       // winit unwinds `main` with this exception on purpose to hand control to
       // the browser event loop; anything else is a real failure.
       if (!String(err).includes("Using exceptions for control flow")) {
-        loading.textContent = "Failed to start: " + err;
+        loading.textContent = err instanceof WebAssembly.CompileError
+          ? "Your browser is too old for WebAssembly exceptions. " +
+            "Use Chrome 137, Firefox 131, Safari 18.4 or newer."
+          : "Failed to start: " + err;
         loading.style.pointerEvents = "auto";
         throw err;
       }

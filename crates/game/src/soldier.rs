@@ -62,9 +62,9 @@ pub struct RideOwed;
 
 /// The match's soldier rules over this tick's result. In `GameSet::Direct`,
 /// right before `advance_match`: after every reader of the tick's deaths in
-/// `Observe`, and before the director, so a player who went on foot this tick
+/// `Observe`, and before the mode, so a player who went on foot this tick
 /// counts as alive (SOL-11). A soldier that rides again is named in
-/// `LeftPawns`, so the director still credits its kills. Exclusive: placing
+/// `LeftPawns`, so the mode still credits its kills. Exclusive: placing
 /// a rider needs every rider's fresh pose.
 pub fn step_soldiers(world: &mut World) {
     let Some(phase) = world.get_resource::<MatchState>().map(MatchState::phase) else {
@@ -118,7 +118,7 @@ pub fn step_soldiers(world: &mut World) {
     clear_fallen(world);
 }
 
-/// `soldier` leaves the world, its player noted for the tick's director.
+/// `soldier` leaves the world, its player noted for the tick's mode.
 fn leave(world: &mut World, soldier: Entity) {
     let player = world.get::<SoldierOf>(soldier).map(|of| of.0);
     if let Some(player) = player
@@ -274,15 +274,17 @@ pub fn retire_all(world: &mut World) {
 mod tests {
     use super::*;
     use crate::GameSet;
+    use crate::api::{MatchSetup, ModeApi, ModeSetup};
     use crate::draws::{Draws, JoinOrder};
+    use crate::mode::{ModeController, add_mode_systems, begin_mode};
     use crate::round::{MatchState, add_match};
     use bevy_app::{App, FixedUpdate};
     use glam::{DVec2, Vec2};
     use shared::protocol::RespawnOutcome;
     use shared::{
-        ActionState, ArenaSize, EndRules, LifeGeneration, MatchRules, ModeRules, PlayerInput,
-        Profile, Respawn, Scoring, ShotLog, ShotOrders, SimulationRole, Standing, Walk,
-        WallSegments, arena_walls, simulate_riders, simulate_soldiers,
+        ActionState, ArenaSize, EndRules, LifeGeneration, MatchRules, PlayerInput, Profile,
+        Respawn, ShotLog, ShotOrders, SimulationRole, Standing, Walk, WallSegments, arena_walls,
+        simulate_riders, simulate_soldiers,
     };
 
     const COUNTDOWN: u32 = 3;
@@ -524,21 +526,49 @@ mod tests {
         assert!(!crate::player::is_alive(app.world(), b));
     }
 
+    /// A mode that gives a kill that many points.
+    #[derive(Debug)]
+    struct KillPoints(i32);
+
+    impl ModeController for KillPoints {
+        fn on_tick(&mut self, api: &mut ModeApi) {
+            let killers: Vec<_> = api
+                .view()
+                .deaths
+                .iter()
+                .filter_map(|death| death.killer.filter(|&killer| killer != death.victim))
+                .collect();
+            for killer in killers {
+                api.add_score(killer, self.0);
+            }
+        }
+    }
+
     #[test]
     fn a_soldier_who_shoots_a_soldier_earns_the_modes_kill_points() {
         let kill = 5;
-        let mode = crate::director::RoomMode {
-            director: Box::new(crate::director::DeclarativeDirector::new(ModeRules {
-                scoring: Scoring {
-                    kill,
-                    ..Scoring::default()
-                },
-                rules: Vec::new(),
-            })),
-            ..crate::director::RoomMode::default()
+        let (mut app, players) = app(open_round(false, 10_000), true, &[true, true]);
+        let mut setup = ModeSetup {
+            match_config: Some(MatchSetup {
+                rounds: 2,
+                intermission_secs: 0.1,
+                end_screen_secs: 0.1,
+                ..MatchSetup::default()
+            }),
+            ..ModeSetup::default()
         };
-        let state = MatchState::new(open_round(false, 10_000)).with_mode(mode);
-        let (mut app, players) = app_with(state, true, &[true, true]);
+        setup.arena.physics.on_foot = true;
+        add_mode_systems(&mut app);
+        let setup = setup.validate(shared::TICK_HZ).unwrap();
+        let controller = Box::new(KillPoints(kill));
+        begin_mode(
+            app.world_mut(),
+            setup,
+            controller,
+            shared::TICK_HZ,
+            true,
+            None,
+        );
         until(&mut app, MatchPhase::Playing);
         let (a, b) = (players[0], players[1]);
         crash(&mut app, a, DVec2::new(0.0, -300.0));
@@ -552,7 +582,7 @@ mod tests {
         tick(&mut app);
         assert!(riding(&app, a), "GUN-11: the shooter's soldier is gone");
         let points = |player| app.world().get::<Standing>(player).unwrap().score.points;
-        assert_eq!(points(a), kill, "the director credits the shooter's player");
+        assert_eq!(points(a), kill, "the mode credits the shooter's player");
         assert_eq!(points(b), 0);
     }
 

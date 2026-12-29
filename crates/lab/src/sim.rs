@@ -12,16 +12,15 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::SingleThreadedExecutor;
 use bots::drive::{Fan, Job};
 use bots::schedule::Level;
+use game::api::ValidatedSetup;
 use game::bot::{
     BotBrain, BotDebugConfig, BotDrive, BotFan, BotLives, BotLooks, BotPin, BotTickCost, BotValve,
     respawn_bots,
 };
+use game::mode::{ModeController, add_mode_systems, begin_mode};
 use game::script::Script;
-use game::{
-    Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, RoomMode, Seated, ZoneIndex, round,
-};
+use game::{Draws, GameSet, Human, JoinOrder, MatchEvent, MatchState, Seated, ZoneIndex, round};
 use glam::Vec2;
-use scene::room::GameConfig;
 use serde::Serialize;
 use shared::spawn::{SpawnField, placed_at};
 use shared::*;
@@ -312,14 +311,23 @@ impl Lab {
         Self::build(scenario, seed, None)
     }
 
-    /// Like `new`, in the mode of `room` (teams, zones, inner walls, rules).
-    /// The match begins itself: the first tick rides free, then a countdown
-    /// places every rider by the room's layout. The scenario needs a `[match]`.
-    pub fn in_room(scenario: &Scenario, room: &GameConfig) -> Self {
-        Self::build(scenario, scenario.seed, Some(room))
+    /// Like `new`, in a mode (teams, zones, inner walls, script): a scenario
+    /// of the same setup ([`Scenario::from_mode`]), whose match rules may be
+    /// edited. The match begins itself: the first tick rides free, then a
+    /// countdown places every rider by the mode's layout.
+    pub fn in_mode(
+        scenario: &Scenario,
+        setup: ValidatedSetup,
+        controller: Box<dyn ModeController>,
+    ) -> Self {
+        Self::build(scenario, scenario.seed, Some((setup, controller)))
     }
 
-    fn build(scenario: &Scenario, seed: u64, room: Option<&GameConfig>) -> Self {
+    fn build(
+        scenario: &Scenario,
+        seed: u64,
+        mode: Option<(ValidatedSetup, Box<dyn ModeController>)>,
+    ) -> Self {
         let size = scenario
             .arena
             .map_or_else(ArenaSize::default, |[width, height]| ArenaSize {
@@ -328,8 +336,8 @@ impl Lab {
             });
         let mut walls = arena_walls(size.width, size.height);
         walls.extend(scenario.scene.walls.iter().copied());
-        if let Some(room) = room {
-            walls.extend_from_slice(room.walls());
+        if let Some((setup, _)) = &mode {
+            walls.extend_from_slice(&setup.setup().arena.walls);
         }
 
         let mut app = App::new();
@@ -362,6 +370,9 @@ impl Lab {
             lab_looks.in_set(GameSet::Input).after(BotDrive),
         );
         let matched = scenario.rules.is_some();
+        if mode.is_some() {
+            add_mode_systems(&mut app);
+        }
         if matched {
             round::add_match_systems(&mut app);
             app.add_systems(FixedUpdate, respawn_bots.in_set(GameSet::Spawn));
@@ -382,6 +393,16 @@ impl Lab {
         world.insert_resource(Draws::Seeded(seed));
         let params = scenario.physics.unwrap_or(SimParams::DEFAULT);
         world.spawn((Arena, size, params, WallSegments(walls.clone())));
+        // No break between two rounds: the lab chains them.
+        let rules = scenario.rules.map(|rules| MatchRules {
+            intermission: 0,
+            ..rules
+        });
+        let in_mode = mode.is_some();
+        if let Some((mut setup, controller)) = mode {
+            setup.set_match_rules(rules.expect("a mode's scenario has a match"));
+            begin_mode(world, setup, controller, shared::TICK_HZ, true, None);
+        }
 
         let specs = &scenario.scene.riders;
         let mut riders: Vec<LabRider> = Vec::with_capacity(specs.len());
@@ -452,17 +473,10 @@ impl Lab {
                 quiet_looks: 0,
             });
         }
-        if let Some(rules) = scenario.rules {
-            // No break between two rounds: the lab chains them.
-            let rules = MatchRules {
-                intermission: 0,
-                ..rules
-            };
-            let state = match room {
-                Some(room) => MatchState::new(rules).with_mode(RoomMode::of(room)),
-                None => MatchState::in_round(rules),
-            };
-            round::begin_match(world, state);
+        if let Some(rules) = rules
+            && !in_mode
+        {
+            round::begin_match(world, MatchState::in_round(rules));
         }
 
         let mut state = LabState {
@@ -490,7 +504,7 @@ impl Lab {
             sim_started: None,
             pre: Vec::new(),
         };
-        if matched && room.is_none() {
+        if matched && !in_mode {
             state.push_match(EventKind::RoundStart { round: 1 }, 0);
         }
         world.insert_resource(state);

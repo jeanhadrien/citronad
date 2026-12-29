@@ -59,7 +59,7 @@ impl PawnOwners<'_, '_> {
 }
 
 /// The pawns that left the world this tick, each with its player: a soldier
-/// that rode again (SOL-8, GUN-11) is gone before the director names the
+/// that rode again (SOL-8, GUN-11) is gone before the mode names the
 /// tick's killers. Kept by a match (`round::begin_match`), filled by
 /// `soldier::step_soldiers`, emptied with the tick's logs
 /// (`round::drain_deaths`).

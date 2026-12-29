@@ -2,9 +2,9 @@
 //!
 //! A headless app (`MinimalPlugins`, Lightyear's `ClientPlugins` running with
 //! no `Client` entity, as in the real client) with the client's input and
-//! local-game wiring. Each step's `solution` is pressed as real `KeyboardInput`
-//! messages, at the ticks the scene counts from placement, and must pass. Then
-//! the game is stopped and nothing of it may remain.
+//! local-game wiring. The moves that pass each step are pressed as real
+//! `KeyboardInput` messages, at the ticks counted from placement. Then the game
+//! is stopped and nothing of it may remain.
 
 use std::collections::BTreeSet;
 
@@ -15,10 +15,12 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use citronad_client_session as tc;
-use client_core::play::{LocalKind, LocalRider, MenuState, PlayMode};
+use client_core::play::{LocalRider, LocalSession, MenuState, PlayMode};
 use client_core::settings::{KeyBindings, RebindState};
+use game::RoomOverrides;
+use game::api::{BannerKind, ModeHud, ModeOverrides};
 use game::bot::{BotMemory, BotValve, DriveTick};
-use game::tutorial::{Action, Phase, TutorialStatus};
+use game::mode::ModeState;
 use shared::{Arena, Life, Player, SimulationRole};
 use tc::connection::Session;
 use tc::input::{PendingInput, RespawnUi};
@@ -94,8 +96,18 @@ fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
     });
 }
 
-fn status(app: &App) -> TutorialStatus {
-    app.world().resource::<TutorialStatus>().clone()
+fn hud(app: &App) -> ModeHud {
+    let world = app.world();
+    world
+        .get_resource::<ModeState>()
+        .and_then(ModeState::status_entity)
+        .and_then(|status| world.get::<ModeHud>(status))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn start(app: &mut App) -> Result<(), String> {
+    local::start_builtin(app.world_mut(), "tutorial", shared::TICK_HZ)
 }
 
 fn mode(app: &App) -> PlayMode {
@@ -173,11 +185,23 @@ fn entities_with<C: Component>(app: &mut App) -> usize {
         .count()
 }
 
+/// The moves that pass, in ticks from the placement: steps 1, 2 (guided, then
+/// alone) and 3. The last step is tuned by hand: nothing here can play it.
+fn solutions() -> [Vec<(u32, KeyCode)>; 4] {
+    let at = |secs: f64| (secs * shared::TICK_HZ).round() as u32;
+    [
+        vec![
+            (at(2.0), KeyCode::ArrowLeft),
+            (at(4.67), KeyCode::ArrowRight),
+        ],
+        Vec::new(),
+        vec![(at(2.2), KeyCode::ArrowLeft)],
+        vec![(at(4.3), KeyCode::ArrowLeft)],
+    ]
+}
+
 #[test]
 fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
-    let mut steps = game::tutorial::load(game::tutorial::TUTORIAL).unwrap();
-    // The others are tuned by hand: nothing here can play them.
-    steps.retain(|step| !step.solution.is_empty());
     let mut app = client();
     assert_eq!(mode(&app), PlayMode::Idle);
     assert_eq!(
@@ -190,9 +214,9 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     }
     let before = snapshot(&mut app);
 
-    local::start_tutorial(app.world_mut(), steps.clone()).unwrap();
+    start(&mut app).unwrap();
     // A second start is refused and changes nothing.
-    assert!(local::start_tutorial(app.world_mut(), steps.clone()).is_err());
+    assert!(start(&mut app).is_err());
     app.update();
     assert_eq!(mode(&app), PlayMode::Local);
     assert_eq!(
@@ -202,61 +226,47 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     assert_eq!(entities_with::<LocalRider>(&mut app), 1);
     assert_eq!(entities_with::<Arena>(&mut app), 1);
 
-    let mut passed = vec![0; steps.len()];
-    // The turn that ended a freeze stands for the solution's.
-    let mut escaped = false;
-    let mut guard = 0u32;
-    while status(&app).phase != Phase::Done {
-        guard += 1;
-        assert!(
-            guard < 100_000,
-            "the tutorial does not finish: {:?}",
-            status(&app)
-        );
-        let now = status(&app);
-        match now.phase {
-            Phase::Message if now.ticks_left == 0 => {
-                escaped = false;
-                press(&mut app, KeyCode::Space);
+    for (ride, moves) in solutions().into_iter().enumerate() {
+        let mut held = false;
+        let mut result = None;
+        for guard in 0.. {
+            assert!(
+                guard < 20_000,
+                "ride {ride} is not decided: {:?}",
+                hud(&app)
+            );
+            let now = hud(&app);
+            let shown = now.banner.as_ref().map(|b| b.kind);
+            if now.message.is_some() {
+                if result.is_some() {
+                    break;
+                }
+                if now.input_ready && now.prompt.is_some() {
+                    press(&mut app, KeyCode::Space);
+                    held = true;
+                } else if now.input_ready {
+                    // The freeze: any turn leaves it.
+                    press(&mut app, KeyCode::ArrowLeft);
+                }
+            } else if shown.is_some() {
+                result = shown;
+            } else {
+                if held {
+                    key(&mut app, KeyCode::Space, ButtonState::Released);
+                    held = false;
+                }
+                // Placement tick `d` is the next one: the press leaves the
+                // queue this tick.
+                let at = app.world().resource::<DriveTick>().0;
+                for &(_, code) in moves.iter().filter(|(tick, _)| *tick == at) {
+                    press(&mut app, code);
+                }
             }
-            // The next message takes a fresh press.
-            Phase::Playing if app.world().resource::<DriveTick>().0 == 1 => {
-                key(&mut app, KeyCode::Space, ButtonState::Released);
-            }
-            Phase::Paused if now.ticks_left == 0 => {
-                escaped = true;
-                press(&mut app, KeyCode::ArrowLeft);
-            }
-            _ => {}
+            tick(&mut app);
         }
-        if now.phase == Phase::Playing && !escaped {
-            // Placement tick `d` is the next one: press what the step's
-            // solution turns at it (the press leaves the queue this tick).
-            let at = app.world().resource::<DriveTick>().0;
-            match steps[now.step].solution.get(&at) {
-                Some(Action::Left) => press(&mut app, KeyCode::ArrowLeft),
-                Some(Action::Right) => press(&mut app, KeyCode::ArrowRight),
-                _ => {}
-            }
-        }
-        tick(&mut app);
-        let after = status(&app);
-        assert_ne!(
-            after.phase,
-            Phase::Failed,
-            "step {} failed: {:?}",
-            after.step,
-            after.fail
-        );
-        if after.phase == Phase::Passed {
-            passed[after.step] += u32::from(now.phase != Phase::Passed);
-        }
+        assert_eq!(result, Some(BannerKind::Pass), "ride {ride}");
     }
-    let rides: Vec<u32> = steps
-        .iter()
-        .map(|step| 1 + u32::from(step.pause.is_some()))
-        .collect();
-    assert_eq!(passed, rides, "one ride a step, two with a freeze");
+    assert_eq!(hud(&app).step, Some((4, 4)), "{:?}", hud(&app));
 
     // Leaving: nothing of the game remains and the client predicts again.
     local::stop(app.world_mut());
@@ -271,13 +281,15 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     assert_same_snapshot(&before, &after);
     assert_overwritten_back(&app);
 
-    // The game runs again from clean: a second start plays the first step.
-    local::start_tutorial(app.world_mut(), steps).unwrap();
+    // The game runs again from clean: a second start shows the first step.
+    start(&mut app).unwrap();
     app.update();
-    for _ in 0..(game::tutorial::READ_TICKS + 10) {
+    for _ in 0..shared::TICK_HZ as u32 {
         tick(&mut app);
     }
-    assert_eq!(status(&app).phase, Phase::Message);
+    assert!(app.world().contains_resource::<ModeState>());
+    assert_eq!(hud(&app).step, Some((1, 4)));
+    assert!(hud(&app).message.is_some());
     assert!(
         app.world_mut()
             .query_filtered::<&Life, With<LocalRider>>()
@@ -288,13 +300,12 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     local::stop(app.world_mut());
 }
 
-/// A server at another rate leaves the client at it; the tutorial switches back.
+/// A server at another rate leaves the client at it; a script switches it back.
 #[test]
 fn a_tutorial_switches_the_client_back_to_its_rate() {
     let mut app = client();
     tc::set_tick_rate(app.world_mut(), shared::TICK_HZ / 2.0);
-    let steps = game::tutorial::load(game::tutorial::TUTORIAL).unwrap();
-    local::start_tutorial(app.world_mut(), steps).unwrap();
+    start(&mut app).unwrap();
     assert_eq!(
         *app.world().resource::<shared::TickRate>(),
         shared::TickRate::DEFAULT
@@ -306,20 +317,41 @@ fn a_tutorial_switches_the_client_back_to_its_rate() {
     local::stop(app.world_mut());
 }
 
-/// A practice room with short rounds: two of two seconds, a break of one.
-const SHORT_ROOM: &str = "[match]
+/// A script that does not compile starts nothing.
+#[test]
+fn a_broken_script_is_refused_and_leaves_the_client_idle() {
+    let mut app = client();
+    let before = snapshot(&mut app);
+    assert!(
+        local::start_mode(app.world_mut(), "broken", "return {", None, shared::TICK_HZ).is_err()
+    );
+    assert_same_snapshot(&before, &snapshot(&mut app));
+}
+
+/// Practice with short rounds: two of two seconds, a break of one.
+const SHORT_ROOM: &str = "mode = \"practice\"
+[match]
 rounds = 2
 intermission_secs = 1
 end_screen_secs = 1
 [round]
 secs = 2
-respawn = \"next_round\"
-last_standing = true
-end_without_humans_secs = 2
-turn_interval_secs = 0.03
-[bots]
-roster = \"builtin\"
 ";
+
+fn start_practice(app: &mut App, room: &str) -> Result<(), String> {
+    let (room, _) = RoomOverrides::parse(room, std::path::Path::new(""))?;
+    let overrides = ModeOverrides::from_room(&room)?;
+    let source = script::builtin_mode(&room.mode)
+        .ok_or("no such mode")?
+        .source;
+    local::start_mode(
+        app.world_mut(),
+        &room.mode,
+        source,
+        Some(&overrides),
+        shared::TICK_HZ,
+    )
+}
 
 #[allow(clippy::unwrap_used, reason = "a test helper")]
 fn match_status(app: &mut App) -> shared::MatchStatus {
@@ -338,18 +370,18 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
     }
     let before = snapshot(&mut app);
     // A refused room changes nothing.
-    assert!(local::start_practice_with(app.world_mut(), "[match]", shared::TICK_HZ).is_err());
-    assert!(!app.world().contains_resource::<LocalKind>());
+    assert!(start_practice(&mut app, "mode = \"practice\"\n[match]\nrounds = 0").is_err());
+    assert!(!app.world().contains_resource::<LocalSession>());
     assert_eq!(
         *app.world().resource::<SimulationRole>(),
         SimulationRole::Client
     );
 
-    local::start_practice_with(app.world_mut(), SHORT_ROOM, shared::TICK_HZ).unwrap();
-    assert!(local::start_practice(app.world_mut(), shared::TICK_HZ).is_err());
+    start_practice(&mut app, SHORT_ROOM).unwrap();
+    assert!(local::start_builtin(app.world_mut(), "practice", shared::TICK_HZ).is_err());
     app.update();
     assert_eq!(mode(&app), PlayMode::Local);
-    assert_eq!(*app.world().resource::<LocalKind>(), LocalKind::Practice);
+    assert!(app.world().contains_resource::<LocalSession>());
     assert_eq!(entities_with::<LocalRider>(&mut app), 1);
     let seats = app.world().resource::<game::bot::BotRoster>().0.len();
     assert!(seats > 0);
@@ -419,7 +451,7 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
 #[allow(clippy::print_stderr, reason = "the measurement is the output")]
 fn practice_tick_cost_with_the_full_roster() {
     let mut app = client();
-    local::start_practice(app.world_mut(), shared::TICK_HZ).unwrap();
+    local::start_builtin(app.world_mut(), "practice", shared::TICK_HZ).unwrap();
     app.update();
     let ticks = (30.0 * shared::TICK_HZ) as u32;
     let (mut total, mut worst) = (0.0f64, 0.0f64);
@@ -455,7 +487,7 @@ fn a_practice_match_is_recorded_and_saved_when_it_stops() {
     let mut app = client();
     let store = ReplayStore::new(dir.clone());
     app.insert_resource(store.clone());
-    local::start_practice(app.world_mut(), shared::TICK_HZ).unwrap();
+    local::start_builtin(app.world_mut(), "practice", shared::TICK_HZ).unwrap();
     // Past the countdown, into the round.
     for _ in 0..600 {
         tick(&mut app);

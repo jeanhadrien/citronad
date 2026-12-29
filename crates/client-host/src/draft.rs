@@ -657,7 +657,7 @@ pub struct SaveEdits {
     /// keys, whose const is the value of every room (no config sets them).
     pub consts: Vec<(&'static str, &'static str, String)>,
     /// `(table, key, TOML value)` of the local config, `None` to remove the
-    /// key: the match, round and fog keys, which every config sets.
+    /// key: the match, round and fog keys a config can override.
     pub keys: Vec<(&'static str, &'static str, Option<String>)>,
     /// What cannot be written, and why.
     pub skipped: Vec<String>,

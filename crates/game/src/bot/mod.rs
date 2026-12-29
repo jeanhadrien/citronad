@@ -6,8 +6,8 @@
 //! seats (`seat`, `setup_bots`, `swap_roster`) and the `BotDebug` writer. A
 //! roster bot is one player (its brain, its seat) and one rider for the life of
 //! the game: the rider dies, waits, and is placed again on a safe spot, like a
-//! human's (`RespawnIn`, `BotLives`; the runner's respawn system does it). A director may seat its own bots per
-//! attempt (the tutorial).
+//! human's (`RespawnIn`, `BotLives`; the runner's respawn system does it). A mode may seat its own bots per
+//! attempt.
 //!
 //! What a runner brings: the debug gate ([`BotDebugConfig`]), a [`BotFan`]
 //! (parallel looks), a [`BotValve`] (load cap), a [`BotPin`] (fixed detail
@@ -67,7 +67,7 @@ pub struct BotLives(pub u64);
 pub struct BotRoster(pub Vec<BotBuild>);
 
 /// The tick the bots decide on: counts fixed ticks from the start, or from
-/// the moment a director resets it (a tutorial attempt starts at 0, as a lab
+/// the moment a mode resets it (a mode without a match starts its riders at 0, as a lab
 /// run does). `bot_brain_input` reads it, then moves it on.
 #[derive(Resource, Default)]
 pub struct DriveTick(pub u32);
@@ -148,7 +148,7 @@ pub struct BotDrive;
 /// simulation (`BotDrive`, in `GameSet::Input`, after the runner's human input
 /// and the scripts it orders before the set).
 ///
-/// Once per app: a second call (the tutorial's systems and the practice's
+/// Once per app: a second call (the mode's systems and the runner's
 /// both ask for it) does nothing, and the first call's `debug` stays.
 pub fn add_drive(app: &mut App, debug: BotDebugConfig) {
     if app.world().contains_resource::<DriveAdded>() {
@@ -185,7 +185,7 @@ pub fn add_bots(app: &mut App, roster: Vec<BotBuild>, debug: BotDebugConfig) {
 
 /// The roster's respawns, once at build: [`respawn_bots`] runs only while a
 /// [`BotRoster`] exists, so a runner that seats a roster on demand (the
-/// client's practice) calls [`seat_roster`] and [`unseat_roster`] at runtime.
+/// client's local game) calls [`seat_roster`] and [`unseat_roster`] at runtime.
 /// The driving is [`add_drive`]'s (call it too, once).
 pub fn add_bots_systems(app: &mut App) {
     crate::configure_sets(app);
@@ -197,7 +197,7 @@ pub fn add_bots_systems(app: &mut App) {
     );
 }
 
-/// What every seated player carries (a bot, or a tutorial's scripted rider):
+/// What every seated player carries (a bot, or a mode's scripted rider):
 /// identity, color and score; seat `slot` picks the color. Its rider
 /// (`crate::rider::rider`, no generation) starts dead until someone places it.
 /// The runner adds whatever the network needs.

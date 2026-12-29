@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 /// fine and then silently mispredict. The lab's golden traces back this up:
 /// blessing changed goldens fails unless this was bumped (see
 /// `golden_traces_match` and `scenarios/goldens.protocol`).
-pub const PROTOCOL_VERSION: u32 = 37;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Bits of one sim constant, checked against its declared type: a constant
 /// listed under the wrong type does not compile.
@@ -338,6 +338,10 @@ pub struct ChatLine {
     pub color: u32,
 }
 
+/// Server -> every admitted client: the mode asks for a sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeCueNotice(pub ModeCue);
+
 /// What a pawn died of, with the killer's name and color (packed RGB) when
 /// another player did it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -423,6 +427,9 @@ pub struct SetLook {
     /// Packed RGB; the server masks it to 24 bits.
     pub color: u32,
 }
+
+/// Unreliable channel for [`ModeCueNotice`].
+pub struct ModeCueChannel;
 
 /// Ordered-reliable channel for [`ChatSend`], [`ChatLine`] and [`KillLine`].
 pub struct ChatChannel;
@@ -861,6 +868,11 @@ pub fn register_protocol(app: &mut App) {
     // server-decided display data changing on events only.
     app.component::<Teams>().replicate();
     app.component::<Announcement>().replicate();
+    // A scripted mode's HUD, on the status entity; written on change only.
+    app.component::<ModeHud>().replicate();
+    // The running mode's pause and end, on the status entity; changes on those
+    // events only.
+    app.component::<WorldStatus>().replicate();
     // Zones: decided by the server alone (ZONE-27) and never read by the sim,
     // so no prediction. `ZoneBehavior` and `ZoneMemory` stay local.
     app.component::<Zone>().replicate();
@@ -897,6 +909,15 @@ pub fn register_protocol(app: &mut App) {
     // ActionState is local per-tick state (written by input systems, read by
     // simulate_riders). Not replicated — the lightyear input system handles
     // transmitting the value. Both sides add it manually on their entity.
+    // A scripted mode's sounds. Unreliable on their own channel: a late sound
+    // is worthless and must not hold up chat.
+    app.add_channel::<ModeCueChannel>(ChannelSettings {
+        mode: ChannelMode::UnorderedUnreliable,
+        ..Default::default()
+    })
+    .add_direction(NetworkDirection::ServerToClient);
+    app.register_message::<ModeCueNotice>()
+        .add_direction(NetworkDirection::ServerToClient);
 }
 
 // Discrete snapshots keep cardinal turns on the tick they happened.

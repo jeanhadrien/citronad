@@ -33,3 +33,42 @@ jobs:
 
       - name: Clippy (client with the workbench feature)
         run: cargo clippy -p citronad-client --features workbench --all-targets --locked -- -D warnings
+
+  # The browser build has its own toolchain and code (Luau through the WASI SDK).
+  web-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Restore cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      # web/build.sh refuses a CLI that does not match Cargo.lock, even to check.
+      - name: Resolve wasm-bindgen version
+        id: bindgen
+        run: |
+          version="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -n1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
+
+      - name: Install WASI SDK
+        run: |
+          name=wasi-sdk-34.0-x86_64-linux
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$name.tar.gz"
+          echo "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $name.tar.gz" | sha256sum --check
+          tar -xzf "$name.tar.gz"
+          echo "WASI_SDK_PATH=$PWD/$name" >> "$GITHUB_ENV"
+
+      - name: Type-check the web client
+        run: CHECK=1 bash web/build.sh

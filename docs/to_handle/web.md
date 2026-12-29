@@ -27,7 +27,7 @@ the lowest-latency way to play. Build, serve and deploy: `web/README.md`.
   drifts from the server.
 - Practice bots also run on the main thread. Their browser cost is
   **unmeasured**; if it overruns the tick, shrink the roster in
-  `crates/scene/rooms/practice.toml`.
+  `crates/script/modes/practice.luau`.
 - Not worth doing: WebGPU, wasm threads, SIMD hand-tuning.
 
 ## Browser constraints

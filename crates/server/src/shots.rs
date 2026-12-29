@@ -50,16 +50,18 @@ pub fn collect_shots(
 }
 
 /// Hand the tick's shots to the sim, each as an order of the soldier its link
-/// owns (none: dropped). Shots sent during a countdown are dropped: no sim
+/// owns (none: dropped). Shots sent during a countdown or a pause are dropped: no sim
 /// tick runs them, and no soldier lives through one.
 pub fn order_shots(
     mut pending: ResMut<PendingShots>,
     state: Option<Res<::game::MatchState>>,
+    statuses: Query<&shared::WorldStatus>,
     soldiers: Query<(Entity, &ControlledBy), With<Soldier>>,
     mut orders: ResMut<ShotOrders>,
 ) {
     let shots = std::mem::take(&mut pending.0);
-    if state.is_some_and(|state| state.phase() == MatchPhase::Countdown) {
+    let paused = statuses.iter().any(|status| status.paused);
+    if paused || state.is_some_and(|state| state.phase() == MatchPhase::Countdown) {
         return;
     }
     for (link, aim) in shots {

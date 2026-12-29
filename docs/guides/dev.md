@@ -7,6 +7,7 @@ Day-to-day development on Windows. Which commands to start for which setup
 
 - Rust (MSVC host) from <https://rustup.rs>, and the Visual Studio C++ build
   tools.
+- For the browser build only: a WASI SDK (`web/README.md`).
 - PowerShell 7 (`pwsh`): the `just` recipes run in it.
 - `winget install Casey.Just`
 - `cargo install --locked cargo-nextest`
@@ -64,7 +65,6 @@ Any of the variables below can live in a `.env` at the repo root (copy
 | `CITRONAD_TICK_HZ` | Tick rate of server and client (`just play` passes 120 to both, over the config). A client at another rate switches to the server's and joins again. The lab runs at 120 only. |
 | `CITRONAD_AUTOCONNECT` | `host:port` to join at startup, retried until the server is up. Any menu action by hand turns it off. |
 | `CITRONAD_CONFIG_FILE` | Use this settings file instead of the platform one. |
-| `CITRONAD_TUTORIAL` | Play this tutorial step file (desktop). |
 | `CITRONAD_BOT_DEBUG` | `1`, on server and client: bot overlay (goal, phase, target). |
 | `MANAGER_URL` | Lobby for the server browser. |
 

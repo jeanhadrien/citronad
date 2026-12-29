@@ -4,8 +4,10 @@
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
-use shared::protocol::{ChatChannel, ChatLine, ChatSend, KillLine, sanitize_chat};
-use shared::{DeathLog, Profile};
+use shared::protocol::{
+    ChatChannel, ChatLine, ChatSend, KillLine, ModeCueChannel, ModeCueNotice, sanitize_chat,
+};
+use shared::{DeathLog, ModeCue, Profile};
 
 use crate::admission::AwaitingHello;
 use crate::budget::{LinkBudget, Meter};
@@ -24,6 +26,21 @@ pub fn broadcast_kills(
     for line in game::rider::kill_lines(&deaths.0, &owners, &names) {
         for mut sender in &mut outgoing {
             sender.send::<ChatChannel>(line.clone());
+        }
+    }
+}
+
+/// Tell every admitted link about the sounds the mode asked for.
+pub fn broadcast_cues(
+    mut cues: MessageReader<ModeCue>,
+    mut outgoing: Query<
+        &mut MessageSender<ModeCueNotice>,
+        (With<Connected>, Without<AwaitingHello>),
+    >,
+) {
+    for &cue in cues.read() {
+        for mut sender in &mut outgoing {
+            sender.send::<ModeCueChannel>(ModeCueNotice(cue));
         }
     }
 }

@@ -16,7 +16,7 @@ use citronad_replay::{
     shot_fired,
 };
 use client_core::play::{
-    KillNotice, LocalKind, MenuState, PlayMode, Rendered, RenderedSoldier, ReplayGhosts,
+    KillNotice, LocalSession, MenuState, PlayMode, Rendered, RenderedSoldier, ReplayGhosts,
     ReplayView, ShotSeen, StopLocalGame,
 };
 use client_core::settings::PlayerName;
@@ -357,7 +357,8 @@ pub fn open(world: &mut World, replay: Replay, client: Option<PathBuf>) -> Resul
     let connected = world
         .get_resource::<Session>()
         .is_some_and(|session| session.phase() != ConnectionPhase::Offline);
-    if connected || world.contains_resource::<LocalKind>() || world.contains_resource::<Viewer>() {
+    if connected || world.contains_resource::<LocalSession>() || world.contains_resource::<Viewer>()
+    {
         return Err("Leave the current game before opening a replay.".to_owned());
     }
     let name = world

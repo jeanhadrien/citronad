@@ -9,6 +9,8 @@ citronad-replay = { path = "../replay" }
 bots = { path = "../bots", package = "citronad-bots" }
 scene = { path = "../scene", package = "citronad-scene" }
 game = { path = "../game", package = "citronad-game" }
+# Scripted match modes (`script = ...` in a config).
+script = { path = "../script", package = "citronad-script" }
 bevy = { workspace = true, features = ["bevy_log", "bevy_state"] }
 # Direct dep only to refresh a late-admitted link's `ClientVisibility` (`admission.rs`); version matches lightyear_replication.
 bevy_replicon.workspace = true

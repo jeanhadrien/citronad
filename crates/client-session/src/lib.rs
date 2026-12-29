@@ -116,6 +116,7 @@ pub fn add_input_and_prediction(app: &mut App) {
     app.add_message::<play::RespawnRefused>();
     app.add_message::<chat::KillNotice>();
     app.add_message::<chat::ChatReceived>();
+    app.add_message::<shared::ModeCue>();
     app.init_resource::<chat::ChatState>();
     app.init_resource::<chat::ChatLog>();
     // receive_chat reads it; `add_chat` inits it too.
@@ -132,6 +133,7 @@ pub fn add_input_and_prediction(app: &mut App) {
         (
             input::follow_room_net,
             chat::receive_chat,
+            chat::receive_cues,
             input::receive_shots,
             input::receive_respawn_replies,
             input::receive_turn_acks,
@@ -183,22 +185,13 @@ pub fn add_input_and_prediction(app: &mut App) {
     );
 }
 
-/// Whether an online client's countdown still holds `tick`: no sim runs for it
-/// (MATCH-11), and the sim resumes on the server's tick even while the status
-/// still says `Countdown` (MATCH-12).
-pub fn frozen(status: &shared::MatchStatus, tick: u32) -> bool {
-    // Ticks wrap: "before" is a negative signed distance. Keeping `unfreeze_tick`
-    // through `Playing` also guards rollbacks back into countdown ticks.
-    status
-        .unfreeze_tick
-        .is_some_and(|resume| (tick.wrapping_sub(resume) as i32) < 0)
-        || (status.phase == shared::MatchPhase::Countdown && status.unfreeze_tick.is_none())
-}
-
-/// The online gate of the simulation. A local game has its own (`game`).
+/// The online gate of the simulation: no sim runs for a tick the mode holds
+/// (a countdown, MATCH-11, or a pause), and it resumes on the server's tick even
+/// while the status still says paused (MATCH-12). A local game has its own gate
+/// (`game`).
 fn prediction_running(
     role: Res<shared::SimulationRole>,
-    status: Query<&shared::MatchStatus>,
+    status: Query<&shared::WorldStatus>,
     timeline: Option<Res<LocalTimeline>>,
 ) -> bool {
     if *role == shared::SimulationRole::Server {
@@ -207,7 +200,7 @@ fn prediction_running(
     let (Some(status), Some(timeline)) = (status.iter().next(), timeline) else {
         return true;
     };
-    !frozen(status, timeline.tick().0)
+    !status.frozen(timeline.tick().0)
 }
 
 /// Reconcile after replication, regardless of pawn/Controlled arrival order.
@@ -247,22 +240,26 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     #[test]
-    fn a_countdown_holds_the_prediction_until_the_servers_tick() {
-        let status = |phase, unfreeze_tick| shared::MatchStatus {
-            phase,
-            unfreeze_tick,
-            ..shared::MatchStatus::default()
+    fn a_countdown_or_a_pause_holds_the_prediction() {
+        let mut world = World::new();
+        world.insert_resource(shared::SimulationRole::Client);
+        world.insert_resource(LocalTimeline::default());
+        let now = world.resource::<LocalTimeline>().tick().0;
+        let status = world.spawn(shared::WorldStatus::default()).id();
+        let mut runs = |paused, unfreeze_tick| {
+            world.entity_mut(status).insert(shared::WorldStatus {
+                paused,
+                unfreeze_tick,
+                ..shared::WorldStatus::default()
+            });
+            world.run_system_once(prediction_running).unwrap()
         };
-        let countdown = status(shared::MatchPhase::Countdown, Some(5));
-        assert!(frozen(&countdown, 4));
-        assert!(
-            !frozen(&countdown, 5),
-            "even before the status says Playing"
-        );
-        // Across the wrap of the tick counter.
-        assert!(frozen(&countdown, u32::MAX));
-        assert!(frozen(&status(shared::MatchPhase::Countdown, None), 9));
-        assert!(!frozen(&status(shared::MatchPhase::Playing, None), 0));
+        // A countdown ends on the server's tick, whatever the status still says.
+        assert!(!runs(true, Some(now.wrapping_add(1))));
+        assert!(runs(true, Some(now)));
+        // A pause with no end scheduled, as a mode without a match has.
+        assert!(!runs(true, None));
+        assert!(runs(false, None));
     }
 
     #[test]

@@ -14,6 +14,7 @@
 #
 # Set CITRONAD_MANAGER_URL to bake the lobby URL into the build.
 # CARGO_PROFILE=<name> picks another profile for quick iteration (default wasm-release).
+# CHECK=1 only type-checks the client for wasm32 (`just check-web`).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,6 +29,21 @@ if [ "$cli_version" != "$lock_version" ]; then
   echo "wasm-bindgen CLI is $cli_version but Cargo.lock has $lock_version." >&2
   echo "Run: cargo install wasm-bindgen-cli --version $lock_version --locked" >&2
   exit 1
+fi
+
+# Luau is C++: compile it with the WASI SDK, with standard Wasm exceptions.
+# crates/script/build.rs links the SDK libraries.
+: "${WASI_SDK_PATH:?Set WASI_SDK_PATH to a WASI SDK (>= 34), see web/README.md}"
+export CC_wasm32_unknown_unknown="$WASI_SDK_PATH/bin/clang"
+export CXX_wasm32_unknown_unknown="$WASI_SDK_PATH/bin/clang++"
+export AR_wasm32_unknown_unknown="$WASI_SDK_PATH/bin/llvm-ar"
+export CXXSTDLIB_wasm32_unknown_unknown=c++
+export CFLAGS_wasm32_unknown_unknown="--target=wasm32-wasip1"
+export LUAU_CXXFLAGS="--target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false"
+
+if [ "${CHECK:-0}" = 1 ]; then
+  cargo check --target wasm32-unknown-unknown -p citronad-client --locked
+  exit
 fi
 
 cargo build --profile "$profile" --target wasm32-unknown-unknown -p citronad-client --locked
@@ -47,7 +63,7 @@ if [ "${WASM_OPT:-0}" = 1 ]; then
     --enable-mutable-globals --enable-multivalue --enable-reference-types -o "$wasm" "$wasm"
 fi
 
-cp web/index.html "$dist/"
+cp web/index.html web/wasi.js "$dist/"
 # Bevy fetches `assets/...` relative to the page.
 mkdir -p "$dist/assets"
 cp -r crates/client/assets/audio "$dist/assets/"

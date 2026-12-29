@@ -20,6 +20,61 @@ use citronad_client::{
     tutorial, ui, ui_core,
 };
 
+/// Rust and the WASI libc that Luau links must share one allocator, or they
+/// hand out the same linear memory twice.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+mod allocator {
+    use std::alloc::{GlobalAlloc, Layout};
+    use std::ffi::c_void;
+
+    struct LibcAllocator;
+
+    unsafe extern "C" {
+        fn posix_memalign(ptr: *mut *mut c_void, align: usize, size: usize) -> i32;
+        fn free(ptr: *mut c_void);
+        fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+    }
+
+    /// What libc `realloc` keeps: a larger alignment moves by hand.
+    const REALLOC_ALIGN: usize = 8;
+
+    // SAFETY: `posix_memalign` returns memory of the asked size and alignment,
+    // and `free` releases exactly those pointers.
+    unsafe impl GlobalAlloc for LibcAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let mut ptr = std::ptr::null_mut();
+            let align = layout.align().max(size_of::<usize>());
+            if unsafe { posix_memalign(&mut ptr, align, layout.size()) } != 0 {
+                return std::ptr::null_mut();
+            }
+            ptr.cast()
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
+            unsafe { free(ptr.cast()) };
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            if layout.align() <= REALLOC_ALIGN {
+                return unsafe { realloc(ptr.cast(), new_size).cast() };
+            }
+            // SAFETY: the caller gives a `new_size` valid for this alignment.
+            let next = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
+            let moved = unsafe { self.alloc(next) };
+            if !moved.is_null() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(ptr, moved, layout.size().min(new_size));
+                    self.dealloc(ptr, layout);
+                }
+            }
+            moved
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: LibcAllocator = LibcAllocator;
+}
+
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
 #[derive(Resource)]
 struct PendingLogLayer(BoxedLayer);
@@ -70,6 +125,12 @@ fn main() {
     // After `LogPlugin`, so the outcome is logged.
     #[cfg(not(target_family = "wasm"))]
     citronad_client::priority::raise();
+    // Only the browser build can fail at run time what it linked.
+    #[cfg(target_family = "wasm")]
+    match script::smoke_test().and_then(|out| script::load_mode("tutorial", None).map(|_| out)) {
+        Ok(out) => info!("luau smoke test: {out}"),
+        Err(error) => warn!(%error, "luau smoke test failed"),
+    }
     // The first camera would otherwise get egui, under the grid.
     // Absorb: a click or key egui takes (workbench, debug panel) must not also
     // reach the menu and the turns. Input systems run after

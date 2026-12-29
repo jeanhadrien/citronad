@@ -1,4 +1,4 @@
-//! A practice match's replay: this client runs the real sim, so it records
+//! A local match's replay: this client runs the real sim, so it records
 //! the truth track, with the server's recorder.
 
 use bevy::prelude::*;
@@ -7,7 +7,7 @@ use client_core::platform::unix_secs;
 use client_core::replays::ReplayStore;
 use lightyear::prelude::LocalTimeline;
 
-/// With the practice (and only where replays are saved).
+/// With a match (and only where replays are saved).
 pub(super) fn begin(world: &mut World, hz: f64) {
     if world.contains_resource::<ReplayStore>() {
         world.insert_resource(TruthRecorder::new(

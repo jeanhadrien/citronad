@@ -3,7 +3,7 @@ name = "citronad-game"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "The game as ECS systems for any runner: seats, riders, draws, bot driving, the match and tutorial directors."
+description = "The game as ECS systems for any runner: seats, riders, draws, bot driving, the match and the mode runner."
 
 [lib]
 name = "game"
@@ -14,11 +14,13 @@ bots = { path = "../bots", package = "citronad-bots" }
 scene = { path = "../scene", package = "citronad-scene" }
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-# `Rect` of the tutorial's goal area (the type `bevy` re-exports).
+# `Rect` of a HUD goal area (the type `bevy` re-exports).
 bevy_math.workspace = true
 # `Instant` that also works in the browser (`std::time::Instant` panics there).
 bevy_platform.workspace = true
 glam.workspace = true
+# `ModeHud` is plain data a runner can replicate.
+serde.workspace = true
 tracing.workspace = true
 
 [lints]

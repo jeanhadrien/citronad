@@ -8,7 +8,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use client_core::look::Look;
 use client_core::play::{
-    HostCommand, HostView, LocalKind, MenuScreen, MenuState, ReplayView, UiSound,
+    HostCommand, HostView, LocalSession, MenuScreen, MenuState, ReplayView, UiSound,
 };
 use client_core::replays::{ReplayEntry, ReplayStore};
 use client_core::settings::{
@@ -33,7 +33,7 @@ use crate::overlay::tutorial::TutorialState;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Activity {
     pub phase: ConnectionPhase,
-    pub local: Option<LocalKind>,
+    pub local: bool,
     pub queued: bool,
     /// A replay is open.
     pub replay: bool,
@@ -41,7 +41,7 @@ pub(super) struct Activity {
 
 impl Activity {
     pub fn game(self) -> bool {
-        self.local.is_some() || self.replay || self.phase == ConnectionPhase::Playing
+        self.local || self.replay || self.phase == ConnectionPhase::Playing
     }
 
     pub fn idle(self) -> bool {
@@ -49,11 +49,11 @@ impl Activity {
     }
 
     pub fn can_play_local(self) -> bool {
-        self.phase == ConnectionPhase::Offline && self.local.is_none() && !self.replay
+        self.phase == ConnectionPhase::Offline && !self.local && !self.replay
     }
 
     pub fn leave(self) -> Option<UiAction> {
-        if self.local.is_some() || self.replay {
+        if self.local || self.replay {
             return Some(UiAction::LeaveLocal);
         }
         match self.phase {
@@ -340,7 +340,7 @@ pub(super) struct Ctx<'w> {
     pub ranked: ResMut<'w, RankedJoin>,
     pub accounts: Res<'w, Accounts>,
     pub standing: ResMut<'w, Standing>,
-    pub local: Option<Res<'w, LocalKind>>,
+    pub local: Option<Res<'w, LocalSession>>,
     pub rate: Option<Res<'w, shared::TickRate>>,
     pub tutorial: Res<'w, TutorialState>,
     pub notices: Option<ResMut<'w, Notices>>,
@@ -353,7 +353,7 @@ impl Ctx<'_> {
     pub fn activity(&self) -> Activity {
         Activity {
             phase: self.session.phase(),
-            local: self.local.as_deref().copied(),
+            local: self.local.is_some(),
             queued: self.ranked.busy(),
             replay: self.replay_view.is_some(),
         }
@@ -429,7 +429,7 @@ pub(super) fn state_hash(
     }
     let act = ctx.activity();
     (act.phase as u8).hash(&mut h);
-    act.local.map(|l| l as u8).hash(&mut h);
+    act.local.hash(&mut h);
     act.queued.hash(&mut h);
     act.replay.hash(&mut h);
     ctx.replays.is_some().hash(&mut h);
@@ -556,7 +556,7 @@ mod tests {
     fn queued_leaves_local_play_available_per_main_20() {
         let a = Activity {
             phase: ConnectionPhase::Offline,
-            local: None,
+            local: false,
             queued: true,
             replay: false,
         };
@@ -569,7 +569,7 @@ mod tests {
     fn an_open_replay_is_a_game_that_the_leave_entry_closes() {
         let a = Activity {
             phase: ConnectionPhase::Offline,
-            local: None,
+            local: false,
             queued: false,
             replay: true,
         };

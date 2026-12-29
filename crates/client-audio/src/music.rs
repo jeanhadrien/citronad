@@ -24,7 +24,7 @@ use super::stream::{BedVolume, stream_bed};
 use super::voice::ramp;
 use super::{AudioSet, Bus, MusicFilter, OPEN_HZ, set_volume};
 use client_core::play::{
-    GameView, LocalRider, MenuState, PlayThresholds, SpectatorView, TutorialView, room_physics,
+    FreeformView, GameView, LocalRider, MenuState, PlayThresholds, SpectatorView, room_physics,
     rubber_fraction,
 };
 
@@ -98,7 +98,7 @@ impl MusicState {
 pub struct MusicInputs {
     /// A game is on screen (`GameView::live`).
     pub live: bool,
-    pub tutorial: bool,
+    pub freeform: bool,
     pub phase: Option<MatchPhase>,
     pub secs_left: Option<u16>,
     /// The last round of a match of several.
@@ -115,7 +115,7 @@ pub fn music_state(i: &MusicInputs, music: &Music) -> MusicState {
     let within = |secs: f32| secs > 0.0 && i.secs_left.is_some_and(|left| f32::from(left) <= secs);
     match i.phase {
         _ if !i.live => MusicState::Menu,
-        _ if i.tutorial => MusicState::Tutorial,
+        _ if i.freeform => MusicState::Tutorial,
         // Between rounds every rider is out: the break is not spectating.
         None | Some(Free | Playing) if i.spectating => MusicState::Spectator,
         Some(Playing) if i.duel => MusicState::Duel,
@@ -380,7 +380,7 @@ fn direct_music(
     clock: Res<MusicClock>,
     ducks: Res<Ducks>,
     view: GameView,
-    tutorial: TutorialView,
+    freeform: FreeformView,
     spectator: Res<SpectatorView>,
     status: Query<&MatchStatus>,
     mut director: ResMut<MusicDirector>,
@@ -392,7 +392,7 @@ fn direct_music(
     let status = status.single().ok();
     let inputs = MusicInputs {
         live: view.live(),
-        tutorial: tutorial.active(),
+        freeform: freeform.active(),
         phase: status.map(|s| s.phase),
         secs_left: status.and_then(|s| s.secs_left),
         final_round: status.is_some_and(|s| s.rounds > 1 && s.round == s.rounds),
@@ -560,7 +560,7 @@ mod tests {
 
         assert_eq!(state(MusicInputs::default()), MusicState::Menu);
         let tutorial = MusicInputs {
-            tutorial: true,
+            freeform: true,
             ..playing(None)
         };
         assert_eq!(state(tutorial), MusicState::Tutorial);

@@ -1,9 +1,9 @@
 //! A scripted rider's moves: a scene rider's `script`, one action per tick,
-//! counted from its placement. The tutorial's scene riders play it, and so do
+//! counted from its placement. A mode's scripted riders play it, and so do
 //! the lab's scripted riders; a bot never needs one for its turns.
 //!
 //! The clock is [`DriveTick`], the tick the bots decide on: a runner (or a
-//! director, per attempt) resets it, so a script and a bot share placement
+//! mode, per attempt) resets it, so a script and a bot share placement
 //! tick 0. Inputs are one-shot: a tick without a move holds, or a lingering
 //! turn would spin the rider.
 
@@ -60,10 +60,18 @@ pub fn script_input(
     }
 }
 
+/// Marks an app whose scripts are played, so a second call does nothing.
+#[derive(Resource)]
+struct ScriptsAdded;
+
 /// Put [`script_input`] in `Input`, before the bots' [`BotDrive`] (so before
 /// `simulate_riders`), and the clock it reads. The runner has configured the
-/// sets ([`crate::configure_sets`]).
+/// sets ([`crate::configure_sets`]). Idempotent.
 pub fn add_script_systems(app: &mut App) {
+    if app.world().contains_resource::<ScriptsAdded>() {
+        return;
+    }
+    app.insert_resource(ScriptsAdded);
     app.init_resource::<DriveTick>();
     app.add_systems(
         FixedUpdate,

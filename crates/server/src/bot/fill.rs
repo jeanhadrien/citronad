@@ -34,7 +34,10 @@ pub(crate) fn fill_bots(world: &mut World) {
         return;
     };
     let (min_riders, len) = (fill.min_riders, fill.builds.len());
-    let phase = world.resource::<MatchState>().phase();
+    // A mode without a match seats its own riders.
+    let Some(phase) = world.get_resource::<MatchState>().map(MatchState::phase) else {
+        return;
+    };
     if !matches!(phase, MatchPhase::Free | MatchPhase::Break) {
         return;
     }

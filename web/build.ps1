@@ -15,8 +15,9 @@
     npm i -g binaryen            # only for -WasmOpt (or: cargo install wasm-opt)
 
   Set CITRONAD_MANAGER_URL to bake the lobby URL into the build.
+  -Check only type-checks the client for wasm32 (`just check-web`).
 #>
-param([switch]$WasmOpt, [string]$CargoProfile = 'wasm-release')
+param([switch]$WasmOpt, [switch]$Check, [string]$CargoProfile = 'wasm-release')
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -29,6 +30,23 @@ $lockVersion = (Select-String -Path Cargo.lock -Pattern '^name = "wasm-bindgen"$
 $cliVersion = ((wasm-bindgen --version) -split ' ')[1]
 if ($cliVersion -ne $lockVersion) {
     throw "wasm-bindgen CLI is $cliVersion but Cargo.lock has $lockVersion. Run: cargo install wasm-bindgen-cli --version $lockVersion --locked"
+}
+
+# Luau is C++: compile it with the WASI SDK, with standard Wasm exceptions.
+# crates/script/build.rs links the SDK libraries.
+if (-not $env:WASI_SDK_PATH) { throw 'Set WASI_SDK_PATH to a WASI SDK (>= 34), see web/README.md' }
+$sdkBin = Join-Path $env:WASI_SDK_PATH 'bin'
+$env:CC_wasm32_unknown_unknown = Join-Path $sdkBin 'clang.exe'
+$env:CXX_wasm32_unknown_unknown = Join-Path $sdkBin 'clang++.exe'
+$env:AR_wasm32_unknown_unknown = Join-Path $sdkBin 'llvm-ar.exe'
+$env:CXXSTDLIB_wasm32_unknown_unknown = 'c++'
+$env:CFLAGS_wasm32_unknown_unknown = '--target=wasm32-wasip1'
+$env:LUAU_CXXFLAGS = '--target=wasm32-wasip1 -fexceptions -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false'
+
+if ($Check) {
+    cargo check --target wasm32-unknown-unknown -p citronad-client
+    if ($LASTEXITCODE) { throw 'cargo check failed' }
+    return
 }
 
 cargo build --profile $CargoProfile --target wasm32-unknown-unknown -p citronad-client
@@ -53,6 +71,7 @@ if ($WasmOpt) {
 }
 
 Copy-Item (Join-Path $PSScriptRoot 'index.html') $dist
+Copy-Item (Join-Path $PSScriptRoot 'wasi.js') $dist
 # Bevy fetches `assets/...` relative to the page.
 New-Item -ItemType Directory (Join-Path $dist 'assets') | Out-Null
 Copy-Item (Join-Path $root 'crates/client/assets/audio') (Join-Path $dist 'assets') -Recurse

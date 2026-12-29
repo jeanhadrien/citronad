@@ -8,11 +8,10 @@ use client_core::theme::Theme;
 use client_core::ui::InterfaceScale;
 use client_lobby::telemetry::PRIVACY_URL;
 use client_session::connection::{AutoConnect, IDLE_STATUS};
-use game::practice::PRESETS as MODES;
 use shared::protocol::sanitize_name;
 use tracing::warn;
 
-use super::host_configs::{HostConfigStore, PendingReplace};
+use super::host_configs::{HostConfigStore, PendingReplace, presets};
 use super::host_import::HostImport;
 use super::replays;
 use super::settings;
@@ -132,11 +131,12 @@ pub(super) fn apply_action(
             if local_ok {
                 menu.block_this_frame = true;
                 let hz = ctx.rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
-                let room = MODES[ui.practice_mode % MODES.len()].text;
-                TutorialState::start_practice(commands, room, hz);
+                if let Some(preset) = presets().nth(ui.practice_mode % presets().count()) {
+                    TutorialState::start_practice(commands, preset.id, hz);
+                }
             }
         }
-        UiAction::SelectPracticeMode(idx) => ui.practice_mode = idx % MODES.len(),
+        UiAction::SelectPracticeMode(idx) => ui.practice_mode = idx % presets().count(),
         UiAction::RefreshRooms => ctx.browser.request_refresh(&ctx.config),
         UiAction::SelectRoom(id) => ui.selected_room = Some(id),
         UiAction::ConnectRoom(endpoint) => {
