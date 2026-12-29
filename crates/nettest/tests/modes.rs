@@ -273,6 +273,16 @@ fn a_mode_without_a_match_runs_online() {
     assert_eq!(status(&mut net).unwrap().mode_name, "Freeform");
     assert!(net.clients[ann].match_status().is_none());
     let id = net.clients[ann].player_id().unwrap();
+    // What this client predicts for its own rider.
+    let predicted = |net: &mut Net| {
+        let world = net.clients[ann].app.world_mut();
+        world
+            .query_filtered::<&shared::Pose, bevy::prelude::With<citronad_client_core::play::LocalRider>>()
+            .single(world)
+            .unwrap()
+            .pos_f32()
+    };
+    let stood = predicted(&mut net);
     let held = net.server.tick();
     assert!(net.run_until(WAIT, |net| net.server.tick() > held + 30));
     let trace = &net.server.trace().0;
@@ -281,6 +291,7 @@ fn a_mode_without_a_match_runs_online() {
         trace[&(id.clone(), held + 30)].position,
         "a paused mode does not ride"
     );
+    assert_eq!(predicted(&mut net), stood, "nor does the client predict it");
 
     net.clients[ann].press(KeyCode::ArrowLeft);
     let riding = net.run_until(WAIT, |net| {

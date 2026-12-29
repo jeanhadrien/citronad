@@ -258,7 +258,7 @@ fn opening_plays_from_the_start_and_closing_leaves_the_world_clean() {
 #[test]
 fn a_game_in_progress_refuses_a_replay() {
     let mut app = client();
-    tc::local::start_practice(app.world_mut(), HZ).unwrap();
+    tc::local::start_builtin(app.world_mut(), "practice", HZ).unwrap();
     assert!(viewer::open(app.world_mut(), replay(), None).is_err());
 }
 

@@ -1,7 +1,7 @@
 //! Fog of war (`docs/to_handle/fog.md`): cone, proximity, glow, sparks, ghosts and
 //! the frozen vision of the dead.
 //!
-//! When the server announces `FogRules` (and this is no tutorial) the scene is
+//! When the server announces `FogRules` (and the mode plays a match) the scene is
 //! rebuilt around three cameras, back to front:
 //!
 //! * mask camera (order -2, layer [`MASK_LAYER`]): draws the visible area
@@ -40,7 +40,7 @@ use super::arena::ArenaLookParams;
 use super::camera::LiveViewHeight;
 use super::player::RiderLookParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
-use client_core::play::{FogVisibility, RiderPlayers, TutorialView};
+use client_core::play::{FogVisibility, FreeformView, RiderPlayers};
 use client_core::theme::Theme;
 use client_core::ui::UiCamera;
 
@@ -182,7 +182,7 @@ fn fog_lifecycle(
     mut commands: Commands,
     rules: Query<(), With<FogRules>>,
     arena: Query<&ArenaSize, With<Arena>>,
-    tutorial: TutorialView,
+    freeform: FreeformView,
     off: Res<FogDebugOff>,
     view: Res<FogViewParams>,
     look: Res<ArenaLookParams>,
@@ -201,7 +201,7 @@ fn fog_lifecycle(
     if !FOG_IN_3D {
         return;
     }
-    let want = !rules.is_empty() && !tutorial.active() && !off.0;
+    let want = !rules.is_empty() && !freeform.active() && !off.0;
     let Ok((cam, mut camera, projection, transform)) = main.single_mut() else {
         return;
     };

@@ -9,7 +9,7 @@ use shared::{Life, MatchPhase, MatchStatus, Rider};
 use super::scoreboard::ScoreboardShown;
 use crate::shell::{OverlayLayer, ink};
 use client_core::play::{
-    FirstPerson, GameView, LocalRider, MenuState, RiderPlayers, SpectatorView, TutorialView,
+    FirstPerson, FreeformView, GameView, LocalRider, MenuState, RiderPlayers, SpectatorView,
     shown_name,
 };
 use client_core::settings::{KeyAction, KeyBindings};
@@ -99,7 +99,7 @@ fn draw_death(
     view: GameView,
     menu: Res<MenuState>,
     scoreboard: Res<ScoreboardShown>,
-    tutorial: TutorialView,
+    freeform: FreeformView,
     respawn: Res<RespawnUi>,
     bindings: Res<KeyBindings>,
     spectator: Res<SpectatorView>,
@@ -114,7 +114,7 @@ fn draw_death(
     let Ok(layer) = layers.single() else {
         return;
     };
-    let hidden = scoreboard.0 || tutorial.active();
+    let hidden = scoreboard.0 || freeform.active();
     let alive = local.iter().next().map(|l| l.alive);
     let on_foot = first_person.active();
     let msg = if hidden {

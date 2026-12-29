@@ -7,12 +7,11 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
 use client_core::play::{HostAction, HostCommand, HostView};
-use game::practice::PRESETS as MODES;
 
 use super::action_btn;
 use super::actions::{DISCARD_ALERT, DISCARD_CHOICE, STOP_ALERT, STOP_CHOICE};
 use super::fields::{TextField, spawn_text_field};
-use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection, sanitize_slug};
+use super::host_configs::{HostConfigStore, HostRoomsDir, HostSelection, presets, sanitize_slug};
 use super::state::{
     Activity, Ctx, HostMode, MenuButtonAction, MenuUiState, Scroll, UiAction, can_host,
 };
@@ -527,8 +526,7 @@ fn spawn_config_list(
             ));
             let builtins = std::iter::once((HostSelection::Default, "Default (local rules)"))
                 .chain(
-                    MODES
-                        .iter()
+                    presets()
                         .enumerate()
                         .skip(1)
                         .map(|(idx, p)| (HostSelection::Preset(idx), p.label)),

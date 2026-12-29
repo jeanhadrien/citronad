@@ -28,7 +28,7 @@ Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative)
 - **Local game:** `local::stop` is the sole exit and leaves the world as it
   found it. The "left clean" tests compare the resource set and entity count
   before start and after stop; a resource that legitimately stays goes in their
-  `LAZY` list with a reason. A script runs at 120 Hz only (the client switches
+  `LAZY` list with a reason. The tutorial runs at 120 Hz only (the client switches
   back from any rate a server left it at).
 
 ## Test

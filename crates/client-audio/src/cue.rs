@@ -13,7 +13,7 @@ use super::{AudioSet, AudioSettings, Bus, Fader};
 use client_core::play::{
     ChatReceived, ConnectionPhase, FogVisibility, GameView, KillNotice, LocalRider, MenuScreen,
     MenuState, PlayThresholds, Rendered, RespawnRefused, RiderPlayers, SessionSnapshot,
-    SpectatorView, TurnPlayed, TutorialView, UiSound, room_physics, rubber_fraction,
+    SpectatorView, TurnPlayed, UiSound, room_physics, rubber_fraction,
 };
 use client_core::settings::RebindState;
 
@@ -335,11 +335,10 @@ impl MatchEdges {
     }
 }
 
-/// Round and match stingers, and the duel the music director reads. None in
-/// the tutorial (its match status is a constant).
+/// Round and match stingers, and the duel the music director reads. None
+/// without a match.
 fn match_cues(
     bank: Res<Bank>,
-    tutorial: TutorialView,
     status: Query<&MatchStatus>,
     riders: Query<(Entity, &Life, Has<LocalRider>), With<Rider>>,
     players: RiderPlayers,
@@ -347,7 +346,7 @@ fn match_cues(
     mut director: ResMut<MusicDirector>,
     mut cues: MessageWriter<Cue>,
 ) {
-    let (Ok(status), false) = (status.single(), tutorial.active()) else {
+    let Ok(status) = status.single() else {
         *edges = MatchEdges::default();
         director.duel = false;
         return;

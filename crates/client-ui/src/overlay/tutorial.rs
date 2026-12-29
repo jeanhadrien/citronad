@@ -1,26 +1,16 @@
-//! The tutorial, started from the menu: a local game (`local`), on desktop and
-//! in the browser. It is a script (`script::TUTORIAL`) run in this world, so
-//! there is no server to start or poll; this module starts it, draws what the
-//! script shows (the [`ModeHud`] component: message, objective, result), the
-//! turn keys and the goal area. Any scripted experience is drawn the same way.
-//! Leaving is `local::stop`. A scripted match mode, online or in practice,
-//! shows its HUD the same way, out of the round banner's way.
+//! Local games started from the menu (the tutorial, practice) and what a mode
+//! shows: the [`ModeHud`] component (message, objective, result), the turn keys
+//! and the goal area, on desktop and in the browser, local or online. A mode
+//! without a match has the screen to itself; a match mode's HUD stays out of the
+//! round banner's way. Leaving a local game is `local::stop`.
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
 use client_core::settings::{InputCode, KeyAction, KeyBindings};
 use game::api::{BannerKind, ModeHud};
 
-pub use client_core::play::TutorialView;
-use client_core::play::{LocalKind, MenuState, StopLocalGame, TutorialGoal};
+use client_core::play::{FreeformView, GameView, MenuState, StopLocalGame, TutorialGoal};
 
 use crate::widgets::spawn_text_button;
-
-/// A `.luau` script to play instead of the shipped tutorial (authoring and
-/// tests; desktop only, the browser always plays the shipped one).
-pub const TUTORIAL_FILE_ENV: &str = "CITRONAD_TUTORIAL";
-
-/// A `.luau` experience to start with the client (desktop only).
-pub const MODE_FILE_ENV: &str = "CITRONAD_MODE";
 
 /// What the menu shows of the last start: why it failed, if it did.
 #[derive(Resource, Default)]
@@ -34,21 +24,19 @@ impl TutorialState {
     }
 
     /// Start the tutorial on this client. The start is queued; on success the
-    /// menu closes, on failure (a bad script file) [`TutorialState::error`]
-    /// says why.
+    /// menu closes, on failure [`TutorialState::error`] says why.
     pub fn start(commands: &mut Commands) {
-        commands.queue(move |world: &mut World| {
-            let result = source()
-                .and_then(|source| client_session::local::start_script(world, "tutorial", &source));
+        commands.queue(|world: &mut World| {
+            let result = client_session::local::start_builtin(world, "tutorial", shared::TICK_HZ);
             finish_start(world, "Tutorial", result);
         });
     }
 
-    /// Start a practice match on this client (the same menu feedback as
-    /// [`TutorialState::start`]; the error line names the practice).
-    pub fn start_practice(commands: &mut Commands, room: &'static str, hz: f64) {
+    /// Start a shipped mode against bots on this client (the same menu feedback
+    /// as [`TutorialState::start`]; the error line names the practice).
+    pub fn start_practice(commands: &mut Commands, mode: &'static str, hz: f64) {
         commands.queue(move |world: &mut World| {
-            let result = client_session::local::start_practice_with(world, room, hz);
+            let result = client_session::local::start_builtin(world, mode, hz);
             finish_start(world, "Practice", result);
         });
     }
@@ -61,43 +49,12 @@ fn finish_start(world: &mut World, what: &str, result: Result<(), String>) {
         result.err().map(|e| format!("{what} failed: {e}"));
 }
 
-/// The script to play: `CITRONAD_TUTORIAL` if set (desktop), else the shipped
-/// tutorial.
-fn source() -> Result<String, String> {
-    #[cfg(not(target_family = "wasm"))]
-    if let Some(path) = std::env::var_os(TUTORIAL_FILE_ENV).filter(|p| !p.is_empty()) {
-        return std::fs::read_to_string(&path)
-            .map_err(|e| format!("{}: {e}", std::path::Path::new(&path).display()));
-    }
-    Ok(script::TUTORIAL.to_owned())
-}
-
-/// Start the script [`MODE_FILE_ENV`] names, once.
-#[cfg(not(target_family = "wasm"))]
-fn start_mode_file(mut done: Local<bool>, mut commands: Commands) {
-    if std::mem::replace(&mut *done, true) {
-        return;
-    }
-    let Some(path) = std::env::var_os(MODE_FILE_ENV).filter(|p| !p.is_empty()) else {
-        return;
-    };
-    commands.queue(move |world: &mut World| {
-        let name = std::path::Path::new(&path).display().to_string();
-        let result = std::fs::read_to_string(&path)
-            .map_err(|e| format!("{name}: {e}"))
-            .and_then(|source| client_session::local::start_script(world, &name, &source));
-        finish_start(world, "Mode", result);
-    });
-}
-
 /// Registers the state and the systems that draw the tutorial.
 pub fn add_tutorial(app: &mut App) {
     app.init_resource::<TutorialState>();
     app.init_resource::<TutorialGoal>();
     app.add_observer(on_leave_press);
     app.add_systems(Update, (sync_goal, (draw, light_caps).chain()));
-    #[cfg(not(target_family = "wasm"))]
-    app.add_systems(Update, start_mode_file);
 }
 
 /// Publish the active goal rectangle for `render` to outline.
@@ -257,7 +214,8 @@ fn on_leave_press(
 fn draw(
     mut commands: Commands,
     hud: Option<Single<&ModeHud>>,
-    kind: Option<Res<LocalKind>>,
+    freeform: FreeformView,
+    view: GameView,
     menu: Res<MenuState>,
     bindings: Res<KeyBindings>,
     layers: Query<Entity, With<crate::shell::OverlayLayer>>,
@@ -267,15 +225,17 @@ fn draw(
     let Ok(layer) = layers.single() else {
         return;
     };
-    // An experience has the screen to itself; a match has its round banner.
-    let experience = kind.is_some_and(|kind| *kind == LocalKind::Tutorial);
+    // A mode without a match has the screen to itself; a match has its round
+    // banner.
+    let freeform = freeform.active();
     let mut next = hud
         .filter(|_| !menu.open)
         .map(|hud| shown(&hud, &bindings))
         .unwrap_or_default();
-    // A match is left from its menu, not from a mode's card.
+    // Only a local mode without a match is left from its card: a match and an
+    // online game are left from the menu.
     if let Some(card) = &mut next.card {
-        card.leave &= experience;
+        card.leave &= freeform && view.local();
     }
     if *last == next {
         return;
@@ -286,7 +246,7 @@ fn draw(
     commands.entity(layer).with_children(|root| {
         let strips = next.line.iter().chain(&next.counters);
         if strips.clone().next().is_some() || !next.bars.is_empty() || next.card.is_some() {
-            let class = if experience {
+            let class = if freeform {
                 // Where a match announces its rounds.
                 "round-banner"
             } else {

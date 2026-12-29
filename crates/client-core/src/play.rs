@@ -170,7 +170,7 @@ pub enum PlayMode {
     /// A Lightyear session exists (connecting, synchronizing, playing,
     /// leaving); [`follow_session`] keeps it so.
     Online,
-    /// The `game` crate runs in this world (`local`); [`LocalKind`] says which.
+    /// The `game` crate runs in this world (`local`), as [`LocalSession`] says.
     Local,
     /// A saved replay writes the world (`client_session::viewer`); [`ReplayView`]
     /// is present.
@@ -197,13 +197,10 @@ impl ReplayView {
     }
 }
 
-/// Which local game runs. Present exactly while one does (`local::start_*`
-/// inserts it, `local::stop` removes it).
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LocalKind {
-    Tutorial,
-    Practice,
-}
+/// A local game runs in this world. Present exactly while one does
+/// (`local::start_*` inserts it, `local::stop` removes it).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LocalSession;
 
 /// Whether a game is on screen: a local game, a replay, or an online session
 /// that is `Playing` ([`GameView::live`]). The menu closes on entering `Game` and opens
@@ -215,11 +212,11 @@ pub enum OnScreen {
     Game,
 }
 
-/// Keep [`OnScreen`] in step. Reads `LocalKind` rather than [`PlayMode`], so
+/// Keep [`OnScreen`] in step. Reads `LocalSession` rather than [`PlayMode`], so
 /// both states change in the same transition.
 pub fn follow_game(
     session: Res<SessionSnapshot>,
-    local: Option<Res<LocalKind>>,
+    local: Option<Res<LocalSession>>,
     replay: Option<Res<ReplayView>>,
     shown: Res<State<OnScreen>>,
     mut next: ResMut<NextState<OnScreen>>,
@@ -236,11 +233,11 @@ pub fn follow_game(
 }
 
 /// Keep [`PlayMode`] at `Online` while a session exists and `Idle` otherwise.
-/// A local game (`LocalKind` present) or a replay (`ReplayView`) owns the
+/// A local game (`LocalSession` present) or a replay (`ReplayView`) owns the
 /// state: only their modules write it.
 pub fn follow_session(
     session: Res<SessionSnapshot>,
-    local: Option<Res<LocalKind>>,
+    local: Option<Res<LocalSession>>,
     replay: Option<Res<ReplayView>>,
     mode: Res<State<PlayMode>>,
     mut next: ResMut<NextState<PlayMode>>,
@@ -313,16 +310,16 @@ impl GameView<'_> {
     }
 }
 
-/// The player is in a tutorial: the match HUD (round bar, death panel) and fog
-/// are hidden.
+/// A mode without a match runs, here or on the server: the match HUD (death
+/// panel, spectating) and fog are hidden.
 #[derive(SystemParam)]
-pub struct TutorialView<'w> {
-    kind: Option<Res<'w, LocalKind>>,
+pub struct FreeformView<'w, 's> {
+    freeform: Query<'w, 's, (), (With<shared::WorldStatus>, Without<shared::MatchStatus>)>,
 }
 
-impl TutorialView<'_> {
+impl FreeformView<'_, '_> {
     pub fn active(&self) -> bool {
-        self.kind.as_deref() == Some(&LocalKind::Tutorial)
+        !self.freeform.is_empty()
     }
 }
 

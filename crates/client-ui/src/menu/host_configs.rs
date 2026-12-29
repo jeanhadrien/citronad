@@ -3,10 +3,12 @@
 //! the HOST tab's editor buffer: what it was loaded from (its baseline), so it
 //! knows when it holds unsaved changes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use game::practice::{PRESETS, validate_room_toml};
+use game::RoomOverrides;
+use game::api::ModeOverrides;
+use script::ModePreset;
 
 /// Directory where user-saved host room TOML configs live (desktop only).
 #[derive(Resource, Clone, Debug, Default)]
@@ -26,7 +28,7 @@ pub enum HostSelection {
     /// Local-play default rules (`None` sent to `HostCommand::Start`).
     #[default]
     Default,
-    /// Shipped preset index in `game::practice::PRESETS` (indices `1..`).
+    /// Shipped mode: its index in [`presets`] (the list shows `1..`).
     Preset(usize),
     /// User-saved local TOML config by slug.
     Saved(String),
@@ -80,27 +82,48 @@ impl Default for HostConfigStore {
 /// File name shown for the default rules.
 const DEFAULT_NAME: &str = "default";
 
+/// The shipped modes a room or a practice can play, in menu order.
+pub(super) fn presets() -> impl Iterator<Item = &'static ModePreset> {
+    script::MODES.iter().filter(|mode| mode.hostable)
+}
+
+/// The editor's text for a shipped mode.
+fn preset_template(mode: &ModePreset) -> String {
+    format!(
+        "mode = \"{}\"\n\n# Override [match], [round], [physics], [arena] or [bots] below.\n",
+        mode.id
+    )
+}
+
+/// Check a room text for a hosted server at `hz` ticks per second without
+/// starting it, as the server loads it. A table that is not the game's is
+/// refused: a hosted room would ignore it. No folder, so no file is read.
+fn validate_room_toml(text: &str, hz: f64) -> Result<(), String> {
+    let (room, rest) = RoomOverrides::parse(text, Path::new(""))?;
+    if let Some(key) = rest.keys().next() {
+        return Err(format!(
+            "unknown key {key}: a room only has mode, [match], [round], [physics], [arena] and [bots]"
+        ));
+    }
+    let (mut setup, _) = script::load_mode(&room.mode, None)?;
+    let mode_roster = setup.bots.roster.clone();
+    setup.apply_overrides(&ModeOverrides::from_room(&room)?);
+    setup.validate(hz)?;
+    room.roster(&mode_roster, None)?;
+    Ok(())
+}
+
 /// Starter TOML shown when `Default` is selected: the game tables of the
 /// local-play config (`crates/server/config/local.toml`), so the player can
 /// tweak values and save a local copy. Keep the two in step.
 pub fn default_template() -> &'static str {
-    "# Hosted room: the game tables of a room file, here the local-play rules.\n\
+    "# Hosted room: override values on top of the selected mode.\n\
      # Edit the values, then Save.\n\
      \n\
-     [match]\n\
-     rounds = 5\n\
-     intermission_secs = 3\n\
-     end_screen_secs = 8\n\
+     mode = \"practice\"\n\
      \n\
      [round]\n\
-     secs = 90\n\
-     respawn = \"next_round\"\n\
-     last_standing = true\n\
-     end_without_humans_secs = 2\n\
-     turn_interval_secs = 0.05\n\
-     \n\
-     [bots]\n\
-     roster = \"builtin\"\n"
+     turn_interval_secs = 0.05\n"
 }
 
 impl HostConfigStore {
@@ -137,7 +160,7 @@ impl HostConfigStore {
     fn builtin_name(&self) -> Option<&'static str> {
         match self.selected {
             HostSelection::Default => Some(DEFAULT_NAME),
-            HostSelection::Preset(idx) => PRESETS.get(idx).map(|p| p.id),
+            HostSelection::Preset(idx) => presets().nth(idx).map(|p| p.id),
             _ => None,
         }
     }
@@ -189,8 +212,8 @@ impl HostConfigStore {
     pub fn select(&mut self, next: HostSelection) {
         let (text, name) = match &next {
             HostSelection::Default => (default_template().to_owned(), DEFAULT_NAME.to_owned()),
-            HostSelection::Preset(idx) => match PRESETS.get(*idx) {
-                Some(p) => (p.text.to_owned(), p.id.to_owned()),
+            HostSelection::Preset(idx) => match presets().nth(*idx) {
+                Some(p) => (preset_template(p), p.id.to_owned()),
                 None => return,
             },
             HostSelection::Saved(slug) => match self.saved.iter().find(|s| s.slug == *slug) {
@@ -271,8 +294,8 @@ impl HostConfigStore {
     pub fn active_label(&self) -> String {
         match &self.selected {
             HostSelection::Default => "Default (local rules)".into(),
-            HostSelection::Preset(idx) => PRESETS
-                .get(*idx)
+            HostSelection::Preset(idx) => presets()
+                .nth(*idx)
                 .map_or_else(|| "Preset".into(), |p| p.label.to_owned()),
             HostSelection::Saved(slug) => self
                 .saved
@@ -401,10 +424,36 @@ mod tests {
     }
 
     #[test]
+    fn a_room_check_refuses_what_a_hosted_server_could_not_run() {
+        let hz = shared::TICK_HZ;
+        for mode in presets() {
+            assert_eq!(
+                validate_room_toml(&preset_template(mode), hz),
+                Ok(()),
+                "{}",
+                mode.id
+            );
+        }
+        for bad in [
+            "",
+            "mode = \"nope\"",
+            // No folder to read a file from.
+            "mode = \"mine.luau\"",
+            "mode = \"practice\"\n[bots]\nroster = \"mine.toml\"",
+            "mode = \"practice\"\n[match]\nrounds = 0",
+            "mode = \"practice\"\n[match]\nlaps = 1",
+            // A runner's table would be ignored by the hosted room.
+            "mode = \"practice\"\n[fog]\nenabled = true",
+        ] {
+            assert!(validate_room_toml(bad, hz).is_err(), "{bad:?} accepted");
+        }
+    }
+
+    #[test]
     fn editing_a_builtin_marks_it_dirty_and_suggests_a_custom_name() {
         let mut store = HostConfigStore::default();
         store.select(HostSelection::Preset(1));
-        let id = PRESETS[1].id;
+        let id = presets().nth(1).unwrap().id;
         assert!(!store.is_dirty());
         assert!(
             !store.can_save(),
@@ -459,7 +508,7 @@ mod tests {
     #[test]
     fn an_import_is_an_unsaved_buffer_named_after_its_file() {
         let mut store = HostConfigStore::default();
-        let text = PRESETS[2].text.to_owned();
+        let text = preset_template(presets().nth(2).unwrap());
         assert!(store.request(PendingReplace::Import {
             name: "My Arena.toml".into(),
             text: text.clone(),

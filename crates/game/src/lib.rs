@@ -40,7 +40,7 @@ pub use director::{
 pub use draws::{Draw, Draws, JoinOrder, RiderIndex, draw};
 pub use player::{Human, InitialSpawn, Players, Respawns, Seated, retire};
 pub use round::{MatchEvent, MatchState, SessionTick, sim_running};
-pub use scene::room::GameConfig;
+pub use scene::room::{GameConfig, RoomOverrides};
 pub use zone::{ZoneIndex, ZoneLog};
 
 /// The phases of one fixed tick, in this order (`configure_sets` chains them).

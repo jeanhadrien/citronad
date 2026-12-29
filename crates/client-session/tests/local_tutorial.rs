@@ -15,11 +15,12 @@ use bevy::prelude::*;
 use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use citronad_client_session as tc;
-use client_core::play::{LocalKind, LocalRider, MenuState, PlayMode};
+use client_core::play::{LocalRider, LocalSession, MenuState, PlayMode};
 use client_core::settings::{KeyBindings, RebindState};
-use game::api::{BannerKind, ModeHud};
+use game::RoomOverrides;
+use game::api::{BannerKind, ModeHud, ModeOverrides};
 use game::bot::{BotMemory, BotValve, DriveTick};
-use game::experience::ExperienceState;
+use game::mode::ModeState;
 use shared::{Arena, Life, Player, SimulationRole};
 use tc::connection::Session;
 use tc::input::{PendingInput, RespawnUi};
@@ -96,13 +97,17 @@ fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
 }
 
 fn hud(app: &App) -> ModeHud {
-    game::experience::shown_hud(app.world())
+    let world = app.world();
+    world
+        .get_resource::<ModeState>()
+        .and_then(ModeState::status_entity)
+        .and_then(|status| world.get::<ModeHud>(status))
         .cloned()
         .unwrap_or_default()
 }
 
 fn start(app: &mut App) -> Result<(), String> {
-    local::start_script(app.world_mut(), "tutorial", script::TUTORIAL)
+    local::start_builtin(app.world_mut(), "tutorial", shared::TICK_HZ)
 }
 
 fn mode(app: &App) -> PlayMode {
@@ -282,7 +287,7 @@ fn the_shipped_tutorial_is_played_through_the_key_queue_and_left_clean() {
     for _ in 0..shared::TICK_HZ as u32 {
         tick(&mut app);
     }
-    assert!(app.world().contains_resource::<ExperienceState>());
+    assert!(app.world().contains_resource::<ModeState>());
     assert_eq!(hud(&app).step, Some((1, 4)));
     assert!(hud(&app).message.is_some());
     assert!(
@@ -317,24 +322,36 @@ fn a_tutorial_switches_the_client_back_to_its_rate() {
 fn a_broken_script_is_refused_and_leaves_the_client_idle() {
     let mut app = client();
     let before = snapshot(&mut app);
-    assert!(local::start_script(app.world_mut(), "broken", "return {").is_err());
+    assert!(
+        local::start_mode(app.world_mut(), "broken", "return {", None, shared::TICK_HZ).is_err()
+    );
     assert_same_snapshot(&before, &snapshot(&mut app));
 }
 
-/// A practice room with short rounds: two of two seconds, a break of one.
-const SHORT_ROOM: &str = "[match]
+/// Practice with short rounds: two of two seconds, a break of one.
+const SHORT_ROOM: &str = "mode = \"practice\"
+[match]
 rounds = 2
 intermission_secs = 1
 end_screen_secs = 1
 [round]
 secs = 2
-respawn = \"next_round\"
-last_standing = true
-end_without_humans_secs = 2
-turn_interval_secs = 0.03
-[bots]
-roster = \"builtin\"
 ";
+
+fn start_practice(app: &mut App, room: &str) -> Result<(), String> {
+    let (room, _) = RoomOverrides::parse(room, std::path::Path::new(""))?;
+    let overrides = ModeOverrides::from_room(&room)?;
+    let source = script::builtin_mode(&room.mode)
+        .ok_or("no such mode")?
+        .source;
+    local::start_mode(
+        app.world_mut(),
+        &room.mode,
+        source,
+        Some(&overrides),
+        shared::TICK_HZ,
+    )
+}
 
 #[allow(clippy::unwrap_used, reason = "a test helper")]
 fn match_status(app: &mut App) -> shared::MatchStatus {
@@ -353,18 +370,18 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
     }
     let before = snapshot(&mut app);
     // A refused room changes nothing.
-    assert!(local::start_practice_with(app.world_mut(), "[match]", shared::TICK_HZ).is_err());
-    assert!(!app.world().contains_resource::<LocalKind>());
+    assert!(start_practice(&mut app, "mode = \"practice\"\n[match]\nrounds = 0").is_err());
+    assert!(!app.world().contains_resource::<LocalSession>());
     assert_eq!(
         *app.world().resource::<SimulationRole>(),
         SimulationRole::Client
     );
 
-    local::start_practice_with(app.world_mut(), SHORT_ROOM, shared::TICK_HZ).unwrap();
-    assert!(local::start_practice(app.world_mut(), shared::TICK_HZ).is_err());
+    start_practice(&mut app, SHORT_ROOM).unwrap();
+    assert!(local::start_builtin(app.world_mut(), "practice", shared::TICK_HZ).is_err());
     app.update();
     assert_eq!(mode(&app), PlayMode::Local);
-    assert_eq!(*app.world().resource::<LocalKind>(), LocalKind::Practice);
+    assert!(app.world().contains_resource::<LocalSession>());
     assert_eq!(entities_with::<LocalRider>(&mut app), 1);
     let seats = app.world().resource::<game::bot::BotRoster>().0.len();
     assert!(seats > 0);
@@ -434,7 +451,7 @@ fn a_practice_match_runs_its_bots_and_rounds_and_is_left_clean() {
 #[allow(clippy::print_stderr, reason = "the measurement is the output")]
 fn practice_tick_cost_with_the_full_roster() {
     let mut app = client();
-    local::start_practice(app.world_mut(), shared::TICK_HZ).unwrap();
+    local::start_builtin(app.world_mut(), "practice", shared::TICK_HZ).unwrap();
     app.update();
     let ticks = (30.0 * shared::TICK_HZ) as u32;
     let (mut total, mut worst) = (0.0f64, 0.0f64);
@@ -470,7 +487,7 @@ fn a_practice_match_is_recorded_and_saved_when_it_stops() {
     let mut app = client();
     let store = ReplayStore::new(dir.clone());
     app.insert_resource(store.clone());
-    local::start_practice(app.world_mut(), shared::TICK_HZ).unwrap();
+    local::start_builtin(app.world_mut(), "practice", shared::TICK_HZ).unwrap();
     // Past the countdown, into the round.
     for _ in 0..600 {
         tick(&mut app);

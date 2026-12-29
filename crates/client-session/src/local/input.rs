@@ -14,8 +14,7 @@ use crate::input::{
     next_press,
 };
 use client_core::play::{
-    ChatState, FirstPerson, LocalKind, LocalRider, LocalSoldier, MenuState, RespawnRefused,
-    ShotSeen,
+    ChatState, FirstPerson, LocalRider, LocalSoldier, MenuState, RespawnRefused, ShotSeen,
 };
 use tracing::debug;
 
@@ -86,8 +85,8 @@ pub fn shot_tracers(
 
 /// Place the local humans, as the server's `handle_respawns` does: one
 /// evaluation of what the match allows per tick, then a human nobody has
-/// placed yet (practice only: an experience places its own; a
-/// practice match with no bots has no round start to place it) and each
+/// placed yet (in a match only: a mode without one places its own, and a
+/// match with no bots has no round start to place it) and each
 /// `RespawnIntent` through the game's own placement rule, telling the death
 /// panel the outcome as the server's reply does online. In `GameSet::Spawn`,
 /// before the bots (`game::bot::respawn_bots`).
@@ -97,14 +96,12 @@ pub fn spawn_humans(world: &mut World, mut intents: Local<MessageCursor<RespawnI
         .read(world.resource::<Messages<RespawnIntent>>())
         .map(|intent| intent.generation)
         .collect();
-    let practice = world
-        .get_resource::<LocalKind>()
-        .is_some_and(|kind| *kind == LocalKind::Practice);
-    if !practice && generations.is_empty() {
+    let matched = world.contains_resource::<game::MatchState>();
+    if !matched && generations.is_empty() {
         return;
     }
     let allowed = game::respawn::allowed(world);
-    if practice {
+    if matched {
         let attempts = game::respawn::place_waiting(world, allowed, |world, entity, generation| {
             let base = spot_base(world, generation);
             Some(game::respawn::request(
