@@ -22,7 +22,8 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use lightyear::prelude::{
-    Client, Connected, Link, LocalTimelineShift, LocalTimelineSync, MessageReceiver, MessageSender,
+    Client, ConfirmedHistory, Connected, Interpolated, InterpolationTimeline, Link,
+    LocalTimelineShift, LocalTimelineSync, MessageReceiver, MessageSender, NetworkTimeline,
     PredictionMetrics, Transport,
 };
 use shared::protocol::{FiguresSubscription, ServerFigures, SessionChannel};
@@ -105,6 +106,13 @@ pub struct NetStats {
     /// Input delay in force (ticks): Lightyear's pick from the ping and
     /// `SessionParams`.
     pub input_delay: u16,
+    /// Worst-case (minimum) ticks the newest confirmed pose of any active
+    /// interpolated opponent is ahead of the interpolation timeline; `None`
+    /// when offline, unsynced, frozen, or without confirmed opponent poses.
+    pub snapshot_lead_ticks: Option<f32>,
+    /// Percentage (`0.0..=100.0`) of frames over [`ROLLBACK_WINDOW_SECS`]
+    /// where an active interpolated opponent had `snapshot_lead_ticks <= 0.0`.
+    pub interp_starvation_pct: f32,
     /// Timeline resyncs on this connection.
     pub resyncs: u32,
     /// Timeline resyncs per second over [`ROLLBACK_WINDOW_SECS`].
@@ -575,6 +583,70 @@ impl RollbackWindow {
     }
 }
 
+/// Rolling frame samples of whether any active interpolated opponent starved
+/// (`snapshot_lead <= 0.0`), reset when the active connection changes or ends.
+#[derive(Debug, Default)]
+pub struct StarvationWindow {
+    link: Option<Entity>,
+    /// `(seconds, starved)`, oldest first.
+    samples: VecDeque<(f64, bool)>,
+    starved: usize,
+}
+
+impl StarvationWindow {
+    pub fn sync_link(&mut self, live_link: Option<Entity>) {
+        match live_link {
+            None => *self = Self::default(),
+            Some(live) if self.link.is_some_and(|prev| prev != live) => {
+                *self = Self::default();
+                self.link = Some(live);
+            }
+            Some(live) => {
+                self.link = Some(live);
+            }
+        }
+    }
+
+    /// Evict samples older than `window_secs`, record this frame's `lead` when
+    /// present, and return the starvation percentage (`0.0..=100.0`).
+    pub fn sample(&mut self, now: f64, lead: Option<f32>, window_secs: f64) -> f32 {
+        let cutoff = now - window_secs.max(0.0);
+        while self.samples.front().is_some_and(|&(t, _)| t < cutoff) {
+            if let Some((_, true)) = self.samples.pop_front() {
+                self.starved = self.starved.saturating_sub(1);
+            }
+        }
+        if let Some(lead) = lead {
+            let starved = lead <= 0.0;
+            self.samples.push_back((now, starved));
+            if starved {
+                self.starved += 1;
+            }
+        }
+        if self.samples.is_empty() {
+            0.0
+        } else {
+            (self.starved as f32 / self.samples.len() as f32) * 100.0
+        }
+    }
+}
+
+/// Minimum snapshot lead (in ticks) across active interpolated opponents.
+fn worst_snapshot_lead<'a>(
+    timeline: &InterpolationTimeline,
+    opponents: impl Iterator<Item = (&'a ConfirmedHistory<shared::Pose>, Option<&'a shared::Life>)>,
+) -> Option<f32> {
+    let tick = timeline.tick();
+    let overstep = timeline.overstep().to_f32();
+    opponents
+        .filter(|(_, life)| life.is_none_or(|life| life.alive))
+        .filter_map(|(history, _)| {
+            let newest = history.get_nth_tick(history.len().checked_sub(1)?)?;
+            Some((newest - tick) as f32 - overstep)
+        })
+        .reduce(f32::min)
+}
+
 /// Add to `launch` what `current` (a session tally) gained since `last`.
 /// A tally smaller than `last` is a new session, which started from zero.
 pub fn accumulate_turns(launch: &mut TurnTally, last: TurnTally, current: TurnTally) {
@@ -589,13 +661,20 @@ fn update_net_stats(
     time: Res<Time<Real>>,
     links: Query<(Entity, &Link, Option<&Transport>), (With<Client>, With<Connected>)>,
     local_trail: Query<&shared::Trail, With<client_core::play::LocalRider>>,
+    opponents: Query<
+        (&ConfirmedHistory<shared::Pose>, Option<&shared::Life>),
+        (With<shared::Rider>, With<Interpolated>),
+    >,
+    status: Query<&shared::WorldStatus>,
     prediction: Option<Res<PredictionMetrics>>,
     acks: Res<TurnAckState>,
     params: Res<StatsParams>,
     local_sync: Option<Res<LocalTimelineSync>>,
+    interp: Option<Res<InterpolationTimeline>>,
     mut resyncs: Option<ResMut<ResyncState>>,
     mut stats: ResMut<NetStats>,
     mut window: Local<RollbackWindow>,
+    mut starvation: Local<StarvationWindow>,
 ) {
     let now = time.elapsed_secs_f64();
     let link = links.iter().next();
@@ -607,6 +686,20 @@ fn update_net_stats(
         .and_then(|(_, _, transport)| transport)
         .map_or(0.0, Transport::packet_loss);
     stats.input_delay = local_sync.map_or(0, |sync| sync.input_delay());
+    let lead = live_entity.and_then(|_| {
+        let timeline = interp.as_deref().filter(|t| t.is_synced())?;
+        if status
+            .iter()
+            .next()
+            .is_some_and(|s| s.frozen(timeline.tick().0))
+        {
+            return None;
+        }
+        worst_snapshot_lead(timeline, opponents.iter())
+    });
+    starvation.sync_link(live_entity);
+    stats.snapshot_lead_ticks = lead;
+    stats.interp_starvation_pct = starvation.sample(now, lead, params.rollback_window_secs);
     let (rollbacks, ticks) = prediction.map_or((0, 0), |m| (m.rollbacks, m.rollback_ticks));
     stats.rollbacks = rollbacks;
     (stats.rollbacks_per_sec, stats.rollback_depth) =
@@ -898,5 +991,103 @@ mod tests {
                 .bytes_out_history
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn snapshot_lead_tracks_worst_active_opponent_and_starvation_resets_offline() {
+        use lightyear::core::time::{Overstep, TickInstant};
+        use lightyear::prelude::{HistoryState, Tick};
+        use lightyear_sync::timeline::sync::TimelineSync;
+
+        let mut world = World::new();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<NetStats>();
+        world.init_resource::<TurnAckState>();
+        world.init_resource::<StatsParams>();
+        let mut interp = InterpolationTimeline::default();
+        interp.set_now(TickInstant::from_tick_and_overstep(
+            Tick(100),
+            Overstep::from_f32(0.25),
+        ));
+        interp.set_synced(true);
+        world.insert_resource(interp);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_net_stats);
+
+        let link = world
+            .spawn((
+                Client,
+                lightyear::prelude::RemoteId(lightyear::prelude::PeerId::Server),
+                Connected,
+                Link::default(),
+            ))
+            .id();
+
+        let history_at = |tick: u32| {
+            let mut h = ConfirmedHistory::<shared::Pose>::default();
+            h.insert_explicit(Tick(tick), HistoryState::Updated(shared::Pose::default()));
+            h
+        };
+        // Dead opponent with stale pose must be ignored.
+        world.spawn((
+            shared::Rider,
+            Interpolated,
+            shared::Life::unplaced(None),
+            history_at(10),
+        ));
+        // Alive opponent ahead by 2.75 ticks (103 - 100.25).
+        world.spawn((
+            shared::Rider,
+            Interpolated,
+            shared::Life::living(None),
+            history_at(103),
+        ));
+        // Second alive opponent closer: ahead by 0.75 ticks (101 - 100.25).
+        let closer = world
+            .spawn((
+                shared::Rider,
+                Interpolated,
+                shared::Life::living(None),
+                history_at(101),
+            ))
+            .id();
+
+        schedule.run(&mut world);
+        let stats = *world.resource::<NetStats>();
+        assert_eq!(stats.snapshot_lead_ticks, Some(0.75));
+        assert_eq!(stats.interp_starvation_pct, 0.0);
+
+        // Starve the closer opponent (newest confirmed tick <= timeline tick).
+        world.entity_mut(closer).insert(history_at(100));
+        world
+            .resource_mut::<Time<Real>>()
+            .advance_by(Duration::from_millis(16));
+        schedule.run(&mut world);
+        let stats = *world.resource::<NetStats>();
+        assert_eq!(stats.snapshot_lead_ticks, Some(-0.25));
+        assert_eq!(stats.interp_starvation_pct, 50.0);
+
+        // Disconnect resets both lead and starvation window cleanly.
+        world.despawn(link);
+        schedule.run(&mut world);
+        let stats = *world.resource::<NetStats>();
+        assert_eq!(stats.snapshot_lead_ticks, None);
+        assert_eq!(stats.interp_starvation_pct, 0.0);
+    }
+
+    #[test]
+    fn starvation_window_ages_out_and_resets_on_link_change() {
+        let mut window = StarvationWindow::default();
+        let (a, b) = (entity(1), entity(2));
+        window.sync_link(Some(a));
+        assert_eq!(window.sample(0.0, Some(0.0), 5.0), 100.0);
+        assert_eq!(window.sample(1.0, Some(1.5), 5.0), 50.0);
+        // After the window expires, the old starved frame drops out.
+        assert_eq!(window.sample(6.0, Some(1.5), 5.0), 0.0);
+        // Switching links clears prior samples.
+        assert_eq!(window.sample(6.5, Some(-0.5), 5.0), 50.0);
+        window.sync_link(Some(b));
+        assert_eq!(window.sample(6.6, None, 5.0), 0.0);
     }
 }
