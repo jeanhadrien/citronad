@@ -97,19 +97,22 @@ For a bare binary, build in WSL (needs `rustup` and `build-essential`):
 Building from `/mnt/c/...` is slow; copy the repo into the WSL filesystem if
 you do it often.
 
-## Client (Windows)
+## Client (desktop: Windows, Linux, macOS)
 
 ```
 cargo build --profile dist -p citronad-client
 ```
 
-Ship `target/dist/citronad-client.exe` with `crates/client/assets` next to it as
-`assets/` (the release zip does this). Bevy reads `assets/` from the exe's
-folder, or from `crates/client/assets` under `cargo run`; to run
-`target/release/*.exe` in place, set `BEVY_ASSET_ROOT=crates/client`. No runtime
-DLLs should be needed; verify with a clean-machine test.
+Ship `target/dist/citronad-client` (`.exe` on Windows) with `crates/client/assets`
+next to it as `assets/` (the release archives do this; on macOS `.app` bundles,
+`assets/` lives under `Contents/Resources/assets/`). Bevy reads `assets/` from
+the exe's folder (or `../Resources/assets` inside a macOS `.app`), or from
+`crates/client/assets` under `cargo run`; to run `target/release/*` in place,
+set `BEVY_ASSET_ROOT=crates/client`.
 
-On Linux, audio needs `libasound2-dev` and `pkg-config` to build.
+On Linux, building needs `pkg-config`, `libasound2-dev`, `libwayland-dev`,
+`libxkbcommon-dev` and `g++` (Luau C++); runtime needs `libasound2` and Vulkan
+drivers. Release builds run on Ubuntu 22.04 so the glibc baseline stays at 2.35.
 
 ## Client (web)
 

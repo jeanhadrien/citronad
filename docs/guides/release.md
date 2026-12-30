@@ -7,8 +7,9 @@ prod builds in `docs/guides/building.md`.
 
 Releases are cut by release-please (already wired: push to `main` →
 `release-please.yml` opens a version-bump PR → merge it → GitHub Release
-created → `deploy.yml` attaches the Windows exe, publishes the web client to
-GitHub Pages and rolls the game server image out to the GCE VM).
+created → `deploy.yml` attaches the Windows, Linux and macOS clients, publishes
+the web client to GitHub Pages and rolls the game server image out to the GCE
+VM).
 
 The rollout stops and starts the VM: live games drop, and a VM that was
 stopped is left running (and billed). Stop it if nobody plays.
@@ -19,11 +20,24 @@ stopped is left running (and billed). Stop it if nobody plays.
    crates (`extra-files` in `release-please-config.json`; add a crate there if
    it must carry the version). Commits that only touch `exclude-paths` (docs/,
    lab, perf, nettest, server-manager, .github/) never cut a release.
-3. Wait for the `deploy` workflow on that merge (~10–20 min, Bevy release
-   build). It attaches `citronad-client-vX.Y.Z-windows-x86_64.zip` (the exe and
-   its `assets/` folder, which must stay next to it) to the `client-vX.Y.Z` Release.
+3. Wait for the `deploy` workflow on that merge. It attaches three desktop
+   archives to the `client-vX.Y.Z` Release:
+   - `citronad-client-vX.Y.Z-windows-x86_64.zip` (the `.exe` and `assets/` next to it)
+   - `citronad-client-vX.Y.Z-linux-x86_64.tar.gz` (extracts `citronad/` with `citronad-client` and `assets/`; built on Ubuntu 22.04 / glibc 2.35; needs ALSA `libasound2` and Vulkan drivers at runtime)
+   - `citronad-client-vX.Y.Z-macos-arm64.zip` (unsigned `Citronad.app` for Apple Silicon)
 4. Share this link (always points at the newest Release):
    `https://github.com/jeanhadrien/citronad/releases/latest`
+
+**Unsigned macOS builds:** macOS Gatekeeper blocks downloaded unsigned apps.
+Open it once via *System Settings → Privacy & Security → Open Anyway*, or clear
+the quarantine flag in Terminal:
+```bash
+xattr -dr com.apple.quarantine Citronad.app
+```
+
+**Dry-run branch builds:** trigger the `deploy` workflow manually from the
+Actions tab on any branch with `publish = false` (the default) to download
+Windows/Linux/macOS workflow artifacts without touching Releases, Pages or GCE.
 
 Released clients point at `https://server-manager.citron.ad` by default
 (baked in at build time via `CITRONAD_MANAGER_URL`; override with a repo

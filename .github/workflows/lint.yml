@@ -1,7 +1,7 @@
 name: lint
 
 # Code style gate: rustfmt + clippy with the workspace lints (Cargo.toml,
-# clippy.toml). Windows runner so the Bevy client needs no extra system libs.
+# clippy.toml), plus cross-OS checks for Windows, macOS and the browser client.
 on:
   pull_request:
     branches:
@@ -12,10 +12,17 @@ permissions:
 
 jobs:
   rust:
-    runs-on: windows-latest
+    name: Format & Clippy (Linux)
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libwayland-dev libxkbcommon-dev g++
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -34,8 +41,45 @@ jobs:
       - name: Clippy (client with the workbench feature)
         run: cargo clippy -p citronad-client --features workbench --all-targets --locked -- -D warnings
 
+  windows-check:
+    name: Clippy (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Restore cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (Windows-specific client & server code)
+        run: cargo clippy -p citronad-client -p citronad-server --all-targets --locked -- -D warnings
+
+  macos-check:
+    name: Clippy (macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Restore cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (macOS client)
+        run: cargo clippy -p citronad-client --all-targets --locked -- -D warnings
+
   # The browser build has its own toolchain and code (Luau through the WASI SDK).
   web-check:
+    name: Type-check (web)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
