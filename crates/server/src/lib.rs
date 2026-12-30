@@ -30,6 +30,7 @@ pub mod stats;
 pub mod systems;
 pub mod tuning;
 pub mod turns;
+#[cfg(feature = "webtransport")]
 pub mod web;
 
 use ::game::api::ValidatedSetup;
@@ -399,6 +400,7 @@ fn stamp_session_tick(
 
 /// Also accept WebTransport sessions (browser players) on `endpoint.port`.
 /// Call after [`add_core`]; the listener opens with the server at startup.
+#[cfg(feature = "webtransport")]
 pub fn add_web(app: &mut App, endpoint: web::WebEndpoint) {
     web::add_observers(app);
     app.insert_resource(endpoint);

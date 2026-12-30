@@ -56,7 +56,7 @@ pub fn collect_respawn_requests(
 /// server listener (and the WebTransport one, when configured).
 pub fn spawn_server_arena_and_start(
     bind: Res<UdpBind>,
-    web: Option<Res<crate::web::WebEndpoint>>,
+    #[cfg(feature = "webtransport")] web: Option<Res<crate::web::WebEndpoint>>,
     tuning: Option<Res<crate::tuning::Tuning>>,
     arenas: Query<Entity, With<shared::Arena>>,
     mut commands: Commands,
@@ -76,6 +76,7 @@ pub fn spawn_server_arena_and_start(
         .id();
     commands.trigger(Start { entity: server });
     // Browser players join the same server entity over WebTransport.
+    #[cfg(feature = "webtransport")]
     if let Some(web) = web {
         crate::web::open_listener(&mut commands, server, &web);
     }

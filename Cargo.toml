@@ -89,12 +89,12 @@ debug = false
 inherits = "release"
 debug = true
 
-# Shipped native builds (deploy.yml, Dockerfile.server): smallest and fastest
-# binary, slow to build. `release` stays quick to link for the lab and local runs.
+# Shipped native builds (deploy.yml, Dockerfile.server): thin LTO keeps CI build
+# time and link RAM (macOS 7 GB runners) reasonable with <3% CPU-sim difference.
+# `release` stays quick to link for the lab and local runs.
 [profile.dist]
 inherits = "release"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
 strip = true
 
 # Browser build (`web/build.ps1`): speed over size, single codegen unit for

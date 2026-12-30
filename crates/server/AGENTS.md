@@ -14,7 +14,8 @@ Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative)
 - `add_game` is the one way to build a server, for `main.rs` and `embedded`.
 - `embedded` is the server a desktop client hosts on its own thread: keep it
   free of process-wide parts (`exit`, signals, env vars, logger, `metrics`
-  recorder, telemetry export). Only `main.rs` installs those.
+  recorder, telemetry export). Only `main.rs` installs those; `standalone`
+  (default, disabled by `client-host`) gates `webtransport`, `telemetry` and `ctrlc`.
 - `rand` is allowed outside the predicted state, and only through `game::Draws`
   for the draws a seeded match replays. `LifeGeneration` stays `rand`.
 
