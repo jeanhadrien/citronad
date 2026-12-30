@@ -11,8 +11,8 @@ use client_session::connection::{AutoConnect, IDLE_STATUS};
 use shared::protocol::sanitize_name;
 use tracing::warn;
 
+use super::file_picker::{FilePicker, Pick};
 use super::host_configs::{HostConfigStore, PendingReplace, presets};
-use super::host_import::HostImport;
 use super::replays;
 use super::settings;
 use super::state::{Ctx, HostMode, MenuUiState, Scroll, SettingsTab, UiAction, can_host};
@@ -35,7 +35,7 @@ pub(super) fn apply_action(
     ctx: &mut Ctx,
     menu: &mut MenuState,
     ui: &mut MenuUiState,
-    import: &mut HostImport,
+    picker: &mut FilePicker,
     commands: &mut Commands,
     sounds: &mut MessageWriter<UiSound>,
     auto: Option<&mut AutoConnect>,
@@ -162,6 +162,12 @@ pub(super) fn apply_action(
             }
         }
         UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
+        #[cfg(not(target_family = "wasm"))]
+        UiAction::OpenReplayFile => {
+            if idle {
+                picker.request(Pick::Replay);
+            }
+        }
         UiAction::PlayReplay(index) => {
             if idle {
                 menu.block_this_frame = true;
@@ -198,7 +204,7 @@ pub(super) fn apply_action(
                 PendingReplace::Select(sel),
             );
         }
-        UiAction::LoadHostFile => import.request(),
+        UiAction::LoadHostFile => picker.request(Pick::Room),
         UiAction::HostStart => {
             let hz = ctx.rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
             match ctx.host_store.room_for_start(hz) {

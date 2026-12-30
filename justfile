@@ -188,6 +188,11 @@ bless *args:
 test-net *args:
     cargo nextest run -p citronad-nettest {{ args }}
 
+# Record a real headless netcode scenario: `just net-scenario cutoff --help`
+[group('tools')]
+net-scenario *args:
+    cargo run -p citronad-nettest --bin net-scenario -- {{ args }}
+
 # --- tools -----------------------------------------------------------------
 
 # New git worktree whose target/ starts from this checkout's build (hardlinks, ~0.1 GB): `just worktree C:\dev\citronad-foo feat/foo`

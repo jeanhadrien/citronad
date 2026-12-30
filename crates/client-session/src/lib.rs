@@ -12,6 +12,8 @@ pub mod input;
 pub mod local;
 pub mod look;
 mod replay;
+#[cfg(not(target_family = "wasm"))]
+pub mod replay_file;
 pub mod sim;
 pub mod stats;
 pub mod viewer;

@@ -27,7 +27,7 @@ bevy = { workspace = true, features = [
     "system_clipboard",
     "bevy_window",
 ] }
-# Native / browser file picker for the HOST tab's "Load" (async: never blocks a frame).
+# Async room config and desktop replay picker.
 rfd = "0.18"
 bevy_egui = { workspace = true }
 bevy_flair = { workspace = true }

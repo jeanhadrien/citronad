@@ -423,13 +423,16 @@ fn open_replay_from_env(mut commands: Commands) {
         return;
     };
     commands.queue(move |world: &mut World| {
-        use client_core::replays::{ReplayStore, client_track_of};
-        let client = client_track_of(path.as_ref());
-        let opened = ReplayStore::open(path.as_ref())
+        match client_session::replay_file::ReplayFile::read(path.as_ref())
             .map_err(|e| e.to_string())
-            .and_then(|replay| citronad_client::viewer::open(world, replay, client));
-        if let Err(error) = opened {
-            warn!(%error, "CITRONAD_OPEN_REPLAY not opened");
+            .and_then(|file| file.open(world))
+        {
+            Ok(warnings) => {
+                for message in warnings {
+                    warn!("{message}");
+                }
+            }
+            Err(error) => warn!(%error, "CITRONAD_OPEN_REPLAY not opened"),
         }
     });
 }

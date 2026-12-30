@@ -184,7 +184,7 @@ pub struct MenuUiState {
     /// come and go.
     pub(super) selected_room: Option<String>,
     pub(super) host_mode: HostMode,
-    /// `Load`'s file picker is open.
+    /// A file picker is open.
     pub(super) picking_file: bool,
     /// The HOST tab's preset / saved config list is open.
     pub(super) host_dropdown: bool,
@@ -239,6 +239,8 @@ pub(super) enum UiAction {
     ConnectRanked(Endpoint, String),
     RefreshBoard,
     // Replays
+    #[cfg(not(target_family = "wasm"))]
+    OpenReplayFile,
     PlayReplay(usize),
     DownloadReplay(usize),
     AskDeleteReplay(usize),

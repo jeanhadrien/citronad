@@ -13,9 +13,9 @@
 mod actions;
 mod board;
 mod fields;
+mod file_picker;
 mod host;
 pub mod host_configs;
-mod host_import;
 mod input;
 mod play;
 mod player;
@@ -77,7 +77,7 @@ pub fn add_menu(app: &mut App) {
     app.init_resource::<input::PendingMenuClicks>();
     app.init_resource::<HostConfigStore>();
     app.init_resource::<HostRoomsDir>();
-    app.init_resource::<host_import::HostImport>();
+    app.init_resource::<file_picker::FilePicker>();
     app.add_observer(input::on_menu_button_press);
     app.add_observer(fields::on_field_escape);
     add_menu_follow(app);
@@ -99,7 +99,7 @@ fn add_menu_systems(app: &mut App) {
                 // mouse button, the press that answers it drags nothing.
                 input::drag_sliders,
                 input::menu_keyboard_and_clicks,
-                host_import::poll_import_dialog,
+                file_picker::poll.run_if(|picker: Res<file_picker::FilePicker>| picker.busy()),
                 input::scroll_menu,
                 fields::push_fields,
                 rebuild_menu_ui,
@@ -131,10 +131,10 @@ fn add_menu_systems(app: &mut App) {
     );
     app.add_systems(
         Update,
-        host_import::open_import_dialog
+        file_picker::open
             .after(input::menu_keyboard_and_clicks)
             .run_if(menu_open)
-            .run_if(|import: Res<host_import::HostImport>| import.busy()),
+            .run_if(|picker: Res<file_picker::FilePicker>| picker.busy()),
     );
     // Right after Bevy applies the fields' edits, before they are laid out.
     app.add_systems(
@@ -208,7 +208,7 @@ fn rebuild_menu_ui(
     mut ui: ResMut<MenuUiState>,
     mut ctx: Ctx,
     fields: FieldFocus,
-    import: Res<host_import::HostImport>,
+    picker: Res<file_picker::FilePicker>,
     fonts: Option<Res<UiFonts>>,
     layers: Query<Entity, With<MenuLayer>>,
 ) {
@@ -232,7 +232,7 @@ fn rebuild_menu_ui(
     if ctx.replay_downloads.take_list_refresh() && menu.screen == MenuScreen::History {
         replays::refresh(&mut ui, ctx.replays.as_deref());
     }
-    ui.picking_file = import.busy();
+    ui.picking_file = picker.busy();
     let hash = state_hash(&menu, &ui, &ctx, &rooms);
     if !ui.dirty && ui.last_hash == Some(hash) {
         return;
@@ -423,7 +423,7 @@ mod tests {
             ..default()
         })
         .init_resource::<input::PendingMenuClicks>()
-        .init_resource::<host_import::HostImport>()
+        .init_resource::<file_picker::FilePicker>()
         .init_resource::<RebindState>()
         .init_resource::<bevy::input_focus::InputFocus>()
         .insert_resource(LookPreviewViewport(Some((UVec2::ZERO, UVec2::ONE))));
@@ -454,7 +454,7 @@ mod tests {
             ..default()
         })
         .init_resource::<MenuUiState>()
-        .init_resource::<host_import::HostImport>()
+        .init_resource::<file_picker::FilePicker>()
         .init_resource::<HostConfigStore>()
         .add_message::<AlertResolved>()
         .add_message::<HostCommand>();
