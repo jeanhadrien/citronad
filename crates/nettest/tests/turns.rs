@@ -407,6 +407,36 @@ fn a_rejected_turn_leaves_no_ghost_corner_on_any_client() {
     }
 }
 
+/// The first corner after a long straight needs a trail base older than the
+/// rollback window. No extra render frame should be needed to keep it usable.
+#[test]
+fn own_turn_after_long_straight_keeps_rollback_checks_moving() {
+    let _guard = serial();
+    let mut net = Net::new(Impairment::new(80, 0, 0.0));
+    let client = net.add_client();
+    let ids = net.join_and_settle();
+    let id = &ids[client];
+    net.clients[client].press(LEFT);
+    let frame = Duration::from_secs_f64(1.5 / shared::TICK_HZ);
+    let checked = net.run_until(Duration::from_secs(2), |net| {
+        // Advance the history floor every frame, including the frame before receipt.
+        std::thread::sleep(frame);
+        let Some(&(turn, _)) = server_turns(&net.server, id).first() else {
+            return false;
+        };
+        net.clients[client]
+            .rollback_watermark()
+            .is_some_and(|tick| tick > turn)
+    });
+    assert!(
+        checked && net.clients[client].stuck_trail_diffs().is_empty(),
+        "rollback checks stopped at {:?}, server turns: {:?}, pending trails: {:?}",
+        net.clients[client].rollback_watermark(),
+        server_turns(&net.server, id),
+        net.clients[client].stuck_trail_diffs()
+    );
+}
+
 /// The opponent turns a few times; the observer must end with the server's
 /// exact corners and no trail diff left waiting for a base.
 fn observer_follows_opponent_turns(net: &mut Net, observer: usize, opponent: usize, id: &str) {

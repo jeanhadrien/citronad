@@ -173,7 +173,11 @@ pub fn add_resource_rollback_systems<R: Resource<Mutability = Mutable> + Clone>(
     add_non_networked_rollback_systems::<R>(app);
 }
 
-pub(crate) fn add_prediction_systems<C: SyncComponent>(app: &mut App) {
+// CITRONAD PATCH: diff components must prune before replication reads the history floor.
+pub(crate) fn add_prediction_systems<C: SyncComponent>(
+    app: &mut App,
+    prune_schedule: impl bevy_ecs::schedule::ScheduleLabel,
+) {
     #[cfg(feature = "metrics")]
     {
         metrics::describe_counter!(
@@ -203,13 +207,9 @@ pub(crate) fn add_prediction_systems<C: SyncComponent>(app: &mut App) {
         // we need to run this during fixed update to know accurately the history for each tick
         update_prediction_history::<C>.in_set(PredictionSystems::UpdateHistory),
     );
-    // Prune once per frame in PostUpdate (not before the rollback check): Check must
-    // see the full confirmed history for this frame's rollback decision, including
-    // catch-up snapshots received in PreUpdate. PostUpdate runs after the fixed loop,
-    // so this still bounds growth before the next frame's Check, without running
-    // inside rollback replay.
+    // Prune once per frame after the rollback check and the fixed loop.
     app.add_systems(
-        PostUpdate,
+        prune_schedule,
         prune_confirmed_history::<C>.in_set(PredictionSystems::All),
     );
 }
@@ -303,7 +303,8 @@ impl Plugin for PredictionPlugin {
             finalize_deterministic_despawns.in_set(PredictionSystems::EntityDespawn),
         );
 
-        // PostUpdate
+        // CITRONAD PATCH: apply the same prediction gate to diff history pruning.
+        app.configure_sets(Update, PredictionSystems::All.run_if(should_run));
         app.configure_sets(PostUpdate, PredictionSystems::All.run_if(should_run));
 
         // Timeline switch between predicted and interpolated (client-local).

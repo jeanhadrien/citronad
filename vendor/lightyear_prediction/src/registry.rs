@@ -1176,7 +1176,8 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
             DebugName::type_name::<C>()
         );
         registry.register::<C>();
-        add_prediction_systems::<C>(self.app);
+        // CITRONAD PATCH: keep the normal schedule for non-diff components.
+        add_prediction_systems::<C>(self.app, bevy_app::PostUpdate);
 
         self
     }
@@ -1216,7 +1217,9 @@ impl<C> PredictionRegistrationExt<C> for ComponentRegistration<'_, C> {
         );
         registry.register::<C>();
         registry.set_pending_diff_tick::<C>();
-        add_prediction_systems::<C>(self.app);
+        // CITRONAD PATCH: replication advances the diff cursor in PostUpdate.
+        // If it runs before history pruning, the next diff can reference a discarded tick.
+        add_prediction_systems::<C>(self.app, bevy_app::Update);
         crate::plugin::add_prediction_diff_systems::<C>(self.app);
 
         self
