@@ -64,6 +64,7 @@ if [ "${WASM_OPT:-0}" = 1 ]; then
 fi
 
 cp web/index.html web/wasi.js "$dist/"
+cp assets/logo.png "$dist/favicon.png"
 # Bevy fetches `assets/...` relative to the page.
 mkdir -p "$dist/assets"
 cp -r crates/client/assets/audio "$dist/assets/"

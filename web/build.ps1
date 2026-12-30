@@ -72,6 +72,7 @@ if ($WasmOpt) {
 
 Copy-Item (Join-Path $PSScriptRoot 'index.html') $dist
 Copy-Item (Join-Path $PSScriptRoot 'wasi.js') $dist
+Copy-Item (Join-Path $root 'assets/logo.png') (Join-Path $dist 'favicon.png')
 # Bevy fetches `assets/...` relative to the page.
 New-Item -ItemType Directory (Join-Path $dist 'assets') | Out-Null
 Copy-Item (Join-Path $root 'crates/client/assets/audio') (Join-Path $dist 'assets') -Recurse

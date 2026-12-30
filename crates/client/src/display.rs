@@ -1,15 +1,19 @@
 //! The desktop window: its fixed setup and the player's Graphics settings
 //! (mode, monitor, vsync, frame cap).
 
+use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use bevy::window::{
     Monitor, MonitorSelection, PresentMode, PrimaryWindow, WindowMode, WindowPosition,
     WindowResizeConstraints,
 };
+use bevy::winit::WINIT_WINDOWS;
 use bevy_framepace::{FramepacePlugin, FramepaceSettings, Limiter};
 use client_core::settings::{DisplaySettings, MonitorId, Monitors};
 
 const TITLE: &str = "Citronad";
+/// Embedded application logo (`assets/logo.png`) for the native window/taskbar icon.
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../assets/logo.png");
 /// The smallest window, in logical pixels, the menu stays usable in (SIZE-4).
 const MIN_WIDTH: f32 = 800.0;
 const MIN_HEIGHT: f32 = 600.0;
@@ -27,6 +31,26 @@ pub fn primary_window() -> Window {
         desired_maximum_frame_latency: std::num::NonZero::new(1),
         ..default()
     }
+}
+
+/// Set the native window/taskbar icon from the embedded logo (Windows/Linux;
+/// macOS uses the `.app` bundle's `.icns`).
+pub fn set_window_icon(_main: NonSendMarker) {
+    let Ok(decoded) = image::load_from_memory(WINDOW_ICON_PNG) else {
+        warn!("Could not decode embedded window icon");
+        return;
+    };
+    let rgba = decoded.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    let Ok(icon) = winit::window::Icon::from_rgba(rgba.into_raw(), width, height) else {
+        warn!("Could not build winit window icon");
+        return;
+    };
+    WINIT_WINDOWS.with_borrow(|windows| {
+        for window in windows.windows.values() {
+            window.set_window_icon(Some(icon.clone()));
+        }
+    });
 }
 
 /// The frame limiter, off: its own default paces to the monitor.

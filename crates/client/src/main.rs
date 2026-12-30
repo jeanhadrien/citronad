@@ -2,6 +2,7 @@
 //!
 //! Connects to a lightyear server via UDP / raw connection, sends keyboard
 //! inputs, predicts the local lightcycle, and renders the arena + players.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use bevy::asset::AssetMetaCheck;
 use bevy::camera::ClearColorConfig;
@@ -118,6 +119,8 @@ fn main() {
             })
             // No `.meta` files: in the browser each would be a 404 fetch.
             .set(AssetPlugin {
+                #[cfg(not(target_family = "wasm"))]
+                file_path: citronad_client::platform::asset_file_path(),
                 meta_check: AssetMetaCheck::Never,
                 ..default()
             }),
@@ -125,6 +128,8 @@ fn main() {
     // After `LogPlugin`, so the outcome is logged.
     #[cfg(not(target_family = "wasm"))]
     citronad_client::priority::raise();
+    #[cfg(not(target_family = "wasm"))]
+    app.add_systems(Startup, citronad_client::display::set_window_icon);
     // Only the browser build can fail at run time what it linked.
     #[cfg(target_family = "wasm")]
     match script::smoke_test().and_then(|out| script::load_mode("tutorial", None).map(|_| out)) {

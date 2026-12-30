@@ -192,7 +192,9 @@ fn merge(text: &str, live: &Bank) -> Result<(String, Vec<Change>), String> {
 /// `BEVY_ASSET_ROOT`, else `CARGO_MANIFEST_DIR` (`cargo run`), else the exe's
 /// folder, then `AssetPlugin`'s default `assets/` (kept by `main.rs`).
 fn bank_file() -> Result<PathBuf, String> {
-    let root = FileAssetReader::get_base_path().join("assets");
+    let root = FileAssetReader::new(client_core::platform::asset_file_path())
+        .root_path()
+        .to_path_buf();
     let path = root.join(BANK_PATH);
     let real = |p: &Path| {
         p.canonicalize()
