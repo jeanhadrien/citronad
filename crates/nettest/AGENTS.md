@@ -24,4 +24,5 @@ benchmarks (`humans` binary, used by `crates/perf`; the tests never use it).
   (`.config/nextest.toml`): read a FLAKY result, do not ignore it.
 - A new client-observable behaviour gets one test that plays through it with a
   real client, not a unit test of both ends.
-- Measurements are ignored tests: `tests/measure.rs` (`--run-ignored all --no-capture`).
+- Measurements are ignored tests: `tests/measure.rs` and `tests/latency_bench.rs`
+  (`--run-ignored all --no-capture`).
