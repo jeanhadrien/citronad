@@ -10,6 +10,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
 use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
+#[cfg(not(target_os = "macos"))]
 use bevy::render::RenderApp;
 use bevy::window::WindowCloseRequested;
 use bevy_egui::{
@@ -404,12 +405,17 @@ fn spawn_egui_camera(mut commands: Commands) {
     ));
 }
 
-/// Switch every registered schedule in `app` and its `RenderApp` to
+/// Switch every registered schedule in `app` and (off macOS) its `RenderApp` to
 /// [`SingleThreadedExecutor`].
+///
+/// On macOS, `RenderApp` keeps Bevy's multi-threaded executor so `create_surfaces`
+/// (`NonSendMarker`) is dispatched to the main thread (`raw-window-metal` panics
+/// if `NSView` is touched on the pipelined render thread).
 fn use_single_threaded_schedules(app: &mut App) {
     for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
         schedule.set_executor(SingleThreadedExecutor::new());
     }
+    #[cfg(not(target_os = "macos"))]
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         for (_, schedule) in render_app
             .world_mut()
