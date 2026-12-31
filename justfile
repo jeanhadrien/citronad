@@ -145,6 +145,18 @@ lint:
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo clippy -p citronad-client --features workbench --all-targets --locked -- -D warnings
 
+# Type-check the browser client (needs WASI_SDK_PATH, web/README.md)
+[group('check')]
+[windows]
+check-web:
+    ./web/build.ps1 -Check
+
+# Type-check the browser client (needs WASI_SDK_PATH, web/README.md)
+[group('check')]
+[unix]
+check-web:
+    CHECK=1 bash web/build.sh
+
 # Format the workspace
 [group('check')]
 fmt:
@@ -175,6 +187,11 @@ bless *args:
 [group('check')]
 test-net *args:
     cargo nextest run -p citronad-nettest {{ args }}
+
+# Record a real headless netcode scenario: `just net-scenario cutoff --help`
+[group('tools')]
+net-scenario *args:
+    cargo run -p citronad-nettest --bin net-scenario -- {{ args }}
 
 # --- tools -----------------------------------------------------------------
 

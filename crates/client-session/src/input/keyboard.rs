@@ -548,7 +548,8 @@ pub fn read_keyboard(
     menu: Res<MenuState>,
     chat: Res<ChatState>,
     brake: Res<BrakeHold>,
-    status: Query<&shared::MatchStatus>,
+    // A match only: a turn is what ends the pause of a mode without one.
+    status: Query<&shared::WorldStatus, With<shared::MatchStatus>>,
     arena: Query<&TurnInterval, With<Arena>>,
     mut players: Query<
         (
@@ -604,7 +605,7 @@ pub fn read_keyboard(
     };
     // A press for a tick of the countdown turns nothing: the server runs no
     // sim there and would refuse it as late.
-    if status.iter().any(|status| crate::frozen(status, tick)) {
+    if status.iter().any(|status| status.frozen(tick)) {
         action.0.turn = Turn::None;
         return;
     }

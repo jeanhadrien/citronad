@@ -7,7 +7,7 @@ use shared::{Life, Rider};
 
 use super::camera::CameraParams;
 use super::smooth::{OwnRider, RenderSet, Rendered};
-use client_core::play::{FirstPerson, SpectateSteps, SpectatorView, TutorialView};
+use client_core::play::{FirstPerson, FreeformView, SpectateSteps, SpectatorView};
 
 /// Who the dead local rider is watching.
 #[derive(Resource, Default, Debug)]
@@ -55,7 +55,7 @@ impl Spectator {
 pub fn update_spectator(
     time: Res<Time>,
     params: Res<CameraParams>,
-    tutorial: TutorialView,
+    freeform: FreeformView,
     mut steps: ResMut<SpectateSteps>,
     mut spectator: ResMut<Spectator>,
     mut view: ResMut<SpectatorView>,
@@ -66,7 +66,7 @@ pub fn update_spectator(
     let presses = std::mem::take(&mut steps.0);
     // On foot, the player still plays (soldier.md SOL-11): nobody to watch.
     let on_foot = first_person.is_some_and(|view| view.active());
-    let out = !tutorial.active() && !on_foot && own.iter().next().is_some_and(|life| !life.alive);
+    let out = !freeform.active() && !on_foot && own.iter().next().is_some_and(|life| !life.alive);
     if !out {
         let idle = Spectator::default();
         if spectator.active || spectator.target.is_some() || spectator.dead_secs > 0.0 {

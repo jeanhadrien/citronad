@@ -4,9 +4,9 @@
 use bevy::prelude::*;
 use bevy_flair::prelude::ClassList;
 use client_session::connection::IDLE_STATUS;
-use game::practice::PRESETS as MODES;
 
 use super::action_btn;
+use super::host_configs::presets;
 use super::state::{Activity, Ctx, MenuButtonAction, MenuUiState, UiAction};
 use crate::icons::Icon;
 use crate::shell::UiFonts;
@@ -20,7 +20,7 @@ pub(super) fn spawn_live_pause_dock(
 ) {
     let mode_label = if activity.replay {
         "REPLAY PAUSED  ·  PRESS ESC TO RETURN"
-    } else if activity.local.is_some() {
+    } else if activity.local {
         "LOCAL MATCH PAUSED  ·  PRESS ESC TO RETURN"
     } else {
         "ONLINE MATCH LIVE  ·  PRESS ESC TO RETURN"
@@ -30,7 +30,7 @@ pub(super) fn spawn_live_pause_dock(
         spawn_leave_btn(dock, activity, fonts);
         // MAIN-7: the queue goes on behind a local game, and can be left
         // without leaving the game.
-        if activity.local.is_some() && activity.queued {
+        if activity.local && activity.queued {
             action_btn(
                 dock,
                 Icon::X,
@@ -138,8 +138,9 @@ pub(super) fn spawn_play_tab(
         spawn_box(row, "stage-column col-play-right", |col| {
             spawn_box(col, "card card-live-top card-fill", |card| {
                 spawn_card_header(card, Icon::Swords, "SOLO PRACTICE", "BOTS", fonts);
-                for (idx, preset) in MODES.iter().enumerate() {
-                    let selected = ui.practice_mode % MODES.len() == idx;
+                let count = presets().count();
+                for (idx, preset) in presets().enumerate() {
+                    let selected = ui.practice_mode % count == idx;
                     spawn_selectable_row(
                         card,
                         preset.label,

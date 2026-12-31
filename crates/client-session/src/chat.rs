@@ -15,9 +15,10 @@ use bevy::prelude::*;
 use client_core::play::{ConnectionPhase, GameView, MenuState, SessionSnapshot};
 use client_core::settings::{KeyAction, KeyBindings};
 use lightyear::prelude::{Client, Connected, MessageReceiver, MessageSender};
+use shared::ModeCue;
 use shared::protocol::{
-    ChatChannel, ChatLine, ChatSend, KillCause, KillLine, MAX_CHAT_CHARS, is_chat_char,
-    sanitize_chat,
+    ChatChannel, ChatLine, ChatSend, KillCause, KillLine, MAX_CHAT_CHARS, ModeCueNotice,
+    is_chat_char, sanitize_chat,
 };
 
 pub use client_core::play::{ChatReceived, ChatState, KillNotice};
@@ -278,6 +279,16 @@ pub fn receive_chat(
                 notices.write(KillNotice(kill));
             }
         }
+    }
+}
+
+/// Hand the server's mode sounds on as [`ModeCue`]s, as a local game writes them.
+pub fn receive_cues(
+    mut clients: Query<&mut MessageReceiver<ModeCueNotice>, (With<Client>, With<Connected>)>,
+    mut cues: MessageWriter<ModeCue>,
+) {
+    for mut receiver in &mut clients {
+        cues.write_batch(receiver.receive().map(|notice| notice.0));
     }
 }
 

@@ -6,7 +6,8 @@ edition = "2024"
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
 # Only `embedded`: the "Host a server" button (`host.rs`) and match draft (`draft.rs`).
-server = { path = "../server", package = "citronad-server" }
+# Standalone server deps (WebTransport, OTLP export, SIGINT) stay out of the client binary.
+server = { path = "../server", package = "citronad-server", default-features = false }
 client-core = { path = "../client-core", package = "citronad-client-core" }
 client-session = { path = "../client-session", package = "citronad-client-session" }
 bevy = { workspace = true, features = ["std"] }

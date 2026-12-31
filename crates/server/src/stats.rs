@@ -430,6 +430,17 @@ pub fn add(app: &mut App) {
     // the director.
     app.add_systems(FixedFirst, start_tick);
     app.add_systems(FixedLast, end_tick);
+    #[cfg(feature = "webtransport")]
+    let end = end_post
+        .after(LinkSystems::Send)
+        .after(aeronet_io::IoSystems::Flush)
+        .after(bevy_replicon::server::ServerSystems::SendPackets)
+        .after(crate::session::close_sessions);
+    #[cfg(not(feature = "webtransport"))]
+    let end = end_post
+        .after(LinkSystems::Send)
+        .after(bevy_replicon::server::ServerSystems::SendPackets)
+        .after(crate::session::close_sessions);
     app.add_systems(
         PostUpdate,
         (
@@ -439,11 +450,7 @@ pub fn add(app: &mut App) {
                 .before(lightyear_transport::plugin::TransportSystems::Send)
                 .before(LinkSystems::Send)
                 .before(end_post),
-            end_post
-                .after(LinkSystems::Send)
-                .after(aeronet_io::IoSystems::Flush)
-                .after(bevy_replicon::server::ServerSystems::SendPackets)
-                .after(crate::session::close_sessions),
+            end,
         ),
     );
     app.add_systems(Update, update_stats);

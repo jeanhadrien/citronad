@@ -3,6 +3,7 @@
 //! `KeyboardInput` events instead of a window.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
 
 use bevy::ecs::system::RunSystemOnce;
 use bevy::input::ButtonState;
@@ -55,6 +56,8 @@ pub struct ClientTrace {
     pub reexecuted_ticks: Vec<u32>,
     /// Tick deltas of the timeline resyncs Lightyear applied.
     pub resyncs: Vec<i32>,
+    /// Wall-clock time when each non-rollback turn ran on the local timeline.
+    pub turn_times: Vec<(u32, Instant)>,
 }
 
 impl ClientTrace {
@@ -69,6 +72,9 @@ impl ClientTrace {
         }
         shifted(&mut self.history, delta);
         shifted(&mut self.first_input, delta);
+        for (tick, _) in &mut self.turn_times {
+            *tick = tick.saturating_add_signed(delta);
+        }
         self.resyncs.push(delta);
     }
 }
@@ -99,11 +105,20 @@ struct ScriptedPress {
     key: KeyCode,
 }
 
+/// The mode sounds this client was asked to play.
+#[derive(Resource, Default)]
+pub struct CuesSeen(pub Vec<shared::ModeCue>);
+
+fn record_cues(mut cues: MessageReader<shared::ModeCue>, mut seen: ResMut<CuesSeen>) {
+    seen.0.extend(cues.read());
+}
+
 pub struct TestClient {
     pub app: App,
     script: VecDeque<ScriptedPress>,
     /// Client tick at each injection.
     pub injected_at: Vec<u32>,
+    frames: u64,
 }
 
 impl TestClient {
@@ -143,6 +158,8 @@ impl TestClient {
         app.init_resource::<ClientTrace>();
         app.init_resource::<ArenaSeen>();
         app.init_resource::<ShotsSeen>();
+        app.init_resource::<CuesSeen>();
+        app.add_systems(Update, record_cues);
         app.add_systems(Update, record_shots);
         // After the sim, before Lightyear puts the newest delayed input back.
         app.add_systems(
@@ -160,6 +177,7 @@ impl TestClient {
             app,
             script: VecDeque::new(),
             injected_at: Vec::new(),
+            frames: 0,
         }
     }
 
@@ -272,6 +290,19 @@ impl TestClient {
     /// The client's current simulation tick (the prediction timeline).
     pub fn tick(&self) -> u32 {
         self.app.world().resource::<LocalTimeline>().tick().0
+    }
+
+    /// Number of render frames (`update` calls) this client has executed.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Input delay in ticks currently chosen by Lightyear's timeline sync.
+    pub fn input_delay(&self) -> u16 {
+        self.app
+            .world()
+            .get_resource::<LocalTimelineSync>()
+            .map_or(0, LocalTimelineSync::input_delay)
     }
 
     pub fn trace(&self) -> &ClientTrace {
@@ -423,6 +454,31 @@ impl TestClient {
         Some((newest - timeline.tick()) as f32 - timeline.overstep().to_f32())
     }
 
+    /// Opponent `player_id`'s rendered trail polyline on this frame, computed
+    /// with the renderer's own [`shared::interpolated_points`] rule.
+    pub fn interpolated_points(&mut self, player_id: &str) -> Option<Vec<Vec2>> {
+        let rider = self.rider_entity(player_id)?;
+        let cap = {
+            let world = self.app.world_mut();
+            let mut arena = world.query_filtered::<&SimParams, With<Arena>>();
+            arena
+                .iter(world)
+                .next()
+                .map_or(shared::TRAIL_MAX_LENGTH, |sim| sim.trail_max_length)
+        };
+        let world = self.app.world();
+        let heads = world.get::<ConfirmedHistory<Pose>>(rider)?;
+        let trails = world.get::<ConfirmedHistory<shared::Trail>>(rider)?;
+        let timeline = world.get_resource::<InterpolationTimeline>()?;
+        shared::interpolated_points(
+            heads,
+            trails,
+            timeline.tick(),
+            timeline.overstep().to_f32(),
+            cap,
+        )
+    }
+
     /// What the rider `player_id` grinds as this client sees it: predicted
     /// for its own rider, replicated for the others.
     pub fn grinding_of(&mut self, player_id: &str) -> Option<shared::Grinding> {
@@ -489,6 +545,17 @@ impl TestClient {
         let world = self.app.world_mut();
         let mut query = world.query::<&shared::MatchStatus>();
         query.iter(world).next().cloned()
+    }
+
+    /// The scripted mode's HUD this client has received.
+    pub fn mode_hud(&mut self) -> Option<shared::ModeHud> {
+        let world = self.app.world_mut();
+        let mut query = world.query::<&shared::ModeHud>();
+        query.iter(world).next().cloned()
+    }
+
+    pub fn cues(&self) -> &[shared::ModeCue] {
+        &self.app.world().resource::<CuesSeen>().0
     }
 
     /// The zones this client has received with their conquest levels, from
@@ -836,6 +903,7 @@ impl TestClient {
             self.press(press.key);
         }
         self.app.update();
+        self.frames += 1;
     }
 }
 
@@ -900,6 +968,8 @@ fn record_client_tick(
             }
         } else if trace.first_input.insert(tick, action.0).is_some() {
             trace.reexecuted_ticks.push(tick);
+        } else if action.0.turn != Turn::None {
+            trace.turn_times.push((tick, Instant::now()));
         }
     }
 }

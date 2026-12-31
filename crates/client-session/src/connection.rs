@@ -46,24 +46,47 @@ const QUIT_GRACE_SECS: f64 = 2.0;
 /// Pause between auto-connect attempts, so a server that is still starting
 /// up is picked up without hammering it.
 const AUTOCONNECT_RETRY_SECS: f64 = 1.5;
-/// Multiplier on measured jitter added to Lightyear's timeline sync margin.
-const SYNC_JITTER_MULTIPLE: u16 = 3;
-/// Fixed extra margin (in ticks) added to Lightyear's timeline sync margin.
-const SYNC_JITTER_MARGIN: f32 = 0.5;
-/// Extra delay (in ticks) of the interpolation timeline, on top of the sync
-/// margin and the snapshots' travel time. A snapshot is up to a tick old when
-/// the next one lands, so this and `SYNC_JITTER_MARGIN` add up to one tick.
+/// Multiplier on measured jitter added to Lightyear's input timeline sync margin
+/// (3σ for strict TIME-3 compliance).
+const INPUT_JITTER_MULTIPLE: u16 = 3;
+/// Base fixed margin (in ticks) added to the input timeline sync margin at ≥120 fps.
+const INPUT_JITTER_MARGIN: f32 = 0.1;
+/// Deadband (in ticks) before Lightyear slews the input timeline.
+const INPUT_ERROR_MARGIN: f32 = 0.35;
+/// Multiplier on measured jitter added to Lightyear's interpolation timeline sync
+/// margin (2σ: an occasional interp clamp costs no rollback).
+const INTERP_JITTER_MULTIPLE: u16 = 2;
+/// Fixed margin (in ticks) added to the interpolation timeline sync margin.
+const INTERP_JITTER_MARGIN: f32 = 0.1;
+/// Deadband (in ticks) before Lightyear slews the interpolation timeline.
+const INTERP_ERROR_MARGIN: f32 = 0.35;
+/// Extra delay (in ticks) of the interpolation timeline on top of `RTT / 2` and
+/// the sync jitter margin; together with `INTERP_JITTER_MARGIN` this keeps
+/// ~1.1 ticks of static buffer so the next snapshot arrives before clamping.
 const INTERPOLATION_MARGIN: f32 = 1.0;
 /// Input delay (in ticks) applied whatever the ping.
 const MINIMUM_INPUT_DELAY_TICKS: u16 = 0;
 /// Ping (in ticks) covered by input delay before any is covered by prediction.
-const MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION: u16 = 3;
+const MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION: u16 = 0;
 /// Ping (in ticks) covered by prediction after that; the rest becomes more
-/// input delay. 0 is lockstep: no prediction, all of the ping is input delay.
-const MAXIMUM_PREDICTED_TICKS: u16 = 2;
+/// input delay. Covers ~150 ms RTT even during initial inflated join RTTVAR.
+/// 0 is lockstep: no prediction, all of the ping is input delay.
+const MAXIMUM_PREDICTED_TICKS: u16 = 32;
+/// Cap on extra input jitter margin (ticks) added for frame rates slower than
+/// the tick rate.
+const MAX_FRAME_SLACK_TICKS: f32 = 2.0;
+/// Quantization step (ticks) for frame-batching slack so `InputTimelineConfig`
+/// is not re-inserted on minor frame-time noise.
+const FRAME_SLACK_STEP: f32 = 0.25;
+/// Hysteresis (ticks) required before changing quantized frame-batching slack
+/// (`STEP / 2 < HYSTERESIS < STEP`).
+const FRAME_SLACK_HYSTERESIS: f32 = 0.15;
+/// Per-frame EWMA weight for smoothing frame time when computing input slack.
+const FRAME_SLACK_ALPHA: f64 = 0.06;
 /// Deepest rollback the client runs (~833 ms at 120 Hz; Lightyear's own
 /// default of 20 aborts the corrections of late turns on a high-RTT link).
-const MAX_ROLLBACK_TICKS: u16 = 100;
+/// Also the most any of the input delay figures can be.
+pub const MAX_ROLLBACK_TICKS: u16 = 100;
 
 /// The client's session timings, as a resource so the workbench can edit them.
 /// Read where each is used, so a change applies at its next use.
@@ -76,9 +99,17 @@ pub struct SessionParams {
     #[reflect(@0.1..=10.0)]
     pub autoconnect_retry_secs: f64,
     #[reflect(@0.0..=10.0)]
-    pub sync_jitter_multiple: u16,
+    pub input_jitter_multiple: u16,
     #[reflect(@0.0..=5.0)]
-    pub sync_jitter_margin: f32,
+    pub input_jitter_margin: f32,
+    #[reflect(@0.05..=5.0)]
+    pub input_error_margin: f32,
+    #[reflect(@0.0..=10.0)]
+    pub interp_jitter_multiple: u16,
+    #[reflect(@0.0..=5.0)]
+    pub interp_jitter_margin: f32,
+    #[reflect(@0.05..=5.0)]
+    pub interp_error_margin: f32,
     #[reflect(@0.0..=5.0)]
     pub interpolation_margin: f32,
     #[reflect(@0.0..=20.0)]
@@ -95,8 +126,12 @@ impl Default for SessionParams {
             connect_timeout_secs: CONNECT_TIMEOUT_SECS,
             quit_grace_secs: QUIT_GRACE_SECS,
             autoconnect_retry_secs: AUTOCONNECT_RETRY_SECS,
-            sync_jitter_multiple: SYNC_JITTER_MULTIPLE,
-            sync_jitter_margin: SYNC_JITTER_MARGIN,
+            input_jitter_multiple: INPUT_JITTER_MULTIPLE,
+            input_jitter_margin: INPUT_JITTER_MARGIN,
+            input_error_margin: INPUT_ERROR_MARGIN,
+            interp_jitter_multiple: INTERP_JITTER_MULTIPLE,
+            interp_jitter_margin: INTERP_JITTER_MARGIN,
+            interp_error_margin: INTERP_ERROR_MARGIN,
             interpolation_margin: INTERPOLATION_MARGIN,
             minimum_input_delay_ticks: MINIMUM_INPUT_DELAY_TICKS,
             maximum_input_delay_before_prediction: MAXIMUM_INPUT_DELAY_BEFORE_PREDICTION,
@@ -106,14 +141,26 @@ impl Default for SessionParams {
 }
 
 impl SessionParams {
-    fn sync(&self) -> SyncConfig {
-        sync_config(self.sync_jitter_multiple, self.sync_jitter_margin)
+    fn input_sync(&self, extra_jitter_margin: f32) -> SyncConfig {
+        sync_config(
+            self.input_jitter_multiple,
+            self.input_jitter_margin + extra_jitter_margin,
+            self.input_error_margin,
+        )
+    }
+
+    fn interp_sync(&self) -> SyncConfig {
+        sync_config(
+            self.interp_jitter_multiple,
+            self.interp_jitter_margin,
+            self.interp_error_margin,
+        )
     }
 
     /// The local clock's config. The workbench does not check typed values:
     /// Lightyear panics on a minimum above the maximum and adds the two
     /// others as `u16`, so both are bounded here.
-    fn input_timeline(&self) -> InputTimelineConfig {
+    fn input_timeline(&self, extra_jitter_margin: f32) -> InputTimelineConfig {
         let bounded = |ticks: u16| ticks.min(MAX_ROLLBACK_TICKS);
         let minimum = bounded(self.minimum_input_delay_ticks);
         InputTimelineConfig::default()
@@ -125,15 +172,56 @@ impl SessionParams {
                 .max(minimum),
                 maximum_predicted_ticks: bounded(self.maximum_predicted_ticks),
             })
-            .with_sync_config(self.sync())
+            .with_sync_config(self.input_sync(extra_jitter_margin))
     }
 }
 
-fn sync_config(jitter_multiple: u16, jitter_margin: f32) -> SyncConfig {
+fn sync_config(jitter_multiple: u16, jitter_margin: f32, error_margin: f32) -> SyncConfig {
+    let non_neg = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
     SyncConfig {
         jitter_multiple: jitter_multiple.min(u16::from(u8::MAX)) as u8,
-        jitter_margin,
+        jitter_margin: non_neg(jitter_margin),
+        error_margin: non_neg(error_margin),
         ..SyncConfig::default()
+    }
+}
+
+/// Smoothed, quantized extra input jitter margin (in ticks) compensating for
+/// frame rates slower than the simulation tick rate (e.g. 60 fps at 120 Hz
+/// batches two ticks into one send, adding ~1 tick of send delay).
+#[derive(Debug, Default)]
+struct FrameSlack {
+    smoothed_secs: Option<f64>,
+    applied: f32,
+}
+
+impl FrameSlack {
+    /// Feed one frame-time sample (seconds) at `tick_secs`, returning `true`
+    /// only when the quantized slack changed.
+    fn observe(&mut self, sample_secs: f64, tick_secs: f64) -> bool {
+        if !sample_secs.is_finite() || sample_secs <= 0.0 || tick_secs <= 0.0 {
+            return false;
+        }
+        // Any frame longer than `(1 + MAX_FRAME_SLACK_TICKS) * tick_secs` already
+        // saturates the cap; clamping before smoothing prevents a single hitch
+        // from pulling a fast client into a higher slack bucket.
+        let clamped = sample_secs.min(tick_secs * (1.0 + f64::from(MAX_FRAME_SLACK_TICKS)));
+        let smoothed = match self.smoothed_secs {
+            Some(prev) => prev + FRAME_SLACK_ALPHA * (clamped - prev),
+            None => clamped,
+        };
+        self.smoothed_secs = Some(smoothed);
+        let raw = (((smoothed - tick_secs).max(0.0) / tick_secs) as f32).min(MAX_FRAME_SLACK_TICKS);
+        if (raw - self.applied).abs() < FRAME_SLACK_HYSTERESIS {
+            return false;
+        }
+        let next =
+            ((raw / FRAME_SLACK_STEP).round() * FRAME_SLACK_STEP).clamp(0.0, MAX_FRAME_SLACK_TICKS);
+        if (next - self.applied).abs() <= f32::EPSILON {
+            return false;
+        }
+        self.applied = next;
+        true
     }
 }
 
@@ -545,9 +633,9 @@ impl Session {
             },
             ..PredictionManager::default()
         });
-        commands.insert_resource(params.input_timeline());
+        commands.insert_resource(params.input_timeline(0.0));
         commands.insert_resource(InterpolationConfig {
-            sync: params.sync(),
+            sync: params.interp_sync(),
             ..InterpolationConfig::default()
         });
         let client = commands.spawn((RawClient, ReplicationReceiver, io)).id();
@@ -989,26 +1077,48 @@ pub fn add_lifecycle_systems(app: &mut App) {
 }
 
 /// Keep the live timeline sync margins and input delay in step with
-/// [`SessionParams`] so edits in the workbench apply to the active connection
-/// as well as new ones.
+/// [`SessionParams`] (and slow-frame input batching slack) so edits in the
+/// workbench and frame-rate changes apply to the active connection as well as
+/// new ones.
 fn apply_sync_params(
     params: Res<SessionParams>,
     clients: Query<Ref<Client>, With<Client>>,
+    frame_stats: Option<Res<crate::stats::FrameStats>>,
+    time: Option<Res<Time<Real>>>,
+    rate: Option<Res<shared::TickRate>>,
     input: Option<Res<InputTimelineConfig>>,
     interp: Option<ResMut<InterpolationConfig>>,
+    mut slack: Local<FrameSlack>,
     mut commands: Commands,
 ) {
-    let should_apply = params.is_changed() || clients.iter().any(|client| client.is_added());
-    if !should_apply {
-        return;
-    }
-    if input.is_some() {
+    let tick_secs = rate
+        .as_deref()
+        .copied()
+        .unwrap_or_default()
+        .duration()
+        .as_secs_f64();
+    let sample_secs = frame_stats
+        .as_deref()
+        .filter(|stats| stats.frame_ms > 0.0)
+        .map(|stats| stats.frame_ms / 1000.0)
+        .or_else(|| {
+            time.as_deref()
+                .map(Time::delta_secs_f64)
+                .filter(|&dt| dt > 0.0)
+        });
+    let slack_changed = sample_secs.is_some_and(|secs| slack.observe(secs, tick_secs));
+    let client_added = clients.iter().any(|client| client.is_added());
+    let params_changed = params.is_changed();
+    let has_client = !clients.is_empty();
+    if input.is_some() && (params_changed || client_added || (slack_changed && has_client)) {
         // Inserted, not written in place: Lightyear recomputes the input
         // delay when the resource is inserted.
-        commands.insert_resource(params.input_timeline());
+        commands.insert_resource(params.input_timeline(slack.applied));
     }
-    if let Some(mut interp) = interp {
-        interp.sync = params.sync();
+    if (params_changed || client_added)
+        && let Some(mut interp) = interp
+    {
+        interp.sync = params.interp_sync();
     }
 }
 
@@ -2090,6 +2200,102 @@ mod tests {
         assert!(
             session.pending_events.is_empty(),
             "transparent tick-rate rejoin must not emit ConnectEnded"
+        );
+    }
+
+    #[test]
+    fn frame_slack_adds_batching_margin_at_60fps_without_chatter() {
+        let tick = 1.0 / 120.0;
+        let mut slack = FrameSlack::default();
+        // Fast clients (>=120 fps) get zero extra slack, even after a single hitch.
+        assert!(!slack.observe(1.0 / 144.0, tick));
+        assert_eq!(slack.applied, 0.0);
+        assert!(!slack.observe(0.5, tick));
+        assert_eq!(slack.applied, 0.0);
+
+        // 60 fps at 120 Hz gets ~1.0 tick slack and stays quiet under ±1 ms jitter.
+        let mut slow = FrameSlack::default();
+        assert!(slow.observe(1.0 / 60.0, tick));
+        assert_eq!(slow.applied, 1.0);
+        for ms in [15.8, 17.4, 16.2, 17.1, 16.67] {
+            assert!(!slow.observe(ms / 1000.0, tick), "no re-insert at {ms} ms");
+        }
+        assert_eq!(slow.applied, 1.0);
+
+        // Very slow frame rates cap at MAX_FRAME_SLACK_TICKS.
+        let mut cap = FrameSlack::default();
+        assert!(cap.observe(1.0 / 20.0, tick));
+        assert_eq!(cap.applied, MAX_FRAME_SLACK_TICKS);
+
+        // Switching to a 60 Hz server drops 60 fps slack back to 0.
+        assert!(slow.observe(1.0 / 60.0, 1.0 / 60.0));
+        assert_eq!(slow.applied, 0.0);
+    }
+
+    #[test]
+    fn apply_sync_params_re_inserts_input_config_only_on_quantized_change() {
+        #[derive(Resource, Default)]
+        struct InsertCount(u32);
+
+        let mut world = World::new();
+        world.init_resource::<SessionParams>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<shared::TickRate>();
+        world.init_resource::<InputTimelineConfig>();
+        world.init_resource::<InterpolationConfig>();
+        world.init_resource::<InsertCount>();
+        world.add_observer(
+            |_: On<Insert<InputTimelineConfig>>, mut count: ResMut<InsertCount>| {
+                count.0 += 1;
+            },
+        );
+        world.spawn(Client);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(apply_sync_params);
+
+        // First frame (zero real delta): applies defaults once on client add.
+        schedule.run(&mut world);
+        assert_eq!(world.resource::<InsertCount>().0, 1);
+        assert_eq!(
+            world.resource::<InterpolationConfig>().sync.jitter_multiple,
+            INTERP_JITTER_MULTIPLE as u8
+        );
+        assert_eq!(
+            world.resource::<InterpolationConfig>().sync.error_margin,
+            INTERP_ERROR_MARGIN
+        );
+
+        // Steady 144 fps frames: no re-insert.
+        for _ in 0..5 {
+            world
+                .resource_mut::<Time<Real>>()
+                .advance_by(Duration::from_secs_f64(1.0 / 144.0));
+            schedule.run(&mut world);
+        }
+        assert_eq!(world.resource::<InsertCount>().0, 1);
+
+        // Switching to 60 fps (via FrameStats, as in the full client) re-inserts
+        // only when crossing quantized steps, never on steady frames.
+        world.insert_resource(crate::stats::FrameStats {
+            frame_ms: 1000.0 / 60.0,
+            ..Default::default()
+        });
+        for _ in 0..60 {
+            schedule.run(&mut world);
+        }
+        let after_converge = world.resource::<InsertCount>().0;
+        assert!(
+            after_converge > 1 && after_converge <= 6,
+            "{after_converge}"
+        );
+        for _ in 0..20 {
+            schedule.run(&mut world);
+        }
+        assert_eq!(
+            world.resource::<InsertCount>().0,
+            after_converge,
+            "steady 60 fps must not re-insert InputTimelineConfig"
         );
     }
 }

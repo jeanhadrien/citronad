@@ -7,11 +7,15 @@ Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative)
 - Never depends on `lab/` or `client/`.
 - Game rules do not live here. Logic another runner would need goes to
   `shared/`, `bots/` or `game/`, and the server calls it.
+- A mode (`mode = ...`) is untrusted code, sandboxed by `script/`, loaded at
+  start; a failure to load refuses to start. It may play no match: anything
+  here that needs `MatchState` must tolerate its absence.
 - The only place with server secrets, admission and ranked reporting.
 - `add_game` is the one way to build a server, for `main.rs` and `embedded`.
 - `embedded` is the server a desktop client hosts on its own thread: keep it
   free of process-wide parts (`exit`, signals, env vars, logger, `metrics`
-  recorder, telemetry export). Only `main.rs` installs those.
+  recorder, telemetry export). Only `main.rs` installs those; `standalone`
+  (default, disabled by `client-host`) gates `webtransport`, `telemetry` and `ctrlc`.
 - `rand` is allowed outside the predicted state, and only through `game::Draws`
   for the draws a seeded match replays. `LifeGeneration` stays `rand`.
 
@@ -49,8 +53,8 @@ Root rules: `../../AGENTS.md`. Netcode spec: `docs/specs/netcode.md` (normative)
   both sinks read it.
 - Install the log subscriber before reading config.
 - Game settings come from the config file (`SERVER_CONFIG`, else the embedded
-  `config/official.toml`), deployment settings and secrets from env vars. Every
-  key is required unless documented optional (header of `config.rs`). An
+  `config/official.toml`), deployment settings and secrets from env vars. The
+  game's keys only override the mode (header of `config.rs`). An
   invalid value stops the server (`main` exits with code 2; the lib only
   returns `Err`); it never runs other rules.
 - Live tuning applies only in a `Break` with every rider retired, followed by

@@ -112,6 +112,38 @@ pub struct AssetRange {
     pub total: u64,
 }
 
+/// Path to the `assets/` folder on desktop: `AssetPlugin`'s default (`"assets"`),
+/// except inside a macOS `.app` bundle (`*.app/Contents/MacOS/<bin>`) where
+/// Apple's layout keeps data in `../Resources/assets`.
+#[cfg(not(target_family = "wasm"))]
+pub fn asset_file_path() -> String {
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("BEVY_ASSET_ROOT").is_none()
+        && std::env::var_os("CARGO_MANIFEST_DIR").is_none()
+        && let Ok(exe) = std::env::current_exe()
+        && let Some(resources) = bundle_assets_dir(&exe)
+        && resources.is_dir()
+    {
+        return resources.to_string_lossy().into_owned();
+    }
+    bevy::asset::AssetPlugin::default().file_path
+}
+
+/// If `exe` sits in `.../Contents/MacOS/<bin>`, return `.../Contents/Resources/assets`.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn bundle_assets_dir(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent()?;
+    if macos.file_name()? != "MacOS" {
+        return None;
+    }
+    let contents = macos.parent()?;
+    if contents.file_name()? != "Contents" {
+        return None;
+    }
+    Some(contents.join("Resources").join("assets"))
+}
+
 /// Read at most `len` bytes of a shipped asset (`path` under `assets/`) from
 /// `start`, without loading the rest of the file: a file read on the IO pool
 /// natively, an HTTP Range request in the browser. `done` gets the bytes (fewer
@@ -127,7 +159,7 @@ pub fn read_asset_range(
     {
         use bevy::asset::io::file::FileAssetReader;
         use std::io::{Read, Seek, SeekFrom};
-        let file = FileAssetReader::new(bevy::asset::AssetPlugin::default().file_path)
+        let file = FileAssetReader::new(asset_file_path())
             .root_path()
             .join(path);
         let read = move || -> std::io::Result<AssetRange> {
@@ -188,7 +220,29 @@ pub fn read_asset_range(
 
 #[cfg(test)]
 mod tests {
-    use super::is_local_dev_host;
+    use std::path::{Path, PathBuf};
+
+    use super::{bundle_assets_dir, is_local_dev_host};
+
+    #[test]
+    fn resolves_macos_app_bundle_resources_assets() {
+        assert_eq!(
+            bundle_assets_dir(Path::new(
+                "/Applications/Citronad.app/Contents/MacOS/citronad-client"
+            )),
+            Some(PathBuf::from(
+                "/Applications/Citronad.app/Contents/Resources/assets"
+            ))
+        );
+        assert_eq!(
+            bundle_assets_dir(Path::new("/usr/local/bin/citronad-client")),
+            None
+        );
+        assert_eq!(
+            bundle_assets_dir(Path::new("/tmp/MacOS/citronad-client")),
+            None
+        );
+    }
 
     #[test]
     fn only_local_hosts_may_override_settings() {

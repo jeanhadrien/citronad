@@ -39,6 +39,9 @@ what goes on the wire. Root rules: `../../AGENTS.md`. Normative specs:
 - **Few components per entity:** each replicated component costs replication
   work. A new field joins the group with the same cadence and prediction need
   before it becomes a component of its own.
+- **Script-written data is capped:** whatever a mode script can put on the wire
+  (`hud.rs`, announcements, round reasons) gets a length limit where `game`
+  applies it.
 - **Change detection is bandwidth:** replicon sends every component change
   detection flags, so sim systems write replicated state with `set_if_neq`,
   never an unconditional write through `Mut`.

@@ -1,24 +1,15 @@
-# Local play (`just play`): five last-standing rounds with the
-# built-in bots. Copy this file to try other settings; keys: see `src/config.rs`.
+# Local play (`just play`): the shipped `practice` mode with a longer gap
+# between turns. Copy this file to try other settings; keys: see
+# `src/config.rs`.
+
+mode = "practice"
 
 [server]
 name = "Local"
 max_players = 10
 
-[match]
-rounds = 5
-intermission_secs = 3
-end_screen_secs = 8
-
 [round]
-secs = 90
-respawn = "next_round"
-last_standing = true
-end_without_humans_secs = 2
 turn_interval_secs = 0.05
-
-[bots]
-roster = "builtin"
 
 [fog]
 enabled = false

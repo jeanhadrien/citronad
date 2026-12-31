@@ -7,6 +7,7 @@ Day-to-day development on Windows. Which commands to start for which setup
 
 - Rust (MSVC host) from <https://rustup.rs>, and the Visual Studio C++ build
   tools.
+- For the browser build only: a WASI SDK (`web/README.md`).
 - PowerShell 7 (`pwsh`): the `just` recipes run in it.
 - `winget install Casey.Just`
 - `cargo install --locked cargo-nextest`
@@ -64,7 +65,6 @@ Any of the variables below can live in a `.env` at the repo root (copy
 | `CITRONAD_TICK_HZ` | Tick rate of server and client (`just play` passes 120 to both, over the config). A client at another rate switches to the server's and joins again. The lab runs at 120 only. |
 | `CITRONAD_AUTOCONNECT` | `host:port` to join at startup, retried until the server is up. Any menu action by hand turns it off. |
 | `CITRONAD_CONFIG_FILE` | Use this settings file instead of the platform one. |
-| `CITRONAD_TUTORIAL` | Play this tutorial step file (desktop). |
 | `CITRONAD_BOT_DEBUG` | `1`, on server and client: bot overlay (goal, phase, target). |
 | `MANAGER_URL` | Lobby for the server browser. |
 
@@ -160,6 +160,36 @@ clickhouse-client -q ...`), tables `signoz_metrics.time_series_v4` and
 
 ## Debugging netcode with a replay
 
+### Headless cutoff
+
+```powershell
+just net-scenario cutoff
+just net-scenario cutoff --turn-ticks 245..247 --rtt-ms 80
+just net-scenario cutoff --turn-ticks 246 --rtt-ms 80 --jitter-ms 4 --loss 0.02
+```
+
+`nettest` runs the server and two headless clients over real loopback UDP.
+Run it alone, not alongside `just test-net`. The first round measures when
+A draws level with B by grinding B's trail. Each following round presses A's left
+key once, one tick later per round. The range is inclusive; offsets are from
+the round's unfreeze tick. Compare the requested press, the tick A predicted,
+the server's actual turn or rejection, and who hit whose trail. Jitter and
+loss apply in each direction; runs take real time and can differ.
+
+On desktop, **History → Open file...** and select `server.ctrp` in the printed
+`target\net-scenarios\citronad-cutoff-…` folder. Keep `A.ctrp` and `B.ctrp`
+beside it. The files open in place, not as saved History entries. To play a
+single client recording on its own timeline, open that file directly.
+
+Pause with `Space`, step with the left/right arrows, and click **Server**,
+**A** or **B** to switch recorded worlds at the same server playhead. Each
+client viewpoint follows its own rider. Alignment uses that client's estimate
+of server time. Between successive samples the last recorded view stays on
+screen; outside coverage the viewpoint is unavailable. Select A or B before
+opening `F4` to compare that client with truth.
+
+### Online match
+
 Every online match leaves a client track. A server with replays on (`[replay]
 enabled`, the default) uploads its truth track to its manager at the end of the
 match. Spec: `docs/specs/replay.md`.
@@ -175,8 +205,10 @@ match. Spec: `docs/specs/replay.md`.
    ```
 
 3. Play a match and let the server finish it.
-4. Menu, REPLAYS, `SERVER` on its row to download the truth track, open it,
+4. Menu, HISTORY, `FULL REPLAY` on its row to download the truth track, open it,
    then `F4`.
+
+### Comparison drawer
 
 In the drawer, `V` switches "same moment" / "same tick", and `N` / `B` jump to
 the next / previous problem.

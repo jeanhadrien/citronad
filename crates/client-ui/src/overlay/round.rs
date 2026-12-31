@@ -7,7 +7,7 @@ use bevy_flair::prelude::ClassList;
 use shared::{Announcement, MatchPhase, MatchStatus};
 
 use crate::shell::{OverlayLayer, ink};
-use client_core::play::{GameView, MenuState, TutorialView};
+use client_core::play::{GameView, MenuState};
 use client_core::theme::Rgb;
 
 /// How long an announcement stays up, in seconds.
@@ -138,7 +138,6 @@ fn draw_round(
     params: Res<PanelParams>,
     status: Option<Single<&MatchStatus>>,
     announcement: Option<Single<&Announcement>>,
-    tutorial: TutorialView,
     time: Res<Time<Real>>,
     layers: Query<Entity, With<OverlayLayer>>,
     existing: Query<Entity, With<RoundRoot>>,
@@ -150,7 +149,7 @@ fn draw_round(
     };
     let announcement = announcement.as_deref().copied();
     let up = toast.shows(announcement, time.elapsed_secs_f64(), params.announce_secs);
-    let visible = view.live() && !menu.open && !tutorial.active();
+    let visible = view.live() && !menu.open;
     let status = status.as_deref().copied();
 
     let next = RoundView {

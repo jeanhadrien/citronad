@@ -3,9 +3,10 @@
 # settings only: ports, advertised host, manager and secrets are env vars
 # (docs/guides/building.md). Keys: see `src/config.rs`.
 #
-# Five last-standing rounds of at most 90 seconds: a crashed rider waits for
-# the next round; the scores reset with each new match. 60 ticks per second
+# The shipped `rounds` mode, without its wind-down. 60 ticks per second
 # and only the bots that make three riders, to keep the server's load down.
+
+mode = "rounds"
 
 [server]
 name = "Citronad EU"
@@ -15,20 +16,8 @@ min_riders = 3
 [session]
 tick_hz = 60
 
-[match]
-rounds = 5
-intermission_secs = 3
-end_screen_secs = 8
-
 [round]
-secs = 90
-respawn = "next_round"
-last_standing = true
-end_without_humans_secs = 2
-turn_interval_secs = 0.03
-
-[bots]
-roster = "builtin"
+wind_down_secs = 0
 
 [fog]
 enabled = false

@@ -1,6 +1,6 @@
 //! Persisted client preferences (name, key bindings, rider look, theme,
 //! interface size, mouse aim, display, performance overlay level, telemetry toggle,
-//! manager URL, ranked accounts).
+//! input delay, manager URL, ranked accounts).
 //!
 //! A small JSON file in the platform config dir (override with
 //! `CITRONAD_CONFIG_FILE`). Reading or writing it can fail for ordinary reasons
@@ -16,6 +16,7 @@ use shared::PlayerColor;
 use shared::protocol::clean_name;
 
 use crate::account::{Accounts, SavedAccount};
+use crate::connection::{MAX_ROLLBACK_TICKS, SessionParams};
 use crate::look::{Look, random_look};
 use crate::settings::{
     AimSettings, AudioSettings, Binding, CameraSettings, DisplaySettings, KeyAction, KeyBindings,
@@ -67,6 +68,31 @@ pub fn replay_dir() -> Option<PathBuf> {
     }
 }
 
+/// The [`SessionParams`] tick counts that Settings edits.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InputDelay {
+    pub minimum_input_delay_ticks: u16,
+    pub maximum_input_delay_before_prediction: u16,
+    pub maximum_predicted_ticks: u16,
+}
+
+impl From<&SessionParams> for InputDelay {
+    fn from(params: &SessionParams) -> Self {
+        Self {
+            minimum_input_delay_ticks: params.minimum_input_delay_ticks,
+            maximum_input_delay_before_prediction: params.maximum_input_delay_before_prediction,
+            maximum_predicted_ticks: params.maximum_predicted_ticks,
+        }
+    }
+}
+
+impl Default for InputDelay {
+    fn default() -> Self {
+        Self::from(&SessionParams::default())
+    }
+}
+
 /// On-disk shape. Every field is optional so older or hand-trimmed files
 /// still load; unknown fields are ignored.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -110,6 +136,10 @@ pub struct SavedConfig {
     /// Volumes and mute; `None` (or an unreadable block) means the defaults.
     #[serde(deserialize_with = "lenient")]
     pub audio: Option<AudioSettings>,
+    /// Input delay and prediction; `None` means the defaults, so that a
+    /// retuned default reaches whoever never changed them.
+    #[serde(deserialize_with = "lenient")]
+    pub input_delay: Option<InputDelay>,
     /// Anonymous ranked accounts, by manager base URL.
     pub accounts: BTreeMap<String, SavedAccount>,
 }
@@ -164,6 +194,19 @@ impl SavedConfig {
     /// The volumes to start with (the file is a trust boundary).
     pub fn audio(&self) -> AudioSettings {
         self.audio.unwrap_or_default().clamped()
+    }
+
+    /// The session timings to start with (the file is a trust boundary).
+    pub fn session(&self) -> SessionParams {
+        let delay = self.input_delay.unwrap_or_default();
+        SessionParams {
+            minimum_input_delay_ticks: delay.minimum_input_delay_ticks.min(MAX_ROLLBACK_TICKS),
+            maximum_input_delay_before_prediction: delay
+                .maximum_input_delay_before_prediction
+                .min(MAX_ROLLBACK_TICKS),
+            maximum_predicted_ticks: delay.maximum_predicted_ticks.min(MAX_ROLLBACK_TICKS),
+            ..default()
+        }
     }
 
     /// The theme to start with.
@@ -341,7 +384,8 @@ pub fn persist_preferences(
     interface: Res<InterfaceScale>,
     overlay: Res<OverlayLevel>,
     telemetry: Res<TelemetryChoice>,
-    audio: Res<AudioSettings>,
+    // Paired to stay within Bevy's system parameter limit.
+    (audio, session): (Res<AudioSettings>, Res<SessionParams>),
     look: Res<Look>,
     accounts: Res<Accounts>,
     time: Res<Time<Real>>,
@@ -362,6 +406,7 @@ pub fn persist_preferences(
         || overlay.is_changed()
         || telemetry.is_changed()
         || audio.is_changed()
+        || session.is_changed()
         || look.is_changed()
         || accounts.is_changed()
     {
@@ -392,6 +437,7 @@ pub fn persist_preferences(
         overlay: Some(*overlay),
         telemetry: Some(telemetry.0),
         audio: Some(*audio),
+        input_delay: Some(InputDelay::from(&*session)).filter(|d| *d != InputDelay::default()),
         rider_color: Some(look.color),
         accounts: accounts.0.clone(),
     };
@@ -443,6 +489,11 @@ mod tests {
                 muted: true,
                 ..default()
             }),
+            input_delay: Some(InputDelay {
+                minimum_input_delay_ticks: 2,
+                maximum_input_delay_before_prediction: 4,
+                maximum_predicted_ticks: 20,
+            }),
             rider_color: Some(0x12_34AB),
             accounts: BTreeMap::from([(
                 "http://lobby.example:3001".into(),
@@ -463,6 +514,10 @@ mod tests {
         assert_eq!(loaded.interface_scale(), InterfaceScale(12));
         assert_eq!(loaded.telemetry(), TelemetryChoice(true));
         assert_eq!(loaded.audio(), config.audio.unwrap());
+        assert_eq!(
+            InputDelay::from(&loaded.session()),
+            config.input_delay.unwrap()
+        );
         assert_eq!(SavedConfig::default().telemetry(), TelemetryChoice(false));
         let (look, rolled) = loaded.look();
         assert!(!rolled, "a complete saved look is never re-rolled");
@@ -656,6 +711,40 @@ mod tests {
     }
 
     #[test]
+    fn input_delay_is_bounded_and_saved_only_off_the_defaults() {
+        let wild: SavedConfig =
+            serde_json::from_str(r#"{ "input_delay": { "maximum_predicted_ticks": 60000 } }"#)
+                .unwrap();
+        assert_eq!(
+            wild.session(),
+            SessionParams {
+                maximum_predicted_ticks: MAX_ROLLBACK_TICKS,
+                ..default()
+            }
+        );
+
+        let path = temp_file("input-delay");
+        let mut world = persist_world(path.clone());
+        let mut schedule = Schedule::default();
+        schedule.add_systems(persist_preferences);
+        frame(&mut world, &mut schedule, 1);
+        world
+            .resource_mut::<SessionParams>()
+            .minimum_input_delay_ticks += 1;
+        frame(&mut world, &mut schedule, 100);
+        frame(&mut world, &mut schedule, 600);
+        assert_eq!(
+            load_from(&path).session(),
+            *world.resource::<SessionParams>()
+        );
+        *world.resource_mut::<SessionParams>() = SessionParams::default();
+        frame(&mut world, &mut schedule, 100);
+        frame(&mut world, &mut schedule, 600);
+        assert_eq!(load_from(&path).input_delay, None);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
     fn saving_replaces_the_file_atomically_and_leaves_no_temp_file() {
         let path = temp_file("atomic");
         let first = SavedConfig {
@@ -691,6 +780,7 @@ mod tests {
         world.init_resource::<OverlayLevel>();
         world.init_resource::<TelemetryChoice>();
         world.init_resource::<AudioSettings>();
+        world.init_resource::<SessionParams>();
         world.init_resource::<Look>();
         world.init_resource::<Accounts>();
         world.insert_resource(Preferences {

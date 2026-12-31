@@ -5,16 +5,66 @@ name: deploy
 # (same reason as the JS repo's deploy-release.yml).
 on:
   workflow_call:
-  # Manual rebuild / attach to an existing Release (e.g. v0.2.0, whose
-  # automatic run used the old placeholder workflow).
+  # Manual build on any branch: defaults to uploading workflow artifacts only
+  # (`publish: false`), so Linux/macOS/Windows binaries can be tested before
+  # cutting a Release or touching Pages/GCE.
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to GitHub Release, GitHub Pages, and GCE (false = workflow artifacts only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    name: Resolve build ref and version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.resolve.outputs.publish }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve ref, tag, and version
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_call" ] || [ "${{ inputs.publish }}" = "true" ]; then
+            publish="true"
+            git fetch --tags --force
+            tag="$(git tag --list 'client-v*' --sort=-v:refname | head -n1)"
+            if [ -z "$tag" ]; then echo "No client-v* tag found" >&2; exit 1; fi
+            ref="$tag"
+            version="${tag#client-v}"
+            sha="$(git rev-parse --short "$tag")"
+          else
+            publish="false"
+            ref="${{ github.sha }}"
+            sha="$(git rev-parse --short "$ref")"
+            tag="dev-$sha"
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/client/Cargo.toml | head -n1)"
+          fi
+          {
+            echo "publish=$publish"
+            echo "ref=$ref"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
   client-windows:
-    name: Build Windows client and attach to Release
+    name: Build Windows client
+    needs: prepare
     runs-on: windows-latest
     env:
       CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
@@ -22,18 +72,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.ref }}
           lfs: true
-
-      - name: Resolve client release tag
-        id: tag
-        shell: pwsh
-        run: |
-          git fetch --tags --force
-          $tag = (git tag --list 'client-v*' --sort=-v:refname | Select-Object -First 1)
-          if (-not $tag) { throw "No client-v* tag found" }
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          git checkout $tag
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -45,24 +85,164 @@ jobs:
         run: cargo build --profile dist -p citronad-client --locked
 
       - name: Package client
-        id: zip
+        id: pkg
         shell: pwsh
         env:
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           $zip = "citronad-$env:TAG-windows-x86_64.zip"
           # `assets/` next to the exe is where Bevy looks for the sounds.
           Compress-Archive -Path target/dist/citronad-client.exe, crates/client/assets -DestinationPath $zip
-          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "file=$zip" >> $env:GITHUB_OUTPUT
 
       # `gh release upload` answers "release not found" on this release even
       # though `gh release view` finds it; the action uploads through the API
       # directly.
       - name: Upload to Release
+        if: needs.prepare.outputs.publish == 'true'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          files: ${{ steps.zip.outputs.zip }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          files: ${{ steps.pkg.outputs.file }}
+
+      - name: Upload workflow artifact
+        if: needs.prepare.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: citronad-windows-x86_64
+          path: ${{ steps.pkg.outputs.file }}
+          retention-days: 14
+
+  client-linux:
+    name: Build Linux client (x86_64)
+    needs: prepare
+    # Ubuntu 22.04 keeps glibc at 2.35 so the binary runs across current distros
+    # (ubuntu-latest is 26.04 and would require a much newer glibc).
+    runs-on: ubuntu-22.04
+    env:
+      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          lfs: true
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libwayland-dev libxkbcommon-dev g++ lld
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release client
+        env:
+          RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
+        run: cargo build --profile dist -p citronad-client --locked
+
+      - name: Package client
+        id: pkg
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          archive="citronad-$TAG-linux-x86_64.tar.gz"
+          stage="$RUNNER_TEMP/stage/citronad"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp target/dist/citronad-client "$stage/citronad-client"
+          chmod +x "$stage/citronad-client"
+          cp -r crates/client/assets "$stage/assets"
+          tar -czf "$archive" -C "$RUNNER_TEMP/stage" citronad
+          echo "file=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to Release
+        if: needs.prepare.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          files: ${{ steps.pkg.outputs.file }}
+
+      - name: Upload workflow artifact
+        if: needs.prepare.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: citronad-linux-x86_64
+          path: ${{ steps.pkg.outputs.file }}
+          retention-days: 14
+
+  client-macos:
+    name: Build macOS client (Apple Silicon)
+    needs: prepare
+    runs-on: macos-15
+    env:
+      CITRONAD_MANAGER_URL: ${{ vars.MANAGER_URL != '' && vars.MANAGER_URL || 'https://server-manager.citron.ad' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          lfs: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release client
+        run: cargo build --profile dist -p citronad-client --locked
+
+      - name: Package unsigned .app bundle
+        id: pkg
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          app="$RUNNER_TEMP/Citronad.app"
+          rm -rf "$app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp target/dist/citronad-client "$app/Contents/MacOS/citronad-client"
+          chmod +x "$app/Contents/MacOS/citronad-client"
+          cp -r crates/client/assets "$app/Contents/Resources/assets"
+          sed "s/__VERSION__/$VERSION/g" assets/macos/Info.plist > "$app/Contents/Info.plist"
+
+          # Generate Citronad.icns from assets/logo.png using macOS built-ins.
+          iconset="$RUNNER_TEMP/Citronad.iconset"
+          rm -rf "$iconset"
+          mkdir -p "$iconset"
+          for sz in 16 32 128 256 512; do
+            sips -z "$sz" "$sz" assets/logo.png --out "$iconset/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z "$sz2" "$sz2" assets/logo.png --out "$iconset/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/Citronad.icns"
+
+          # Apple Silicon requires at least an ad-hoc signature to run.
+          codesign --force --deep --sign - "$app"
+
+          zip="citronad-$TAG-macos-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          echo "file=$zip" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to Release
+        if: needs.prepare.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          files: ${{ steps.pkg.outputs.file }}
+
+      - name: Upload workflow artifact
+        if: needs.prepare.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: citronad-macos-arm64
+          path: ${{ steps.pkg.outputs.file }}
+          retention-days: 14
 
   # The game server rides the same release as the client: a protocol change
   # (PROTOCOL_ID) must reach both together. Auth is keyless (Workload Identity);
@@ -71,6 +251,9 @@ jobs:
   # re-registers by itself).
   server:
     name: Build the game server image and roll it out to GCE
+    # A protocol bump must not reach the server if the web client cannot ship it.
+    needs: [prepare, client-web]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -89,16 +272,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-
-      - name: Resolve release tag
-        id: ref
-        run: |
-          git fetch --tags --force
-          tag="$(git tag --list 'client-v*' --sort=-v:refname | head -n1)"
-          if [ -z "$tag" ]; then echo "No client-v* tag found" >&2; exit 1; fi
-          git checkout "$tag"
-          echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
@@ -121,8 +295,8 @@ jobs:
           context: .
           file: Dockerfile.server
           push: true
-          tags: ${{ env.IMAGE_REPO }}:${{ steps.ref.outputs.sha }}
-          build-args: GIT_SHA=${{ steps.ref.outputs.sha }}
+          tags: ${{ env.IMAGE_REPO }}:${{ needs.prepare.outputs.sha }}
+          build-args: GIT_SHA=${{ needs.prepare.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -130,7 +304,7 @@ jobs:
       - name: Point the VM at the new image and restart it
         run: |
           gcloud compute instances add-metadata "$VM" --zone "$ZONE" --project "$PROJECT" \
-            --metadata "citronad-image=$IMAGE_REPO:${{ steps.ref.outputs.sha }}"
+            --metadata "citronad-image=$IMAGE_REPO:${{ needs.prepare.outputs.sha }}"
           gcloud compute instances stop "$VM" --zone "$ZONE" --project "$PROJECT"
           gcloud compute instances start "$VM" --zone "$ZONE" --project "$PROJECT"
 
@@ -155,6 +329,8 @@ jobs:
 
   client-web:
     name: Build web client
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     # Fat-LTO wasm build is slow (tens of minutes); cap it so a hung runner
     # does not burn GitHub's 6 h default.
@@ -182,15 +358,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.ref }}
           lfs: true
-
-      - name: Resolve client release tag
-        run: |
-          git fetch --tags --force
-          tag="$(git tag --list 'client-v*' --sort=-v:refname | head -n1)"
-          if [ -z "$tag" ]; then echo "No client-v* tag found" >&2; exit 1; fi
-          git checkout "$tag"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -212,9 +381,29 @@ jobs:
         with:
           tool: wasm-bindgen-cli@${{ steps.bindgen.outputs.version }}
 
+      # Luau is C++: web/build.sh compiles it with the WASI SDK. A tag from before
+      # Luau ignores it.
+      - name: Install WASI SDK
+        env:
+          WASI_SDK_VERSION: "34"
+        run: |
+          name="wasi-sdk-$WASI_SDK_VERSION.0-x86_64-linux"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_SDK_VERSION/$name.tar.gz"
+          echo "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $name.tar.gz" | sha256sum --check
+          tar -xzf "$name.tar.gz"
+          echo "WASI_SDK_PATH=$PWD/$name" >> "$GITHUB_ENV"
+
       - name: Build web client
         # Through bash: the checked-out tag may predate build.sh being executable.
         run: bash web/build.sh
+
+      # Loads web/dist in the runner's Chrome. A tag from before the test skips it.
+      - name: Smoke test the web client
+        run: |
+          [ -f web/smoke-test.mjs ] || exit 0
+          npm i --prefix web --no-save playwright-core@1
+          node web/smoke-test.mjs
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
@@ -225,7 +414,8 @@ jobs:
   # upload can race the artifact registration ("No artifacts named github-pages").
   client-web-deploy:
     name: Deploy web client to GitHub Pages (play.citron.ad)
-    needs: client-web
+    needs: [prepare, client-web]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

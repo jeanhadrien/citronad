@@ -8,12 +8,11 @@ use client_core::theme::Theme;
 use client_core::ui::InterfaceScale;
 use client_lobby::telemetry::PRIVACY_URL;
 use client_session::connection::{AutoConnect, IDLE_STATUS};
-use game::practice::PRESETS as MODES;
 use shared::protocol::sanitize_name;
 use tracing::warn;
 
-use super::host_configs::{HostConfigStore, PendingReplace};
-use super::host_import::HostImport;
+use super::file_picker::{FilePicker, Pick};
+use super::host_configs::{HostConfigStore, PendingReplace, presets};
 use super::replays;
 use super::settings;
 use super::state::{Ctx, HostMode, MenuUiState, Scroll, SettingsTab, UiAction, can_host};
@@ -36,7 +35,7 @@ pub(super) fn apply_action(
     ctx: &mut Ctx,
     menu: &mut MenuState,
     ui: &mut MenuUiState,
-    import: &mut HostImport,
+    picker: &mut FilePicker,
     commands: &mut Commands,
     sounds: &mut MessageWriter<UiSound>,
     auto: Option<&mut AutoConnect>,
@@ -132,11 +131,12 @@ pub(super) fn apply_action(
             if local_ok {
                 menu.block_this_frame = true;
                 let hz = ctx.rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
-                let room = MODES[ui.practice_mode % MODES.len()].text;
-                TutorialState::start_practice(commands, room, hz);
+                if let Some(preset) = presets().nth(ui.practice_mode % presets().count()) {
+                    TutorialState::start_practice(commands, preset.id, hz);
+                }
             }
         }
-        UiAction::SelectPracticeMode(idx) => ui.practice_mode = idx % MODES.len(),
+        UiAction::SelectPracticeMode(idx) => ui.practice_mode = idx % presets().count(),
         UiAction::RefreshRooms => ctx.browser.request_refresh(&ctx.config),
         UiAction::SelectRoom(id) => ui.selected_room = Some(id),
         UiAction::ConnectRoom(endpoint) => {
@@ -162,6 +162,12 @@ pub(super) fn apply_action(
             }
         }
         UiAction::RefreshBoard => ctx.standing.refresh(&ctx.config, &ctx.accounts),
+        #[cfg(not(target_family = "wasm"))]
+        UiAction::OpenReplayFile => {
+            if idle {
+                picker.request(Pick::Replay);
+            }
+        }
         UiAction::PlayReplay(index) => {
             if idle {
                 menu.block_this_frame = true;
@@ -198,7 +204,7 @@ pub(super) fn apply_action(
                 PendingReplace::Select(sel),
             );
         }
-        UiAction::LoadHostFile => import.request(),
+        UiAction::LoadHostFile => picker.request(Pick::Room),
         UiAction::HostStart => {
             let hz = ctx.rate.as_deref().map_or(shared::TICK_HZ, |r| r.hz());
             match ctx.host_store.room_for_start(hz) {

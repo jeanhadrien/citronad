@@ -34,6 +34,8 @@ pub fn add_bots(
     min_riders: Option<u32>,
     debug: BotDebugConfig,
 ) {
+    // The mode's systems added the drive already, with the default gate.
+    app.insert_resource(debug);
     match min_riders {
         None => game::bot::add_bots(app, roster, debug),
         Some(min_riders) => {

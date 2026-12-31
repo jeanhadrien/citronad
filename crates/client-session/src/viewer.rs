@@ -8,15 +8,16 @@
 //! `client_core::play::ReplayView`.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use bevy::math::DVec2;
 use bevy::prelude::*;
 use citronad_replay::{
-    Cursor, Event, Frame, Playback, PlayerKey, PlayerState, Replay, RiderState, Steer, kill_line,
-    shot_fired,
+    Compare, Cursor, Event, Frame, Kind, Playback, PlayerKey, PlayerState, Replay, RiderState,
+    Steer, kill_line, shot_fired,
 };
 use client_core::play::{
-    KillNotice, LocalKind, MenuState, PlayMode, Rendered, RenderedSoldier, ReplayGhosts,
+    KillNotice, LocalSession, MenuState, PlayMode, Rendered, RenderedSoldier, ReplayGhosts,
     ReplayView, ShotSeen, StopLocalGame,
 };
 use client_core::settings::PlayerName;
@@ -82,6 +83,7 @@ pub enum ViewerCommand {
     Event(i32),
     /// The next or previous rider to follow.
     Follow(i32),
+    Pov(Pov),
     /// Show or hide netcode debugging.
     Debug,
     /// Switch netcode debugging between "same moment" and "same tick".
@@ -90,29 +92,75 @@ pub enum ViewerCommand {
     Problem(i32),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pov {
+    #[default]
+    Server,
+    A,
+    B,
+}
+
+impl Pov {
+    pub const CLIENTS: [Self; 2] = [Self::A, Self::B];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Server => "Server",
+            Self::A => "A",
+            Self::B => "B",
+        }
+    }
+
+    fn slot(self) -> Option<usize> {
+        match self {
+            Self::Server => None,
+            Self::A => Some(0),
+            Self::B => Some(1),
+        }
+    }
+}
+
 /// The open replay. Present exactly while one is.
 #[derive(Resource)]
 pub struct Viewer {
-    playback: Playback,
+    replay: Replay,
+    clients: Option<[Option<(Replay, PlayerKey)>; 2]>,
+    pov: Pov,
+    truth_at: Cursor,
+    picture: Picture,
     position: u32,
     /// Share of the way to the next tick.
     fraction: f64,
     playing: bool,
     speed: usize,
-    follow: Option<PlayerKey>,
+    server_follow: Option<PlayerKey>,
+    jumped: bool,
+    /// Each death's color, by marker index.
+    deaths: Vec<(u32, u32)>,
+}
+
+struct Picture {
+    playback: Playback,
     /// On the tick after the shown one, to draw between the two.
     ahead: Cursor,
     /// Walks the ticks playback crosses.
     scan: Cursor,
-    /// The last tick whose events are past.
-    fired: u32,
     /// The followed rider's last left and right turn.
     turns: [Option<u32>; 2],
-    jumped: bool,
     /// The playhead the drawn poses were built for.
-    shown: Option<(u32, f64)>,
-    /// Each death's color, by marker index.
-    deaths: Vec<(u32, u32)>,
+    shown: Option<(u32, Option<u32>, f64)>,
+}
+
+impl Picture {
+    fn new(replay: Replay) -> Self {
+        Self {
+            playback: Playback::new(replay),
+            ahead: Cursor::default(),
+            scan: Cursor::default(),
+            turns: [None; 2],
+            shown: None,
+        }
+    }
 }
 
 impl Viewer {
@@ -137,24 +185,84 @@ impl Viewer {
             .collect();
         let follow = first_followed(replay.cursor().frame(), name);
         Self {
-            ahead: replay.cursor(),
-            scan: replay.cursor(),
-            playback: Playback::new(replay),
+            picture: Picture::new(replay.clone()),
+            replay,
+            clients: None,
+            pov: Pov::Server,
+            truth_at: Cursor::default(),
             position: 0,
             fraction: 0.0,
             playing: true,
             speed: NORMAL,
-            follow,
-            fired: 0,
-            turns: [None; 2],
+            server_follow: follow,
             jumped: true,
-            shown: None,
             deaths,
         }
     }
 
     pub fn replay(&self) -> &Replay {
-        self.playback.replay()
+        &self.replay
+    }
+
+    pub fn scenario(&self) -> bool {
+        self.clients.is_some()
+    }
+
+    pub fn pov(&self) -> Pov {
+        self.pov
+    }
+
+    pub fn has_pov(&self, pov: Pov) -> bool {
+        pov == Pov::Server || self.client(pov).is_some()
+    }
+
+    pub fn pov_available(&self) -> bool {
+        self.pov == Pov::Server || self.picture.shown.is_some()
+    }
+
+    /// The client's estimate of server time when it recorded the displayed picture.
+    pub fn pov_clock(&self) -> Option<u32> {
+        if self.pov == Pov::Server || !self.pov_available() {
+            return None;
+        }
+        self.picture
+            .playback
+            .cursor()
+            .net()
+            .iter()
+            .find_map(|entry| {
+                if let citronad_replay::NetEntry::Clock { server_tick, .. } = entry {
+                    Some(*server_tick)
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn client(&self, pov: Pov) -> Option<&(Replay, PlayerKey)> {
+        self.clients.as_ref()?[pov.slot()?].as_ref()
+    }
+
+    fn follow_key(&self) -> Option<PlayerKey> {
+        if self.pov == Pov::Server {
+            self.server_follow
+        } else {
+            self.client(self.pov).map(|(_, key)| *key)
+        }
+    }
+
+    fn select_pov(&mut self, world: &mut World, pov: Pov) {
+        if self.pov == pov || !self.has_pov(pov) {
+            return;
+        }
+        let replay = self
+            .client(pov)
+            .map_or(&self.replay, |(replay, _)| replay)
+            .clone();
+        self.picture.playback.clear(world);
+        self.picture = Picture::new(replay);
+        self.pov = pov;
+        self.jumped = true;
     }
 
     /// The playhead, in `0..len`.
@@ -183,14 +291,31 @@ impl Viewer {
         }
     }
 
-    /// The recorded tick number shown.
+    /// The recorded tick number on the playback timeline.
     pub fn tick(&self) -> u32 {
-        self.playback.cursor().tick()
+        if self.pov == Pov::Server {
+            self.picture.playback.cursor().tick()
+        } else {
+            self.truth_at.tick()
+        }
     }
 
     /// The state shown.
     pub fn frame(&self) -> &Frame {
-        self.playback.cursor().frame()
+        static EMPTY: LazyLock<Frame> = LazyLock::new(Frame::default);
+        if self.pov_available() {
+            self.picture.playback.cursor().frame()
+        } else {
+            &EMPTY
+        }
+    }
+
+    fn truth_frame(&self) -> &Frame {
+        if self.pov == Pov::Server {
+            self.frame()
+        } else {
+            self.truth_at.frame()
+        }
     }
 
     pub fn playing(&self) -> bool {
@@ -202,7 +327,7 @@ impl Viewer {
     }
 
     pub fn followed(&self) -> Option<(PlayerKey, &PlayerState)> {
-        let key = self.follow?;
+        let key = self.follow_key()?;
         Some((key, self.frame().players.get(&key)?))
     }
 
@@ -214,8 +339,12 @@ impl Viewer {
     /// Whether the followed rider turned left or right just now.
     pub fn turned(&self, params: &ViewerParams) -> [bool; 2] {
         let lit = (params.turn_lit_secs * self.tick_hz()) as u32;
-        self.turns
-            .map(|at| at.is_some_and(|at| self.position.saturating_sub(at) <= lit))
+        let Some((index, _, _)) = self.picture.shown else {
+            return [false; 2];
+        };
+        self.picture
+            .turns
+            .map(|at| at.is_some_and(|at| index.saturating_sub(at) <= lit))
     }
 
     fn seek(&mut self, position: u32) {
@@ -243,6 +372,9 @@ impl Viewer {
     }
 
     fn step_follow(&mut self, direction: i32) {
+        if self.pov != Pov::Server {
+            return;
+        }
         let riders: Vec<PlayerKey> = self
             .frame()
             .players
@@ -254,17 +386,17 @@ impl Viewer {
             return;
         }
         let at = self
-            .follow
+            .server_follow
             .and_then(|key| riders.iter().position(|&k| k == key));
         let next = at.map_or(0, |at| {
             (at as i64 + i64::from(direction)).rem_euclid(riders.len() as i64) as usize
         });
-        self.follow = Some(riders[next]);
+        self.server_follow = Some(riders[next]);
         // The card's turns are the new rider's.
-        self.turns = [None; 2];
+        self.picture.turns = [None; 2];
     }
 
-    fn apply(&mut self, command: ViewerCommand, params: &ViewerParams) {
+    fn apply(&mut self, world: &mut World, command: ViewerCommand, params: &ViewerParams) {
         match command {
             ViewerCommand::TogglePlay => {
                 if !self.playing && self.position == self.last() {
@@ -287,6 +419,7 @@ impl Viewer {
             }
             ViewerCommand::Event(direction) => self.event(direction, params),
             ViewerCommand::Follow(direction) => self.step_follow(direction),
+            ViewerCommand::Pov(pov) => self.select_pov(world, pov),
             // Netcode debugging's (`netdebug`).
             ViewerCommand::Debug | ViewerCommand::DebugView | ViewerCommand::Problem(_) => {}
         }
@@ -305,36 +438,39 @@ impl Viewer {
         }
     }
 
-    fn note_turn(&mut self, index: u32) {
-        let input = self
-            .follow
-            .and_then(|key| self.scan.frame().players.get(&key))
-            .and_then(|player| player.rider.as_ref()?.input);
-        match input.map(|input| input.turn) {
-            Some(Steer::Left | Steer::LeftFor(_)) => self.turns[0] = Some(index),
-            Some(Steer::Right | Steer::RightFor(_)) => self.turns[1] = Some(index),
-            _ => {}
-        }
-    }
-
     /// The events crossed since the last frame: none after a jump.
-    fn cross(&mut self, params: &ViewerParams) -> Vec<Event> {
+    fn cross(&mut self, index: u32, params: &ViewerParams) -> Vec<Event> {
         let mut events = Vec::new();
+        let follow = self.follow_key();
+        let lit = (params.turn_lit_secs * self.tick_hz()) as u32;
+        let picture = &mut self.picture;
         let first = if self.jumped {
-            self.turns = [None; 2];
-            self.position
-                .saturating_sub((params.turn_lit_secs * self.tick_hz()) as u32)
+            picture.turns = [None; 2];
+            index.saturating_sub(lit)
         } else {
-            self.fired + 1
+            picture.shown.map_or(index, |(previous, ..)| previous + 1)
         };
-        for index in first..=self.position {
-            self.scan.seek(self.playback.replay(), index);
-            self.note_turn(index);
+        for index in first..=index {
+            picture.scan.seek(picture.playback.replay(), index);
+            let input = follow.and_then(|key| {
+                picture
+                    .scan
+                    .frame()
+                    .players
+                    .get(&key)?
+                    .rider
+                    .as_ref()?
+                    .input
+            });
+            match input.map(|input| input.turn) {
+                Some(Steer::Left | Steer::LeftFor(_)) => picture.turns[0] = Some(index),
+                Some(Steer::Right | Steer::RightFor(_)) => picture.turns[1] = Some(index),
+                _ => {}
+            }
             if !self.jumped {
-                events.extend_from_slice(self.scan.events());
+                events.extend_from_slice(picture.scan.events());
             }
         }
-        self.fired = self.position;
         events
     }
 }
@@ -354,24 +490,112 @@ fn first_followed(frame: &Frame, name: &str) -> Option<PlayerKey> {
 /// debugging reads it when first asked for. Refused during a game or a connection, and while another replay
 /// is open.
 pub fn open(world: &mut World, replay: Replay, client: Option<PathBuf>) -> Result<(), String> {
+    ensure_idle(world)?;
+    let debug = NetDebug::new(&replay, client);
+    let viewer = make_viewer(world, replay);
+    enter(world, viewer, debug);
+    Ok(())
+}
+
+/// Open a scenario on its server timeline, with optional client tracks for
+/// riders A and B, in that order. Invalid companions are skipped and reported.
+pub fn open_scenario(
+    world: &mut World,
+    truth: Replay,
+    clients: [Option<Replay>; 2],
+) -> Result<Vec<String>, String> {
+    ensure_idle(world)?;
+    if truth.summary().kind != Kind::Truth {
+        return Err("A scenario needs a server truth track.".to_owned());
+    }
+    let mut warnings = Vec::new();
+    let mut comparisons = [None, None];
+    let mut clients = clients.into_iter();
+    let views = std::array::from_fn(|slot| {
+        let pov = Pov::CLIENTS[slot];
+        let client = clients.next().flatten()?;
+        match scenario_client(&truth, &client, pov.label()) {
+            Ok((compare, key)) => {
+                comparisons[slot] = Some(Box::new(compare));
+                Some((client, key))
+            }
+            Err(why) => {
+                warnings.push(format!("Client {}: {why}", pov.label()));
+                None
+            }
+        }
+    });
+    let mut viewer = make_viewer(world, truth);
+    viewer.clients = Some(views);
+    enter(world, viewer, NetDebug::scenario(comparisons));
+    Ok(warnings)
+}
+
+fn scenario_client(
+    truth: &Replay,
+    client: &Replay,
+    name: &str,
+) -> Result<(Compare, PlayerKey), &'static str> {
+    if client.summary().kind != Kind::Client {
+        return Err("This file is not a client track.");
+    }
+    if client.summary().match_id != truth.summary().match_id {
+        return Err("The client track is of another match.");
+    }
+    if client.summary().tick_hz != truth.summary().tick_hz {
+        return Err("The client track has a different tick rate.");
+    }
+    let compare = Compare::new(client.clone(), Some(truth))?;
+    let (key, own) = compare
+        .client_own()
+        .ok_or("The client track has no recorded own rider.")?;
+    let wrong_rider = "The recorded own rider does not match the scenario rider.";
+    if own.name != name || own.id.is_empty() {
+        return Err(wrong_rider);
+    }
+    let key_on_server = compare.own().ok_or(wrong_rider)?;
+    let mut cursor = truth.cursor();
+    let matched = (0..truth.len()).any(|index| {
+        cursor.seek(truth, index);
+        cursor
+            .frame()
+            .players
+            .get(&key_on_server)
+            .is_some_and(|p| p.rider.is_some() && p.info.id == own.id && p.info.name == name)
+    });
+    if !matched {
+        return Err(wrong_rider);
+    }
+    Ok((compare, key))
+}
+
+fn ensure_idle(world: &World) -> Result<(), String> {
     let connected = world
         .get_resource::<Session>()
         .is_some_and(|session| session.phase() != ConnectionPhase::Offline);
-    if connected || world.contains_resource::<LocalKind>() || world.contains_resource::<Viewer>() {
+    if connected || world.contains_resource::<LocalSession>() || world.contains_resource::<Viewer>()
+    {
         return Err("Leave the current game before opening a replay.".to_owned());
     }
+    Ok(())
+}
+
+fn make_viewer(world: &World, replay: Replay) -> Viewer {
     let name = world
         .get_resource::<PlayerName>()
-        .map_or_else(String::new, |name| name.0.clone());
-    info!(ticks = replay.len(), "Replay opened");
-    world.insert_resource(NetDebug::new(&replay, client));
-    world.insert_resource(Viewer::new(replay, &name));
+        .map_or("", |name| name.0.as_str());
+    Viewer::new(replay, name)
+}
+
+fn enter(world: &mut World, viewer: Viewer, debug: NetDebug) {
+    info!(ticks = viewer.len(), "Replay opened");
+    world.insert_resource(debug);
+    world.insert_resource(viewer);
     world.insert_resource(ReplayView::default());
     clear_feed(world);
     if let Some(mut next) = world.get_resource_mut::<NextState<PlayMode>>() {
         next.set(PlayMode::Replay);
     }
-    Ok(())
 }
 
 /// Close the open replay, if any.
@@ -379,7 +603,7 @@ pub fn close(world: &mut World) {
     let Some(mut viewer) = world.remove_resource::<Viewer>() else {
         return;
     };
-    viewer.playback.clear(world);
+    viewer.picture.playback.clear(world);
     world.remove_resource::<NetDebug>();
     world.resource_mut::<ReplayGhosts>().0.clear();
     world.remove_resource::<ReplayView>();
@@ -415,7 +639,7 @@ fn drive(world: &mut World) {
             .is_some_and(|mode| *mode.get() == PlayMode::Replay);
     world.resource_scope(|world, mut viewer: Mut<Viewer>| {
         for command in commands {
-            viewer.apply(command, &params);
+            viewer.apply(world, command, &params);
             netdebug::apply(world, &mut viewer, command);
         }
         // The menu over a replay pauses it.
@@ -425,17 +649,13 @@ fn drive(world: &mut World) {
         if viewer.playing && !viewer.jumped {
             viewer.advance(seconds.min(params.max_frame_secs));
         }
-        let events = viewer.cross(&params);
-        // A still playhead has nothing to rebuild.
-        let at = (viewer.position, viewer.fraction);
-        if viewer.jumped || viewer.shown != Some(at) {
-            show(world, &mut viewer);
-            viewer.shown = Some(at);
-        }
+        let events = show_at_playhead(world, &mut viewer, &params);
         netdebug::update(world, &viewer);
         play(world, &events, viewer.jumped);
         let view = ReplayView {
-            follow: viewer.follow.and_then(|key| viewer.playback.rider(key)),
+            follow: viewer
+                .follow_key()
+                .and_then(|key| viewer.picture.playback.rider(key)),
             jumped: viewer.jumped,
             quiet: !viewer.playing || viewer.speed != NORMAL,
         };
@@ -444,15 +664,51 @@ fn drive(world: &mut World) {
     });
 }
 
+fn show_at_playhead(world: &mut World, viewer: &mut Viewer, params: &ViewerParams) -> Vec<Event> {
+    let position = viewer.position;
+    let fraction = viewer.fraction;
+    let at = if viewer.pov == Pov::Server {
+        Some((position, Some(position + 1), fraction))
+    } else {
+        viewer.truth_at.seek(&viewer.replay, position);
+        world
+            .resource::<NetDebug>()
+            .compare()
+            .ok()
+            .and_then(|compare| {
+                let tick = viewer.truth_at.tick();
+                let index = compare.client_record(tick)?;
+                let next = compare
+                    .client_record(tick.wrapping_add(1))
+                    .filter(|&next| next == index + 1);
+                Some((index, next, if next.is_some() { fraction } else { 0.0 }))
+            })
+    };
+    let Some((index, next, fraction)) = at else {
+        if viewer.picture.shown.take().is_some() {
+            viewer.picture.playback.clear(world);
+            viewer.jumped = true;
+        }
+        return Vec::new();
+    };
+    viewer.jumped |= viewer.picture.shown.is_none();
+    let events = viewer.cross(index, params);
+    if viewer.jumped || viewer.picture.shown != at {
+        show(world, &mut viewer.picture, index, next, fraction);
+        viewer.picture.shown = at;
+    }
+    events
+}
+
 /// The shown tick as components, and every pawn where it is drawn: between
 /// this tick and the next.
-fn show(world: &mut World, viewer: &mut Viewer) {
-    viewer.playback.show(world, viewer.position);
-    viewer
-        .ahead
-        .seek(viewer.playback.replay(), viewer.position + 1);
-    let fraction = viewer.fraction;
-    let frame = viewer.playback.cursor().frame();
+fn show(world: &mut World, picture: &mut Picture, index: u32, next: Option<u32>, fraction: f64) {
+    picture.playback.show(world, index);
+    let ahead = next.map(|next| {
+        picture.ahead.seek(picture.playback.replay(), next);
+        picture.ahead.frame()
+    });
+    let frame = picture.playback.cursor().frame();
     let cap = frame
         .arena
         .as_ref()
@@ -460,8 +716,8 @@ fn show(world: &mut World, viewer: &mut Viewer) {
             a.sim.trail_max_length
         });
     for (&key, player) in &frame.players {
-        let next = viewer.ahead.frame().players.get(&key);
-        if let (Some(rider), Some(entity)) = (&player.rider, viewer.playback.rider(key)) {
+        let next = ahead.and_then(|frame| frame.players.get(&key));
+        if let (Some(rider), Some(entity)) = (&player.rider, picture.playback.rider(key)) {
             // Only within one life: a death or a placement is not a move.
             let next = next
                 .and_then(|p| p.rider.as_ref())
@@ -483,7 +739,7 @@ fn show(world: &mut World, viewer: &mut Viewer) {
             };
             world.entity_mut(entity).insert(drawn);
         }
-        if let (Some(soldier), Some(entity)) = (&player.soldier, viewer.playback.soldier(key)) {
+        if let (Some(soldier), Some(entity)) = (&player.soldier, picture.playback.soldier(key)) {
             let next = next
                 .and_then(|p| p.soldier.as_ref())
                 .filter(|n| soldier.alive && n.alive)

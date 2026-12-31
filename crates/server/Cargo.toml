@@ -3,30 +3,37 @@ name = "citronad-server"
 version = "2.0.0"
 edition = "2024"
 
+[[bin]]
+name = "citronad-server"
+path = "src/main.rs"
+required-features = ["standalone"]
+
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
 citronad-replay = { path = "../replay" }
 bots = { path = "../bots", package = "citronad-bots" }
 scene = { path = "../scene", package = "citronad-scene" }
 game = { path = "../game", package = "citronad-game" }
+# Scripted match modes (`script = ...` in a config).
+script = { path = "../script", package = "citronad-script" }
 bevy = { workspace = true, features = ["bevy_log", "bevy_state"] }
 # Direct dep only to refresh a late-admitted link's `ClientVisibility` (`admission.rs`); version matches lightyear_replication.
 bevy_replicon.workspace = true
 # `metrics`: Lightyear's own transport/channel/packet counters through the
 # `metrics` facade (no-op without a recorder; only `main.rs` installs one).
-lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "webtransport", "metrics"] }
+lightyear = { workspace = true, features = ["udp", "raw_connection", "input_native", "metrics"] }
 # The facade the figures are written to (`stats.rs`); the version Lightyear uses.
 metrics = "0.24"
 # OTLP export, installed by `main.rs` only (never by the hosted server).
-telemetry = { path = "../telemetry", package = "citronad-telemetry", features = ["otlp"] }
+telemetry = { path = "../telemetry", package = "citronad-telemetry", features = ["otlp"], optional = true }
 # Direct deps only for the WebTransport listener (`web.rs`); versions match lightyear_webtransport.
-aeronet_io = "0.22"
-aeronet_webtransport = { version = "0.22", features = ["server"] }
-lightyear_aeronet = "0.31"
+aeronet_io = { version = "0.22", optional = true }
+aeronet_webtransport = { version = "0.22", features = ["server"], optional = true }
+lightyear_aeronet = { version = "0.31", optional = true }
 # Direct dep only to order the probe hook before the transport parses packets (`probe.rs`).
 lightyear_transport.workspace = true
 time = "0.3"
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt"], optional = true }
 rand.workspace = true
 # Parallel bot looks on the dedicated server (`bot/load.rs`); the lab uses the same major.
 rayon = "1"
@@ -40,9 +47,20 @@ ureq = { version = "3", features = ["json"] }
 ed25519-dalek = "2"
 sha2 = "0.10"
 base64 = "0.22"
-ctrlc = { version = "3", features = ["termination"] }
+ctrlc = { version = "3", features = ["termination"], optional = true }
 
 [features]
+default = ["standalone"]
+# Dedicated server binary features (WebTransport, OTLP export, SIGINT/SIGTERM).
+# Disabled by `client-host`, which only runs the embedded UDP server.
+standalone = ["webtransport", "dep:telemetry", "dep:ctrlc"]
+webtransport = [
+    "lightyear/webtransport",
+    "dep:aeronet_io",
+    "dep:aeronet_webtransport",
+    "dep:lightyear_aeronet",
+    "dep:tokio",
+]
 # Forwarded to the bots crate: the planner phases stay separate frames in a samply profile (`inline(never)`).
 profiling = ["bots/profiling"]
 # Tracy profiling (`perf profile <bench> --with tracy`): a span per Bevy system

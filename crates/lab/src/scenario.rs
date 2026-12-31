@@ -47,7 +47,7 @@ use std::path::Path;
 
 use bots::config::BotBuild;
 use bots::schedule::Tier;
-use scene::room::GameConfig;
+use game::api::ValidatedSetup;
 use scene::{Rider, Scene};
 use serde::Deserialize;
 use shared::{MatchRules, SimParams};
@@ -164,26 +164,27 @@ impl Scenario {
         Ok(scenario)
     }
 
-    /// The game part of a room's config file as a scenario: its arena, its
-    /// physics, its rules (in ticks of the lab's 120 Hz; `needs_human` off,
-    /// the lab's riders are all bots) and one bot rider per build, in order,
-    /// each on a safe spawn seeded by `seed`. `builds` is usually
-    /// `config.roster()`; a caller may pass others (more riders, stand-ins for
-    /// humans). `until` is the hard cap in ticks.
-    pub fn from_config(
-        config: &GameConfig,
+    /// A mode's setup as a scenario: its arena, its physics, its match rules
+    /// (`needs_human` off, the lab's riders are all bots) and one bot rider per
+    /// build, in order, each on a safe spawn seeded by `seed`. The setup is
+    /// validated at the lab's 120 Hz; `until` is the hard cap in ticks.
+    /// [`crate::Lab::new`] plays the rules alone: the mode's teams, zones,
+    /// inner walls and script are [`crate::Lab::in_mode`]'s.
+    pub fn from_mode(
+        setup: &ValidatedSetup,
         builds: Vec<BotBuild>,
         seed: u64,
         until: u32,
     ) -> Result<Self, String> {
-        let size = config.arena_size();
+        let arena = &setup.setup().arena;
+        let (size, physics) = (arena.size, arena.physics);
         let riders: Vec<Rider> = builds
             .into_iter()
             .map(|build| Rider {
                 name: build.name.clone(),
                 at: None,
                 speed: 1.0,
-                rubber: config.physics.base_rubber,
+                rubber: physics.base_rubber,
                 trail: Vec::new(),
                 script: Default::default(),
                 bot: Some(build),
@@ -192,9 +193,12 @@ impl Scenario {
         let scenario = Self {
             until,
             arena: Some([size.width, size.height]),
-            physics: Some(config.physics),
+            physics: Some(physics),
             seed,
-            rules: Some(config.rules(shared::TICK_HZ, false)?),
+            rules: setup.match_rules().map(|rules| MatchRules {
+                needs_human: false,
+                ..*rules
+            }),
             tier: None,
             respawn_after: vec![None; riders.len()],
             scene: Scene {

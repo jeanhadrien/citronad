@@ -138,6 +138,8 @@ struct Record {
     server: Option<u32>,
     /// `server`, never going back: what a moment is looked up in.
     order: u32,
+    /// Latest record whose clock matched `order`.
+    clocked: Option<u32>,
     drawn: Option<(u32, f32)>,
     /// `drawn` as one number, never going back.
     drawn_order: f64,
@@ -187,11 +189,12 @@ impl ClientTurns {
 pub struct Compare {
     client: Replay,
     records: Vec<Record>,
+    first_clock: Option<u32>,
     /// Truth index of each recorded server tick; empty without a truth track.
     truth: HashMap<u32, u32>,
     /// Client key to truth key.
     keys: BTreeMap<PlayerKey, PlayerKey>,
-    own: Option<PlayerKey>,
+    own: Option<(PlayerKey, PlayerInfo)>,
     /// Per tick, oldest belief first.
     predicted: HashMap<u32, Vec<Belief>>,
     received: BTreeMap<PlayerKey, Vec<Arrival>>,
@@ -239,6 +242,7 @@ impl Compare {
         }
         let mut compare = Self {
             records: Vec::with_capacity(client.len() as usize),
+            first_clock: None,
             truth: HashMap::new(),
             keys: BTreeMap::new(),
             own: None,
@@ -270,7 +274,7 @@ impl Compare {
                 }
                 // The only rider whose drive a client knows is its own.
                 if self.own.is_none() && player.rider.as_ref().is_some_and(|r| r.drive.is_some()) {
-                    self.own = Some(key);
+                    self.own = Some((key, player.info.clone()));
                 }
             }
             let mut record = Record {
@@ -298,6 +302,15 @@ impl Compare {
                         record.link = Some((rtt_ms, jitter_ms));
                     }
                     _ => {}
+                }
+            }
+            if record.order != last.order {
+                record.clocked = None;
+            }
+            if let Some(server) = record.server {
+                self.first_clock.get_or_insert(record.order);
+                if server == record.order {
+                    record.clocked = Some(index);
                 }
             }
             // In the order it happened: since the last record, before this one.
@@ -348,8 +361,8 @@ impl Compare {
                 }
             }
             let own = self
-                .own
-                .and_then(|key| cursor.frame().players.get(&key)?.rider.as_ref());
+                .client_own()
+                .and_then(|(key, _)| cursor.frame().players.get(&key)?.rider.as_ref());
             if let Some(rider) = own {
                 self.believe(record.tick, index, head_of(rider), rider.alive, epoch);
             }
@@ -466,7 +479,12 @@ impl Compare {
 
     /// The server's key of the client's own player.
     pub fn own(&self) -> Option<PlayerKey> {
-        self.keys.get(&self.own?).copied()
+        self.keys.get(&self.client_own()?.0).copied()
+    }
+
+    /// The recorder's rider, with its key and identity in the client track.
+    pub fn client_own(&self) -> Option<(PlayerKey, &PlayerInfo)> {
+        self.own.as_ref().map(|(key, info)| (*key, info))
     }
 
     pub fn has_truth(&self) -> bool {
@@ -503,14 +521,24 @@ impl Compare {
         self.records.get(self.moment(at)? as usize)?.link
     }
 
+    /// The last picture the client had shown by this moment. Its clock can
+    /// skip a server tick between consecutive samples even on a healthy link.
+    pub fn client_record(&self, tick: u32) -> Option<u32> {
+        let index = self.moment(At::Server(tick))?;
+        let record = self.records.get(index as usize)?;
+        // Don't bridge an interval where the client stopped recording clocks.
+        record
+            .clocked
+            .filter(|&i| record.order == tick || i == index)
+    }
+
     /// The record shown at `at`; `None` before the client track begins or
     /// after it ends.
     fn moment(&self, at: At) -> Option<u32> {
         match at {
             At::Record(index) => Some(index.min(self.records.len().saturating_sub(1) as u32)),
             At::Server(tick) => {
-                let known = |r: &&Record| r.server.is_some();
-                let first = self.records.iter().find(known)?.order;
+                let first = self.first_clock?;
                 let last = self.records.last()?.order;
                 if tick < first || tick > last {
                     return None;
@@ -608,7 +636,7 @@ impl Compare {
             .frame()
             .players
             .iter()
-            .filter(|&(&key, _)| Some(key) != self.own)
+            .filter(|&(&key, _)| Some(key) != self.client_own().map(|(own, _)| own))
             .filter_map(|(key, player)| {
                 let rider = player.rider.as_ref().filter(|r| r.alive)?;
                 Some((*self.keys.get(key)?, head_of(rider)))

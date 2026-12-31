@@ -139,13 +139,15 @@ and browser hosting ([web.md](../to_handle/web.md)).
   practice), and, for an online match, the **client track**, what that client
   predicted, received and showed, for netcode debugging. Each is its own file;
   both carry the match id, and the library MUST list them as one replay.
-- **REC-15** The app MUST play back the truth track when present. Without it
+- **REC-15** The app MUST play back the truth track when present unless the
+  viewer selects a client viewpoint for debugging (`DBG-11`). Without truth
   (before downloading it from the lobby manager, after it expires, or when the
-  server records no replays), the app MUST play back the client track, and the
-  values it never received (another rider's rubber, brake tank, turn cooldown
-  and inputs) MUST read as unknown, never as a default value. A player who
-  leaves early keeps their client track and MAY download the truth track on
-  demand once the match ends, until it expires on the manager.
+  server records no replays), the app MUST play back the client track. During
+  client playback, values the client never received (another rider's rubber,
+  brake tank, turn cooldown and inputs) MUST read as unknown, never as a
+  default value. A player who leaves early keeps their client track and MAY
+  download the truth track on demand once the match ends, until it expires on
+  the manager.
 - **REC-16** A server setting MUST turn match recording off. Truth files from
   registered servers are uploaded out-of-band to the lobby manager; an embedded
   local host saves its truth file directly on the host machine.
@@ -163,7 +165,7 @@ and browser hosting ([web.md](../to_handle/web.md)).
   compatible replay, the app MUST open it in the replay viewer.
 - **VIEW-2** While the replay viewer is open, the app MUST NOT send match
   results, statistics, or rating updates for the replayed match.
-- **VIEW-3** While the replay viewer is open, at every tick of the replay,
+- **VIEW-3** While the app plays the truth track, at every tick of the replay,
   every rider's position, heading, trail, alive or dead state, and round
   outcome MUST match the recorded authoritative state for that tick.
 - **VIEW-4** While the replay viewer is open and clean feed is inactive, when
@@ -175,6 +177,9 @@ and browser hosting ([web.md](../to_handle/web.md)).
 
 - **VIEW-6** While a game is on screen, a connection is in progress or the app
   is in the ranked queue, the app MUST NOT open a replay.
+- **VIEW-7** On desktop, while viewing the replay library, the viewer MUST be
+  able to open a replay from disk without adding it to the library, even when
+  the library is empty.
 
 ### Playback and time control
 
@@ -391,6 +396,19 @@ rider as a client timeline had it, drawn in the world.
   app MUST show its uncertainty.
 - **DBG-10** Where the replay has no truth track, the server's riders MUST read
   as unknown.
+- **DBG-11** When the viewer opens a netcode scenario's truth track, the app
+  MUST offer a choice between server truth and each matching client viewpoint.
+- **DBG-12** When the viewer switches viewpoints, the app MUST preserve the
+  playhead, playback speed and whether playback is paused.
+- **DBG-13** While a client viewpoint is selected, the app MUST identify the
+  client and show the world that client recorded at the same moment (`DBG-9`).
+- **DBG-14** If the playhead is outside the selected client's recorded
+  coverage, then the app MUST indicate that the viewpoint is unavailable.
+- **DBG-15** While a client viewpoint is selected, the drawer MUST compare
+  that client's track with server truth.
+- **DBG-16** If an expected client track is missing, unreadable or belongs to
+  a different match or rider, then the app MUST explain why that viewpoint is
+  unavailable without preventing playback of the other tracks.
 
 ## Open questions
 

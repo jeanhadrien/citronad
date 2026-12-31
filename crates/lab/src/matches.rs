@@ -15,8 +15,8 @@
 //! decision hash is deterministic; every time is wall clock and is not.
 
 use bots::config::BotBuild;
+use game::api::ValidatedSetup;
 use scene::Rider;
-use scene::room::GameConfig;
 use serde_json::{Value, json};
 
 use crate::decisions::DecisionHash;
@@ -51,16 +51,19 @@ pub struct MatchReport {
     pub sim_nanos: Vec<u32>,
 }
 
-/// Play `matches` matches of `config` with its `bots` and the `humans`
+/// Play `matches` matches of the rules of `setup` with its `bots` and the `humans`
 /// stand-ins, the bots' looks on `threads` threads (0 or 1: in order).
 pub fn play(
-    config: &GameConfig,
+    setup: &ValidatedSetup,
     bots: Vec<BotBuild>,
     humans: Vec<Stand>,
     matches: u32,
     seed: u64,
     threads: usize,
 ) -> Result<MatchReport, String> {
+    if setup.match_rules().is_none() {
+        return Err("the mode plays no match".into());
+    }
     let mut report = MatchReport {
         matches,
         rounds: 0,
@@ -73,11 +76,11 @@ pub fn play(
     };
     for k in 0..matches {
         let mut scenario =
-            Scenario::from_config(config, bots.clone(), seed + u64::from(k), MAX_MATCH_TICKS)?;
+            Scenario::from_mode(setup, bots.clone(), seed + u64::from(k), MAX_MATCH_TICKS)?;
         for stand in &humans {
             scenario.scene.riders.push(match stand {
-                Stand::Bot(build) => rider(build.name.clone(), Some((**build).clone()), config),
-                Stand::Idle(name) => rider(name.clone(), None, config),
+                Stand::Bot(build) => rider(build.name.clone(), Some((**build).clone()), setup),
+                Stand::Idle(name) => rider(name.clone(), None, setup),
             });
             scenario.respawn_after.push(None);
         }
@@ -102,14 +105,14 @@ pub fn play(
     Ok(report)
 }
 
-/// A rider of the match placed on a safe spawn, as `Scenario::from_config`
+/// A rider of the match placed on a safe spawn, as `Scenario::from_mode`
 /// places the config's bots.
-fn rider(name: String, bot: Option<BotBuild>, config: &GameConfig) -> Rider {
+fn rider(name: String, bot: Option<BotBuild>, setup: &ValidatedSetup) -> Rider {
     Rider {
         name,
         at: None,
         speed: 1.0,
-        rubber: config.physics.base_rubber,
+        rubber: setup.setup().arena.physics.base_rubber,
         trail: Vec::new(),
         script: Default::default(),
         bot,

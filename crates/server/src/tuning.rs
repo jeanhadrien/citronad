@@ -391,6 +391,17 @@ fn apply_parts(world: &mut World, tuning: &MatchTuning) -> Vec<String> {
 /// after the tick's `advance_match` (every rider is retired by then) and before
 /// the next tick's countdown places them.
 pub(crate) fn apply_pending(world: &mut World) {
+    // A mode without a match has no break to apply in.
+    if !world.contains_resource::<MatchState>() {
+        if world
+            .get_resource::<Pending>()
+            .is_some_and(|p| p.tuning.is_some())
+        {
+            let cell = world.resource::<Tuning>().0.state();
+            lock(&cell).note("pending: the mode plays no match, so nothing can apply");
+        }
+        return;
+    }
     crate::roster::apply_roster(world);
     let Some(mut pending) = world.remove_resource::<Pending>() else {
         return;

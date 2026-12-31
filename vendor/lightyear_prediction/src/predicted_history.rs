@@ -146,7 +146,7 @@ pub(crate) fn update_prediction_history<T: Component + Clone>(
 
 /// Prune authoritative history on predicted entities to the rollback horizon.
 ///
-/// Runs once per frame in `PostUpdate`: after the fixed loop has recorded history
+/// CITRONAD PATCH: runs once per frame in `Update` (diffs) or `PostUpdate`, after the fixed loop
 /// and after the rollback check for the current frame, so snapshots received in
 /// `PreUpdate` remain visible to the rollback decision, including forced
 /// catch-up rollbacks.

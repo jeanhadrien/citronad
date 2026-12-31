@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
-# `TutorialStatus` for tutorial cues.
+# `ModeCue` for the sounds a script asks for.
 game = { path = "../game", package = "citronad-game" }
 client-core = { path = "../client-core", package = "citronad-client-core" }
 bevy = { workspace = true, features = [

@@ -18,7 +18,7 @@ use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
 use bevy::prelude::*;
 use lightyear::prelude::Linked;
 use lightyear::prelude::server::RawServer;
-use scene::room::GameConfig;
+use scene::room::RoomOverrides;
 
 use crate::config::ServerConfig;
 use crate::replay::ReplaySink;
@@ -86,8 +86,9 @@ pub struct Carry {
 pub enum HostMode {
     /// A match with the local-play rules, the built-in bots if `bots`.
     Play { bots: bool },
-    /// Like `Play`, with the game tables of `room` (a `scene::room` preset or
-    /// user-saved TOML text) instead of the local config's.
+    /// Like `Play`, with the mode and overrides of `room` (TOML text read by
+    /// `scene::room::RoomOverrides`) instead of the local config's. It has no
+    /// folder, so it plays a shipped mode.
     Preset { bots: bool, room: String },
 }
 
@@ -312,21 +313,33 @@ fn build(config: &HostConfig, bind: SocketAddr, tuning: &TuningSlot) -> Result<A
     }
     let mut server = ServerConfig::local()?;
     if let Some(room) = room {
-        server.game = GameConfig::parse(room, Path::new(""))
-            .map_err(|e| format!("room: {e}"))?
-            .0;
+        let (room, rest) =
+            RoomOverrides::parse(room, Path::new("")).map_err(|e| format!("room: {e}"))?;
+        if let Some(key) = rest.keys().next() {
+            return Err(format!("room: unknown key {key:?}"));
+        }
+        server.room = room;
     }
+    let hz = app
+        .world()
+        .get_resource::<shared::TickRate>()
+        .copied()
+        .unwrap_or_else(|| server.tick_rate())
+        .hz();
+    let mut mode = server.load_mode(hz)?;
     let carried = config.carry.as_ref();
-    let roster = match carried.and_then(|c| c.roster.as_deref()) {
-        _ if !bots => Vec::new(),
-        Some(text) => bots::roster::parse(text).map_err(|e| format!("roster: {e}"))?,
-        None => server.game.roster()?,
-    };
+    match carried.and_then(|c| c.roster.as_deref()) {
+        _ if !bots => mode.roster.clear(),
+        Some(text) => {
+            mode.roster = bots::roster::parse(text).map_err(|e| format!("roster: {e}"))?;
+        }
+        None => {}
+    }
     if let Some(carry) = carried {
         app.insert_resource(crate::tuning::InitialTuning(carry.tuning.clone()));
     }
     let debug = game::bot::BotDebugConfig::default();
-    let cell = crate::add_game(&mut app, &server, bind, roster, debug)?;
+    let cell = crate::add_game(&mut app, &server, mode, bind, debug)?;
     if let Some(sink) = &config.replay_sink {
         app.insert_resource(sink.clone());
     }

@@ -15,6 +15,8 @@ const LOG_TARGETS: &[&str] = &[
     "citronad_shared",
     "citronad_bots",
     "citronad_scene",
+    "game",
+    "script",
 ];
 
 /// Env vars whose presence makes the server ranked (read properly, with
@@ -84,6 +86,28 @@ fn main() {
         tracing::error!("Invalid configuration: {e}");
         std::process::exit(2);
     });
+    let mut rate = config.tick_rate();
+    // `CITRONAD_TICK_HZ` (dev loops) overrides the config's `[session] tick_hz`.
+    match shared::TickRate::from_env() {
+        Ok(Some(hz)) => {
+            let (wanted, taken) = rate.or_keep(hz);
+            if !taken {
+                tracing::warn!(hz, "CITRONAD_TICK_HZ is not a rate; keeping {}", rate.hz());
+            }
+            rate = wanted;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("Invalid configuration: {e}");
+            std::process::exit(2);
+        }
+    }
+    app.insert_resource(rate);
+    // A mode that is missing or does not compile stops the start.
+    let mode = config.load_mode(rate.hz()).unwrap_or_else(|e| {
+        tracing::error!("Invalid configuration: {e}");
+        std::process::exit(2);
+    });
     // Benchmark mode (`BENCH_MATCHES`, the `perf` tool): x matches, then exit.
     let bench = bench::Bench::from_env().unwrap_or_else(|e| {
         tracing::error!("Invalid configuration: {e}");
@@ -94,7 +118,7 @@ fn main() {
         std::process::exit(2);
     });
     let mut announce_cfg = announce::AnnounceConfig::from_env(&config.server);
-    announce_cfg.mode_name = config.game.mode_name().to_owned();
+    announce_cfg.mode_name = mode.setup.setup().name.clone();
     // Browser players: a WebTransport listener beside the UDP one. A config
     // that cannot work (e.g. WEB_PORT == PORT) stops the server; a failure to
     // load WEB_CERT/WEB_KEY disables only the web side. The room is announced
@@ -160,29 +184,10 @@ fn main() {
     if let Some(state) = ranked_state {
         app.insert_resource(ranked::RankedMode(state));
     }
-    let roster = config.game.roster().unwrap_or_else(|e| {
-        tracing::error!("Invalid configuration: bots.roster: {e}");
-        std::process::exit(2);
-    });
     // The bot debug gate is read once from the environment.
     let debug = bot::debug_from_env();
-    // `CITRONAD_TICK_HZ` (dev loops) overrides the config's `[session] tick_hz`.
-    match shared::TickRate::from_env() {
-        Ok(Some(hz)) => {
-            let (rate, taken) = config.tick_rate().or_keep(hz);
-            if !taken {
-                tracing::warn!(hz, "CITRONAD_TICK_HZ is not a rate; keeping {}", rate.hz());
-            }
-            app.insert_resource(rate);
-        }
-        Ok(None) => {}
-        Err(e) => {
-            tracing::error!("Invalid configuration: {e}");
-            std::process::exit(2);
-        }
-    }
     let bind = ([0, 0, 0, 0], announce_cfg.port).into();
-    add_game(&mut app, &config, bind, roster, debug).unwrap_or_else(|e| {
+    add_game(&mut app, &config, mode, bind, debug).unwrap_or_else(|e| {
         tracing::error!("Invalid configuration: {e}");
         std::process::exit(2);
     });

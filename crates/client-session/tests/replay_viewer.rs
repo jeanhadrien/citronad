@@ -12,15 +12,15 @@ use bevy::state::app::StatesPlugin;
 use bevy::time::TimeUpdateStrategy;
 use citronad_client_session as tc;
 use citronad_replay::{
-    ArenaState, Cause, Event, Frame, Hit, Kind, Net, Physics, PlayerInfo, PlayerKey, PlayerState,
-    Replay, RiderState, Summary, Writer,
+    ArenaState, Cause, Drive, Event, Frame, Hit, Kind, LaneKind, Net, NetEntry, Physics,
+    PlayerInfo, PlayerKey, PlayerState, Replay, RiderState, Summary, View, Writer,
 };
 use client_core::play::{
-    KillNotice, MenuState, PlayMode, Rendered, ReplayView, ShotSeen, StopLocalGame,
+    KillNotice, MenuState, PlayMode, Rendered, ReplayGhosts, ReplayView, ShotSeen, StopLocalGame,
 };
 use client_core::settings::{KeyBindings, RebindState};
 use tc::connection::Session;
-use tc::viewer::{self, Viewer, ViewerCommand};
+use tc::viewer::{self, NetDebug, Pov, Viewer, ViewerCommand};
 
 /// Ticks per second of the file and of the app: one update is one tick.
 const HZ: f64 = 128.0;
@@ -258,7 +258,7 @@ fn opening_plays_from_the_start_and_closing_leaves_the_world_clean() {
 #[test]
 fn a_game_in_progress_refuses_a_replay() {
     let mut app = client();
-    tc::local::start_practice(app.world_mut(), HZ).unwrap();
+    tc::local::start_builtin(app.world_mut(), "practice", HZ).unwrap();
     assert!(viewer::open(app.world_mut(), replay(), None).is_err());
 }
 
@@ -357,4 +357,280 @@ fn events_and_riders_are_stepped_through_and_the_menu_pauses() {
     app.world_mut().resource_mut::<MenuState>().open = true;
     app.update();
     assert!(!viewer(&app).playing());
+}
+
+fn scenario_track(
+    kind: Kind,
+    match_id: u64,
+    tick_hz: f64,
+    own: Option<(&str, &str)>,
+    clocks: &[u32],
+) -> Replay {
+    let mut writer = Writer::new(tick_hz);
+    for (index, &clock) in clocks.iter().enumerate() {
+        let mut frame = Frame::default();
+        for (slot, name, id) in [(0, "A", "human-a"), (1, "B", "human-b")] {
+            let is_own = own.is_some_and(|(recorded, _)| recorded == name);
+            let id = if let Some((_, own_id)) = own.filter(|_| is_own) {
+                own_id
+            } else {
+                id
+            };
+            let key = match kind {
+                Kind::Truth => PlayerKey(slot),
+                Kind::Client => PlayerKey(slot + 10),
+            };
+            let base = match (kind, own.map(|(name, _)| name)) {
+                (Kind::Truth, _) => 0.0,
+                (_, Some("A")) => 200.0,
+                _ => 400.0,
+            };
+            frame.players.insert(
+                key,
+                PlayerState {
+                    info: PlayerInfo {
+                        id: id.to_owned(),
+                        name: name.to_owned(),
+                        ..PlayerInfo::default()
+                    },
+                    rider: Some(RiderState {
+                        drive: is_own.then(Drive::default),
+                        ..rider(base + index as f64, f64::from(slot), true)
+                    }),
+                    ..PlayerState::default()
+                },
+            );
+        }
+        let tick = if kind == Kind::Client && clock == 105 {
+            103
+        } else if kind == Kind::Client {
+            500 + index as u32
+        } else {
+            clock
+        };
+        let mut net = Vec::new();
+        if kind == Kind::Client && clock != 0 {
+            net.push(NetEntry::Clock {
+                server_tick: clock,
+                interpolation_tick: clock - 1,
+                overstep: 0.0,
+            });
+            if clock == 105 {
+                net.push(NetEntry::Rollback {
+                    from: 103,
+                    to: 103,
+                    own: None,
+                });
+            }
+        }
+        writer.push(tick, 0, frame, Vec::new(), net);
+    }
+    Replay::open(writer.finish(Summary {
+        kind,
+        match_id,
+        tick_hz,
+        ..Summary::default()
+    }))
+    .unwrap()
+}
+
+fn scenario_truth() -> Replay {
+    scenario_track(
+        Kind::Truth,
+        42,
+        HZ,
+        None,
+        &[100, 101, 102, 103, 104, 105, 106],
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn opening_a_scenario_from_disk_keeps_the_readable_viewpoints() {
+    use std::fs;
+    use tc::replay_file::ReplayFile;
+
+    let dir = std::env::temp_dir().join(format!("citronad-pov-{}", rand::random::<u64>()));
+    fs::create_dir(&dir).unwrap();
+    let server = dir.join("server.ctrp");
+    let b = dir.join("B.ctrp");
+    fs::write(&server, scenario_truth().bytes()).unwrap();
+    let track = scenario_track(Kind::Client, 42, HZ, Some(("B", "human-b")), &[102]);
+    fs::write(&b, track.bytes()).unwrap();
+    let mut app = client();
+    for damaged in [false, true] {
+        if damaged {
+            fs::write(dir.join("A.ctrp"), b"broken").unwrap();
+        }
+        let warnings = ReplayFile::read(&server)
+            .unwrap()
+            .open(app.world_mut())
+            .unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("POV A"));
+        assert!(!viewer(&app).has_pov(Pov::A));
+        assert!(viewer(&app).has_pov(Pov::B));
+        viewer::close(app.world_mut());
+    }
+    ReplayFile::read(&b).unwrap().open(app.world_mut()).unwrap();
+    assert!(!viewer(&app).scenario());
+    assert_eq!(viewer(&app).replay().summary().kind, Kind::Client);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scenario_pov_switches_the_recorded_world_without_changing_the_server_playhead() {
+    let mut app = client();
+    let before = snapshot(&mut app);
+    let a = scenario_track(
+        Kind::Client,
+        42,
+        HZ,
+        Some(("A", "human-a")),
+        &[0, 102, 102, 0, 103, 105],
+    );
+    let b = scenario_track(
+        Kind::Client,
+        42,
+        HZ,
+        Some(("B", "human-b")),
+        &[101, 102, 103],
+    );
+    assert!(
+        viewer::open_scenario(app.world_mut(), scenario_truth(), [Some(a), Some(b)])
+            .unwrap()
+            .is_empty()
+    );
+    app.update();
+    assert_eq!(viewer(&app).pov(), Pov::Server);
+    send(&mut app, ViewerCommand::TogglePlay);
+    send(&mut app, ViewerCommand::Speed(-1));
+    let speed = viewer(&app).speed();
+    send(&mut app, ViewerCommand::Seek(2));
+    assert_eq!(drawn(&app), Vec2::new(2.0, 0.0));
+    send(&mut app, ViewerCommand::Follow(1));
+
+    send(&mut app, ViewerCommand::Pov(Pov::A));
+    assert_eq!(drawn(&app), Vec2::new(202.0, 0.0));
+    assert_eq!(
+        viewer(&app).frame().players[&PlayerKey(11)]
+            .rider
+            .as_ref()
+            .unwrap()
+            .x,
+        202.0
+    );
+    assert_eq!(viewer(&app).tick(), 102);
+    assert_eq!(viewer(&app).position(), 2);
+    assert_eq!(viewer(&app).speed(), speed);
+    assert!(!viewer(&app).playing());
+    send(&mut app, ViewerCommand::Follow(1));
+    assert_eq!(drawn(&app), Vec2::new(202.0, 0.0));
+
+    send(&mut app, ViewerCommand::Debug);
+    let debug = app.world().resource::<NetDebug>();
+    assert_eq!(debug.compare().unwrap().own(), Some(PlayerKey(0)));
+    assert_eq!(debug.sample().lane(LaneKind::Predicted).tick, Some(502));
+    send(&mut app, ViewerCommand::Problem(1));
+    assert_eq!(viewer(&app).tick(), 105);
+    assert!(
+        app.world()
+            .resource::<NetDebug>()
+            .selected(viewer(&app))
+            .is_some()
+    );
+    send(&mut app, ViewerCommand::DebugView);
+    assert_eq!(viewer(&app).tick(), 103);
+    assert_eq!(app.world().resource::<NetDebug>().view(), View::Tick);
+    assert!(
+        app.world()
+            .resource::<ReplayGhosts>()
+            .0
+            .iter()
+            .any(|shown| {
+                shown.ghost.player == PlayerKey(0)
+                    && shown.ghost.head == Vec2::new(205.0, 0.0)
+                    && shown.server == Some(Vec2::new(3.0, 0.0))
+            }),
+        "the comparison links to the truth rider, not the client world"
+    );
+
+    send(&mut app, ViewerCommand::Pov(Pov::B));
+    assert_eq!(drawn(&app), Vec2::new(402.0, 1.0));
+    let debug = app.world().resource::<NetDebug>();
+    assert_eq!(debug.compare().unwrap().own(), Some(PlayerKey(1)));
+    assert_eq!(debug.view(), View::Tick);
+    assert!(debug.selected(viewer(&app)).is_none());
+
+    send(&mut app, ViewerCommand::Pov(Pov::A));
+    send(&mut app, ViewerCommand::Nudge(1));
+    assert_eq!(viewer(&app).tick(), 104);
+    assert_eq!(viewer(&app).pov_clock(), Some(103));
+    assert_eq!(drawn(&app), Vec2::new(204.0, 0.0));
+    let removed = view(&app).follow.unwrap();
+    send(&mut app, ViewerCommand::Seek(6));
+    assert!(!viewer(&app).pov_available());
+    assert!(viewer(&app).frame().players.is_empty());
+    assert!(view(&app).follow.is_none());
+    assert!(app.world().get_entity(removed).is_err());
+    send(&mut app, ViewerCommand::Seek(4));
+    send(&mut app, ViewerCommand::TogglePlay);
+    send(&mut app, ViewerCommand::Pov(Pov::Server));
+    assert!(viewer(&app).playing());
+    assert_eq!(viewer(&app).position(), 4);
+    assert_eq!(viewer(&app).speed(), speed);
+    assert_eq!(drawn(&app), Vec2::new(4.5, 1.0));
+    send(&mut app, ViewerCommand::Seek(5));
+    send(&mut app, ViewerCommand::Pov(Pov::A));
+    assert_eq!(drawn(&app), Vec2::new(205.0, 0.0));
+    viewer::close(app.world_mut());
+    app.update();
+    assert_eq!(snapshot(&mut app), before);
+}
+
+#[test]
+fn scenario_rejects_invalid_companions_without_losing_valid_views() {
+    let mut app = client();
+    let tracks = [
+        (scenario_truth(), "not a client track"),
+        (
+            scenario_track(Kind::Client, 43, HZ, Some(("A", "human-a")), &[101]),
+            "another match",
+        ),
+        (
+            scenario_track(Kind::Client, 42, HZ + 1.0, Some(("A", "human-a")), &[101]),
+            "tick rate",
+        ),
+        (
+            scenario_track(Kind::Client, 42, HZ, Some(("B", "human-b")), &[101]),
+            "own rider does not match",
+        ),
+        (
+            scenario_track(Kind::Client, 42, HZ, Some(("A", "human-b")), &[101]),
+            "own rider does not match",
+        ),
+        (
+            scenario_track(Kind::Client, 42, HZ, None, &[101]),
+            "no recorded own rider",
+        ),
+    ];
+    for (bad, reason) in tracks {
+        let b = scenario_track(Kind::Client, 42, HZ, Some(("B", "human-b")), &[101]);
+        let warnings =
+            viewer::open_scenario(app.world_mut(), scenario_truth(), [Some(bad), Some(b)]).unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].starts_with("Client A:") && warnings[0].contains(reason));
+        send(&mut app, ViewerCommand::Pov(Pov::A));
+        assert_eq!(viewer(&app).pov(), Pov::Server);
+        assert!(!viewer(&app).has_pov(Pov::A));
+        assert!(viewer(&app).has_pov(Pov::B));
+        viewer::close(app.world_mut());
+        app.update();
+    }
+    assert!(
+        viewer::open_scenario(app.world_mut(), scenario_truth(), [None, None])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!viewer(&app).has_pov(Pov::A) && !viewer(&app).has_pov(Pov::B));
 }

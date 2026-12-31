@@ -62,7 +62,7 @@ Code: `crates/server/src/embedded.rs`, `crates/client-host/src/host.rs`.
 
 ## Hosted server: next steps
 
-- AGENT: Measure the cost of embedding the server: client binary size, client build time, frame time with the server and bots running. Check that the client's `multi_threaded` and the server's `webtransport` features don't leak into each other.
+- AGENT: Measure the cost of embedding the server: client binary size, client build time, frame time with the server and bots running. Check that the client's `multi_threaded` feature doesn't leak unexpectedly into the embedded server (standalone `webtransport`/`otlp` deps are now feature-gated off in `client-host`).
 - AGENT: Server lifetime independent of the client session (it keeps running when the client leaves its game). Today it stops when the client exits.
 - AGENT: Tag the hosted server's row "yours" in the local server list.
 - AGENT: `CITRONAD_HOST=1` autostart in `just play`, to replace the server window.

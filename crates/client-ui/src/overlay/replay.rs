@@ -5,7 +5,7 @@
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use bevy::ui::UiGlobalTransform;
+use bevy::ui::{InteractionDisabled, UiGlobalTransform};
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
 use bevy_flair::prelude::ClassList;
@@ -14,12 +14,12 @@ use client_core::play::{MenuState, PlayThresholds, rubber_fraction};
 use client_core::settings::{KeyAction, KeyBindings};
 use client_core::team::RiderColors;
 use client_core::theme::{Rgb, Theme};
-use client_session::viewer::{Viewer, ViewerCommand, ViewerParams};
+use client_session::viewer::{Pov, Viewer, ViewerCommand, ViewerParams};
 
 use crate::menu::clock;
 use crate::notice::Notices;
 use crate::shell::{OverlayLayer, ink};
-use crate::widgets::set_visible;
+use crate::widgets::{ControlState, set_visible, spawn_text_button};
 
 /// The command a viewer key stands for. Arrows and brackets repeat while held.
 fn command_for(code: KeyCode, key: &Key, repeat: bool) -> Option<ViewerCommand> {
@@ -123,6 +123,42 @@ fn scrub(
 
 #[derive(Component)]
 struct ReplayRoot;
+
+#[derive(Component)]
+struct PovButton(Pov);
+
+fn on_pov_press(
+    mut event: On<PointerPress>,
+    buttons: Query<&PovButton, Without<InteractionDisabled>>,
+    menu: Res<MenuState>,
+    notices: Option<Res<Notices>>,
+    egui: Option<Res<EguiWantsInput>>,
+    mut commands: MessageWriter<ViewerCommand>,
+) {
+    if event.button == PointerButton::Primary
+        && !menu.captures_input()
+        && !notices.is_some_and(|n| n.has_alert())
+        && !egui.is_some_and(|e| e.wants_pointer_input())
+        && let Ok(button) = buttons.get(event.entity)
+    {
+        event.propagate(false);
+        commands.write(ViewerCommand::Pov(button.0));
+    }
+}
+
+fn update_pov(viewer: Option<Res<Viewer>>, mut buttons: Query<(&PovButton, &mut ClassList)>) {
+    let Some(viewer) = viewer else { return };
+    for (button, mut classes) in &mut buttons {
+        let active = button.0 == viewer.pov();
+        if active != classes.contains("active") {
+            if active {
+                classes.add("active");
+            } else {
+                classes.remove("active");
+            }
+        }
+    }
+}
 
 /// A text of the HUD that follows the playhead.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +265,11 @@ fn spawn_controls(
     if summary.kind == citronad_replay::Kind::Client {
         title.push_str("  ·  PARTIAL");
     }
+    let rider_keys = if viewer.scenario() {
+        "[Q/E] Server rider"
+    } else {
+        "[Q/E] Rider"
+    };
     let len = viewer.len();
     let part = |parent: &mut ChildSpawnerCommands, line: Line, class: &str| {
         parent.spawn((line, Text::new(""), ClassList::new(class)));
@@ -246,6 +287,27 @@ fn spawn_controls(
                 root.spawn((Node::default(), ClassList::new("replay-head")))
                     .with_children(|head| {
                         head.spawn((Text::new(title), ClassList::new("replay-title bold")));
+                        if viewer.scenario() {
+                            head.spawn((Node::default(), ClassList::new("replay-pov")))
+                                .with_children(|selector| {
+                                    selector
+                                        .spawn((Text::new("POV"), ClassList::new("muted bold")));
+                                    for pov in [Pov::Server, Pov::A, Pov::B] {
+                                        spawn_text_button(
+                                            selector,
+                                            pov.label(),
+                                            "btn replay-pov-button",
+                                            (
+                                                PovButton(pov),
+                                                ControlState::ready_if(
+                                                    viewer.has_pov(pov),
+                                                    "No matching client track was loaded.",
+                                                ),
+                                            ),
+                                        );
+                                    }
+                                });
+                        }
                     });
                 root.spawn((Node::default(), ClassList::new("replay-top-right")))
                     .with_children(|head| {
@@ -331,11 +393,11 @@ fn spawn_controls(
                             });
                         part(panel, Line::Status, "replay-status");
                         panel.spawn((
-                            Text::new(
+                            Text::new(format!(
                                 "[Space] Play/Pause   [Left/Right] Step   [Up/Down] Speed   \
-                                 Prev/Next event: [ and ]   [Q/E] Rider   [F4] Netcode   \
+                                 Prev/Next event: [ and ]   {rider_keys}   [F4] Netcode   \
                                  [Esc] Menu",
-                            ),
+                            )),
                             ClassList::new("muted hint"),
                         ));
                     });
@@ -387,7 +449,7 @@ fn card(viewer: &Viewer, colors: &RiderColors, params: &ViewerParams) -> Card {
         _ => "out".to_owned(),
     };
     let unseen = input.is_none() && drive.is_none();
-    let status = format!(
+    let mut status = format!(
         "{}  {}x    {} / {}    tick {}    follow: {name}",
         if viewer.playing() {
             "PLAYING"
@@ -399,6 +461,17 @@ fn card(viewer: &Viewer, colors: &RiderColors, params: &ViewerParams) -> Card {
         clock(viewer.len().saturating_sub(1), viewer.tick_hz()),
         viewer.tick(),
     );
+    if !viewer.pov_available() {
+        status.push_str(&format!(
+            "    POV {} unavailable at this tick",
+            viewer.pov().label()
+        ));
+    } else if !viewer.playing()
+        && let Some(clock) = viewer.pov_clock()
+        && clock != viewer.tick()
+    {
+        status.push_str(&format!("    Last POV sample: {clock}"));
+    }
     Card {
         color,
         rubber,
@@ -513,12 +586,14 @@ pub fn add_replay_hud(app: &mut App) {
     app.init_resource::<PlayThresholds>();
     app.init_resource::<ViewerParams>();
     app.add_message::<ViewerCommand>();
+    app.add_observer(on_pov_press);
     app.add_systems(
         Update,
         (
             viewer_keys,
             scrub,
             spawn_controls,
+            update_pov,
             update_controls,
             name_scoreboard_key,
         )

@@ -2,12 +2,12 @@
 //! later; a [`Cursor`] then gives the state of any tick.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::change::apply;
 use crate::file::*;
 use crate::frame::*;
 
-#[derive(Clone)]
 struct Chunk {
     first: u32,
     records: u32,
@@ -16,9 +16,11 @@ struct Chunk {
 }
 
 /// A replay in memory: the file's bytes and where its chunks are. Ticks are
-/// named by their index, `0..len()`.
+/// named by their index, `0..len()`. Clones share the validated data.
 #[derive(Clone)]
-pub struct Replay {
+pub struct Replay(Arc<ReplayData>);
+
+struct ReplayData {
     bytes: Vec<u8>,
     chunks: Vec<Chunk>,
     summary: Summary,
@@ -161,35 +163,35 @@ impl Replay {
                 }
             }
         }
-        Ok(Self {
+        Ok(Self(Arc::new(ReplayData {
             bytes,
             chunks,
             summary,
             markers,
-        })
+        })))
     }
 
     pub fn summary(&self) -> &Summary {
-        &self.summary
+        &self.0.summary
     }
 
     pub fn len(&self) -> u32 {
-        self.summary.ticks
+        self.summary().ticks
     }
 
     /// Never: [`Self::open`] refuses a file without a tick.
     pub fn is_empty(&self) -> bool {
-        self.summary.ticks == 0
+        self.len() == 0
     }
 
     /// Round starts and ends and deaths, in order.
     pub fn markers(&self) -> &[Marker] {
-        &self.markers
+        &self.0.markers
     }
 
     /// The whole file, as written.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        &self.0.bytes
     }
 
     /// A cursor on the first tick.
@@ -215,18 +217,18 @@ impl Cursor {
     /// Go to `index` (the last tick when past the end).
     pub fn seek(&mut self, replay: &Replay, index: u32) {
         let index = index.min(replay.len().saturating_sub(1));
-        let chunk = replay
-            .chunks
+        let chunks = &replay.0.chunks;
+        let chunk = chunks
             .partition_point(|c| c.first <= index)
             .saturating_sub(1);
-        let Some(info) = replay.chunks.get(chunk) else {
+        let Some(info) = chunks.get(chunk) else {
             return;
         };
         let offset = (index - info.first) as usize;
         let restart = self.chunk != Some(chunk) || offset < self.offset;
         if self.chunk != Some(chunk) {
             // `open` decoded every chunk already.
-            self.records = decode(&replay.bytes, info).unwrap_or_default();
+            self.records = decode(replay.bytes(), info).unwrap_or_default();
             self.chunk = Some(chunk);
         }
         let from = if restart {

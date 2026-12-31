@@ -15,18 +15,21 @@
 pub mod analysis;
 pub mod client;
 pub mod humans;
+pub mod proxy;
 pub mod server;
 
-use std::net::UdpSocket;
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
 use glam::Vec2;
 use lightyear::link::LinkConditioner;
 use lightyear::prelude::*;
 
 pub use client::{LEFT, RIGHT, TestClient};
+pub use proxy::{OneWayLink, ProxyConfig, UdpProxy};
 pub use server::TestServer;
 
 /// Network tests share the CPU clock; run them one at a time so timing
@@ -110,6 +113,7 @@ pub fn free_port() -> u16 {
 pub struct Net {
     pub server: TestServer,
     pub clients: Vec<TestClient>,
+    proxies: Vec<UdpProxy>,
     port: u16,
     /// WebTransport port and certificate digest, when the server has one.
     web: Option<(u16, String)>,
@@ -122,6 +126,12 @@ pub struct Net {
     /// sooner); `NETTEST_SERVER_WAIT_US` overrides the wait.
     server_wait: Duration,
     last_server_update: Instant,
+    /// Target deadlines for frame-paced mode (when any client has an explicit
+    /// render FPS). Unused by the legacy 1 ms stepping path.
+    next_server_update: Instant,
+    server_manual_tick: Option<Duration>,
+    client_periods: Vec<Option<Duration>>,
+    next_client_updates: Vec<Instant>,
 }
 
 /// `NETTEST_SERVER_WAIT_US`: the server loop's wait between updates, in
@@ -138,54 +148,36 @@ impl Net {
     /// Server only; add clients with [`Net::add_client`].
     pub fn new(impairment: Impairment) -> Self {
         let port = free_port();
-        Self {
-            server: TestServer::new(port, impairment),
-            clients: Vec::new(),
-            port,
-            web: None,
-            impairment,
-            last_step: Instant::now(),
-            server_wait: server_wait_from_env(shared::TICK_HZ),
-            last_server_update: Instant::now(),
-        }
+        Self::around(TestServer::new(port, impairment), port, impairment)
     }
 
     /// Like [`Net::new`], the whole session at `hz` ticks per second.
     pub fn at_rate(hz: f64) -> Self {
         let port = free_port();
-        Self {
-            server: TestServer::at_rate(port, hz, Impairment::NONE),
-            clients: Vec::new(),
+        let mut net = Self::around(
+            TestServer::at_rate(port, hz, Impairment::NONE),
             port,
-            web: None,
-            impairment: Impairment::NONE,
-            last_step: Instant::now(),
-            server_wait: server_wait_from_env(hz),
-            last_server_update: Instant::now(),
-        }
+            Impairment::NONE,
+        );
+        net.server_wait = server_wait_from_env(hz);
+        net
     }
 
     /// Spawn a client running at `hz` ticks per second; returns its index.
     pub fn add_client_at_rate(&mut self, hz: f64) -> usize {
         let mut client = TestClient::at_rate(hz, self.impairment);
         client.connect_as(self.port, "Player");
-        self.clients.push(client);
-        self.clients.len() - 1
+        self.push_client(client, None)
     }
 
     /// Like [`Net::new`], with the server playing matches by `rules`.
     pub fn with_rules(rules: shared::MatchRules) -> Self {
         let port = free_port();
-        Self {
-            server: TestServer::with_rules(port, rules, Impairment::NONE),
-            clients: Vec::new(),
+        Self::around(
+            TestServer::with_rules(port, rules, Impairment::NONE),
             port,
-            web: None,
-            impairment: Impairment::NONE,
-            last_step: Instant::now(),
-            server_wait: server_wait_from_env(shared::TICK_HZ),
-            last_server_update: Instant::now(),
-        }
+            Impairment::NONE,
+        )
     }
 
     /// Like [`Net::new`], with the server playing the room in `config`.
@@ -193,19 +185,53 @@ impl Net {
         Self::in_room_over(config, Impairment::NONE)
     }
 
+    /// Like [`Net::in_room`], with the room's config file on disk, beside which
+    /// its script is looked up.
+    pub fn in_room_file(path: &std::path::Path) -> Self {
+        Self::in_room_file_over(path, Impairment::NONE)
+    }
+
+    /// A scripted room on disk over an impaired network.
+    pub fn in_room_file_over(path: &std::path::Path, impairment: Impairment) -> Self {
+        let port = free_port();
+        let server = TestServer::in_room_file(port, path, impairment);
+        Self::around(server, port, impairment)
+    }
+
     /// [`Net::in_room`] over an impaired network.
     pub fn in_room_over(config: &str, impairment: Impairment) -> Self {
         let port = free_port();
+        Self::around(
+            TestServer::in_room(port, config, impairment),
+            port,
+            impairment,
+        )
+    }
+
+    fn around(server: TestServer, port: u16, impairment: Impairment) -> Self {
+        let now = Instant::now();
         Self {
-            server: TestServer::in_room(port, config, impairment),
+            server,
             clients: Vec::new(),
+            proxies: Vec::new(),
             port,
             web: None,
             impairment,
-            last_step: Instant::now(),
+            last_step: now,
             server_wait: server_wait_from_env(shared::TICK_HZ),
-            last_server_update: Instant::now(),
+            last_server_update: now,
+            next_server_update: now,
+            server_manual_tick: None,
+            client_periods: Vec::new(),
+            next_client_updates: Vec::new(),
         }
+    }
+
+    fn push_client(&mut self, client: TestClient, period: Option<Duration>) -> usize {
+        self.clients.push(client);
+        self.client_periods.push(period);
+        self.next_client_updates.push(Instant::now());
+        self.clients.len() - 1
     }
 
     /// Like [`Net::with_rules`], in a room tuned by `tuning`.
@@ -214,16 +240,11 @@ impl Net {
         tuning: citronad_server::tuning::MatchTuning,
     ) -> Self {
         let port = free_port();
-        Self {
-            server: TestServer::with_tuning(port, rules, tuning, Impairment::NONE),
-            clients: Vec::new(),
+        Self::around(
+            TestServer::with_tuning(port, rules, tuning, Impairment::NONE),
             port,
-            web: None,
-            impairment: Impairment::NONE,
-            last_step: Instant::now(),
-            server_wait: server_wait_from_env(shared::TICK_HZ),
-            last_server_update: Instant::now(),
-        }
+            Impairment::NONE,
+        )
     }
 
     /// Like [`Net::new`], with a WebTransport listener beside the UDP one.
@@ -233,16 +254,13 @@ impl Net {
         let endpoint = citronad_server::web::WebEndpoint::self_signed(web_port)
             .expect("self-signed certificate");
         let cert_hash = endpoint.cert_hash.clone().expect("self-signed digest");
-        Self {
-            server: TestServer::with_web(port, endpoint, impairment),
-            clients: Vec::new(),
+        let mut net = Self::around(
+            TestServer::with_web(port, endpoint, impairment),
             port,
-            web: Some((web_port, cert_hash)),
             impairment,
-            last_step: Instant::now(),
-            server_wait: server_wait_from_env(shared::TICK_HZ),
-            last_server_update: Instant::now(),
-        }
+        );
+        net.web = Some((web_port, cert_hash));
+        net
     }
 
     /// Spawn a client that joins over WebTransport (needs [`Net::new_with_web`]).
@@ -253,8 +271,7 @@ impl Net {
             .expect("server has a WebTransport listener");
         let mut client = TestClient::new(self.impairment);
         client.connect_web_as(web_port, &cert_hash, name);
-        self.clients.push(client);
-        self.clients.len() - 1
+        self.push_client(client, None)
     }
 
     /// Spawn a client app and start connecting; returns its index.
@@ -272,20 +289,47 @@ impl Net {
         let mut client = TestClient::new(self.impairment);
         configure(&mut client);
         client.connect_as(self.port, name);
-        self.clients.push(client);
-        self.clients.len() - 1
+        self.push_client(client, None)
     }
 
     /// Spawn a client behind the client-side simulation (`CITRONAD_SIM_*`).
     pub fn add_simulated_client(&mut self, sim: citronad_client_session::sim::NetSim) -> usize {
         let mut client = TestClient::with_sim(self.impairment, sim);
         client.connect(self.port);
-        self.clients.push(client);
-        self.clients.len() - 1
+        self.push_client(client, None)
     }
 
-    /// Advance every app one frame, pacing frames ~1 ms apart.
+    /// Spawn a client connected through a deterministic real-time UDP delay
+    /// proxy, optionally paced at a target wall-clock render `fps`. Requires a
+    /// server created with `Impairment::NONE` so Lightyear's conditioner does
+    /// not double-impair the link.
+    pub fn add_proxied_client(
+        &mut self,
+        name: &'static str,
+        proxy: ProxyConfig,
+        seed: u64,
+        fps: Option<f64>,
+    ) -> usize {
+        assert!(
+            self.impairment.is_none(),
+            "proxied clients require Net::new(Impairment::NONE)"
+        );
+        let server_addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        let udp_proxy = UdpProxy::start(server_addr, proxy, seed);
+        let mut client = TestClient::new(Impairment::NONE);
+        client.connect_as(udp_proxy.client_port(), name);
+        self.proxies.push(udp_proxy);
+        self.push_client(client, fps.map(|hz| Duration::from_secs_f64(1.0 / hz)))
+    }
+
+    /// Advance apps one step: when any client has an explicit render FPS,
+    /// wakes at the next exact server (120 Hz, 1 tick/frame) or client frame
+    /// deadline; otherwise steps every app on the legacy ~1 ms grid.
     pub fn step(&mut self) {
+        if self.client_periods.iter().any(Option::is_some) {
+            self.step_paced();
+            return;
+        }
         while self.last_step.elapsed() < Duration::from_millis(1) {
             std::thread::yield_now();
         }
@@ -296,6 +340,57 @@ impl Net {
         }
         for client in &mut self.clients {
             client.update();
+        }
+    }
+
+    fn step_paced(&mut self) {
+        const MAX_CATCH_UP: u32 = 4;
+
+        let mut earliest = self.next_server_update;
+        for (next, period) in self.next_client_updates.iter().zip(&self.client_periods) {
+            if period.is_some() && *next < earliest {
+                earliest = *next;
+            }
+        }
+        while Instant::now() < earliest {
+            std::thread::yield_now();
+        }
+
+        let now = Instant::now();
+        if now >= self.next_server_update {
+            // Match production `run_per_tick`: feed one fixed tick per server
+            // frame so scheduler jitter never turns a frame into 0 or 2 ticks.
+            let tick = self.server.app.world().resource::<Time<Fixed>>().timestep();
+            if self.server_manual_tick != Some(tick) {
+                self.server
+                    .app
+                    .insert_resource(TimeUpdateStrategy::ManualDuration(tick));
+                self.server_manual_tick = Some(tick);
+            }
+            self.server.app.update();
+            self.next_server_update += self.server_wait;
+            if now.saturating_duration_since(self.next_server_update)
+                > self.server_wait * MAX_CATCH_UP
+            {
+                self.next_server_update = now + self.server_wait;
+            }
+        }
+
+        for i in 0..self.clients.len() {
+            let Some(period) = self.client_periods[i] else {
+                self.clients[i].update();
+                continue;
+            };
+            let now = Instant::now();
+            if now >= self.next_client_updates[i] {
+                self.clients[i].update();
+                self.next_client_updates[i] += period;
+                if now.saturating_duration_since(self.next_client_updates[i])
+                    > period * MAX_CATCH_UP
+                {
+                    self.next_client_updates[i] = now + period;
+                }
+            }
         }
     }
 

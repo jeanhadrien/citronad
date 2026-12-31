@@ -52,39 +52,31 @@ pub fn collect_respawn_requests(
     }
 }
 
-/// Spawn the arena entity with replication, then start the server listener
-/// (and the WebTransport one, when configured).
+/// Replicate the mode's arena with the room's turn timing, then start the
+/// server listener (and the WebTransport one, when configured).
 pub fn spawn_server_arena_and_start(
     bind: Res<UdpBind>,
-    web: Option<Res<crate::web::WebEndpoint>>,
+    #[cfg(feature = "webtransport")] web: Option<Res<crate::web::WebEndpoint>>,
     tuning: Option<Res<crate::tuning::Tuning>>,
-    rate: Option<Res<shared::TickRate>>,
+    arenas: Query<Entity, With<shared::Arena>>,
     mut commands: Commands,
 ) {
-    // Arena: replicated to all clients; a director or the room's tuning may
-    // change its values and walls, only while every rider is retired. Spawned
-    // with what the room plays now (the config's values; the defaults without
-    // a tuning source).
-    let applied = tuning.map(|t| crate::tuning::lock(&t.0.state()).applied.clone());
-    let hz = rate.map_or(shared::TICK_HZ, |rate| rate.hz());
-    let (size, physics, net, interval) = applied.map_or_else(Default::default, |t| {
-        (
-            t.arena,
-            t.physics,
-            t.net,
-            shared::TurnInterval::from_secs(t.turn_interval_secs, hz),
-        )
-    });
-    let arena = game::spawn_arena(&mut commands, size, physics, net, interval);
-    commands
-        .entity(arena)
-        .insert(Replicate::to_clients(NetworkTarget::All));
+    // Spawned by `game::mode::begin_mode`; the mode or the room's tuning may
+    // change its values and walls.
+    for arena in &arenas {
+        let mut arena = commands.entity(arena);
+        arena.insert(Replicate::to_clients(NetworkTarget::All));
+        if let Some(tuning) = &tuning {
+            arena.insert(crate::tuning::lock(&tuning.0.state()).applied.net);
+        }
+    }
 
     let server = commands
         .spawn((RawServer, ServerUdpIo, LocalAddr(bind.0)))
         .id();
     commands.trigger(Start { entity: server });
     // Browser players join the same server entity over WebTransport.
+    #[cfg(feature = "webtransport")]
     if let Some(web) = web {
         crate::web::open_listener(&mut commands, server, &web);
     }

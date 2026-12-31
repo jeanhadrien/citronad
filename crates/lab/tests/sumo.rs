@@ -5,12 +5,18 @@
 use std::path::Path;
 
 use citronad_lab::{EventKind, Lab, Scenario};
-use scene::room::{GameConfig, SUMO};
+use game::RoomOverrides;
 use shared::MatchPhase;
 
 /// Cap of a run, in ticks: past the room's countdown and round limit.
 const UNTIL: u32 = 12_000;
 const SEEDS: std::ops::Range<u64> = 1..13;
+
+/// The shipped mode `id`, as a room that changes nothing plays it.
+fn shipped(id: &str) -> script::LoadedRoom {
+    let (room, _) = RoomOverrides::parse(&format!("mode = \"{id}\""), Path::new("")).unwrap();
+    script::load_room(&room).unwrap()
+}
 
 struct Figures {
     /// Riders that rode a round.
@@ -24,7 +30,6 @@ struct Figures {
 
 /// The first round of the shipped room full of its bots, per seed.
 fn first_rounds() -> Figures {
-    let (config, _) = GameConfig::parse(SUMO, Path::new("")).unwrap();
     let mut figures = Figures {
         riders: 0,
         left: 0,
@@ -32,11 +37,12 @@ fn first_rounds() -> Figures {
         ridden: 0.0,
     };
     for seed in SEEDS {
-        let builds = config.roster().unwrap();
-        let mut scenario = Scenario::from_config(&config, builds, seed, UNTIL).unwrap();
+        let room = shipped("sumo");
+        let setup = room.setup.validate(shared::TICK_HZ).unwrap();
+        let mut scenario = Scenario::from_mode(&setup, room.roster.0, seed, UNTIL).unwrap();
         // The lab has no humans: that rule would end every round.
         scenario.rules.as_mut().unwrap().end.no_human_left = None;
-        let mut lab = Lab::in_room(&scenario, &config);
+        let mut lab = Lab::in_mode(&scenario, setup, Box::new(room.controller));
         let (mut started, mut seen) = (None, 0);
         let mut riding: Vec<String> = Vec::new();
         while lab.tick() < UNTIL {

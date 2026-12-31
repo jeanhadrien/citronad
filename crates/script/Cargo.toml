@@ -1,0 +1,24 @@
+[package]
+name = "citronad-script"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Sandboxed Luau runtime on top of the game, native and browser."
+
+[lib]
+name = "script"
+
+[dependencies]
+shared = { path = "../shared", package = "citronad-shared" }
+game = { path = "../game", package = "citronad-game" }
+bevy_math.workspace = true
+mlua.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+
+[lints]
+workspace = true

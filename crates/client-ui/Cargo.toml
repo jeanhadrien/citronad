@@ -5,8 +5,9 @@ edition = "2024"
 
 [dependencies]
 shared = { path = "../shared", package = "citronad-shared" }
-# `TutorialStatus` for tutorial panel & controls.
+# `ModeHud` for the tutorial panel.
 game = { path = "../game", package = "citronad-game" }
+script = { path = "../script", package = "citronad-script" }
 client-core = { path = "../client-core", package = "citronad-client-core" }
 client-session = { path = "../client-session", package = "citronad-client-session" }
 client-lobby = { path = "../client-lobby", package = "citronad-client-lobby" }
@@ -26,7 +27,7 @@ bevy = { workspace = true, features = [
     "system_clipboard",
     "bevy_window",
 ] }
-# Native / browser file picker for the HOST tab's "Load" (async: never blocks a frame).
+# Async room config and desktop replay picker.
 rfd = "0.18"
 bevy_egui = { workspace = true }
 bevy_flair = { workspace = true }

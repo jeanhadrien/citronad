@@ -167,6 +167,13 @@ pub fn overlay_lines(
                 net.turns.rejected_late + net.turns.rejected_other,
                 net.input_delay
             ));
+            let lead = net
+                .snapshot_lead_ticks
+                .map_or_else(|| "-".to_owned(), |lead| format!("{lead:.1}t"));
+            lines.push(format!(
+                "interp lead {lead}  starved {:.1}%",
+                net.interp_starvation_pct
+            ));
             lines.push(format!("session {session}"));
             lines
         }
@@ -334,6 +341,8 @@ pub fn diagnostic_bundle(
         "rollbacks_per_sec": round1(net.rollbacks_per_sec),
         "rollback_depth": net.rollback_depth.map(round1),
         "input_delay_ticks": net.input_delay,
+        "snapshot_lead_ticks": net.snapshot_lead_ticks.map(round1),
+        "interp_starvation_pct": round1(net.interp_starvation_pct),
         "resyncs": net.resyncs,
         "resyncs_per_sec": round1(net.resyncs_per_sec),
         "last_resync_delta": net.last_resync_delta,
@@ -580,6 +589,8 @@ mod tests {
             rollbacks: 40,
             rollbacks_per_sec: 1.5,
             rollback_depth: Some(4.0),
+            snapshot_lead_ticks: Some(1.25),
+            interp_starvation_pct: 2.5,
             ..Default::default()
         };
         net.turns.on_time = 9;
@@ -599,14 +610,18 @@ mod tests {
                 "ping 21 ms  jitter 3 ms  up loss 1.5%",
                 "rollbacks 1.5/s  depth 4.0  resyncs 0  total 40",
                 "turns late 1/10  rejected 0  input delay 0",
+                "interp lead 1.2t  starved 2.5%",
                 "session 1a2b3c4d",
             ]
         );
         net.connected = false;
         net.rollback_depth = None;
+        net.snapshot_lead_ticks = None;
+        net.interp_starvation_pct = 0.0;
         let lines = overlay_lines(OverlayLevel::Net, &frame, &net, &server, SESSION);
         assert_eq!(lines[2], "offline");
         assert!(lines[3].contains("depth -"));
+        assert_eq!(lines[5], "interp lead -  starved 0.0%");
     }
 
     #[test]
@@ -660,6 +675,8 @@ mod tests {
         let net = NetStats {
             connected: true,
             resyncs: 2,
+            snapshot_lead_ticks: Some(1.36),
+            interp_starvation_pct: 4.24,
             local_trail_corners: 14,
             ..Default::default()
         };
@@ -675,6 +692,8 @@ mod tests {
         assert_eq!(parsed["session"], SESSION);
         assert_eq!(parsed["tick_hz"], 120.0);
         assert_eq!(parsed["net"]["resyncs"], 2);
+        assert_eq!(parsed["net"]["snapshot_lead_ticks"], 1.4);
+        assert_eq!(parsed["net"]["interp_starvation_pct"], 4.2);
         assert_eq!(parsed["net"]["local_trail_corners"], 14);
         assert!(
             parsed["server_note"]

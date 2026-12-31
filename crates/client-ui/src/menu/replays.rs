@@ -228,6 +228,20 @@ pub(super) fn spawn_replays_screen(
                     &format!("{} SAVED", ui.replays.len()),
                     fonts,
                 );
+                #[cfg(not(target_family = "wasm"))]
+                action_btn(
+                    card,
+                    Icon::FolderOpen,
+                    "OPEN FILE...",
+                    "btn",
+                    UiAction::OpenReplayFile,
+                    if ui.picking_file {
+                        ControlState::Busy("OPENING...".into())
+                    } else {
+                        playback_state(activity)
+                    },
+                    fonts,
+                );
                 if let Some(error) = &ui.replay_error {
                     card.spawn((Text::new(error.clone()), ClassList::new("banner-error")));
                 }
@@ -258,6 +272,13 @@ pub(super) fn spawn_replays_screen(
     });
 }
 
+fn playback_state(activity: Activity) -> ControlState {
+    ControlState::ready_if(
+        activity.idle(),
+        "Not available during a match, a connection or the queue.",
+    )
+}
+
 fn spawn_row(
     card: &mut ChildSpawnerCommands,
     index: usize,
@@ -281,10 +302,7 @@ fn spawn_row(
             // The row says why.
             ControlState::Disabled(None)
         } else {
-            ControlState::ready_if(
-                activity.idle(),
-                "Not available during a match, a connection or the queue.",
-            )
+            playback_state(activity)
         };
         // Rider colors are set inline, out of the stylesheet's reach.
         let ink_alpha = if state == ControlState::Ready {

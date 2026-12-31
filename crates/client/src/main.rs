@@ -2,6 +2,7 @@
 //!
 //! Connects to a lightyear server via UDP / raw connection, sends keyboard
 //! inputs, predicts the local lightcycle, and renders the arena + players.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use bevy::asset::AssetMetaCheck;
 use bevy::camera::ClearColorConfig;
@@ -9,6 +10,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
 use bevy::log::{BoxedLayer, LogPlugin};
 use bevy::prelude::*;
+#[cfg(not(target_os = "macos"))]
 use bevy::render::RenderApp;
 use bevy::window::WindowCloseRequested;
 use bevy_egui::{
@@ -19,6 +21,61 @@ use citronad_client::{
     input, layout, lobby_replays, local_scan, menu, render, settings, sim, stats, telemetry,
     tutorial, ui, ui_core,
 };
+
+/// Rust and the WASI libc that Luau links must share one allocator, or they
+/// hand out the same linear memory twice.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+mod allocator {
+    use std::alloc::{GlobalAlloc, Layout};
+    use std::ffi::c_void;
+
+    struct LibcAllocator;
+
+    unsafe extern "C" {
+        fn posix_memalign(ptr: *mut *mut c_void, align: usize, size: usize) -> i32;
+        fn free(ptr: *mut c_void);
+        fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
+    }
+
+    /// What libc `realloc` keeps: a larger alignment moves by hand.
+    const REALLOC_ALIGN: usize = 8;
+
+    // SAFETY: `posix_memalign` returns memory of the asked size and alignment,
+    // and `free` releases exactly those pointers.
+    unsafe impl GlobalAlloc for LibcAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let mut ptr = std::ptr::null_mut();
+            let align = layout.align().max(size_of::<usize>());
+            if unsafe { posix_memalign(&mut ptr, align, layout.size()) } != 0 {
+                return std::ptr::null_mut();
+            }
+            ptr.cast()
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
+            unsafe { free(ptr.cast()) };
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            if layout.align() <= REALLOC_ALIGN {
+                return unsafe { realloc(ptr.cast(), new_size).cast() };
+            }
+            // SAFETY: the caller gives a `new_size` valid for this alignment.
+            let next = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
+            let moved = unsafe { self.alloc(next) };
+            if !moved.is_null() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(ptr, moved, layout.size().min(new_size));
+                    self.dealloc(ptr, layout);
+                }
+            }
+            moved
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: LibcAllocator = LibcAllocator;
+}
 
 /// The telemetry log layer, waiting for `LogPlugin` to pick it up.
 #[derive(Resource)]
@@ -63,6 +120,8 @@ fn main() {
             })
             // No `.meta` files: in the browser each would be a 404 fetch.
             .set(AssetPlugin {
+                #[cfg(not(target_family = "wasm"))]
+                file_path: citronad_client::platform::asset_file_path(),
                 meta_check: AssetMetaCheck::Never,
                 ..default()
             }),
@@ -70,6 +129,14 @@ fn main() {
     // After `LogPlugin`, so the outcome is logged.
     #[cfg(not(target_family = "wasm"))]
     citronad_client::priority::raise();
+    #[cfg(not(target_family = "wasm"))]
+    app.add_systems(Startup, citronad_client::display::set_window_icon);
+    // Only the browser build can fail at run time what it linked.
+    #[cfg(target_family = "wasm")]
+    match script::smoke_test().and_then(|out| script::load_mode("tutorial", None).map(|_| out)) {
+        Ok(out) => info!("luau smoke test: {out}"),
+        Err(error) => warn!(%error, "luau smoke test failed"),
+    }
     // The first camera would otherwise get egui, under the grid.
     // Absorb: a click or key egui takes (workbench, debug panel) must not also
     // reach the menu and the turns. Input systems run after
@@ -95,6 +162,7 @@ fn main() {
     app.insert_resource(saved.interface_scale());
     app.insert_resource(saved.overlay());
     app.insert_resource(saved.audio());
+    app.insert_resource(saved.session());
     let (look, look_rolled) = saved.look();
     if name_rolled || look_rolled {
         // First launch (or an unreadable part): keep the roll across launches.
@@ -337,12 +405,17 @@ fn spawn_egui_camera(mut commands: Commands) {
     ));
 }
 
-/// Switch every registered schedule in `app` and its `RenderApp` to
+/// Switch every registered schedule in `app` and (off macOS) its `RenderApp` to
 /// [`SingleThreadedExecutor`].
+///
+/// On macOS, `RenderApp` keeps Bevy's multi-threaded executor so `create_surfaces`
+/// (`NonSendMarker`) is dispatched to the main thread (`raw-window-metal` panics
+/// if `NSView` is touched on the pipelined render thread).
 fn use_single_threaded_schedules(app: &mut App) {
     for (_, schedule) in app.world_mut().resource_mut::<Schedules>().iter_mut() {
         schedule.set_executor(SingleThreadedExecutor::new());
     }
+    #[cfg(not(target_os = "macos"))]
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         for (_, schedule) in render_app
             .world_mut()
@@ -361,13 +434,16 @@ fn open_replay_from_env(mut commands: Commands) {
         return;
     };
     commands.queue(move |world: &mut World| {
-        use client_core::replays::{ReplayStore, client_track_of};
-        let client = client_track_of(path.as_ref());
-        let opened = ReplayStore::open(path.as_ref())
+        match client_session::replay_file::ReplayFile::read(path.as_ref())
             .map_err(|e| e.to_string())
-            .and_then(|replay| citronad_client::viewer::open(world, replay, client));
-        if let Err(error) = opened {
-            warn!(%error, "CITRONAD_OPEN_REPLAY not opened");
+            .and_then(|file| file.open(world))
+        {
+            Ok(warnings) => {
+                for message in warnings {
+                    warn!("{message}");
+                }
+            }
+            Err(error) => warn!(%error, "CITRONAD_OPEN_REPLAY not opened"),
         }
     });
 }

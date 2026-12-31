@@ -13,9 +13,9 @@
 //!                             # and none without a human. Absent: the whole
 //!                             # roster is seated.
 //!
-//! # [match], [round], [bots], [physics], [arena] and the mode's (mode, [teams],
-//! # [spawns], [[zone]], [scoring], [[rule]]): the game's tables, read by
-//! # `scene::room::GameConfig` (keys and defaults there).
+//! # `mode = "..."` (before the first table) and the optional [match], [round],
+//! # [physics], [arena] and [bots]: what differs from the mode's own setup, read
+//! # by `scene::room::RoomOverrides` (keys there).
 //!
 //! [fog]                       # optional table: without it, no fog
 //! enabled = true
@@ -51,21 +51,34 @@
 //! ```
 //!
 //! Every key is required unless marked optional. An invalid file stops the
-//! server. The game's tables go to `scene::room` (the lab reads the same
-//! ones); the server checks what is left, so a typo anywhere still fails.
-//! `[net]` is parsed but never range checked: it applies as written, nonsense
-//! included (the workbench rule); a wrong type or an
-//! unknown key is a parse error. The fog cone check guards files only.
+//! server. The game's keys go to `scene::room`; the server checks what is
+//! left, so a typo anywhere still fails. A match on a server always needs a
+//! human. `[net]` is parsed but never range checked: it applies as written,
+//! nonsense included (the workbench rule); a wrong type or an unknown key is a
+//! parse error. The fog cone check guards files only.
 
 use std::path::Path;
 
-use scene::room::GameConfig;
+use bots::config::BotBuild;
+use game::api::{ModeSetup, ValidatedSetup};
+use scene::room::RoomOverrides;
+use script::ScriptMode;
 use serde::Deserialize;
 use shared::{FogRules, MatchRules, NetParams, TickRate};
-use toml::{Table, Value};
+use toml::Value;
 
 /// Env var naming the config file.
 pub const CONFIG_ENV: &str = "SERVER_CONFIG";
+
+/// A config's mode, ready to start.
+pub struct LoadedMode {
+    pub setup: ValidatedSetup,
+    pub controller: ScriptMode,
+    /// The builds to seat; empty without a roster.
+    pub roster: Vec<BotBuild>,
+    /// What `roster` was read from, for the workbench's Bots tab.
+    pub roster_text: Option<String>,
+}
 
 /// A server config file: the game's tables (`scene::room`) and the server's
 /// own, each checked for unknown keys by its owner.
@@ -80,8 +93,8 @@ pub struct ServerConfig {
     pub session: Session,
     /// Match replays.
     pub replay: Replay,
-    /// The game's tables (`scene::room::TABLES`).
-    pub game: GameConfig,
+    /// The game's keys (`scene::room::OVERRIDE_TABLES`).
+    pub room: RoomOverrides,
 }
 
 /// The tables of the file that are the server's.
@@ -212,8 +225,8 @@ impl ServerConfig {
             .map_err(|e| format!("official config: {e}"))
     }
 
-    /// The local-play config (`config/local.toml`: five last-standing rounds
-    /// with the built-in bots), used by the sidecar the client hosts.
+    /// The local-play config (`config/local.toml`), used by the server the
+    /// client hosts.
     pub fn local() -> Result<Self, String> {
         Self::parse(include_str!("../config/local.toml"), Path::new(""))
             .map_err(|e| format!("local config: {e}"))
@@ -221,14 +234,13 @@ impl ServerConfig {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let dir = path.parent().unwrap_or(Path::new(""));
+        let dir = scene::room::dir_of(path);
         Self::parse(&text, dir).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// The game's tables go to `scene::room`; the rest must be the server's.
+    /// The game's keys go to `scene::room`; the rest must be the server's.
     pub fn parse(text: &str, dir: &Path) -> Result<Self, String> {
-        let mut table: Table = toml::from_str(text).map_err(|e| e.to_string())?;
-        let game = GameConfig::take(&mut table, dir)?;
+        let (room, table) = RoomOverrides::parse(text, dir)?;
         let own: ServerTables = Value::Table(table)
             .try_into()
             .map_err(|e: toml::de::Error| e.to_string())?;
@@ -238,7 +250,7 @@ impl ServerConfig {
             net: own.net,
             session: own.session,
             replay: own.replay,
-            game,
+            room,
         })
     }
 
@@ -269,25 +281,52 @@ impl ServerConfig {
         }
     }
 
-    /// The match rules at `hz` ticks per second. A match on a server always
-    /// needs a human: bots alone never play. Rules that cannot run are an error.
-    pub fn rules(&self, hz: f64) -> Result<MatchRules, String> {
-        self.game.rules(hz, true)
+    /// Load the mode and apply the config's overrides, for a session at `hz`
+    /// ticks per second. The error may name files of the host: not for players.
+    pub fn load_mode(&self, hz: f64) -> Result<LoadedMode, String> {
+        let script::LoadedRoom {
+            mut setup,
+            controller,
+            roster: (roster, roster_text),
+        } = script::load_room(&self.room)?;
+        // Bots alone never play on a server.
+        if let Some(config) = &mut setup.match_config {
+            config.needs_human = true;
+        }
+        let setup = setup.validate(hz)?;
+        Ok(LoadedMode {
+            setup,
+            controller,
+            roster,
+            roster_text,
+        })
     }
 
-    /// Everything a break can change, as the config gives it: the first
-    /// `applied` of a room's tuning. Runs the file checks.
-    pub fn tuning(&self, hz: f64) -> Result<crate::tuning::MatchTuning, String> {
-        let rules = self.rules(hz)?;
-        self.game.turn_interval(hz)?;
+    /// Everything a break can change, as `setup` and this config give it: the
+    /// first `applied` of a room's tuning.
+    pub fn tuning_of(
+        &self,
+        setup: &ValidatedSetup,
+        hz: f64,
+    ) -> Result<crate::tuning::MatchTuning, String> {
+        let arena = &setup.setup().arena;
+        let rules = setup
+            .match_rules()
+            .copied()
+            .unwrap_or_else(MatchRules::default);
         Ok(crate::tuning::MatchTuning {
-            physics: self.game.physics,
-            arena: self.game.arena_size(),
-            turn_interval_secs: self.game.round.turn_interval_secs,
+            physics: arena.physics,
+            arena: arena.size,
+            turn_interval_secs: arena.turn_interval_secs,
             rules: crate::tuning::MatchRulesDraft::from_rules(&rules, hz),
             fog: self.fog()?,
             net: self.net(hz),
         })
+    }
+
+    /// [`ServerConfig::tuning_of`] the config's own mode. Runs the file checks.
+    pub fn tuning(&self, hz: f64) -> Result<crate::tuning::MatchTuning, String> {
+        self.tuning_of(&self.load_mode(hz)?.setup, hz)
     }
 
     /// The fog rules to replicate; `None` without a `[fog]` table or when it
@@ -312,6 +351,30 @@ impl ServerConfig {
     }
 }
 
+/// `setup` with the values of a restarted room (`tuning::InitialTuning`) in
+/// place of its own.
+pub(crate) fn retuned(setup: &ModeSetup, tuning: &crate::tuning::MatchTuning) -> ModeSetup {
+    let mut setup = setup.clone();
+    setup.arena.size = tuning.arena;
+    setup.arena.physics = tuning.physics;
+    setup.arena.turn_interval_secs = tuning.turn_interval_secs;
+    if let Some(to) = &mut setup.match_config {
+        let from = tuning.rules;
+        to.rounds = from.rounds;
+        to.round_secs = from.round_secs;
+        to.respawn_anytime = from.respawn_anytime;
+        to.respawn_delay_secs = from.respawn_delay_secs;
+        to.last_standing = from.last_standing;
+        to.end_without_humans = from.end_without_humans;
+        to.end_without_humans_secs = from.end_without_humans_secs;
+        to.intermission_secs = from.intermission_secs;
+        to.countdown_secs = Some(from.intermission_secs);
+        to.wind_down_secs = from.wind_down_secs;
+        to.end_screen_secs = from.end_screen_secs;
+    }
+    setup
+}
+
 #[cfg(test)]
 mod tests {
     use bots::config::BotBuild;
@@ -327,135 +390,95 @@ mod tests {
             include_str!("../config/dev-cloud.toml"),
         ] {
             let config = ServerConfig::parse(text, Path::new("")).unwrap();
-            let rules = config.rules(shared::TICK_HZ).unwrap();
-            // The server's rules are the game's, waiting for a human.
-            assert!(rules.needs_human);
-            assert_eq!(rules, config.game.rules(shared::TICK_HZ, true).unwrap());
-            // No shipped config sets the game's optional tables: the compiled defaults.
+            let loaded = config.load_mode(shared::TICK_HZ).unwrap();
+            // A match on a server waits for a human.
+            assert!(loaded.setup.match_rules().unwrap().needs_human);
+            // No shipped config changes the physics, arena or turn timing.
             let tuning = config.tuning(shared::TICK_HZ).unwrap();
             assert_eq!(tuning.physics, SimParams::DEFAULT);
             assert_eq!(tuning.arena, ArenaSize::default());
             assert_eq!(tuning.net, NetParams::DEFAULT);
-            assert!(!config.game.roster().unwrap().is_empty());
             // The text the Bots tab edits is what the builds were read from.
-            let text = config.game.roster_text().unwrap();
-            let names = |builds: Vec<BotBuild>| -> Vec<String> {
-                builds.into_iter().map(|b| b.name).collect()
+            let names = |builds: &[BotBuild]| -> Vec<String> {
+                builds.iter().map(|b| b.name.clone()).collect()
             };
+            let text = loaded.roster_text.unwrap();
+            assert!(!loaded.roster.is_empty());
             assert_eq!(
-                names(bots::roster::parse(&text).unwrap()),
-                names(config.game.roster().unwrap())
+                names(&bots::roster::parse(&text).unwrap()),
+                names(&loaded.roster)
             );
         }
     }
 
+    /// A free for all of the `rounds` mode, `extra` appended.
     fn minimal(extra: &str) -> Result<ServerConfig, String> {
-        let text = format!(
-            "[server]
-name = \"t\"
-max_players = 4
-             [match]
-rounds = 1
-intermission_secs = 3
-end_screen_secs = 8
-             [round]
-secs = 0
-respawn = \"next_round\"
-last_standing = true
-             [bots]
-roster = \"builtin\"
-{extra}"
-        );
+        let text = format!("mode = \"rounds\"\n[server]\nname = \"t\"\nmax_players = 4\n{extra}");
         ServerConfig::parse(&text, Path::new(""))
     }
 
     #[test]
-    fn physics_arena_and_net_default_to_the_compiled_numbers() {
-        let config = minimal("").unwrap();
-        assert_eq!(config.game.physics, SimParams::DEFAULT);
-        assert_eq!(config.game.arena_size(), ArenaSize::default());
-        assert_eq!(config.net(shared::TICK_HZ), NetParams::DEFAULT);
-        let tuning = config.tuning(shared::TICK_HZ).unwrap();
-        assert_eq!(tuning.physics, SimParams::DEFAULT);
-        assert_eq!(
-            tuning.rules.to_rules(shared::TICK_HZ),
-            config.rules(shared::TICK_HZ).unwrap()
-        );
-    }
-
-    #[test]
-    fn physics_arena_and_net_tables_set_some_keys_and_take_any_value() {
-        let config = minimal(
-            "[physics]
-base_speed = 720.0
-trail_max_length = -1.0
-             [arena]
-width = 300.0
-             [net]
-late_window_ticks = 0
-resend_ticks = 0
-",
+    fn overrides_change_only_what_they_name() {
+        let hz = shared::TICK_HZ;
+        let plain = minimal("").unwrap().load_mode(hz).unwrap();
+        let tuned = minimal(
+            "[match]\nrounds = 2\n[round]\nrespawn_delay_secs = 0.5\nrespawn = \"anytime\"\n\
+             last_standing = false\n[physics]\nbase_speed = 720\n[arena]\nwidth = 3000\n",
         )
+        .unwrap()
+        .load_mode(hz)
         .unwrap();
-        assert_eq!(config.game.physics.base_speed, 720.0);
-        assert_eq!(config.game.arena_size().width, 300.0);
-        assert_eq!(
-            (
-                config.net(shared::TICK_HZ).late_window_ticks,
-                config.net(shared::TICK_HZ).resend_ticks
-            ),
-            (0, 0)
+        let (before, after) = (
+            plain.setup.match_rules().unwrap(),
+            tuned.setup.match_rules().unwrap(),
         );
-        assert_eq!(
-            config.net(shared::TICK_HZ).queue_cap,
-            NetParams::DEFAULT.queue_cap
-        );
-        // The file checks are not run on these values.
-        assert!(config.tuning(shared::TICK_HZ).is_ok());
+        assert_eq!(after.rounds, 2);
+        assert_eq!(after.respawn, Respawn::After((0.5 * hz) as u32));
+        assert_eq!(after.intermission, before.intermission);
+        let arena = &tuned.setup.setup().arena;
+        assert_eq!(arena.physics.base_speed, 720.0);
+        assert_eq!(arena.size.width, 3000.0);
+        assert_eq!(arena.size.height, ArenaSize::default().height);
     }
 
     #[test]
     fn an_unknown_key_or_a_wrong_type_anywhere_in_the_file_is_a_parse_error() {
         for bad in [
-            // The game's tables (`scene::room`, tested there in full).
-            "[physics]
-base_spede = 1.0",
-            "[arena]
-depth = 1.0",
+            // The game's tables (`scene::room`).
+            "[physics]\nbase_spede = 1.0",
+            "[arena]\ndepth = 1.0",
+            "[round]\nsec = 1",
+            "[match]\nround = 1",
+            "[bots]\nmin_riders = 1",
             // The server's.
-            "[net]
-late_window_ticks = 1.5",
-            "[net]
-batch = 3",
-            "[session]
-tickhz = 60",
+            "[net]\nlate_window_ticks = 1.5",
+            "[net]\nbatch = 3",
+            "[session]\ntickhz = 60",
             // A table nobody owns.
-            "[lobby]
-name = \"x\"",
-            "seed = 3",
+            "[lobby]\nname = \"x\"",
+            "[teams]",
         ] {
             assert!(minimal(bad).is_err(), "{bad} accepted");
         }
-        // Either owner's required table is still required.
-        assert!(
-            ServerConfig::parse("[server]\nname = \"t\"\nmax_players = 4", Path::new("")).is_err()
-        );
+        let no_mode = "[server]\nname = \"t\"\nmax_players = 4";
+        assert!(ServerConfig::parse(no_mode, Path::new("")).is_err());
     }
 
     #[test]
-    fn rules_come_from_the_file_and_always_need_a_human() {
-        let rules = minimal("").unwrap().rules(shared::TICK_HZ).unwrap();
-        assert_eq!((rules.rounds, rules.end.time_limit), (1, None));
-        assert!(rules.needs_human);
-        let bad = ServerConfig::parse(
-            "[server]\nname = \"t\"\nmax_players = 4\n\
-             [match]\nrounds = 1\nintermission_secs = 3\nend_screen_secs = 8\n\
-             [round]\nsecs = 0\nrespawn = \"anytime\"\nlast_standing = true\n\
-             [bots]\nroster = \"builtin\"\n",
-            Path::new(""),
-        );
-        // Last standing with respawns could never end a round.
-        assert!(bad.unwrap().rules(shared::TICK_HZ).is_err());
+    fn what_cannot_be_played_is_refused_at_load() {
+        for bad in [
+            // Last standing with respawns could never end a round.
+            "[round]\nrespawn = \"anytime\"",
+            "[round]\nturn_interval_secs = 0",
+            // Text without a folder reads no file.
+            "[bots]\nroster = \"mine.toml\"",
+        ] {
+            let config = minimal(bad).unwrap();
+            assert!(config.load_mode(shared::TICK_HZ).is_err(), "{bad} accepted");
+        }
+        let outside = "mode = \"../x.luau\"\n[server]\nname = \"t\"\nmax_players = 4";
+        let config = ServerConfig::parse(outside, Path::new(".")).unwrap();
+        assert!(config.load_mode(shared::TICK_HZ).is_err());
     }
 
     #[test]
@@ -512,22 +535,6 @@ cone_angle = 400")
                 tuned.sparks_secs
             ),
             (40.0, Some(10.5), 300.0, 0.5)
-        );
-    }
-
-    #[test]
-    fn the_respawn_delay_draft_carries_it_back_in_seconds() {
-        let text = "[server]\nname = \"t\"\nmax_players = 4\n[match]\nrounds = 1\nintermission_secs = 3\n\
-                    end_screen_secs = 8\n[round]\nsecs = 30\nrespawn = \"anytime\"\n\
-                    last_standing = false\nrespawn_delay_secs = 0.5\n[bots]\nroster = \"builtin\"\n";
-        let rules = ServerConfig::parse(text, Path::new(""))
-            .unwrap()
-            .rules(shared::TICK_HZ)
-            .unwrap();
-        assert_eq!(rules.respawn, Respawn::After(60));
-        assert_eq!(
-            crate::tuning::MatchRulesDraft::from_rules(&rules, shared::TICK_HZ).respawn_delay_secs,
-            0.5
         );
     }
 }

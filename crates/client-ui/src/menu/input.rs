@@ -21,7 +21,7 @@ use client_session::input::PendingInput;
 
 use super::actions::apply_action;
 use super::fields::{FieldFocus, TextField};
-use super::host_import::HostImport;
+use super::file_picker::FilePicker;
 use super::player::{pack_hsv, sync_hsv};
 use super::replays;
 use super::state::{
@@ -152,7 +152,7 @@ pub(super) fn menu_keyboard_and_clicks(
     mut menu: ResMut<MenuState>,
     mut ui: ResMut<MenuUiState>,
     mut ctx: Ctx,
-    mut import: ResMut<HostImport>,
+    mut picker: ResMut<FilePicker>,
     mut fields: FieldFocus,
     mut key_events: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -258,7 +258,7 @@ pub(super) fn menu_keyboard_and_clicks(
                 &mut ctx,
                 &mut menu,
                 &mut ui,
-                &mut import,
+                &mut picker,
                 &mut commands,
                 &mut sounds,
                 auto.as_deref_mut(),
@@ -280,7 +280,7 @@ pub(super) fn menu_keyboard_and_clicks(
                 &mut ctx,
                 &mut menu,
                 &mut ui,
-                &mut import,
+                &mut picker,
                 &mut commands,
                 &mut sounds,
                 auto.as_deref_mut(),
@@ -296,7 +296,7 @@ pub(super) fn menu_keyboard_and_clicks(
             &mut ctx,
             &mut menu,
             &mut ui,
-            &mut import,
+            &mut picker,
             &mut commands,
             &mut sounds,
             auto.as_deref_mut(),

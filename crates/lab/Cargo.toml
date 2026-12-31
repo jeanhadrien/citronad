@@ -10,6 +10,7 @@ shared = { path = "../shared", package = "citronad-shared" }
 bots = { path = "../bots", package = "citronad-bots" }
 scene = { path = "../scene", package = "citronad-scene" }
 game = { path = "../game", package = "citronad-game" }
+script = { path = "../script", package = "citronad-script" }
 bevy_app.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true

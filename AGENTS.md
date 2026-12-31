@@ -4,7 +4,7 @@ Multiplayer lightcycle arena game (desktop UDP and browser WebTransport). Read t
 
 ## Architecture rules
 
-- **Dependency direction:** `shared` <- `bots` <- `scene` <- `game` <- (`server`, client crates, `lab`). `server` and `lab` never know each other. `client-host` (desktop-only) is the sole client crate depending on `server`. `replay` depends on `shared` only at runtime; `telemetry` knows no game crate and only binaries install it; `perf` links no game crate.
+- **Dependency direction:** `shared` <- `bots` <- `scene` <- `game` <- `script` <- (`server`, client crates, `lab`). `server` and `lab` never know each other. `client-host` (desktop-only) is the sole client crate depending on `server`. `replay` depends on `shared` only at runtime; `telemetry` knows no game crate and only binaries install it; `perf` links no game crate.
 - **Where logic lives:** a rule that holds for every runner lives down (`shared`, `bots` or `game`). Runner-specific concerns (env vars, replication, sessions, traces, metrics, TOML I/O) stay in that runner. Never mirror logic across runners. Lib + bin pairs keep logic in the lib so `nettest` can run the real apps.
 - **World frame:** 3D world with Z up, sim plane = XY at z = 0.
 - **UI and audio split:** player UI uses `bevy_ui` + `bevy_flair`, never `bevy_egui` (dev tools only: debug panel, F3 overlay, netcode overlay, workbench). Audio is client-only; server and lab stay silent.

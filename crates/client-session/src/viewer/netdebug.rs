@@ -6,12 +6,12 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on, poll_once};
-use citronad_replay::{At, Compare, Kind, Problem, Replay, Sample, View};
+use citronad_replay::{At, Compare, Kind, Lane, LaneKind, Problem, Replay, Sample, View};
 use client_core::play::{ReplayGhost, ReplayGhosts};
 use client_core::replays::ReplayStore;
 use tracing::warn;
 
-use super::{Viewer, ViewerCommand};
+use super::{Pov, Viewer, ViewerCommand};
 
 /// How long "same moment" keeps showing what a rollback replaced, in ticks.
 const REPLACED_HOLD_TICKS: u32 = 60;
@@ -46,6 +46,10 @@ enum Track {
     Reading(Task<Result<Box<Compare>, &'static str>>),
     Read(Box<Compare>),
     Unreadable(&'static str),
+    Scenario {
+        clients: [Option<Box<Compare>>; 2],
+        pov: Pov,
+    },
 }
 
 /// Netcode debugging of the open replay. Present exactly while one is.
@@ -66,10 +70,21 @@ impl NetDebug {
         let source = client
             .map(Source::File)
             .or_else(|| (replay.summary().kind == Kind::Client).then_some(Source::Shown));
+        Self::with_track(source.map_or(Track::None, Track::Unread))
+    }
+
+    pub(super) fn scenario(clients: [Option<Box<Compare>>; 2]) -> Self {
+        Self::with_track(Track::Scenario {
+            clients,
+            pov: Pov::Server,
+        })
+    }
+
+    fn with_track(track: Track) -> Self {
         Self {
             open: false,
             view: View::Moment,
-            track: source.map_or(Track::None, Track::Unread),
+            track,
             sample: Sample::default(),
             selected: None,
             sampled: None,
@@ -88,6 +103,10 @@ impl NetDebug {
     pub fn compare(&self) -> Result<&Compare, &'static str> {
         match &self.track {
             Track::Read(compare) => Ok(compare),
+            Track::Scenario { clients, pov } => pov
+                .slot()
+                .and_then(|slot| clients[slot].as_deref())
+                .ok_or("Select client A or B to compare it with the server."),
             Track::None => Err("This replay has no client track: nothing to compare."),
             Track::Unreadable(why) => Err(why),
             Track::Unread(_) | Track::Reading(_) => Err("Reading the client track..."),
@@ -102,6 +121,9 @@ impl NetDebug {
     /// Where the playhead is for [`Compare`].
     pub fn at(&self, viewer: &Viewer) -> At {
         match self.compare() {
+            Ok(compare) if viewer.pov() != Pov::Server && self.view == View::Moment => compare
+                .client_record(viewer.tick())
+                .map_or(At::Server(viewer.tick()), At::Record),
             Ok(compare) if compare.has_truth() => At::Server(viewer.tick()),
             _ => At::Record(viewer.position()),
         }
@@ -190,6 +212,15 @@ pub(super) fn apply(world: &mut World, viewer: &mut Viewer, command: ViewerComma
         return;
     };
     match command {
+        ViewerCommand::Pov(_)
+            if let Track::Scenario { pov, .. } = &mut debug.track
+                && *pov != viewer.pov() =>
+        {
+            *pov = viewer.pov();
+            debug.selected = None;
+            debug.sampled = None;
+            debug.sample = Sample::default();
+        }
         ViewerCommand::Debug => {
             debug.open = !debug.open;
             if debug.open {
@@ -238,18 +269,36 @@ pub(super) fn update(world: &mut World, viewer: &Viewer) {
         if debug.sampled == Some(key) {
             return;
         }
-        let Track::Read(compare) = &mut debug.track else {
+        let compare = match &mut debug.track {
+            Track::Read(compare) => Some(compare.as_mut()),
+            Track::Scenario { clients, pov } => {
+                pov.slot().and_then(|slot| clients[slot].as_deref_mut())
+            }
+            _ => None,
+        };
+        let mut ghosts = world.resource_mut::<ReplayGhosts>();
+        let Some(compare) = compare else {
+            ghosts.0.clear();
             return;
         };
         debug.sampled = Some(key);
-        debug.sample = compare.sample(at, debug.view, hold, focus);
+        debug.sample = if debug.view == View::Moment && !viewer.pov_available() {
+            let mut sample = Sample::default();
+            sample.lanes[LaneKind::Server as usize] = Lane {
+                tick: Some(viewer.tick()),
+                offset: Some(0.0),
+            };
+            sample
+        } else {
+            compare.sample(at, debug.view, hold, focus)
+        };
         // Lines to the server's riders only where ghost and rider are of one tick.
         let lines = compare.has_truth() && debug.view == View::Tick;
         let server = |key| {
-            let rider = viewer.frame().players.get(&key)?.rider.as_ref()?;
+            let rider = viewer.truth_frame().players.get(&key)?.rider.as_ref()?;
             (lines && rider.alive).then(|| Vec2::new(rider.x as f32, rider.y as f32))
         };
-        world.resource_mut::<ReplayGhosts>().0 = debug
+        ghosts.0 = debug
             .sample
             .ghosts
             .iter()

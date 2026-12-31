@@ -113,7 +113,7 @@ pub(super) fn spawn_player_tab(
                         "text-input read-only"
                     },
                     !idle,
-                    (&ctx.name, &ctx.host_store, ui),
+                    (ctx, ui),
                     &ctx.theme,
                 );
                 if !idle {
